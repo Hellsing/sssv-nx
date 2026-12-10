@@ -95,6 +95,7 @@ DriveLetter FreeGB TotalGB
 - D1 set `DEVKITPRO`, `DEVKITARM`, `DEVKITPPC` and a machine-PATH entry. **The PATH entry was removed at T03** (deviation 2); `DEVKITA64` was never set by the installer.
 - `switch-tools` **is** a `switch-dev` group member (confirmed 2026-12-10); `--needed` keeps the explicit install idempotent.
 - **Deferred, with the milestone that needs them:** Windows CMake ≥ 3.24 + Ninja (M03; MSYS2 carries `cmake 4.5.1` but no Ninja); libdragon MIPS64, N64Recomp, RSPRecomp (M02); MSVC/SDL2/DXC/SPIRV-Cross (M02/M05). `deko3d` and `uam` are **not** deferred — they arrive with `switch-dev`. A second MSYS2 is **not** installed.
+  - *Correction 2026-12-10 (M02 opening):* the upstream minimum is **CMake 3.20**, and VS 18 BuildTools already bundles CMake `4.3.1-msvc1` + Ninja `1.13.2` off PATH. `clang-cl` is the missing compiler, not CMake/Ninja.
 
 ---
 

@@ -14,7 +14,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 |---|---|---|---|---|
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
-| M02 | Desktop baseline | `BLOCKED` | **ROM** + MIPS toolchain + remote decision | Build log, startup log, opcode histogram |
+| M02 | Desktop baseline | `ACTIVE` | none — opened 2026-12-10 (ROM verified; dependencies approved) | Build log, startup log, opcode histogram |
 | M03 | ARM64 compile (stub) | `PENDING` | M01 | aarch64 ELF + link map |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
@@ -37,9 +37,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 
 | Blocker | Affects | Owner |
 |---|---|---|
-| No ROM | M02 | user |
-| Repo bootstrap/remote undecided | M02 | user |
-| Desktop toolchain not installed (CMake/Ninja, MIPS64, N64Recomp) | M02 | user (needs approval) |
+| `clang-cl` absent — install approved, in progress | M02 | agent |
 | No license reply | M11 | user (deferred by decision) |
 
 ## M00 retrospective

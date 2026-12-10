@@ -9,21 +9,18 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M02` — Desktop baseline |
-| **State** | M01 `DONE` (accepted 2026-12-10) · M02 `BLOCKED` |
-| **Last task** | M01-T07 — M01 closed: packages, PATH and frozen artifact re-verified; retrospective recorded |
-| **Blocked by** | US 1.0 ROM (M02); repo bootstrap/remote decision |
+| **State** | M01 `DONE` (accepted 2026-12-10) · **M02 `ACTIVE`** (T01–T07 done, T09 running) |
+| **Last task** | M02-T01–T07 — upstream pinned; N64Recomp/RSPRecomp built; `patches.elf` and codegen produced |
+| **Blocked by** | none for M02; no license reply (M11 only) |
 
 ## Next action
 
-> **One action only:** obtain the SSSV US 1.0 ROM and verify its hash `0x912A068AADB0D0C5`; no M02 work starts without it.
+> **One action only:** finish M02-T09 — the clang-cl + Ninja build of `SSSVRecompiled` is running in `..\SSSV-upstream\build-m02`; record its result, then launch T10.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| SSSV US 1.0 ROM not available | M02 | user | hash `0x912A068AADB0D0C5` |
-| Repo bootstrap/remote undecided | M02 | user | M00-T03; no remote configured |
-| Desktop toolchain incomplete | M02 | user | Windows CMake/Ninja, libdragon MIPS64, N64Recomp; installs need approval |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
 ## Decisions on record
@@ -38,6 +35,10 @@
 | D-6 | **M01 toolchain:** devkitPro 3.0.3 installer + `pacman` inside `C:\devkitPro\msys2`. Installer's machine-PATH prepend removed (global `make`/`link` shadowing); PATH restored from backup. T03 criteria amended to `elf2nro`, `pacman`, absolute GCC path | 2026-12-10 |
 | D-7 | **Smoke build convention:** artifacts under `out/smoke`; identity = 12-char HEAD + `-dirty`; `SOURCE_DATE_EPOCH` fixes the UTC stamp; `Makefile`/`*.mk` pinned to LF | 2026-12-10 |
 | D-8 | **M01 closed.** T06 accepted with an explicit image/observation waiver; frozen NRO `dc28e399…4cd1` retained as the hardware-tested artifact | 2026-12-10 |
+| D-9 | **Upstream bootstrap = sibling pinned checkout** at `C:\Users\laris\OneDrive\Dokumente\SSSV-upstream`; supersedes M00-T03. Governance repo keeps no remote; sibling push URL set to `no_push` | 2026-12-10 |
+| D-10 | **ROM verified local-only:** `rom/SpaceStation Silicon Valley (USA).z64`, XXH3-64 `912a068aadb0d0c5`. File ignored by extension; `rom/` folder tracked by a README | 2026-12-10 |
+| D-11 | **Dependency package approved:** clang-cl (VS 18 component), libdragon MIPS64 prebuilt, xxhsum 0.8.4 | 2026-12-10 |
+| D-12 | **R8 re-scoped:** OneDrive client is not running (0 processes, 0 services) and the owner states it never will be. Re-verify each session; procedural, not enforced | 2026-12-10 |
 
 ## Session log
 
@@ -51,6 +52,7 @@
 | 2026-12-10 | M01 | T05 verified: two clean builds byte-identical; NRO header/segments/assets validated; artifact frozen for T06 |
 | 2026-12-10 | M01 | T06 verified: 8/8 PASS on `d35a8ee2152e`; image/observation requirement waived by owner; M01 open for T07 |
 | 2026-12-10 | M01 | M01 closed: T07 re-verified packages, PATH and frozen artifact; retrospective recorded; M02 blocked on ROM |
+| 2026-12-10 | M02 | Opened: ROM `912a068aadb0d0c5`; upstream `a4dbfe4` + submodules; N64Recomp built; `patches.elf` 158,032 B; 1812 functions generated; RSP identical; docs corrected |
 
 ---
 

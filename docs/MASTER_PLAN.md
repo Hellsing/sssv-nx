@@ -1,7 +1,7 @@
 # Master plan — roadmap M00→M11
 
 - **Status:** living document
-- **Current state:** M01 closed (2026-12-10). M02 is blocked on the ROM. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
+- **Current state:** M01 closed (2026-12-10). M02 is `ACTIVE` — ROM verified 2026-12-10. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
 
 ---
 
@@ -28,7 +28,7 @@ Every milestone has exactly one state:
 |---|---|---|---|
 | M00 | Bootstrap & governance | Documents + verification records | `DONE` |
 | M01 | Toolchain smoke test | Cross-compile a `sssvnx-smoke.nro` | `DONE` |
-| M02 | Desktop baseline | Reproduce upstream build with ROM | `BLOCKED` (needs ROM) |
+| M02 | Desktop baseline | Reproduce upstream build with ROM | `ACTIVE` |
 | M03 | ARM64 compile, stub entrypoint | ELF links against real runtime | `PENDING` |
 | M04 | Runtime bring-up | Boots on hardware, 60 s stable | `PENDING` |
 | M05 | **Renderer PoC** | F3DEX + S2DEX correct on device | `PENDING` — **project gate** |
@@ -46,7 +46,7 @@ Every milestone has exactly one state:
 ```
 M00 ──► M01 ──► M03 ──► M04 ──► M05 ──► M06 ──► M07 ──► M08 ──► M09 ──► M10 ──► M11
  │       │        ▲                                                              ▲
- │       └──► M02 ┘   (M02 needs ROM; M03 can proceed with a stub entrypoint)     │
+ │       └──► M02 ┘   (M02 needs desktop deps; M03 can proceed with a stub)       │
  │                                                                               │
  └──► M00-T04 shader inventory ──► validates M05, may reopen ADR 0001      license ─┘
 ```
@@ -89,7 +89,9 @@ Detailed task breakdowns are written **just-in-time** at each milestone's planni
 | Milestone | File |
 |---|---|
 | M00 | [milestones/M00-bootstrap.md](milestones/M00-bootstrap.md) |
-| M01…M11 | Written when the milestone becomes `ACTIVE` |
+| M01 | [milestones/M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md) |
+| M02 | [milestones/M02-desktop-baseline.md](milestones/M02-desktop-baseline.md) |
+| M03…M11 | Written when the milestone becomes `ACTIVE` |
 
 This is deliberate: a task list for work two months out is fiction that has to be rewritten.
 

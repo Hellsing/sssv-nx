@@ -15,13 +15,14 @@ Purpose: produce a working **desktop** SSSV_Recomp build from a clean clone, so 
 |---|---|---|
 | Git | any recent | ✅ installed (2.56.1) |
 | Git LFS | any recent | ✅ installed (3.8.1) — check whether the repo needs it |
-| CMake | ≥ 3.24 | ❌ **not installed** |
-| Ninja | current | ❌ **not installed** |
-| MSYS2 / MinGW-w64 shell | — | Required for the MIPS toolchain on Windows |
-| libdragon `gcc-toolchain-mips64` | — | Builds `patches/*.c` → `patches.elf`. **Not** devkitPro |
-| N64Recomp | `81213c18` | Built from source, MIT |
-| Visual Studio Build Tools (MSVC) | 2022 | Desktop build target on Windows |
-| Your SSSV US 1.0 ROM | — | `.z64`, big-endian, hash `0x912A068AADB0D0C5` |
+| CMake | ≥ **3.20** | ✅ VS 18 BuildTools bundles `4.3.1-msvc1` (off PATH) |
+| Ninja | current | ✅ VS 18 bundles `1.13.2` (off PATH) |
+| clang-cl | VS 18 component | ⬜ install approved 2026-12-10; upstream CI's Windows compiler |
+| MSYS2 / MinGW-w64 shell | — | **Not needed** for the libdragon win64 prebuilt |
+| libdragon `gcc-toolchain-mips64-win64` | prebuilt | Builds `patches/*.c` → `patches.elf`. **Not** devkitPro. SHA-256 pinned in [`deps.lock.md`](deps.lock.md) §4 |
+| N64Recomp | `81213c18` | Built from a dedicated clone, MIT |
+| Visual Studio Build Tools | VS 18 (MSVC 14.52) | Headers/libs; build with **clang-cl**, not `cl` |
+| Your SSSV US 1.0 ROM | — | `.z64`, big-endian, **XXH3-64** `0x912A068AADB0D0C5` |
 
 See [env-setup.md](env-setup.md) for the install steps.
 
@@ -39,7 +40,10 @@ The generated directories (`RecompiledFuncs/`, `RecompiledPatches/`, `patches/pa
 git clone https://github.com/Cellenseres/SSSV_Recomp.git SSSV_Recomp
 cd SSSV_Recomp
 git checkout a4dbfe40e205bd804c76db62227e94f6d5858a9b
+git submodule init
+git config submodule.lib/rt64.url https://github.com/Cellenseres/rt64
 git submodule update --init --recursive
+git remote set-url --push origin no_push
 ```
 
 **Expected submodule SHAs** (from [deps.lock.md](deps.lock.md) §2):
@@ -63,20 +67,20 @@ If `lib/rt64` does not check out as `9166076`, see [deps.lock.md §3](deps.lock.
 
 ## 3. Place the ROM
 
-The build expects the ROM at a path defined in `CMakeLists.txt`. **VERIFY** the exact location before proceeding — it is depicted as `sssv.us.z64` at the repository root in the build graph, but confirm against `CMakeLists.txt` and `main.cpp`.
+Confirmed: `sssv.us.toml:8` sets `rom_file_path = "sssv.us.z64"` relative to the TOML directory, and `N64Recomp/src/config.cpp` resolves it there. Place the ROM at:
 
 ```
 <repo>/sssv.us.z64
 ```
 
-Confirm the hash matches:
+The hash is **XXH3-64**, not SHA-256. Confirm with `xxhsum`:
 
-```bash
-# PowerShell
-Get-FileHash -Algorithm SHA256 .\sssv.us.z64
+```powershell
+C:\tools\sssv-m02\xxhsum\xxhsum.exe -H3 .\sssv.us.z64
+# expect: \XXH3_912a068aadb0d0c5
 ```
 
-The runtime checks `0x912A068AADB0D0C5` (`main.cpp:660–670`) and internal name `SILICON VALLEY`. A mismatched ROM aborts at startup with a hash error.
+The runtime re-checks the same value in `select_rom` (`librecomp/src/recomp.cpp:360–411`) and stores a normalized copy as `sssv.n64.us.1.0.z64`. The header name at `0x20` reads `Silicon Valley`; it is compared only when the hash fails, so the uppercase constant is not a second gate. **N64Recomp does not normalize byte order** — codegen must receive a real `.z64`, not a renamed `.v64`/`.n64`.
 
 > **CI cannot be reproduced by third parties.** Upstream CI fetches the ROM from the private repo `Cellenseres/SSSV_Recomp_PrivateContent` using a `PRIVATE_CONTENT_TOKEN` secret, and gates external PRs behind an `environment: external` approval. This is a deliberate design choice by the maintainer, not a bug. A local build supplies its own ROM.
 
@@ -104,19 +108,21 @@ mips64-elf-gcc --version
 
 ## 5. Build N64Recomp
 
+Use a **dedicated clone** (e.g. `C:\tools\sssv-m02\n64recomp`), outside the upstream tree:
+
 ```bash
 git clone https://github.com/N64Recomp/N64Recomp.git
 cd N64Recomp
 git checkout 81213c1831fab2521a6a5459c67b63437d67e253
-# build per its own README (CMake + Ninja)
+# build per its own README (CMake + Ninja + clang-cl)
 ```
 
 Note the two distinct pins that are easy to confuse:
 
 | Pin | What it is |
 |---|---|
-| `81213c18` | the **N64Recomp tool** used to generate code |
-| `2b6f0568` | the runtime **header submodule** N64Recomp itself uses |
+| `81213c18` | the **N64Recomp tool** used to generate code — build this one |
+| `2b6f0568` | a **nested N64Recomp gitlink inside `N64ModernRuntime`** (`lib/N64ModernRuntime/N64Recomp`), not a submodule of the tool. Never build it |
 
 ---
 
@@ -156,7 +162,7 @@ CI defaults for reference:
 - macOS builds universal `x86_64;arm64`
 - Linux links X11 and Freetype
 
-On Windows, expect MSVC. The link graph is:
+On Windows, use **clang-cl + Ninja** (upstream CI's tested path), not `cl`. The link graph is:
 
 ```
 SSSVRecompiled = PatchesLib + RecompiledFuncs + cellenseres_sdk
@@ -188,7 +194,7 @@ Date:
 Machine:              
 CPU / GPU:            
 OS:                   
-ROM SHA-256:          
+ROM XXH3-64:
 ROM hash check:       PASS / FAIL
 Build config:         
 Build time:           

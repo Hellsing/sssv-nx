@@ -16,8 +16,9 @@ Every pin below was resolved by cloning the repository and reading the actual gi
 | Repository | `https://github.com/Cellenseres/SSSV_Recomp` |
 | Pinned commit | `a4dbfe40e205bd804c76db62227e94f6d5858a9b` |
 | License | **none present** — see [licensing/position.md](licensing/position.md) |
-| ROM expected hash | `0x912A068AADB0D0C5` |
-| Internal name | `SILICON VALLEY` |
+| ROM hash | `0x912A068AADB0D0C5` — **XXH3-64** (`xxhsum -H3`) over the normalized, 4-byte-padded `.z64`. Not SHA-256, not CRC64 |
+| Byte order | z64 (`80 37 12 40`). The runtime normalizes `.v64`/`.n64`; **N64Recomp does not** |
+| Internal name | Runtime constant `SILICON VALLEY`; the verified US 1.0 header at `0x20` reads `Silicon Valley`. The name is checked only when the hash fails (`recomp.cpp:393–400`) |
 | Game id | `sssv.n64.us.1.0` |
 | Save type | `Eep4k` |
 
@@ -59,16 +60,16 @@ upstream rt64/rt64 main is 24 commits ahead of the base in total
 
 **Consequence:** fetching `9166076` from `rt64/rt64` currently succeeds only because GitHub shares objects across the fork network. That is an accident of hosting, not a guarantee. The lock must point at `Cellenseres/rt64`.
 
-**Action (M0-2):** in *our* fork only, repoint `.gitmodules`:
+**Action (M02, D-9):** use a **local URL override** in the disposable sibling checkout — do not edit `.gitmodules`:
 
-```
-[submodule "lib/rt64"]
-    path = lib/rt64
-    url = https://github.com/Cellenseres/rt64
-    branch = main
+```bash
+git -C SSSV-upstream submodule init
+git -C SSSV-upstream config submodule.lib/rt64.url https://github.com/Cellenseres/rt64
+git -C SSSV-upstream submodule update --init --recursive
 ```
 
-Do not send this upstream without discussing intent first.
+This keeps the upstream tree clean and ADR 0001's "upstream tree untouched" literally true.
+The governance repo is not modified. Do not send this upstream without discussing intent first.
 
 ---
 
@@ -76,9 +77,9 @@ Do not send this upstream without discussing intent first.
 
 | Component | Pin | License | Notes |
 |---|---|---|---|
-| `N64Recomp` (tool) | `81213c1831fab2521a6a5459c67b63437d67e253` | MIT | From `validate.yml` `N64RECOMP_COMMIT`. **Distinct** from the runtime's header submodule `2b6f0568` — do not conflate |
-| `N64ModernRuntime` headers submodule | `2b6f0568` | GPL-3.0 | Referenced by N64Recomp build; unrelated to the SSSV submodule pin above |
-| MIPS patch compiler | libdragon `gcc-toolchain-mips64` | — | **Not** devkitPro. Flags in `patches/Makefile` |
+| `N64Recomp` (tool) | `81213c1831fab2521a6a5459c67b63437d67e253` | MIT | Built from a **dedicated clone** at `C:\tools\sssv-m02\n64recomp`; submodules ELFIO `ad8b641f`, fmt `407c905e`, rabbitizer `e0d80030`, sljit `f6326087`, tomlplusplus `1f7884e5` |
+| `N64ModernRuntime` nested tool copy | `2b6f0568` | GPL-3.0 | A gitlink **inside** `N64ModernRuntime` (`lib/N64ModernRuntime/N64Recomp`), not a submodule of the N64Recomp tool. **Do not build it** |
+| MIPS patch compiler | libdragon prebuilt `gcc-toolchain-mips64-win64.zip` | — | **Not** devkitPro. 103,193,777 bytes; SHA-256 `bd201c35afee4aceb9d2a80c6dc9d25eb2a4d426b1b26ef38e33881641b4d1d0`. No MSYS2 needed on Windows. Flags in `patches/Makefile` |
 | Switch toolchain | devkitA64 `r30-1` — GCC `16.1.0-1`, binutils `2.46.0-1`, newlib `4.6.0.20260123-4`, rules `1.1.1-1` | GPL-3.0 (GCC runtime exception) | Installed 2026-12-10 at `C:\devkitPro`. Windows-level `DEVKITPRO=/opt/devkitpro` (MSYS path) |
 | `libnx` | `4.12.0-1` | MIT | Installed 2026-12-10 via `switch-dev` |
 | `switch-tools` | `1.13.1-1` | — | `elf2nro`, `nxlink`, `nacptool`; `nx_create_nro` no longer exists |
@@ -89,8 +90,9 @@ Do not send this upstream without discussing intent first.
 | `switch-cmake` / `devkita64-cmake` | `1.5.2-1` / `1.1.3-1` | — | CMake toolchain files only; no Windows CMake installed |
 | `make` (MSYS2) | `4.4.1-3` | GPL-3.0 | GNU Make inside `C:\devkitPro\msys2\usr\bin`; **not** on the global PATH |
 | `msys2-runtime` | `3.6.12-1` | — | Bundled MSYS2, updated 2026-12-10 |
-| CMake | ≥ 3.24 | — | **Windows CMake not installed.** MSYS2 ships `cmake 4.5.1-1` inside `C:\devkitPro\msys2`, not on the project PATH |
-| Ninja | current stable | — | Not installed |
+| CMake | ≥ **3.20** (upstream and N64Recomp `cmake_minimum_required`) | — | VS **18** BuildTools bundles `4.3.1-msvc1` at `…\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`; not on PATH. MSYS2 also carries `4.5.1-1` |
+| Ninja | current stable | — | VS 18 BuildTools bundles `1.13.2` at `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`; not on PATH |
+| `clang-cl` | VS 18 component | — | Upstream Windows CI's compiler. **Absent at M02 opening**; install approved 2026-12-10 |
 
 `SDL2_VERSION` default in CI is `2.30.3` for the *desktop* build. That is a different number from the devkitPro `switch-sdl2` 2.28.5 and should not be mixed up.
 
@@ -184,8 +186,22 @@ Executed against fresh clones under `%TEMP%\sssv-research`. Every claim in §2�
 
 **Ephemerality warning:** the clones live in `%TEMP%` and will be cleared. This record is a snapshot, not a permanent artifact. Re-run §6 before relying on any pin after a machine reset or disk cleanup. The recipe is cheap — read-only clones, no build.
 
-**Conclusion:** §2–§5 are accurate as of this date. No corrections required.
+**Conclusion:** §2–§5 are accurate as of this date, with the §4 tool-state corrections applied at M02.
 
+### 6.2 ROM verification — 2026-12-10
+
+```powershell
+& 'C:\tools\sssv-m02\xxhsum\xxhsum.exe' -H3 'rom\SpaceStation Silicon Valley (USA).z64'
+```
+
+```text
+\XXH3_912a068aadb0d0c5  ...\rom\SpaceStation Silicon Valley (USA).z64
+exit=0
+```
+
+Magic `80 37 12 40`; 8,388,608 bytes; `% 4 = 0`. The runtime re-checks the same hash via
+`select_rom` (`librecomp/src/recomp.cpp:360–411`). N64Recomp performs **no** normalization, so
+codegen must consume this `.z64` directly.
 
 ---
 

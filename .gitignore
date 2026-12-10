@@ -4,6 +4,10 @@
 *.v64
 *.rom
 
+# Local ROM folder: track the folder and its README, never the ROM
+/rom/*
+!/rom/README.md
+
 # Recompiler output — derived from the ROM at build time
 /RecompiledFuncs/
 /RecompiledPatches/

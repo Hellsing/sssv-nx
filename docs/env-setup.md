@@ -3,7 +3,7 @@
 - **Status:** M0-7 / M0-8 record; §1 and §6 updated at M01 (2026-12-10)
 - **Date:** 2026-12-10
 
-Target: a Windows host that can build both the desktop baseline and the Switch `.nro` from the same tree. The build tree stays inside OneDrive by decision D-1, with the R8 mitigations.
+Target: a Windows host that can build both the desktop baseline and the Switch `.nro` from the same tree. The build tree stays inside OneDrive by decision D-1. **D-12:** the OneDrive client is not running on this host (0 processes, 0 services, owner statement); re-check each session. R8 remains procedural, not enforced.
 
 ---
 
@@ -13,11 +13,12 @@ Target: a Windows host that can build both the desktop baseline and the Switch `
 |---|---|
 | Git | ✅ `2.56.1.windows.2` |
 | Git LFS | ✅ `3.8.1` |
-| CMake | ⚠️ Windows CMake not installed; MSYS2 carries 4.5.1 inside `C:\devkitPro` |
-| Ninja | ❌ **not installed** |
+| CMake | ✅ VS 18 BuildTools bundles `4.3.1-msvc1` (off PATH); MSYS2 also has 4.5.1 inside `C:\devkitPro` |
+| Ninja | ✅ VS 18 bundles `1.13.2` (off PATH) |
+| clang-cl | ⬜ **absent** — install approved 2026-12-10 |
 | MSYS2 | ✅ bundled with devkitPro at `C:\devkitPro\msys2` |
 | devkitPro / devkitA64 | ✅ installed 2026-12-10 — GCC 16.1.0 |
-| libdragon MIPS toolchain | ❌ **not installed** |
+| libdragon MIPS toolchain | ⬜ downloaded 2026-12-10 from the pinned prebuilt zip; extract/verify at M02-T03 |
 
 §6 is now a verified record for the Switch toolchain; the remaining sections are still install plans.
 
@@ -45,25 +46,27 @@ The current documentation tree may stay where it is — it contains no ROM-deriv
 
 ## 3. CMake + Ninja
 
+**Reuse the VS 18 BuildTools copies** — do not install a second CMake/Ninja:
+
+- `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe` (`4.3.1-msvc1`)
+- `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe` (`1.13.2`)
+
+They are not on PATH. Use a **Developer PowerShell**, absolute paths, or add them to the
+build-shell PATH only. Upstream requires **CMake ≥ 3.20**, not 3.24.
+
 ```powershell
-winget install --id Kitware.CMake -e
-winget install --id Ninja-build.Ninja -e
+& '…\CMake\bin\cmake.exe' --version
+& '…\CMake\Ninja\ninja.exe' --version
 ```
 
-Verify in a **new** shell (PATH changes need a fresh process):
-
-```powershell
-cmake --version    # expect >= 3.24
-ninja --version
-```
-
-If `winget` is unavailable, use the MSI from cmake.org and the Ninja release zip, placing `ninja.exe` somewhere on `PATH`.
+Fallback if CMake 4.3.1 rejects an old vendored subproject: `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`,
+or CMake 3.31 with owner approval. Do not install the MSYS2 CMake for this.
 
 ---
 
 ## 4. MSYS2
 
-> **Note (2026-12-10):** the devkitPro installer (D1) already provides a customised MSYS2 at `C:\devkitPro\msys2`, and that is the shell M01 uses. **Do not install a second MSYS2 for Switch work.** Whether M02's libdragon MIPS toolchain needs its own MSYS2 is unverified — resolve it at M02, before installing anything here.
+> **Note (2026-12-10):** the devkitPro installer (D1) already provides a customised MSYS2 at `C:\devkitPro\msys2`, and that is the shell M01 uses. **Do not install a second MSYS2 for Switch work.** The Windows libdragon MIPS64 prebuilt needs **no MSYS2**; only GNU `make` for the patches step comes from the devkitPro MSYS.
 
 Required for the MIPS cross-toolchain and for POSIX-y build steps.
 
@@ -89,14 +92,19 @@ make --version
 
 ## 5. Visual Studio Build Tools
 
-Needed for the desktop baseline (MSVC) and for DXC.
+VS **18** BuildTools is installed. The desktop baseline needs its MSVC headers/libs **and the
+`clang-cl` component** (upstream CI's Windows compiler). DXC is vendored by RT64 — do not install it.
 
 ```powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e `
-  --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+# component install (approved 2026-12-10; needs UAC)
+& "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vs_installer.exe" modify `
+  --installPath "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools" `
+  --add Microsoft.VisualStudio.Component.VC.Llvm.Clang `
+  --add Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset `
+  --quiet --norestart --wait
 ```
 
-Verify: `cl` is on `PATH` inside a **Developer PowerShell** prompt.
+Verify in a Developer PowerShell: `clang-cl --version` and `cl --version`.
 
 ---
 
@@ -142,8 +150,11 @@ The 2026-12-10 archive (173 packages) is reflected in [deps.lock.md](deps.lock.m
 
 Required to compile `patches/*.c` to `patches/patches.elf`. This is **not** devkitPro — devkitPro's MIPS toolchain targets the wrong ABI.
 
-1. Install libdragon's `gcc-toolchain-mips64` build for the host per its documentation.
-2. Put its `bin/` on `PATH` (the top-level `tools/bin` directory of the libdragon toolchain install).
+1. Download the prebuilt Windows asset `gcc-toolchain-mips64-win64.zip` from the libdragon
+   `toolchain-continuous-prerelease` release. Pin it: 103,193,777 bytes, SHA-256
+   `bd201c35afee4aceb9d2a80c6dc9d25eb2a4d426b1b26ef38e33881641b4d1d0`.
+2. Extract to `C:\tools\sssv-m02\n64-toolchain`; put its `bin/` on the **build-shell** PATH.
+   No MSYS2 is needed for the toolchain itself.
 
 Verify the ABI the patches require actually works:
 
@@ -159,15 +170,20 @@ If that compiles, the toolchain matches `patches/Makefile`.
 
 ## 8. N64Recomp
 
+Build from a **dedicated clone** (e.g. `C:\tools\sssv-m02\n64recomp`), never from the nested copy
+inside `N64ModernRuntime` (`lib/N64ModernRuntime/N64Recomp` @ `2b6f0568`).
+
 ```bash
 git clone https://github.com/N64Recomp/N64Recomp.git
 cd N64Recomp
 git checkout 81213c1831fab2521a6a5459c67b63437d67e253
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+cmake --build build --target N64RecompCLI RSPRecomp
 ```
 
-Add the resulting binary directory to `PATH`. Verify `N64Recomp` and `RSPRecomp` both run.
+Add the resulting binary directory to the build-shell `PATH`. Verify `N64Recomp` and `RSPRecomp`
+both run.
 
 ---
 
@@ -189,8 +205,9 @@ exact versions are pinned once [shader-variants.md](renderer/shader-variants.md)
 Run in a fresh shell and record output.
 
 - [ ] `git --version`
-- [ ] `cmake --version` ≥ 3.24
-- [ ] `ninja --version`
+- [ ] `cmake --version` ≥ 3.20 (VS 18 bundled)
+- [ ] `ninja --version` (VS 18 bundled)
+- [ ] `clang-cl --version` (VS 18 component)
 - [ ] `cl` available (Developer PowerShell)
 - [ ] `mips64-elf-gcc --version`
 - [ ] `mips64-elf-gcc` compiles the ABI test in §7

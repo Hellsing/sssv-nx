@@ -1,148 +1,176 @@
-# RT64 shader pipeline on deko3d — variant enumeration
+# RT64 shader pipeline on deko3d
 
-- **Status:** M0-6 record. **Highest technical risk (R3).** Feeds the M3 gate.
-- **Date:** 2026-12-10
-
-This is the single subsystem most likely to define the schedule. It is documented separately so it can be reviewed and time-boxed on its own.
-
----
-
-## 1. The mismatch
-
-RT64 compiles shaders **ahead of time to SPIR-V**, then **specializes them at runtime** using SPIR-V specialization constants.
-
-`rt64_raster_shader.cpp` (≈ lines 68–105) performs the specialization step; the raster pipeline references roughly **47 distinct spec-constant locations**. The HLSL source is **56 `.hlsl` files**, each compiled at build time into a `.hlsl.spirv.h` header.
-
-deko3d has **no runtime GLSL or SPIR-V compiler**. `plume_deko3d` accepts GLSL that `uam` compiles offline to DKSH, with a DKSH cache. Its header states the spec-constant problem explicitly: constants must become compiled variants.
-
-So the pipeline must become:
-
-```
-HLSL ──DXC──► SPIR-V ──SPIRV-Cross──► GLSL ──uam──► DKSH
-```
-
-with runtime specialization replaced by **build-time variant enumeration**.
+- **Status:** M00-T04 — **revised 2026-12-10 after source inspection**
+- **Supersedes:** the earlier version of this document, which was wrong about the core risk
+- **Verified against:** `Cellenseres/rt64` @ `9166076`
 
 ---
 
-## 2. Why this is hard
+## 1. Correction notice
 
-| Property | RT64 assumption | deko3d reality |
+An earlier draft of this document claimed the renderer risk was a "spec-constant permutation explosion" — thousands of runtime-specialized shader variants that deko3d could not compile.
+
+**That framing was wrong.** It describes RT64's *optimized* shader path, which is:
+
+- gated behind `ENABLE_OPTIMIZED_SHADER_GENERATION`,
+- dependent on `ShaderCompiler`, which is created inside `#ifdef _WIN32`,
+- therefore **not the path a Switch port would ever reach.**
+
+RT64 also ships an **uber-shader** path that is always compiled, always available, and needs no runtime shader compilation at all. That is the path the port uses.
+
+Two factual corrections follow from this:
+
+| Earlier claim | Actual | Evidence |
 |---|---|---|
-| Shader specialization | runtime, via `VkSpecializationInfo`-style constants | none |
-| Shader language | HLSL → SPIR-V | GLSL → DKSH |
-| Compile timing | build-time AST + runtime specialize | offline only |
-| Variant cardinality | 1 SPIR-V module × N constant sets | N fully compiled modules |
-| Cache | driver-managed pipeline cache | explicit DKSH cache file on SD |
-
-The question is not *whether* the translation is possible — it is **whether the permutation space is small enough** to enumerate at build time without an unacceptable `.nro` size, build duration, or first-run shader-compile stall.
-
-### 2.1 Two failure modes to avoid
-
-- **Enumeration explosion.** If the reachable spec-constant combinations number in the thousands, the `.nro` grows unbounded and build time becomes the bottleneck.
-- **Runtime JIT.** A "just compile GLSL at runtime" shortcut is not available, and adding a compiler to the `.nro` is out of scope.
+| 56 `.hlsl` files | **36** `.hlsl` (+20 `.hlsli`) | directory listing |
+| ~47 spec-constant references | **5** spec constants | `rt64_raster_shader.cpp:170–174` |
 
 ---
 
-## 3. What is known vs unknown
+## 2. The two raster paths
 
-| Item | Value | Confidence |
-|---|---|---|
-| HLSL source files | 56 | recorded from the pinned fork |
-| Spec-constant reference sites in the raster path | ~47 | recorded; **re-count before relying on it** |
-| Distinct spec constants (vs references) | **unmeasured** | — |
-| Reachable variant count | **UNMEASURED** | — |
-| Build-time per variant | **unmeasured** | — |
-| `.nro` size impact | **unmeasured** | — |
-| uam viability on one representative shader | **unverified** | — |
-| SPIRV-Cross handling of DXC output for these shaders | **unverified** | — |
+### 2.1 Uber path — always available
 
-Do not plan against a number that has not been measured. The figures above are inputs to the M0-6 task, not its output.
+`RasterShaderUber` (`src/render/rt64_raster_shader.h:77`) is constructed unconditionally by `RasterShaderCache::setup` (`rt64_raster_shader_cache.cpp:105`).
+
+```
+shaders:   RasterVSDynamicBlobSPIRV           (1)
+           RasterPSDynamicBlobSPIRV           (1, non-MSAA)
+           RasterPSDynamicMSBlobSPIRV         (1, MSAA)
+pipelines: pipelines[8]                       = zCmp × zUpd × cvgAdd
+effects:   postBlendDitherNoise{Add,Sub,SubNegative}   (3)
+```
+
+The 8 pipelines are generated in a plain loop (`rt64_raster_shader.cpp:462–471`):
+
+```cpp
+for (uint32_t i = 0; i < pipelineCount; i++) {
+    creation.zCmp   = i & (1 << 0);
+    creation.zUpd   = i & (1 << 1);
+    creation.cvgAdd = i & (1 << 2);
+    ...
+}
+```
+
+All render state lives in `interop::RasterParams`, bound as a **push constant** — not as a specialization constant:
+
+```cpp
+layoutBuilder.addPushConstant(0, 0, sizeof(interop::RasterParams),
+    RenderShaderStageFlag::VERTEX | RenderShaderStageFlag::PIXEL);
+```
+
+The shaders are compiled with `DYNAMIC_RENDER_PARAMS`, which is the `#if defined(...)` branch throughout `RasterPS.hlsl` / `RasterVS.hlsl`.
+
+**Consequence: the raster variant set is fixed, small, and enumerable at build time.**
+
+### 2.2 Optimized path — not reachable on Switch
+
+`RasterShader::generateShaderText` (`rt64_raster_shader.cpp:244`) builds shader source **at runtime** by injecting `desc.toShader()` into the shader body. `re-spirv` then optimizes the SPIR-V using five specialization constants (`rt64_raster_shader.cpp:170–174`):
+
+```cpp
+specConstants.emplace_back(0, desc.otherMode.L);
+specConstants.emplace_back(1, desc.otherMode.H);
+specConstants.emplace_back(2, desc.colorCombiner.L);
+specConstants.emplace_back(3, desc.colorCombiner.H);
+specConstants.emplace_back(4, desc.flags.value);
+```
+
+This requires `ShaderCompiler`, which is only instantiated under `#ifdef _WIN32`. On any other target the optimized path cannot run.
+
+### 2.3 How the port forces the uber path
+
+`rt64_framebuffer_renderer.cpp:1610`:
+
+```cpp
+RasterShader *gpuShader = p.ubershadersOnly ? nullptr : p.rasterShaderCache->getGPUShader(call.shaderDesc);
+```
+
+`getGPUShader` already returns `nullptr` for any shader not yet compiled, and the frame falls back to the uber pipeline. Setting `ubershadersOnly = true` makes that permanent.
+
+This is a **first-class supported mode** — it is exposed as a debug checkbox in `rt64_state.cpp:2518`. The port is not inventing a code path.
 
 ---
 
-## 4. Procedure (M0-6)
+## 3. The build-time pipeline already exists
 
-Time-box: 3 working days. Stop at the time-box and record what was learned, even if incomplete.
+RT64 does **not** need a new DXC step for us. Its CMake already does HLSL → SPIR-V at build time (`CMakeLists.txt:113–121`):
 
-### Step 1 — Inventory the constants
+```cmake
+COMMAND ${DXC} ${DXC_SPV_OPTS} ${ARGN} ${FILENAME} /Fo ${OUTNAME}.spv
+COMMAND file_to_c ${OUTNAME}.spv ${TARGET_NAME}BlobSPIRV ${OUTNAME}.spirv.c ${OUTNAME}.spirv.h
+```
 
-For each `.hlsl` in the raster path, list every `[[vk::constant_id]]` / specialization constant and its legal range (booleans collapse the space dramatically; integers with wide ranges do not).
+with
 
-Output: `spec-constants.tsv` with `shader, constant, type, legal_values, site`.
+```
+DXC_SPV_OPTS = -spirv -fspv-target-env=vulkan1.0 -fvk-use-dx-layout
+```
 
-### Step 2 — Classify each constant
+Critically, **SPIRV-Cross is already vendored** (`src/contrib/spirv-cross`) and already used in production for the Metal backend (`src/tools/spirv_cross_msl`). That is strong evidence these shaders survive SPIRV-Cross translation — it is not a theoretical hope, it is a shipped code path for another non-D3D target.
 
-| Class | Meaning | Effect on cardinality |
+### Revised pipeline for SSSVRecomp-NX
+
+```
+HLSL ──DXC (already in RT64's CMake)──► SPIR-V ──SPIRV-Cross──► GLSL ──uam──► DKSH
+```
+
+No new front end. No runtime compiler. The work is:
+
+1. Add a GLSL target alongside the existing MSL target in `spirv_cross_msl`-style tooling.
+2. Feed the GLSL to `uam` for DKSH.
+3. Replace the `createShader(blob, size, entry, RenderShaderFormat::SPIRV)` call with the DKSH equivalent in `plume_deko3d`.
+
+---
+
+## 4. Shader inventory (36 files)
+
+| Stage | Count | Files |
 |---|---|---|
-| **Boolean feature** | on/off | ×2 per constant |
-| **Small enum** | 2–4 values | ×n |
-| **Derived / redundant** | value is a function of another constant | ×1 — collapse it |
-| **Dead** | never read on this platform | ×0 — drop it |
+| Compute | 20 | `BicubicScalingCS` `BoxFilterCS` `FbChangesClearCS` `FbReadAnyChangesCS` `FbReadAnyFullCS` `FbReinterpretCS` `FbWriteColorCS` `FbWriteDepthCS` `GaussianFilterRGB3x3CS` `HistogramAverageCS` `HistogramClearCS` `HistogramSetCS` `IdleCS` `LuminanceHistogramCS` `RSPModifyCS` `RSPProcessCS` `RSPSmoothNormalCS` `RSPVertexTestZCS` `RSPWorldCS` `TextureDecodeCS` |
+| Pixel | 13 | `ComposePS` `DebugPS` `FbChangesDrawColorPS` `FbChangesDrawDepthPS` `Im3DPS` `PostBlendDitherNoisePS` `PostProcessPS` `RasterPS` `RtCopyColorToDepthPS` `RtCopyDepthToColorPS` `TextureCopyPS` `TextureResolvePS` `VideoInterfacePS` |
+| Vertex | 3 | `FullScreenVS` `Im3DVS` `RasterVS` |
 
-Most real-world shader permutation spaces collapse by an order of magnitude at this step. That is the point of doing it before writing code.
+Not all are on the critical path. `DebugPS`, `Im3D*`, and the histogram family are optional or developer-facing.
 
-### Step 3 — Compute the reachable set, not the theoretical set
+---
 
-Drive the enumeration from the **actual pipeline configurations** the interpreter constructs, not from the cross-product of all constants. Grep the pipeline-creation call sites and record which combinations are reachable. Theoretical cardinality is meaningless if 95% of it is unreachable.
+## 5. The risk, restated
 
-### Step 4 — Prove the toolchain on one shader
+| | Old framing | Actual |
+|---|---|---|
+| Failure mode | Cannot enumerate variants | Cannot hit target frame rate |
+| Severity | Project-fatal | Performance-acceptance |
+| When known | After months of M05 | Measurable early in M05 |
+| Fix | Reopen ADR 0001 | Tune, reduce features, or accept lower resolution |
 
-Take the **simplest raster shader** and run the full chain end-to-end:
+**R3b is now the renderer risk**: the uber shader evaluates full feature behaviour for every fragment — all combiner modes, every texture path — instead of a specialized variant that has most branches eliminated. On GM20B that cost is unknown and could be significant.
 
-```
-DXC → SPIR-V → SPIRV-Cross → GLSL → uam → DKSH
-```
+This is a *better* problem. It is measurable, it degrades gracefully, and it has known levers (resolution scale, disabling optional post effects).
 
-Then load it on hardware and confirm it renders. One shader proving the chain is worth more than any amount of analysis. Record:
+---
 
-- DXC version and flags
-- SPIRV-Cross version and target GLSL version
-- uam version; whether DKSH cache round-trips
-- Any GLSL construct uam rejects
+## 6. What is still unknown
 
-### Step 5 — Measure
-
-| Metric | Method |
+| Question | Resolve by |
 |---|---|
-| Variant count | Step 3 output |
-| Build time for N variants | time the chain on 10, extrapolate |
-| DKSH size per variant | compare against common baseline |
-| Total `.nro` delta | sum |
-| First-run compile stall | cold DKSH cache, time to first frame |
-
-### Step 6 — Go / no-go
-
-| Gate | Pass | Fail action |
-|---|---|---|
-| Variant count | ≤ ~200 | Reopen ADR 0001 trigger 1 |
-| Extra `.nro` size | ≤ ~20 MB | Prune dead constants; re-measure |
-| Cold-cache first frame | ≤ 5 s | Pre-bake cache into the release; re-measure |
-| uam accepts the GLSL for all raster shaders | yes | Investigate SPIRV-Cross target tweaks; if still failing, escalate |
-| Compute shaders (if any) | same treatment | Note: `plume_deko3d` advertises `createComputePipeline` |
-
-A **fail** on variant count or `.nro` size reopens the renderer decision (ADR 0001, revisit trigger 1) **before** M1 is funded, which is the entire reason this task is in M0.
+| Exact SPIR-V module count after CMake processing | Enumerate build outputs at M01 |
+| Whether `uam` accepts SPIRV-Cross GLSL for all 36 shaders | M03/M05, one shader at a time |
+| Uber-only frame cost on GM20B | M05, on hardware |
+| Whether `RenderShaderFormat` needs a new `DKSH` enumerant | M03 |
+| Whether the `RSP*CS` compute shaders are on the game path | M05 profiling |
 
 ---
 
-## 5. Fallbacks if the chain fails
+## 7. Measurement plan (moved to M05)
 
-| Fallback | Cost | When to consider |
-|---|---|---|
-| Hand-port shaders to GLSL | High, but bounded | If SPIRV-Cross output is unusable but the shader set is small |
-| Reduce the supported feature set (drop upscaling, interpolation) | Medium — loses SSSV-specific features | If variant count is dominated by optional features |
-| Bake a DKSH cache and ship it | Low, adds release complexity | If only cold-start is the problem |
-| Reconsider Strategy C (NVK) | High, unproven | Only if B fails outright |
+The build-time enumeration that was M00-T06 now belongs to M01, because it requires the toolchain. What M00 established is the *shape*: a bounded set, not an explosion.
 
----
+At M05:
 
-## 6. Status
+1. Link RT64 against `plume_deko3d` with `ubershadersOnly` forced true.
+2. Count and translate every SPIR-V blob the build emits.
+3. Render F3DEX geometry and S2DEX sprites on device.
+4. Measure frame time at native, 720p, and 1080p docked.
+5. Compare against the desktop reference captured in M02.
 
-- [ ] Step 1 — inventory
-- [ ] Step 2 — classify
-- [ ] Step 3 — reachable set
-- [ ] Step 4 — one shader end-to-end on hardware
-- [ ] Step 5 — measure
-- [ ] Step 6 — go/no-go recorded
-
-**Current status: NOT STARTED.** No variant count exists yet, and no claim in this project should assume one.
+**Go/no-go:** a stable 30 FPS floor at 720p handheld, or an explicit owner decision to accept lower. Below that, reopen ADR 0001 trigger 1.

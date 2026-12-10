@@ -1,81 +1,63 @@
-# SSSVRecomp-NX — M0 documentation set
+# SSSVRecomp-NX — documentation index
 
-A native Nintendo Switch port of Silicon Valley, built by recompiling the N64 game to ARM64 and reusing `SSSV_Recomp`'s output, symbols, patches and `N64ModernRuntime`.
+A native Nintendo Switch port of *Silicon Valley* (N64, US 1.0), built by recompiling game code to ARM64 and reusing `SSSV_Recomp`'s output.
 
-**This phase is planning only.** No port code exists. No repository has been modified.
+**Current state: pre-code.** Planning and governance only. No port code, no toolchain, no ROM in the tree.
 
 ---
 
-## Documents
+## Start here
 
-| Document | Task | What it establishes |
+| File | Purpose |
+|---|---|
+| **[PROGRESS.md](PROGRESS.md)** | **The authoritative pointer.** Current milestone, current task, next action, blockers |
+| [HANDOFF.md](HANDOFF.md) | Session resume brief — what the last session did |
+| [milestones/index.md](milestones/index.md) | State table for M00–M11 |
+| [PROJECT.md](PROJECT.md) | Scope, non-goals, hard constraints |
+
+`AGENTS.md` at the repository root carries the operational rules. Read it before changing anything.
+
+---
+
+## Reference documents
+
+| Document | Task | Establishes |
 |---|---|---|
-| [adr/0001-target-architecture.md](adr/0001-target-architecture.md) | M0-1 | The renderer decision: RT64 (`9166076`) on `plume` / `plume_deko3d`, with alternatives and revisit triggers |
-| [deps.lock.md](deps.lock.md) | M0-2 | Every pinned commit, the `.gitmodules` correction, and a verification recipe |
-| [licensing/position.md](licensing/position.md) | M0-3 | The "no license" finding, the GPL-2/GPL-3 conflict, distribution policy, and the permission request draft |
-| [baseline-desktop.md](baseline-desktop.md) | M0-4 | Reproducible desktop build procedure — requires your ROM |
-| [renderer/audit.md](renderer/audit.md) | M0-5 | What SSSV needs from a renderer, and how to measure it |
-| [renderer/shader-variants.md](renderer/shader-variants.md) | M0-6 | The HLSL→SPIR-V→GLSL→DKSH problem and its go/no-go gate |
-| [env-setup.md](env-setup.md) | M0-7, M0-8 | Windows host setup and why the build tree must leave OneDrive |
+| [adr/0001-target-architecture.md](adr/0001-target-architecture.md) | M0-1 | Renderer decision: RT64 `9166076` on `plume`/`plume_deko3d`. Alternatives and revisit triggers |
+| [deps.lock.md](deps.lock.md) | M0-2 | Every pinned commit, the `.gitmodules` correction, and §6 re-verification recipe |
+| [licensing/position.md](licensing/position.md) | M0-3 | The "no license" finding, GPL-2/GPL-3 conflict, distribution policy, permission-request draft |
+| [baseline-desktop.md](baseline-desktop.md) | M0-4 | Reproducible desktop build procedure — requires a ROM |
+| [renderer/audit.md](renderer/audit.md) | M0-5 | What SSSV needs from a renderer; S2DEX capability matrix; opcode measurement plan |
+| [renderer/shader-variants.md](renderer/shader-variants.md) | M0-6 | **Revised.** RT64 shader pipeline on deko3d — now a performance risk, not a feasibility risk |
+| [env-setup.md](env-setup.md) | M0-7/8 | Windows host install plan |
+| [MASTER_PLAN.md](MASTER_PLAN.md) | — | M00–M11 roadmap, dependency graph, gates |
+| [RISKS.md](RISKS.md) | — | R1–R16 register |
+
+Load these on demand. `PROGRESS.md` is enough to start a session.
 
 ---
 
-## The three findings that shape the project
+## The four findings that shape the project
 
-1. **`SSSV_Recomp` has no license.** No rights granted. Nothing may be published or distributed until the maintainer replies. M0–M7 can proceed; M8 cannot.
-2. **GLideN64 is GPL-2.0-only** and cannot share a binary with the GPL-3.0 runtime. The DK64 and Mega Man 64 Switch ports are therefore themselves undistributable, and are not legal precedent.
-3. **`RaceWave46-Switch` contains no source** — it is a README pointing at releases. The reusable deko3d work is the MIT `plume_deko3d` from `sa2-nx`.
+1. **`SSSV_Recomp` has no license.** No rights granted. Nothing may be published until the maintainer replies. Blocks M11 only.
+2. **GLideN64 is GPL-2.0-only** and cannot share a binary with the GPL-3.0 runtime. The DK64 and Mega Man 64 Switch ports are themselves undistributable.
+3. **`RaceWave46-Switch` contains no source.** The reusable deko3d work is the MIT `plume_deko3d` from `sa2-nx`.
+4. **The pinned RT64 is a fork** (`Cellenseres/rt64` @ `9166076`), not upstream `main`. Upstream carries a *different* S2DEX implementation. `.gitmodules` names the wrong repository.
 
-## Two corrections to the original brief
+### And one that removes a blocker
 
-- The pinned RT64 is a **fork** (`Cellenseres/rt64` @ `9166076`), five commits ahead of its base and not on upstream `main`. Upstream carries a *different* S2DEX implementation. `.gitmodules` names the wrong repository.
-- `RECOMP_FUNC_WEAK` does **not** exist at SSSV's runtime pin (`ca568b6`). DK64 uses a fork that adds it, so the Switch link will hit a patch-override problem that the desktop build masks.
-
----
-
-## M0 task status
-
-| ID | Task | Artifact | Status |
-|---|---|---|---|
-| M0-1 | Evidence base / ADR | `adr/0001-target-architecture.md` | ✅ written, **awaiting acceptance** |
-| M0-2 | Dependency lock | `deps.lock.md` | ✅ written, **re-run §6 to sign off** |
-| M0-3 | License memo | `licensing/position.md` | ✅ written, **permission request not yet sent** |
-| M0-4 | Desktop baseline | `baseline-desktop.md` | 📋 procedure ready — **needs your ROM + toolchain** |
-| M0-5 | Renderer command audit | `renderer/audit.md` | 📋 procedure ready — **needs a working desktop build** |
-| M0-6 | Shader variant enumeration | `renderer/shader-variants.md` | 📋 procedure ready — **not started, 3-day time box** |
-| M0-7 | Environment readiness | `env-setup.md` | 📋 plan ready — **CMake and Ninja are not installed** |
-| M0-8 | Relocate work tree | `env-setup.md` §2 | 📋 recommended `C:\dev\SSSVRecomp-NX` |
-
-Legend: ✅ done · 📋 documented, needs an external input to complete
+RT64's raster path has an **uber-shader mode** that needs no runtime shader compilation and uses a fixed, small pipeline set. The "shader permutation explosion" risk was based on a Windows-only path the port never reaches. The remaining risk is *performance*, not feasibility. See [renderer/shader-variants.md](renderer/shader-variants.md).
 
 ---
 
-## M0 exit criteria
+## Facts quick reference
 
-- [ ] ADR accepted
-- [ ] `deps.lock.md` §6 verification passes and `.gitmodules` repointed in our fork
-- [ ] License memo filed; permission request sent; reply recorded
-- [ ] Desktop baseline reproduced **with your ROM**
-- [ ] S2DEX opcode histogram captured with tagging on and off
-- [ ] RT64 shader variant count measured, go/no-go recorded
-- [ ] Explicit approval to spend M1
-
----
-
-## Blocking inputs
-
-| Input | Needed by | Owner |
-|---|---|---|
-| SSSV US 1.0 ROM (`0x912A068AADB0D0C5`) | M0-4 | you |
-| CMake ≥ 3.24, Ninja, MSYS2, devkitPro, libdragon MIPS64 | M0-4 | you |
-| Reply from `Cellenseres` on licensing | M8 (not M0–M7) | you + maintainer |
-| A physical Switch | M2+ | you |
-
----
-
-## Non-negotiable constraints
-
-- Not an emulator, not RetroArch, not a Linux/Android port, not a recompilation rewrite.
-- No proprietary SDK.
-- The `.nro` must never contain ROM data, extracted assets, or ROM-derived artifacts.
-- A milestone is not passed because it compiles. M2–M7 each require a named hardware test executed by a human, with logs attached. Everything hardware-side is currently `NOT PERFORMED`.
+| Fact | Value |
+|---|---|
+| ROM hash | `0x912A068AADB0D0C5` |
+| Internal name | `SILICON VALLEY` |
+| RDRAM | 8 MB |
+| VI rate | 60 Hz, fixed |
+| Graphics RSP tasks | **none** — RT64 HLE interprets all display lists |
+| Upstream pin | `a4dbfe4` |
+| RT64 pin | `9166076` (fork, not upstream) |

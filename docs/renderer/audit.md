@@ -129,12 +129,19 @@ Save reference frames as PNG at native resolution, one per scene, with the frame
 
 ### 7.3 Decide
 
+> **Resolved 2026-12-10.** The original decision table here asked whether S2DEX arrives as separate RSP tasks or interleaved inside F3DEX lists. That question is moot: **SSSV issues no graphics RSP tasks at all.** `main.cpp:643–652` maps only `M_AUDTASK → aspMain` and returns `nullptr` otherwise. Every F3DEX and S2DEX display list is interpreted directly by RT64's GBI HLE — there is no microcode task to switch.
+>
+> Two consequences:
+> 1. **M3 is simpler.** No microcode-switching machinery is needed.
+> 2. **The GLideN64 oracle is weaker than assumed.** It would have to interpret the same display lists from scratch rather than act as an independent reference for task boundaries.
+
+The remaining decisions the histogram can still inform:
+
 | Finding | Consequence |
 |---|---|
-| S2DEX arrives as **separate RSP tasks** | Confirms the microcode-switch path must work in M3; GLideN64 oracle remains viable |
-| S2DEX commands are **interleaved inside F3DEX lists** | Renderer must switch microcode *within* a task — harder; strengthens the case for RT64 and weakens Strategy A |
 | Opcodes appear that neither renderer implements | Scope addition; escalate before M1 |
 | `FEATURE_RT64_TAGGING` on/off produces identical histograms | Tagging code is dead in practice; simplify |
+| S2DEX command *mix* inside F3DEX lists | Confirms single-pass interpretation is required; rules out a separate 2D draw stage |
 
 ### 7.4 Deliverable
 
@@ -148,11 +155,11 @@ Fill in this table and attach the TSV + PNGs outside the repo (they are ROM-deri
 
 ## 8. Known unknowns
 
-| # | Unknown | Resolved by |
+| # | Unknown | Status |
 |---|---|---|
-| 1 | Does SSSV issue S2DEX as separate tasks or interleaved? | M0-5 §7 |
-| 2 | Which `G_OBJ_*_R` / `G_BG_*` variants actually appear? | M0-5 §7 |
-| 3 | SSSV RDRAM size (4 MB vs 8 MB) | Not verified from source — check `main.cpp` |
-| 4 | Does `plume_deko3d` cover every RT64 RHI call, including storage-image formats? | M3 |
-| 5 | Does the `.nro` fit the applet-mode memory budget, or must it require title mode? | M2/M3 |
-| 6 | RT64 raster shader variant count on deko3d | [shader-variants.md](shader-variants.md) |
+| 1 | Does SSSV issue S2DEX as separate tasks or interleaved? | ✅ **RESOLVED** — no graphics RSP tasks exist; all lists go to RT64's HLE (`main.cpp:643–652`) |
+| 2 | Which `G_OBJ_*_R` / `G_BG_*` variants actually appear? | Open — M02 opcode histogram |
+| 3 | SSSV RDRAM size (4 MB vs 8 MB) | ✅ **RESOLVED** — **8 MB** (`recomp.cpp:523` `osMemSize = 8*1024*1024`; `main.cpp:414` masks `0x7FFFFF`) |
+| 4 | Does `plume_deko3d` cover every RT64 RHI call, including storage-image formats? | Open — M03/M05 |
+| 5 | Does the `.nro` fit the applet-mode memory budget, or must it require title mode? | Open — M04 |
+| 6 | RT64 raster shader variant count on deko3d | ✅ **REVISED** — bounded uber set, not an explosion. See [shader-variants.md](shader-variants.md) |

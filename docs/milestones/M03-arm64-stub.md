@@ -86,7 +86,7 @@ SSSVRecompiled.nro / .elf
 |---|---|---|---|
 | T01 | Link-graph reconnaissance and decision inputs | — | done |
 | T02 | `switch/` CMake root + libnx stub `.nro` | T01 | **done** |
-| T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | yes (bounded) |
+| T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
 | T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **user decision** |
 | T05 | deko3d backend + uam shader path | T04 | yes (bounded) |
 | T06 | Full link with stub entrypoint + symbol audit | T03/T05 | yes |
@@ -152,9 +152,28 @@ sibling checkout for Switch. Do not build the host tools.
 - `RECOMP_FUNC_WEAK`: add the weak-attribute mechanism to `recomp.h` as a minimal patch, or record
   why the override can wait. R6 already anticipates this patch queue.
 
-**Acceptance.** `libultramodern.a`, `liblibrecomp.a` (and `libN64Recomp.a` if used) exist for
-aarch64; no Windows headers; no host-only target built; every patch is recorded in
-`docs/m03/patches/`.
+**Acceptance — met.** `libsssvnx_ultramodern.a` (4,986,698 B, 15 objects) and
+`libsssvnx_librecomp.a` (22,610,846 B, 29 objects) built with devkitA64 GCC 16.1.0. No Windows
+headers; no host tool was built.
+
+**Runtime patch (recorded).** `docs/m03/patches/0001-n64modernruntime-switch-guards.patch`:
+`WindowHandle` for `__SWITCH__` (`renderer_context.hpp`), the POSIX semaphore branch
+(`lightweightsemaphore.h`), and `_Exit` instead of `quick_exit` (`error_handling.cpp`).
+
+**D3 — LiveRecomp/sljit and mods excluded.** The five mod sources and LiveRecomp are not compiled:
+`mods.cpp` needs `dlopen`, and `recomp.cpp`'s live path needs `mman`. T06 supplies the small
+`recomp::mods::` surface referenced by `recomp.cpp`.
+
+**D4 — `RECOMP_FUNC_WEAK` documented, not patched.** At `ca568b6`, GCC's `RECOMP_FUNC` is
+`__attribute__((noipa, optimize("rounding-math")))`, not weak (`recomp.h:26-30`), and the generated
+patch symbols are uniquely suffixed (`get_target_aspect_00000000`), so no symbol interposition is
+required for this pin. Adding a weak attribute would weaken every game function for no benefit.
+This resolves the M03 exit criterion by documentation; T06's link is the final proof.
+
+**Open blocker for M04.** `recomp.cpp:855` reserves **4 GiB** of virtual address space
+(`addresses.hpp:12`) with `mmap`/`mprotect` and commits only the 8 MiB RDRAM window. `sys/mman.h`
+here is a compile-time shim that fails every mapping; the real libnx virtual-memory reservation is
+an M04 task, not a link requirement.
 
 **Stop.** A required runtime patch exceeds the documented patch queue; `LiveRecomp` cannot be
 excluded without changing `librecomp` semantics beyond a guard.
@@ -227,11 +246,11 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 
 - [x] Link graph and gap analysis recorded (T01)
 - [x] `switch/CMakeLists.txt` builds a libnx stub NRO (T02)
-- [ ] `ultramodern` + `librecomp` compile for aarch64 (T03)
+- [x] `ultramodern` + `librecomp` compile for aarch64 (T03)
 - [ ] RT64 × `plume_deko3d` interface decision recorded (T04)
 - [ ] deko3d backend + uam shaders link (T05)
 - [ ] Full stub link + symbol audit (T06)
-- [ ] `RECOMP_FUNC_WEAK` resolved or documented (T03)
+- [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)
 - [ ] Docs updated; governance tree clean (T07)
 - [ ] User accepts M03
 
@@ -245,7 +264,8 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 | uam source vs binary | Medium | Try `uam.exe` first; vendor source only with license review |
 | sljit JIT on Horizon | Medium | Exclude `LiveRecomp` from the MVP if precompiled code is enough |
 | RT64 desktop assumptions (SDL2/NFD/DXC/imgui) | Medium | Compile the RT64 core only; no frontend in M03 |
-| `RECOMP_FUNC_WEAK` absence | Medium | Minimal runtime patch, isolated in the patch queue |
+| `RECOMP_FUNC_WEAK` absence | Medium | **Resolved by evidence:** GCC path is `noipa`, patch symbols are suffixed; no weak interposition needed |
+| RDRAM needs a 4 GiB virtual reservation (`mmap`) | **High — M04** | Implement with libnx virtual memory in M04; M03 links with a failing shim |
 | Build time on 13.8 GB host | Low | `--parallel 3`; keep the build under `out/m03` |
 
 ---
@@ -259,5 +279,7 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 | 2026-12-10 | T01 | devkitPro inventory | `Switch.cmake`, `libdeko3d.a`, `uam.exe` present |
 | 2026-12-10 | T02 | `cmake -S switch -B out/m03/build -G Ninja -DCMAKE_TOOLCHAIN_FILE=switch/toolchain.cmake` | configure + build exit 0 |
 | 2026-12-10 | T02 | `readelf -h`, NRO header | ELF64 AArch64 PIE; `NRO0` at 0x10; NRO 208,952 B |
+| 2026-12-10 | T03 | `cmake --build ... --target sssvnx_ultramodern sssvnx_librecomp` | both archives built; 15 + 29 objects |
+| 2026-12-10 | T03 | `recomp.h:26-30`; patch symbol names | GCC `noipa`; suffixed patch symbols; no weak patch needed |
 
 Logs: `C:\tools\sssv-m02\logs` (shared with M02; M03 uses `C:\tools\sssv-m03`).

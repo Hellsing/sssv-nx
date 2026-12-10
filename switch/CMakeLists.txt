@@ -50,6 +50,108 @@ target_link_directories(sssvnx-stub PRIVATE
 
 target_link_libraries(sssvnx-stub PRIVATE nx)
 
+# -----------------------------------------------------------------------------
+# M03-T03: runtime libraries for aarch64.
+# Source lists mirror upstream CMakeLists files; host-only tools and LiveRecomp
+# (sljit) are deliberately not built. Mod support is compiled but its final
+# link is decided at T06.
+# -----------------------------------------------------------------------------
+set(SSSVNX_N64_RUNTIME "${CMAKE_CURRENT_SOURCE_DIR}/../../SSSV-upstream/lib/N64ModernRuntime" CACHE PATH "Pinned N64ModernRuntime checkout")
+if(NOT EXISTS "${SSSVNX_N64_RUNTIME}/ultramodern")
+    message(FATAL_ERROR "SSSVNX_N64_RUNTIME does not point at N64ModernRuntime: ${SSSVNX_N64_RUNTIME}")
+endif()
+
+set(SSSVNX_ULTRA_SRC
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/audio.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/error_handling.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/events.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/extensions.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/input.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/mesgqueue.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/misc_ultra.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/renderer_context.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/rsp.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/scheduling.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/task_win32.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/threadqueue.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/threads.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/timer.cpp"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/src/ultrainit.cpp"
+)
+
+add_library(sssvnx_ultramodern STATIC ${SSSVNX_ULTRA_SRC})
+target_include_directories(sssvnx_ultramodern PUBLIC
+    "${SSSVNX_N64_RUNTIME}/ultramodern/include"
+    "${SSSVNX_N64_RUNTIME}/thirdparty"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/concurrentqueue"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/sse2neon"
+)
+target_compile_definitions(sssvnx_ultramodern PRIVATE __SWITCH__ _GNU_SOURCE)
+target_compile_options(sssvnx_ultramodern PRIVATE ${SSSVNX_ARCH_FLAGS} -O2 -g -Wno-unused-parameter)
+
+set(SSSVNX_LIBRECOMP_SRC
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/ai.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/cont.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/config_option.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/config.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/dp.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/eep.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/euc-jp.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/extensions.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/files.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/flash.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/heap.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/math_routines.cpp"
+    # Mod loading and the live recompiler are excluded from the MVP: they need
+    # dlopen/mman/JIT, which Horizon homebrew does not provide here. T06 supplies
+    # the small mod API surface referenced by config.cpp/recomp.cpp.
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/overlays.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/pak.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/patcher.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/pi.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/print.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/recomp.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/rsp.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/sp.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/ultra_stubs.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/ultra_translation.cpp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src/vi.cpp"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/o1heap/o1heap/o1heap.c"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/xxHash/xxhash.c"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/miniz/miniz.c"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/miniz/miniz_tdef.c"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/miniz/miniz_tinfl.c"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/miniz/miniz_zip.c"
+)
+
+# miniz's upstream build generates this with GenerateExportHeader.
+set(SSSVNX_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${SSSVNX_GENERATED_DIR}")
+file(WRITE "${SSSVNX_GENERATED_DIR}/miniz_export.h" "#ifndef MINIZ_EXPORT\n#define MINIZ_EXPORT\n#endif\n")
+
+add_library(sssvnx_librecomp STATIC ${SSSVNX_LIBRECOMP_SRC})
+target_include_directories(sssvnx_librecomp PUBLIC
+    "${SSSVNX_N64_RUNTIME}/librecomp/include"
+    "${SSSVNX_N64_RUNTIME}/librecomp/include/librecomp"
+    "${SSSVNX_N64_RUNTIME}/librecomp/src"
+    "${SSSVNX_N64_RUNTIME}/ultramodern/include"
+    "${SSSVNX_N64_RUNTIME}/thirdparty"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/concurrentqueue"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/o1heap"
+    "${SSSVNX_N64_RUNTIME}/thirdparty/miniz"
+    "${SSSVNX_GENERATED_DIR}"
+    "${SSSVNX_N64_RUNTIME}/N64Recomp/include"
+    "${SSSVNX_N64_RUNTIME}/N64Recomp/lib/sljit/sljit_src"
+    "${SSSVNX_N64_RUNTIME}/N64Recomp/lib/rabbitizer/include"
+    "${SSSVNX_N64_RUNTIME}/N64Recomp/lib/rabbitizer/cplusplus/include"
+    "${SSSVNX_N64_RUNTIME}/N64Recomp/lib/fmt/include"
+    "${SSSVNX_N64_RUNTIME}/N64Recomp/lib/tomlplusplus/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compat"
+)
+target_compile_definitions(sssvnx_librecomp PRIVATE __SWITCH__ _GNU_SOURCE)
+target_compile_options(sssvnx_librecomp PRIVATE ${SSSVNX_ARCH_FLAGS} -O2 -g -Wno-unused-parameter)
+target_link_libraries(sssvnx_librecomp PUBLIC sssvnx_ultramodern)
+
 if(NOT NX_NACPTOOL_EXE)
     find_program(NX_NACPTOOL_EXE NAMES nacptool HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH)
 endif()

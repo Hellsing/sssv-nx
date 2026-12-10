@@ -6,7 +6,7 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T02 done; T03 next.
+**M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T03 done; T04 next.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote.
 
@@ -31,6 +31,7 @@ Two local third-party SDL header patches (clang 22) are recorded in `docs/m02/`.
 7. **M02 accepted `DONE`** (D-13). Waivers: second-machine check `NOT PERFORMED` (carried to M10); clean exit not honoured (frontend limitation).
 8. **M03 opened**, T01 done: link graph in `docs/m03/link-graph.md`. RT64 and `plume_deko3d` use **different plume interfaces**; `RECOMP_FUNC_WEAK` is absent; `LiveRecomp` pulls in sljit.
 9. **T02 done:** `switch/CMakeLists.txt` + `switch/toolchain.cmake` build `out/m03/build/sssvnx-stub.nro` (208,952 B) — AArch64 ELF, `NRO0` header.
+10. **T03 done:** `libsssvnx_ultramodern.a` + `libsssvnx_librecomp.a` built for aarch64. Mods/LiveRecomp excluded; `RECOMP_FUNC_WEAK` documented as unnecessary at this pin; runtime patch in `docs/m03/patches/`. RDRAM's 4 GiB reservation is an M04 blocker.
 
 ## The one thing to know
 
@@ -52,13 +53,14 @@ Third trap: N64Recomp does **not** normalize ROM byte order. Codegen must receiv
 
 ## What is not done
 
-- **M03 T03–T07** — runtime compile, interface decision, deko3d link, symbol audit.
+- **M03 T04–T07** — interface decision, deko3d link, symbol audit.
+- **M04 blocker** — RDRAM's 4 GiB virtual reservation (libnx).
 - M11 license request — deferred by decision; do not chase.
 
 ## Immediate next action
 
-Start **M03-T03**: compile `ultramodern` + `librecomp` for aarch64, guard the host tools and
-`LiveRecomp`, and add the `RECOMP_FUNC_WEAK` patch or a documented deferral.
+Start **M03-T04**: build the interface spike — one RT64 RHI translation unit against
+`plume_deko3d` — and record the chosen option (port the backend, adopt the interface, or shim).
 
 ## Constraints to carry forward
 

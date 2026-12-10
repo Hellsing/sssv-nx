@@ -154,7 +154,35 @@ attribution, and do not inherit the `sa2-nx` GPL-3.0 label for unrelated code.
 
 ---
 
-## 7. Commands used
+## 7. T03 result — runtime libraries for aarch64
+
+**Built:**
+
+| Archive | Size | Objects |
+|---|---:|---:|
+| `libsssvnx_ultramodern.a` | 4,986,698 B | 15 |
+| `libsssvnx_librecomp.a` | 22,610,846 B | 29 |
+
+**Runtime patch:** `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` — `WindowHandle`
+for `__SWITCH__`, the POSIX semaphore branch, and `_Exit` instead of `quick_exit`.
+
+**Scope decisions:**
+
+- **LiveRecomp/sljit and the five mod sources are excluded.** `mods.cpp` needs `dlopen`;
+  `recomp.cpp`'s live path needs `mman`. T06 supplies the small `recomp::mods::` surface.
+- **`RECOMP_FUNC_WEAK` needs no patch at this pin.** GCC's `RECOMP_FUNC` is
+  `__attribute__((noipa, optimize("rounding-math")))` (`recomp.h:26-30`); generated patch symbols
+  are uniquely suffixed (`get_target_aspect_00000000`), so interposition is not used. T06's link is
+  the final proof.
+
+**Open blocker (M04):** `recomp.cpp:855` reserves **4 GiB** of virtual address space
+(`addresses.hpp:12`) and commits only the 8 MiB RDRAM window. The project `sys/mman.h` shim fails
+every mapping so M03 can link; the real libnx virtual-memory reservation must be implemented for
+M04 before `recomp::start` can allocate RDRAM.
+
+---
+
+## 8. Commands used
 
 ```powershell
 # interface divergence

@@ -6,7 +6,7 @@ Operational contract for any agent session working in this repository.
 
 **SSSVRecomp-NX** — a native Nintendo Switch port of *Silicon Valley* (N64, US 1.0), built by recompiling game code to ARM64 and reusing `SSSV_Recomp`'s output. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
-**Current state: M02 DONE (accepted 2026-12-10, two waivers). M03 is next.** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored — never commit it. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary `build-m02\SSSVRecompiled.exe` reaches the title screen. No game code, runtime or renderer is in this tree.
+**Current state: M03 ACTIVE (opened 2026-12-10). M02 DONE.** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored — never commit it. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary `build-m02\SSSVRecompiled.exe` reaches the title screen. M03-T01 recorded the link graph in `docs/m03/link-graph.md`; T02 adds `switch/CMakeLists.txt`, which builds a stub AArch64 NRO. No game code is in this tree.
 
 ## Read order when starting a session
 

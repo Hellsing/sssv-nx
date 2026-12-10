@@ -2,7 +2,7 @@
 
 A native Nintendo Switch port of *Silicon Valley* (N64, US 1.0), built by recompiling game code to ARM64 and reusing `SSSV_Recomp`'s output.
 
-**Current state: M02 DONE (accepted 2026-12-10, two waivers). M03 is next.** The devkitPro toolchain is installed; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally under `rom/` (XXH3-64 `912a068aadb0d0c5`) and is gitignored. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary reaches the title screen. No game code, runtime or renderer is in this tree.
+**Current state: M03 ACTIVE (opened 2026-12-10). M02 DONE.** The devkitPro toolchain is installed; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally under `rom/` (XXH3-64 `912a068aadb0d0c5`) and is gitignored. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary reaches the title screen. M03-T01 recorded the link graph; T02 adds a `switch/` CMake root that builds a stub AArch64 NRO. No game code is in this tree.
 
 ---
 

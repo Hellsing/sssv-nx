@@ -9,19 +9,20 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M01 `DONE` · **M02 `DONE`** (accepted 2026-12-10, two waivers) · M03 `PENDING` |
-| **Last task** | M02 accepted DONE: desktop baseline reproduced, title screen reached, reproducible codegen |
-| **Blocked by** | M03 transition needs owner acceptance; no license reply (M11 only) |
+| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T02 done) |
+| **Last task** | M03-T02 — `switch/CMakeLists.txt` builds `out/m03/build/sssvnx-stub.nro` |
+| **Blocked by** | M03-D1 interface decision (T04); no license reply (M11 only) |
 
 ## Next action
 
-> **One action only:** owner accepts opening M03; then write `docs/milestones/M03-arm64-stub.md` and start T01 (aarch64 link graph: `ultramodern` + `rt64` + `plume_deko3d` + `deko3d`, stub entrypoint).
+> **One action only:** start M03-T03 — compile `ultramodern` + `librecomp` for aarch64 and add the `RECOMP_FUNC_WEAK` patch or documented deferral.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| M03 transition | M03 | user | needs a milestone file + owner acceptance |
+| M03-D1 plume interface choice | M03 | user | RT64 and `plume_deko3d` interfaces differ; decide at T04 |
+| M03-D3 LiveRecomp/sljit scope | M03 | user | exclude JIT from the MVP, or keep it |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
 ## Decisions on record
@@ -57,6 +58,8 @@
 | 2026-12-10 | M02 | Opened: ROM `912a068aadb0d0c5`; upstream `a4dbfe4` + submodules; N64Recomp built; `patches.elf` 158,032 B; 1812 functions; RSP identical |
 | 2026-12-10 | M02 | Desktop build `SSSVRecompiled.exe` 18,162,176 B; title screen reached; codegen/patch regeneration byte-identical; docs corrected |
 | 2026-12-10 | M02 | **M02 accepted `DONE`** with two waivers; state pointer moved to M03 |
+| 2026-12-10 | M03 | Opened; T01 link graph recorded; plume interface divergence and `RECOMP_FUNC_WEAK` absence confirmed |
+| 2026-12-10 | M03 | T02 verified: `switch/` CMake root builds an AArch64 ELF + valid NRO (`sssvnx-stub.nro`, 208,952 B) |
 
 ---
 

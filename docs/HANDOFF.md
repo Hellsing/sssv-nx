@@ -6,7 +6,7 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 is next (`PENDING`).**
+**M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T02 done; T03 next.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote.
 
@@ -29,6 +29,8 @@ Tool assets: `C:\tools\sssv-m02\` (`xxhsum`, `n64-toolchain`, `logs`).
 Two local third-party SDL header patches (clang 22) are recorded in `docs/m02/`. No SSSV source edits.
 
 7. **M02 accepted `DONE`** (D-13). Waivers: second-machine check `NOT PERFORMED` (carried to M10); clean exit not honoured (frontend limitation).
+8. **M03 opened**, T01 done: link graph in `docs/m03/link-graph.md`. RT64 and `plume_deko3d` use **different plume interfaces**; `RECOMP_FUNC_WEAK` is absent; `LiveRecomp` pulls in sljit.
+9. **T02 done:** `switch/CMakeLists.txt` + `switch/toolchain.cmake` build `out/m03/build/sssvnx-stub.nro` (208,952 B) — AArch64 ELF, `NRO0` header.
 
 ## The one thing to know
 
@@ -50,12 +52,13 @@ Third trap: N64Recomp does **not** normalize ROM byte order. Codegen must receiv
 
 ## What is not done
 
-- **M03** — ARM64 compile with a stub entrypoint. Not started; needs owner acceptance to open.
+- **M03 T03–T07** — runtime compile, interface decision, deko3d link, symbol audit.
 - M11 license request — deferred by decision; do not chase.
 
 ## Immediate next action
 
-Owner accepts opening **M03**; then write `docs/milestones/M03-arm64-stub.md` and start T01: a `switch/` CMake root that links `ultramodern`, `rt64`, `plume_deko3d` and `deko3d` for aarch64 with a stub entrypoint.
+Start **M03-T03**: compile `ultramodern` + `librecomp` for aarch64, guard the host tools and
+`LiveRecomp`, and add the `RECOMP_FUNC_WEAK` patch or a documented deferral.
 
 ## Constraints to carry forward
 

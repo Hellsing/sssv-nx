@@ -340,7 +340,7 @@ Screenshot or photo of launch screen and of a post-input screen, attached. On cr
 
 **State:** after T05 the milestone moves to `AWAITING_HARDWARE` — the only state an agent may declare alone. `DONE` requires the eight results from a named human, with the evidence below.
 
-**Result — user report, 2026-12-10 (recorded, not yet verified):**
+**Result — user report, 2026-12-10 (accepted):**
 
 Tester: project owner, via session report. The report cites build `d35a8ee2152e` and SHA-256 `dc28e399…4cd1`. The artifact was re-checked after the report: 215,237 bytes, hash unchanged. Verbatim results:
 
@@ -355,7 +355,7 @@ Tester: project owner, via session report. The report cites build `d35a8ee2152e`
 | T06-7 | Zweiter Start funktioniert ebenfalls | PASS |
 | T06-8 | Keine Abstürze, Freezes oder unerwarteten Systemfehler | PASS |
 
-**Evidence gap:** no launch-screen or post-input photo/screenshot was attached, and the "Hardware and observations" field is empty. The protocol above requires both images. T06 is therefore **user-reported PASS, not VERIFIED** until the images are supplied or the attachment requirement is explicitly waived. M01 stays `AWAITING_HARDWARE`; T07 is not authorized.
+**Evidence waiver:** on 2026-12-10 the project owner explicitly waived the launch/post-input image requirement and the free-text observations. The eight results above are accepted as the T06 evidence; no images will be attached. **T06 is VERIFIED on this basis.** M01 remains open for T07 close-out, which is not yet authorized.
 
 ---
 

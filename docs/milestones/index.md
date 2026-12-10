@@ -13,7 +13,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | ID | Milestone | State | Blocking input | Evidence required |
 |---|---|---|---|---|
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
-| M01 | Toolchain smoke test | `AWAITING_HARDWARE` | T06 images or waiver | User-reported 8/8 PASS; images pending |
+| M01 | Toolchain smoke test | `ACTIVE` | T07 close-out approval | T06 verified 8/8 PASS; image waiver on record; NRO `dc28e399…` |
 | M02 | Desktop baseline | `BLOCKED` | **ROM** + MIPS toolchain | Build log, startup log, opcode histogram |
 | M03 | ARM64 compile (stub) | `PENDING` | M01 | aarch64 ELF + link map |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |

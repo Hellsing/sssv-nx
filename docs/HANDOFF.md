@@ -6,32 +6,32 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M01 `AWAITING_HARDWARE`. T06 was reported 8/8 PASS, but the launch/post-input images and observations are missing, so T06 is not yet VERIFIED.**
+**M01 `ACTIVE`. T06 is VERIFIED (8/8 PASS). T07 close-out awaits approval.**
 
-Checkpoint: `43ff93d`. Frozen artifact source revision: `d35a8ee` (`d35a8ee2152e`).
+Frozen artifact source revision: `d35a8ee` (`d35a8ee2152e`). Repository checkpoint: the HEAD commit that contains this file.
 
 ## What changed in the last session
 
-1. T06 results were reported by the project owner: all eight cases PASS on build `d35a8ee2152e`.
-2. The results were recorded verbatim in the M01 milestone, explicitly marked **user-reported, not verified**.
-3. The artifact was re-checked after the test: `out/smoke/sssvnx-smoke.nro`, 215,237 bytes, SHA-256 `DC28E399…F4CD1` — unchanged.
-4. No source, artifact, dependency or system change was made; nothing was rebuilt.
+1. The project owner reported all eight T06 cases PASS on build `d35a8ee2152e`.
+2. The owner explicitly **waived** the launch/post-input image requirement. The waiver is recorded in the M01 milestone; the eight results are accepted as T06 evidence.
+3. The artifact was re-checked after the test: `out/smoke/sssvnx-smoke.nro`, 215,237 bytes, SHA-256 `DC28E399…F4CD1` — unchanged, not rebuilt.
+4. T06 marked VERIFIED. M01 moved from `AWAITING_HARDWARE` to `ACTIVE` solely for T07 close-out.
 
 ## The one thing to know
 
-**T06 is not closed.** The protocol requires a launch-screen and a post-input photo/screenshot; neither was attached, and the observations field was empty. Do not mark T06 verified, do not close M01, and do not start T07 until the images arrive or the owner explicitly waives the attachment requirement.
+**M01 is not DONE.** T07 (close-out) is not authorized and has not been started. It will update `deps.lock`/state docs and move M01 to `DONE` only with approval.
 
-Do not rebuild or replace the artifact before that decision. If a rebuild ever becomes necessary, re-verify the hash and record the change.
+Do not rebuild or replace the frozen artifact before T07 decides what to archive.
 
 ## What is not done
 
-- **T06 verification** — evidence gap only; all eight cases were reported PASS.
-- **T07 close-out** — not authorized.
+- **T07 close-out** — awaiting approval.
 - M02 not started.
+- Repo bootstrap / remote strategy (M00-T03) still open; it bites at M02.
 
 ## Immediate next action
 
-Supply the two T06 images, or explicitly waive the attachment requirement. Then record the T06 verification and request T07 approval.
+Start **M01-T07 on approval**: confirm `deps.lock.md` §4 against `pacman -Q`, record install size, update `PROGRESS`/`HANDOFF`, and move M01 to `DONE` on acceptance. Do not begin without approval.
 
 ## Constraints to carry forward
 

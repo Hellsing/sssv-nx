@@ -342,3 +342,33 @@ not reconsidered by this gate.
 | Shader format / GLSL / descriptor blockers | this document §2–§4 |
 | Runtime risk register (queues, fences, readback, lifetime) | [`deferred-runtime-concerns.md`](deferred-runtime-concerns.md) |
 | Deferred runtime concerns that compilation cannot catch | [`deferred-runtime-concerns.md`](deferred-runtime-concerns.md) |
+
+---
+
+## 11. Correction — NVK reassessment (2026-12-10)
+
+Added during the T05 recovery investigation. The original sections are historical and are **not**
+rewritten; this addendum corrects three factual points and scopes one conclusion.
+
+1. **`tools/deko3d_glsl.py` is not absent.** It exists at
+   `sa2-nx/tools/deko3d_glsl.py` (22,586 B) and `deko3d_glsl_opt.py` (164,988 B). §3 searched only
+   the plume and uam trees. The tool is **GPL-3.0**, and its input contract is Renut's
+   (`-DBANJO_DEKO3D`, no `-fvk-invert-y`, no surviving push constants, ≤15 SSBOs + raw window,
+   explicit UBO map, `// banjo-dk` metadata), not RT64's. **G2 is narrowed, not solved.**
+2. **The descriptor capacity problem is larger than recorded.** `RSPProcessDescriptorSet`
+   declares **21** storage ranges (`rt64_descriptor_sets.h:508-560`), and the deko3d layout builder
+   counts `FORMATTED_BUFFER`/`READ_WRITE_FORMATTED_BUFFER` as SSBO slots
+   (`plume_deko3d.cpp:2970-2980`). The raster common set remains 23. G3 covers the RSP vertex
+   path as well as the raster path.
+3. **§4's table row is mislabelled.** Bindings 45–67 are **22 storage images + 1 sampled image**,
+   not storage buffers. The 23 storage-buffer count is still correct; it derives from the 9
+   byte-address + 10 structured + 4 read-write-formatted rows above it, i.e. 19
+   `STORAGE_BUFFER` + 4 `STORAGE_TEXEL_BUFFER` in Vulkan terms.
+4. **G3 is a deko3d property, not an RT64/platform property.** Under Vulkan/NVK, the same layout
+   is within NVK's advertised limits (`maxPerStageDescriptorStorageBuffers = 1<<20`); the active
+   MVP shaders declare only 5–9 storage buffers. The NVK residual risks are the pre-Turing
+   descriptor lowering path, the fixed 8,192-entry arrays, and HDR render-target support — see
+   [`renderer-reassessment.md`](renderer-reassessment.md) §6.
+
+No decision is changed by this addendum. The deko3d gate remains open; the NVK candidate is an
+investigation priority, not an accepted architecture.

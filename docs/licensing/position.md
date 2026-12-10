@@ -38,7 +38,8 @@ Two findings determine everything else:
 | Ares-derived `rsp_vu_impl.hpp` | permissive ISC-like | ✅ |
 | **GLideN64** | **GPL-2.0-only** | ❌ **Incompatible with GPL-3.0 in one binary** |
 | `reNut` | **no license file** | ❌ Do not reuse any code |
-| `RaceWave46-Switch` | none | ❌ Contains no code to reuse (README only) |
+| `RaceWave46-Switch` (DomazinUS) | none | ❌ README only; no renderer source |
+| `RaceWave46-Switch` (1weell, `switch-port`) | **GPL-3.0-only** | ⚠️ Source exists; reference only — do not copy into this currently-unlicensed tree |
 
 ### 2.1 Why the GPL-2 / GPL-3 conflict is fatal and not a technicality
 

@@ -38,7 +38,8 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | Blocker | Affects | Owner |
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
-| **T05 renderer gate** — RT64 has no `DEKO3D` shader format, no HLSL→GLSL stage, and a 23-vs-16 descriptor-slot mismatch | M03 → M04/M05 | **user** |
+| **T05 renderer gate** — RT64 has no `DEKO3D` shader format, no HLSL→GLSL stage, and a 23-vs-16 descriptor-slot mismatch; the NVK-first reassessment is recorded but not accepted | M03 → M04/M05 | **user** |
+| **NVK driver dependency approval** — no `libvulkan.a`, no MSYS2/Rust/LLVM host tools; V01/V02 source is ready but unbuilt | M03/M04 | **user** |
 
 ## M00 retrospective
 

@@ -277,6 +277,20 @@ for a vendoring reason. Three blockers were verified against the pinned source:
 Full evidence and the three options: [`../m03/t05/integration-gate.md`](../m03/t05/integration-gate.md).
 Steps 2–7 below are **not** started: no vendoring, no patch set frozen, no uam.
 
+**T05 recovery (2026-12-10).** A comparative renderer reassessment was run after the owner
+identified a public RT64/Vulkan/NVK Switch port. It is recorded in
+[`../m03/t05/renderer-reassessment.md`](../m03/t05/renderer-reassessment.md); ADR 0003 is
+**proposed, not accepted**. It corrects G2 (`sa2-nx/tools/deko3d_glsl.py` exists; its input
+contract is Renut's) and scopes G3 as a deko3d limit rather than a Vulkan limit. The isolated
+V01/V02 probe source is `switch/experiments/nvk-smoke/`; it compiles host-side but was **not
+linked or run**. T05 remains **BLOCKED**, now on the driver dependency approval in reassessment
+§17. No dependency was installed; no RT64 patch was applied; no pin moved.
+
+**Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work
+into T05a (driver V01–V05 feasibility) and T05b (RT64/plume Vulkan platform integration), and change
+the M03 exit criterion's link target from `plume_deko3d + deko3d` to `plume Vulkan + libvulkan.a`.
+Until that acceptance, the existing T05 scope and the existing exit criterion stand unchanged.
+
 **Scope** (corrected 2026-12-10, D-16). Measure before vendoring:
 
 1. **Full RT64 matrix under the correct defines.** All source units (not the 9-unit sample), with

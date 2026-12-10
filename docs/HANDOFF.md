@@ -9,9 +9,11 @@ Overwritten each handoff. Not a log.
 **M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T04
 done, **ADR 0002 accepted (D-16)**, **T05's matrix complete and T05 stopped at its renderer gate.**
 
-T05 is now **blocked on an owner decision**, not on work. Read
-[`m03/t05/integration-gate.md`](m03/t05/integration-gate.md) §8.2 before touching anything in
-`switch/` or the RT64 patch set.
+The **T05 recovery investigation is complete**: the comparative renderer reassessment is at
+[`m03/t05/renderer-reassessment.md`](m03/t05/renderer-reassessment.md), ADR 0003 is **proposed, not
+accepted**, and the isolated V01/V02 probe source is at
+`switch/experiments/nvk-smoke/`. **No driver was installed and no hardware was run.** T05 is blocked
+on the driver dependency approval (reassessment §17), not on more source reading.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, `origin` =
 `https://github.com/Hellsing/sssv-nx.git` (**public**, D-14).
@@ -21,41 +23,47 @@ Frozen M01 artifact: `out/smoke/sssvnx-smoke.nro`, 215,237 bytes, SHA-256
 
 Upstream checkout (disposable, never pushed): `C:\Users\laris\OneDrive\Dokumente\SSSV-upstream` @
 `a4dbfe4`. N64Recomp clone: `C:\tools\sssv-m02\n64recomp` @ `81213c18`. Tool assets:
-`C:\tools\sssv-m02\` (`xxhsum`, `n64-toolchain`, `logs`).
+`C:\tools\sssv-m02\` (`xxhsum`, `n64-toolchain`, `logs`). NVK research checkouts live under
+`C:\tools\sssv-m03\nvk-research\` (untracked).
 
 ## What changed in the last session
 
-1. **T05 step 1 is done: the full RT64 matrix exists** at `docs/m03/t05/compile-matrix.md`.
-   81 in-scope units, derived from RT64's `SOURCES` list (not a glob), compiled with devkitA64
-   under RT64's own `-DHLSL_CPU -DFFX_GCC`. **54 clean / 27 failing at `-std=gnu++17`.** Three root
-   causes: SDL window header (24 units), `sys/mman.h` (2), thread `static_assert` (1).
-2. **Three corrections to the accepted patch list.** The `char8_t` patch is **withdrawn** — those
-   sites only fail at C++20 and RT64 declares C++17 (`CMakeLists.txt:3`). `-fno-exceptions` was an
-   artifact of my own probe, not an RT64 flag. `sys/mman.h` is a residual the list never contained.
-3. **Two things the sample could not see.** `rt64_application_window.cpp` carries its own
-   `static_assert(false)` at `:125` and `:160`, masked by the SDL include failure — so that unit
-   needs body-level arms, not just an include guard. And `pthread_setname_np` **compiles and does
-   not link**: it is declared under `_GNU_SOURCE` and is in no devkitA64 archive (verified with a
-   real AArch64 link probe). Do not take the `__linux__` branch.
-4. **T05 stopped at a renderer gate that no compile flag can pass.** Verified against source:
-   RT64 has **no `RenderShaderFormat::DEKO3D` arm at all** (`rt64_shader_library.cpp:168-174`,
-   `rt64_raster_shader.cpp:439-441`), so every `createShader` returns `nullptr`; there is **no
-   HLSL→GLSL stage** anywhere and the backend's binding tool (`tools/deko3d_glsl.py`) is missing;
-   and RT64's raster descriptor set needs **23 storage ranges where 16 slots exist**
-   (`rt64_descriptor_sets.h:216-285` vs `plume_deko3d_commands.cpp:1248-1252`).
-5. **Architecture reaffirmed (D-18).** The owner re-examined using the matching decompilation
-   (`mkst/sssv`) as the production foundation and chose to **stay on static recompilation**. The
-   decompilation is a technical reference only. ADR 0001 and ADR 0002 are reaffirmed, not rewritten.
-6. **Nothing was vendored, no patch was applied, no dependency pin moved.** Steps 2–7 of T05 are
-   untouched.
+1. **Six ECC specialist sessions plus one adversarial `code-reviewer` pass** (architect ×2,
+   cpp-reviewer ×2, cpp-build-resolver, docs-lookup, code-reviewer) reconstructed the WaveRace
+   RT64/NVK mechanism, audited RT64's Vulkan requirements, compared three driver candidates,
+   reassessed the deko3d fallback and traced the N64ModernRuntime memory model. All findings are in
+   the reassessment; the primary session re-checked the load-bearing claims and rejected one
+   reviewer premise (Vulkan has no separate per-stage texel-buffer limits).
+2. **The deko3d G2 claim was corrected.** `tools/deko3d_glsl.py` **does exist** at
+   `sa2-nx/tools/deko3d_glsl.py` (22,586 B) and `_opt.py` (164,988 B); the T05 gate searched only
+   the plume and uam trees. The tool is GPL-3.0 and its input contract is Renut's, not RT64's, so
+   G2 is narrowed, not solved.
+3. **G3 was corrected and scoped.** The raster set has 23 storage-buffer-class ranges; the RSP set
+   has **21**, and the deko3d layout builder counts formatted buffers as SSBO slots. Under Vulkan,
+   NVK's per-stage limit is `1<<20` and the active MVP shaders declare only 5–9 storage buffers.
+   **G3 is a deko3d property, not a Vulkan/platform property.**
+4. **The memory model was re-derived.** `recomp.cpp` commits **512 MiB**, not 8 MiB; the 4 GiB
+   reservation is the sign-extended 32-bit space, not physical RAM. A local scan (not committed;
+   exact game addresses withheld as ROM-derived) found SSSV's generated code inside the 8 MiB RDRAM
+   window; the patch area and heap base are runtime constants. **64 MiB** is the supported-hypothesis
+   recommendation; 128 MiB matches the RT64 reference. Goemon reports 512 MiB does not run in applet
+   mode; SSSV's exact ceiling awaits the pointer trace, so this is **HARDWARE TEST REQUIRED**.
+5. **The V01/V02 probe source was prepared and host-compiled.** `SmokeTest.cpp` (MIT reference,
+   `danfromtico/vulkan-smoke-test-switch` @ `a4c8de2`) plus original `v01_caps.cpp` pass
+   `aarch64-none-elf-g++ -fsyntax-only` **and** `-c -O2` with the project arch flags. No link and no
+   hardware run.
+6. **Nothing was vendored, no dependency was downloaded, no production patch was applied, no pin
+   moved.** The RT64 pin, runtime pin and all frozen artifacts are unchanged.
 
 ## The one thing to know
 
-**A green build would not have meant a working renderer, and this time the gap is not a flag.**
-The last two sessions were burned by probe configuration (`HLSL_CPU`, then `char8_t`). This one is
-different in kind: the blockers are *designed-in* absence — RT64 never had a deko3d shader format,
-and never had a GLSL path. Compilation is silent about all three; the draw path logs nothing and
-simply draws nothing.
+**NVK is an investigation priority, not an accepted architecture.** The strongest new evidence is
+that RT64's Vulkan backend and all 56 SPIR-V shaders already exist at the SSSV pin, and that the
+23-vs-16 descriptor problem is a deko3d limit rather than a Vulkan one. The strongest remaining
+risk is the driver: Mesa does not list Tegra/GM20B as supported, NVK's own source says
+`/* Tegra is not currently supported */`, and the Switch port bypasses the conformance gate under
+`#ifndef __SWITCH__`. **No hardware has been run.** V01/V02 only prove bring-up; V03/V04 are the
+real RT64 resource/shader gate.
 
 Second trap: **do not measure RT64 at C++20.** It is a C++17 target. At C++20 it produces a
 `char8_t` family *and* a GCC 16.1.0 internal compiler error in `rt64_dynamic_libraries.cpp` that is a
@@ -70,18 +78,23 @@ which silently truncates compiler diagnostics at the first colon. The matrix run
 
 ## What is not done
 
-- **M03 T05** — matrix done; **blocked at the renderer gate**. Steps 2–7 (vendoring, uam, RT64
-  patch set, link, shader blobs) are not started.
+- **V01/V02** — source exists and compiles; **not built, not run**. Blocked on the driver approval.
+- **V03/V04/V05** — RT64 resource/shader/performance tests; not started.
+- **M03 T05** — still blocked at the renderer gate; the deko3d patch set is not frozen.
 - **M03 T06–T07** — full stub link, symbol audit, docs, closure.
-- **M04 blocker** — RDRAM's 4 GiB virtual reservation (libnx).
+- **M04** — RDRAM allocation: replace the failing `mman` shim with a `__SWITCH__` 64 MiB heap
+  allocation; see reassessment §9.
 - M11 license request — deferred by decision; do not chase.
 
 ## Immediate next action
 
-The owner decides `docs/m03/t05/integration-gate.md` §8.2: **(A)** approve the DEKO3D shader +
-descriptor work as separate scoped work, **(B, recommended)** descope T05 to compile+link and carry
-the renderer to its own task with its own ADR, or **(C)** re-evaluate the renderer under
-`MASTER_PLAN.md` trigger 3. Do not vendor uam, freeze the patch set, or implement G1–G3 first.
+The owner approves the consolidated dependency request in
+[`m03/t05/renderer-reassessment.md`](m03/t05/renderer-reassessment.md) §17. **Option A**
+(`mesa-switch` @ `4a04094`, MIT, the WaveRace lineage) is the first architecture candidate;
+**Option P** (MIT prebuilt NVK 25.0.7, published SHA-256, `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1\`)
+is an optional, faster bring-up probe. After approval, build `switch/experiments/nvk-smoke` and run
+V01/V02 on hardware. **Do not** implement V03/V04, integrate RT64, freeze the deko3d patch set, or
+accept ADR 0003 first.
 
 ## What T05 established (do not re-derive)
 

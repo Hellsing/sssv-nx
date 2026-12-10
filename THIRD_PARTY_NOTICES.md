@@ -3,8 +3,9 @@
 - **Status:** M0-3 record, created 2026-12-10
 - **Applies to:** `https://github.com/Hellsing/sssv-nx` at the commit that adds this file
 
-This repository publishes **original project material** and **two source patches**. It contains
-no third-party source tree. Nothing is copied from `SSSV_Recomp`, and no binary is published.
+This repository publishes **original project material**, **two source patches**, and **one
+isolated MIT-licensed Vulkan test harness**. It contains no third-party game source tree. Nothing
+is copied from `SSSV_Recomp`, and no binary is published.
 
 License texts are in [`LICENSES/`](LICENSES/).
 
@@ -44,6 +45,22 @@ The patch reproduces upstream context lines solely so it can be applied; it conv
 | Modified by | SSSVRecomp-NX, **2026-12-10** |
 | Change | Guards the `_m_prefetch` workaround to `__clang_major__ < 22` (clang 22 makes it a builtin) |
 | Notice | Carried in the patch header, per zlib clause 2 |
+
+### 1.3 `switch/experiments/nvk-smoke/SmokeTest.cpp`
+
+| Field | Value |
+|---|---|
+| Upstream | [`danfromtico/vulkan-smoke-test-switch`](https://github.com/danfromtico/vulkan-smoke-test-switch) |
+| Pin | `a4c8de29cebc972687b0e71d054d631ecb2a82a9` |
+| License | **MIT** — exact text at [`LICENSES/MIT-vulkan-smoke-test.txt`](LICENSES/MIT-vulkan-smoke-test.txt) |
+| Copyright | Copyright (c) 2026 dantiicu |
+| Modified by | SSSVRecomp-NX, **2026-12-10** |
+| Change | Added the `sssv_dump_caps()` declaration and call for the V01 device report (`v01_caps.cpp`), and set `VkApplicationInfo.apiVersion` to 1.2 (the RT64/Plume minimum). No other functional change |
+| Notice | The complete MIT text and copyright line are reproduced in `LICENSES/MIT-vulkan-smoke-test.txt`; this table records the modification. The file is an isolated feasibility probe, not part of the production build |
+
+`switch/experiments/nvk-smoke/CMakeLists.txt`, `v01_caps.cpp` and `README.md` are original
+SSSVRecomp-NX material. No ROM data, game assets or generated game code is present in that
+directory.
 
 ---
 

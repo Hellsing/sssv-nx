@@ -207,3 +207,18 @@ Get-ChildItem C:\devkitPro\tools\bin -Filter *uam*
 ```
 
 All checks were read-only. No file outside the governance docs was changed by T01.
+
+---
+
+## 9. Correction — RDRAM size (2026-12-10, T05 recovery)
+
+The M04 blocker text above says `recomp.cpp` "commits only the 8 MiB RDRAM window". That is
+incorrect: `recomp.cpp:859` calls `mprotect(rdram, mem_size, PROT_READ | PROT_WRITE)` with
+`mem_size = 512 MiB` (`addresses.hpp:10`). The 8 MiB figure is `osMemSize`, not the committed
+window. `MEM_*` subtracts `0xFFFFFFFF80000000` and has no bounds check; the 4 GiB reservation is
+the sign-extended 32-bit address space, not a requirement for 4 GiB of physical memory.
+
+Horizon does not provide the POSIX `mmap`/`mprotect` virtual reservation the desktop runtime uses.
+The M04 remediation is a `__SWITCH__` allocation branch with `mem_size` reduced to a measured
+working set (64 MiB recommended; 128 MiB fallback) and `allocation_size = mem_size`, not a libnx
+4 GiB virtual reservation. See [`t05/renderer-reassessment.md`](t05/renderer-reassessment.md) §9.

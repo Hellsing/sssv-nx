@@ -23,7 +23,11 @@ Everything below is therefore an install plan, not a record of what exists.
 
 ---
 
-## 2. Work tree location (M0-8)
+## 2. Work tree location (M0-8) — ⚠️ SUPERSEDED by D-1
+
+> **This section is historical.** The owner chose to keep the build tree **inside OneDrive** (decision D-1, accepted as risk R8 in [RISKS.md](RISKS.md)). The recommendation below — a tree at `C:\dev\SSSVRecomp-NX` — was **not** adopted. Read it for the hazards, not for the plan.
+>
+> The hazards still apply under D-1: OneDrive can upload `RecompiledFuncs/` or `patches.bin` (a licensing breach, not a nuisance), path length grows, and build I/O is slower. R8's mitigations are procedural habits, not safeguards.
 
 **Do not build in `C:\Users\laris\OneDrive\Dokumente\SSSV`.**
 
@@ -58,6 +62,8 @@ If `winget` is unavailable, use the MSI from cmake.org and the Ninja release zip
 ---
 
 ## 4. MSYS2
+
+> **Note (2026-12-10):** the devkitPro installer (D1) already provides a customised MSYS2 at `C:\devkitPro\msys2`, and that is the shell M01 uses. **Do not install a second MSYS2 for Switch work.** Whether M02's libdragon MIPS toolchain needs its own MSYS2 is unverified — resolve it at M02, before installing anything here.
 
 Required for the MIPS cross-toolchain and for POSIX-y build steps.
 
@@ -97,6 +103,8 @@ Verify: `cl` is on `PATH` inside a **Developer PowerShell** prompt.
 ## 6. devkitPro / devkitA64
 
 Installs the AArch64 GCC, `libnx`, `deko3d`, `nx_create_nro`, `nx_generate_nacp`.
+
+> **M01 scope (2026-12-10):** `switch-dev` + `switch-tools` only. `switch-deko3d` belongs to M03. The verified Windows install route, commands and the seven acceptance checks are recorded in [milestones/M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md) §T03 — use that, do not duplicate it here.
 
 1. Install devkitPro pacman per the official devkitPro documentation.
 2. Set the environment variables it requires (`DEVKITPRO`, `DEVKITA64`), typically `C:/devkitPro` and `C:/devkitPro/devkitA64`.
@@ -187,8 +195,8 @@ Run in a fresh shell and record output.
 - [ ] `aarch64-none-elf-gcc --version` (devkitA64)
 - [ ] `nx_create_nro --help` runs
 - [ ] `dkp-pacman -Q` archived to `dkp-packages.txt`
-- [ ] Disk space ≥ 30 GB free on the build volume
-- [ ] Build tree located outside OneDrive
+- [ ] Disk space ≥ 20 GB free on the install/build volume (guardrail, D-5 — the 30 GB target is retired)
+- [ ] Build tree inside OneDrive per D-1, with the R8 mitigations applied; ROM-derived directories excluded from sync
 
 ---
 

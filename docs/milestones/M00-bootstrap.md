@@ -107,4 +107,4 @@ Requires a decision on remote strategy. Not started.
 - Do not rewrite the decision, context, or alternatives in `docs/adr/0001-*.md`. Status-line changes are fine; anything more means writing `0002-*.md`.
 - `docs/deps.lock.md` §6 is the only trustworthy source for pins. Re-run it rather than citing this file.
 - The shader finding is the most valuable output of M00. Read `renderer/shader-variants.md` before planning M05.
-- **Unfinished from M00:** the formal blind resume test. Worth running at the start of M01 as a cheap check that the state layer actually works.
+- **Unfinished from M00:** the formal blind resume test. Worth running at the start of M01 as a cheap check that the state layer actually works. → **Discharged 2026-12-10** at M01 opening: result `PASS`, one stale fact found (disk size). Record: `milestones/M01-toolchain-smoke.md` → "Blind resume test".

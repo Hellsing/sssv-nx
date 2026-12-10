@@ -79,10 +79,10 @@ Do not send this upstream without discussing intent first.
 | `N64Recomp` (tool) | `81213c1831fab2521a6a5459c67b63437d67e253` | MIT | From `validate.yml` `N64RECOMP_COMMIT`. **Distinct** from the runtime's header submodule `2b6f0568` — do not conflate |
 | `N64ModernRuntime` headers submodule | `2b6f0568` | GPL-3.0 | Referenced by N64Recomp build; unrelated to the SSSV submodule pin above |
 | MIPS patch compiler | libdragon `gcc-toolchain-mips64` | — | **Not** devkitPro. Flags in `patches/Makefile` |
-| Switch toolchain | devkitA64 / devkitPro | — | GCC for AArch64, `nx_create_nro` |
+| Switch toolchain | devkitA64 / devkitPro | — | GCC for AArch64, `nx_create_nro`. **Version unrecorded** — replaced by `dkp-pacman -Q` output at M01-T07 |
 | `switch-sdl2` | `2.28.5` | zlib | Only needed if a Strategy-A fallback is built |
 | `switch-mesa` | `20.1.0` | MIT | Only needed if a Strategy-A fallback is built |
-| `deko3d` | via devkitPro | zlib | Required for Strategy B |
+| `deko3d` | via devkitPro | zlib | Required for Strategy B (M03; version unrecorded until then) |
 | CMake | ≥ 3.24 | — | Not currently installed on the build machine |
 | Ninja | current stable | — | Not currently installed on the build machine |
 

@@ -1,7 +1,7 @@
 # Master plan — roadmap M00→M11
 
 - **Status:** living document
-- **Current state:** M00 in progress. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
+- **Current state:** M01 active. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
 
 ---
 
@@ -27,7 +27,7 @@ Every milestone has exactly one state:
 | ID | Milestone | Gate type | State |
 |---|---|---|---|
 | M00 | Bootstrap & governance | Documents + verification records | `DONE` |
-| M01 | Toolchain smoke test | Cross-compile a hello-nx `.nro` | `PENDING` |
+| M01 | Toolchain smoke test | Cross-compile a `sssvnx-smoke.nro` | `ACTIVE` |
 | M02 | Desktop baseline | Reproduce upstream build with ROM | `BLOCKED` (needs ROM) |
 | M03 | ARM64 compile, stub entrypoint | ELF links against real runtime | `PENDING` |
 | M04 | Runtime bring-up | Boots on hardware, 60 s stable | `PENDING` |
@@ -68,7 +68,7 @@ M00 ──► M01 ──► M03 ──► M04 ──► M05 ──► M06 ──
 | ID | Definition of done |
 |---|---|
 | M00 | State files exist; pins re-verified; shader variant count measured; ADR accepted; desktop procedure documented |
-| M01 | `hello-nx.nro` builds reproducibly and launches on hardware; build ID and artifact scheme in place |
+| M01 | `sssvnx-smoke.nro` builds reproducibly and launches on hardware; build ID and artifact scheme in place |
 | M02 | Clean-clone desktop build with ROM, first run captured, every `VERIFY` marker resolved, opcode histogram taken |
 | M03 | `switch/` CMake root links `ultramodern` + `rt64` + `plume_deko3d` + `deko3d` for aarch64 with a stub entrypoint; `RECOMP_FUNC_WEAK` override resolved or documented |
 | M04 | Game boots past `recomp_entrypoint` on hardware; threads/VI/timers stable ≥60 s; clean `nxlink` log |

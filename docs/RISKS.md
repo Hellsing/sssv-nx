@@ -11,7 +11,7 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 | R4 | `plume_deko3d` RHI coverage incomplete | M | H | Third-party MIT, unknown maturity; M03 links early to fail fast | M03 link + M05 render |
 | R5 | RT64 fork drift — pin not on upstream `main` | M | M | Never track upstream; `.gitmodules` repoint planned | Clean-clone test |
 | R6 | **`RECOMP_FUNC_WEAK` absent at `ca568b6`** → patch override fails at link | **H** | M | Minimal documented runtime patch; isolate behind a patch queue | Link map shows patched symbol wins |
-| R7 | **Disk ≈26 GB < 30 GB target** | **H** | M | Clean or add volume before M01 | `Get-PSDrive` ≥30 GB |
+| R7 | ~~Disk ≈26 GB < 30 GB target~~ → **downgraded 2026-12-10:** measured **125.74 GB free** on C:. Only one local volume; `L:` is a network backup share and cannot host build trees | **L** | L | Re-measure before each install; keep ≥ 20 GB free. M01 installs dependencies only (D-5) | Free-space figure recorded at M01-T01; guardrail maintained |
 | R8 | **Build tree inside OneDrive** — accepted risk (D-1) | M | M | Exclude ROM-derived dirs from sync; use short paths; never let generated code upload. Mitigations are procedural, not enforced | Verify no ROM-derived file is synced |
 | R9 | Context loss across long sessions | M | M | `PROGRESS.md` + `HANDOFF.md` protocol; progressive doc loading | Fresh-session resume test |
 | R10 | **No mechanical state-machine enforcement** — OpenCode cannot gate states | M | M | Procedural via `AGENTS.md` + review | Do **not** claim enforcement exists |

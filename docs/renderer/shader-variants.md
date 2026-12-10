@@ -153,7 +153,7 @@ This is a *better* problem. It is measurable, it degrades gracefully, and it has
 
 | Question | Resolve by |
 |---|---|
-| Exact SPIR-V module count after CMake processing | Enumerate build outputs at M01 |
+| Exact SPIR-V module count after CMake processing | Enumerate build outputs at M03 (M01 builds no RT64) |
 | Whether `uam` accepts SPIRV-Cross GLSL for all 36 shaders | M03/M05, one shader at a time |
 | Uber-only frame cost on GM20B | M05, on hardware |
 | Whether `RenderShaderFormat` needs a new `DKSH` enumerant | M03 |
@@ -163,7 +163,7 @@ This is a *better* problem. It is measurable, it degrades gracefully, and it has
 
 ## 7. Measurement plan (moved to M05)
 
-The build-time enumeration that was M00-T06 now belongs to M01, because it requires the toolchain. What M00 established is the *shape*: a bounded set, not an explosion.
+The build-time enumeration that was M00-T06 now belongs to **M03**, because it requires a configured RT64 build. M01 builds no RT64. What M00 established is the *shape*: a bounded set, not an explosion.
 
 At M05:
 

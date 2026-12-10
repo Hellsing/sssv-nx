@@ -13,7 +13,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | ID | Milestone | State | Blocking input | Evidence required |
 |---|---|---|---|---|
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
-| M01 | Toolchain smoke test | `PENDING` | System installs; **disk space** | `hello-nx.nro` artifact + hardware launch log |
+| M01 | Toolchain smoke test | `ACTIVE` | Install approval (devkitPro) | `sssvnx-smoke.nro` artifact + hardware launch log |
 | M02 | Desktop baseline | `BLOCKED` | **ROM** + MIPS toolchain | Build log, startup log, opcode histogram |
 | M03 | ARM64 compile (stub) | `PENDING` | M01 | aarch64 ELF + link map |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
@@ -39,7 +39,6 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 |---|---|---|
 | No ROM | M02 | user |
 | No toolchain installed | M01 | user (needs approval) |
-| Disk free below the 30 GB target | M01 | user |
 | No physical Switch | M04+ | user |
 | No license reply | M11 | user (deferred by decision) |
 

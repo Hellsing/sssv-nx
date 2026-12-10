@@ -158,6 +158,27 @@ git -C ../runtime grep -n RECOMP_FUNC_WEAK || echo "ABSENT (expected)"
 
 If any check disagrees with this document, **the document is wrong** — correct it before building on it.
 
+### 6.1 Verification record — 2026-12-10
+
+Executed against fresh clones under `%TEMP%\sssv-research`. Every claim in §2–§5 above was independently re-checked.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `git rev-parse HEAD` upstream | ✅ `a4dbfe40e205bd804c76db62227e94f6d5858a9b` |
+| 2 | `git ls-tree HEAD lib/` | ✅ all four gitlinks match §2 digit-for-digit |
+| 3 | `.gitmodules` `lib/rt64` URL | ✅ reads `rt64/rt64` — **wrong**, as §3 states |
+| 4 | `merge-base --is-ancestor 9166076 origin/main` | ✅ exit 1 — **not** an ancestor |
+| 5 | Root license present? | ✅ none; only `assets/promptfont/LICENSE.txt` |
+| 6 | `RECOMP_FUNC_WEAK` at `ca568b6` | ✅ absent (`git grep` exit 1) |
+| 7 | `patches/Makefile` flags | ✅ confirmed verbatim, incl. `-DRT64_EXTENDED_OPCODE=0x64` |
+| 8 | `BUILDING.md` exists? | ✅ absent, while `README.md` links it |
+| 9 | `patches/sssv_rt64_tagging.h` gates every `gEX*` | ✅ confirmed |
+
+**Ephemerality warning:** the clones live in `%TEMP%` and will be cleared. This record is a snapshot, not a permanent artifact. Re-run §6 before relying on any pin after a machine reset or disk cleanup. The recipe is cheap — read-only clones, no build.
+
+**Conclusion:** §2–§5 are accurate as of this date. No corrections required.
+
+
 ---
 
 ## 7. Known-missing files in upstream (do not treat as local breakage)

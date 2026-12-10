@@ -15,7 +15,7 @@
 
 ## Next action
 
-> **One action only:** write `docs/milestones/M00-bootstrap.md` closing out T02 (pin-verification record) and T04 (shader inventory result), then present M00 for acceptance.
+> **One action only:** present M00 for acceptance — walk the user through the shader re-characterisation and get a yes/no on ADR 0001.
 
 ## Open blockers
 

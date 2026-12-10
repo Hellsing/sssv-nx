@@ -287,6 +287,16 @@ link, symbol audit. M04/M05 then target something that does not need shaders. Th
 accepted architecture without pretending the renderer works.
 *Cost:* the port is not a renderer until a later milestone. *Risk:* low; nothing is thrown away.
 
+**A note that makes Option B cheaper than it looks.** The two units that need generated shader
+headers do not need *placeholders* for a link. RT64's own supported path is
+HLSL → DXC → SPIR-V → `file_to_c` → a C array, and `src/contrib/dxc/bin/x64/dxc.exe` is present and
+runs on this Windows host. So a compile+link milestone can be built on **real** SPIR-V blobs, the
+same bytes the desktop build ships, with the compiler-targeted `preprocess_shader` step being plain
+preprocessing and therefore cross-safe. The resulting NRO would carry genuine shader data and would
+still create zero shaders at runtime — because the *handoff* is G1, not the blobs. That is an honest
+link-only result: it proves the toolchain, the link graph and the symbol audit, and claims nothing
+about rendering.
+
 **Option C — record that ADR 0001's revisit trigger has fired and re-evaluate the renderer.**
 Permitted by ADR 0001; the evidence is G3 (descriptor model), which is a hardware property, not a
 backend bug.

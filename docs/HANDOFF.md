@@ -6,7 +6,7 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `ACTIVE`** — all task work T01–T13 complete 2026-12-10, awaiting owner acceptance. **M01 `DONE`** (accepted 2026-12-10).
+**M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 is next (`PENDING`).**
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote.
 
@@ -28,6 +28,8 @@ Tool assets: `C:\tools\sssv-m02\` (`xxhsum`, `n64-toolchain`, `logs`).
 
 Two local third-party SDL header patches (clang 22) are recorded in `docs/m02/`. No SSSV source edits.
 
+7. **M02 accepted `DONE`** (D-13). Waivers: second-machine check `NOT PERFORMED` (carried to M10); clean exit not honoured (frontend limitation).
+
 ## The one thing to know
 
 `clang-cl` is **the only missing compiler**. CMake `4.3.1-msvc1` and Ninja `1.13.2` are already present inside VS 18 BuildTools but are **not on PATH**. Build with absolute paths or a Developer PowerShell.
@@ -48,12 +50,12 @@ Third trap: N64Recomp does **not** normalize ROM byte order. Codegen must receiv
 
 ## What is not done
 
-- **M02 acceptance** — owner must accept or record two waivers: second-machine check `NOT PERFORMED`; clean exit not honoured (process force-stopped).
+- **M03** — ARM64 compile with a stub entrypoint. Not started; needs owner acceptance to open.
 - M11 license request — deferred by decision; do not chase.
 
 ## Immediate next action
 
-Owner reviews `docs/milestones/M02-desktop-baseline.md` §Exit criteria and accepts M02, or records the two waivers. Evidence: title screen `C:\tools\sssv-m02\logs\t10-game2.png`; logs `t10-stdout.log` / `t10-stderr.log`; binary `..\SSSV-upstream\build-m02\SSSVRecompiled.exe`.
+Owner accepts opening **M03**; then write `docs/milestones/M03-arm64-stub.md` and start T01: a `switch/` CMake root that links `ultramodern`, `rt64`, `plume_deko3d` and `deko3d` for aarch64 with a stub entrypoint.
 
 ## Constraints to carry forward
 

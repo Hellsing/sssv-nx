@@ -8,19 +8,20 @@
 
 | Field | Value |
 |---|---|
-| **Milestone** | `M02` — Desktop baseline |
-| **State** | M01 `DONE` (accepted 2026-12-10) · **M02 `ACTIVE`** (T01–T13 work complete; awaiting owner acceptance) |
-| **Last task** | M02-T08–T13 — desktop build, first run, reproducibility, docs corrected |
-| **Blocked by** | owner acceptance of M02 + two waivers; no license reply (M11 only) |
+| **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
+| **State** | M01 `DONE` · **M02 `DONE`** (accepted 2026-12-10, two waivers) · M03 `PENDING` |
+| **Last task** | M02 accepted DONE: desktop baseline reproduced, title screen reached, reproducible codegen |
+| **Blocked by** | M03 transition needs owner acceptance; no license reply (M11 only) |
 
 ## Next action
 
-> **One action only:** owner reviews `docs/milestones/M02-desktop-baseline.md` §Exit criteria and accepts M02, or records the two waivers (second-machine check `NOT PERFORMED`; clean exit not honoured).
+> **One action only:** owner accepts opening M03; then write `docs/milestones/M03-arm64-stub.md` and start T01 (aarch64 link graph: `ultramodern` + `rt64` + `plume_deko3d` + `deko3d`, stub entrypoint).
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
+| M03 transition | M03 | user | needs a milestone file + owner acceptance |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
 ## Decisions on record
@@ -39,6 +40,7 @@
 | D-10 | **ROM verified local-only:** `rom/SpaceStation Silicon Valley (USA).z64`, XXH3-64 `912a068aadb0d0c5`. File ignored by extension; `rom/` folder tracked by a README | 2026-12-10 |
 | D-11 | **Dependency package approved:** clang-cl (VS 18 component), libdragon MIPS64 prebuilt, xxhsum 0.8.4 | 2026-12-10 |
 | D-12 | **R8 re-scoped:** OneDrive client is not running (0 processes, 0 services) and the owner states it never will be. Re-verify each session; procedural, not enforced | 2026-12-10 |
+| D-13 | **M02 accepted `DONE`** with two waivers: second-machine check `NOT PERFORMED` (carried to M10); clean exit not honoured (frontend limitation) | 2026-12-10 |
 
 ## Session log
 
@@ -53,7 +55,8 @@
 | 2026-12-10 | M01 | T06 verified: 8/8 PASS on `d35a8ee2152e`; image/observation requirement waived by owner; M01 open for T07 |
 | 2026-12-10 | M01 | M01 closed: T07 re-verified packages, PATH and frozen artifact; retrospective recorded; M02 blocked on ROM |
 | 2026-12-10 | M02 | Opened: ROM `912a068aadb0d0c5`; upstream `a4dbfe4` + submodules; N64Recomp built; `patches.elf` 158,032 B; 1812 functions; RSP identical |
-| 2026-12-10 | M02 | Desktop build `SSSVRecompiled.exe` 18,162,176 B; title screen reached; codegen/patch regeneration byte-identical; docs corrected; awaiting acceptance |
+| 2026-12-10 | M02 | Desktop build `SSSVRecompiled.exe` 18,162,176 B; title screen reached; codegen/patch regeneration byte-identical; docs corrected |
+| 2026-12-10 | M02 | **M02 accepted `DONE`** with two waivers; state pointer moved to M03 |
 
 ---
 

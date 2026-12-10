@@ -1,6 +1,6 @@
 # M02 — Desktop baseline
 
-- **State:** `ACTIVE` — opened 2026-12-10 after ROM verification and owner approval of the dependency package
+- **State:** `DONE` — accepted 2026-12-10 with two waivers (second-machine check, clean exit)
 - **Gate type:** host build + ROM validation + desktop first run + **human visual confirmation**
 - **Owner:** agent for T01–T09, T11–T13; user for T10 visual confirmation and for any installer UAC prompt
 
@@ -395,9 +395,21 @@ Definition of done, quoted from `MASTER_PLAN.md:72`:
 - [x] First run evidenced with log + screenshot (T10)
 - [x] Reproducibility recorded (T12; second machine `NOT PERFORMED`)
 - [x] Every `VERIFY` marker resolved; docs corrected (T13)
-- [ ] Governance repo clean; no ROM/ROM-derived file tracked or synced
-- [ ] User accepts M02
-- [ ] Owner waives the second-machine check and the clean-exit deviation (or accepts them as known limits)
+- [x] Governance repo clean; no ROM/ROM-derived file tracked or synced
+- [x] User accepts M02
+- [x] Owner waives the second-machine check and the clean-exit deviation
+
+---
+
+## Acceptance — 2026-12-10
+
+Owner accepted M02 as `DONE` with two explicit waivers:
+
+1. **Second machine:** the clean-clone build on a second host is `NOT PERFORMED` (single-host
+   environment). The check is carried into **M10**'s reproducible-build audit.
+2. **Clean exit:** the process ignored `WM_CLOSE`, Alt+F4 and the in-app close control during the
+   first run; it was force-stopped. Recorded as a known frontend limitation, not a build criterion
+   and not part of `MASTER_PLAN.md:72`'s definition of done.
 
 ---
 

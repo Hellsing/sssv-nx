@@ -15,7 +15,7 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 | R8 | **Build tree inside OneDrive** — accepted risk (D-1) | M | M | Exclude ROM-derived dirs from sync; use short paths; never let generated code upload. Mitigations are procedural, not enforced | Verify no ROM-derived file is synced |
 | R9 | Context loss across long sessions | M | M | `PROGRESS.md` + `HANDOFF.md` protocol; progressive doc loading | Fresh-session resume test |
 | R10 | **No mechanical state-machine enforcement** — OpenCode cannot gate states | M | M | Procedural via `AGENTS.md` + review | Do **not** claim enforcement exists |
-| R11 | `BUILDING.md` missing upstream → desktop procedure is reconstructed | M | M | Every step marked `VERIFY` until reproduced | M02 completion |
+| R11 | `BUILDING.md` missing upstream → desktop procedure is reconstructed | M | M | Resolved at M02: procedure reproduced and corrected; every `VERIFY` resolved | M02 `DONE` 2026-12-10 |
 | R12 | ECC commands reference `~/.claude/...` and are inert here | L | L | Use project `HANDOFF.md`; do not modify global ECC | — |
 | R13 | Applet vs title mode memory for the `.nro` | M | M | RDRAM is only 8 MB; RT64 caches are the real cost | M04 memory log |
 | R14 | `SSSVRecompSyms` / `RecompFrontend` license unknown | M | L | Frontend unused for MVP; syms terms to confirm | License reply |

@@ -4,7 +4,7 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 
 | ID | Risk | L | I | Mitigation | Evidence needed to close |
 |---|---|---|---|---|---|
-| R1 | **`SSSV_Recomp` has no license** → no distribution rights at all | H | **Critical** | Private study only; draft request in `licensing/position.md` §5 | Written permission on file |
+| R1 | **`SSSV_Recomp` has no license** → no distribution rights at all | H | **Critical** | **Source** may be public under D-14's bounded scope (docs/tooling/stub/GPL-3.0 patches only). No `SSSV_Recomp` code, no binaries. Draft request in `licensing/position.md` §5 | Written permission on file |
 | R2 | **GLideN64 is GPL-2.0-only** → poisons any combined binary | H | **Critical** | MIT renderer chosen; GLideN64 forbidden in artifacts | Artifact audit at M10 |
 | R3 | **RT64 shader translation to DKSH** — was framed as an explosion | **L** | M | Revised 2026-12-10: uber-only mode reduces the raster path to a **fixed, small** set of SPIR-V blobs. See `renderer/shader-variants.md` | Count confirmed at M05 |
 | R3b | **Uber-only raster is slower than optimized shaders** — replaced R3 as the real renderer risk | M | **H** | Measure frame time at M05; acceptable floor decided before M06 | M05 frame-time data |
@@ -26,7 +26,7 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 
 ## Notes on the ones that matter
 
-**R1 + R2 are the only risks that cannot be mitigated by engineering.** Every other row has a technical answer. These two need a human decision from someone else, or acceptance that the work stays private forever.
+**R1 + R2 are the only risks that cannot be mitigated by engineering.** Every other row has a technical answer. These two need a human decision from someone else. R1 is now partially accepted: D-14 permits public **source** under a bounded scope, but binaries and any `SSSV_Recomp` code remain blocked.
 
 **R3 was downgraded on 2026-12-10.** The earlier "permutation explosion" framing was based on the optimized per-description shader path. RT64 also ships an *uber-shader* path (`RasterShaderUber`) which is always compiled and always available. Forcing `ubershadersOnly` removes runtime shader compilation entirely. The cost moves from feasibility to performance — which is why R3b now exists and is scored higher.
 

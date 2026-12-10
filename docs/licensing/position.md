@@ -15,7 +15,7 @@ Two findings determine everything else:
 
 2. **GLideN64 is GPL-2.0-only and cannot ship in one binary with the GPL-3.0 runtime.** This is independent of finding 1. DK64Recomp-NX states the same incompatibility in its own `README.md:391`. The existence of that project is not evidence of legal compatibility; it is evidence that an undistributable build was produced.
 
-**Therefore: nothing is published, and nothing ships, until §5 is answered in writing.**
+**Therefore: the source repository may be public under the limited scope in §4 (owner decision D-14), but nothing ships — no binary, no release, no CI artifact — until §5 is answered in writing.**
 
 ---
 
@@ -65,12 +65,27 @@ Regardless of how the source licensing question resolves:
 |---|---|
 | Private local research build | **Permitted** — this is the current scope |
 | Private, non-distributed GLideN64 diagnostic build | **Permitted** — never shared |
-| Public source repository | **PROHIBITED** pending §5 |
+| Public source repository | **Permitted** (owner decision D-14, 2026-12-10) — limited to original docs, tooling, the Switch stub, and patches against GPL-3.0 runtime code. No `SSSV_Recomp` source, no generated code, no ROM-derived data. Live at `Hellsing/sssv-nx` |
 | Public binary / `.nro` release | **PROHIBITED** pending §5 |
 | CI artifacts, screenshots of a build, uploaded logs | **PROHIBITED** pending §5 |
 | Any redistribution of modified `SSSV_Recomp` source | **PROHIBITED** pending §5 |
 
-This does not block M0–M7. It blocks M8. Work can proceed; shipping cannot.
+This does not block M0–M7. It blocks M8 (binary shipping).
+
+### 4.1 State as found, 2026-12-10
+
+The public repository was discovered already live at `Hellsing/sssv-nx`, `origin/main = 42e8913`,
+with `origin` configured and upstream tracking set. The owner chose to keep it public and to
+scope the policy rather than remove it. Content audit of `42e8913`:
+
+- No `.z64` in any commit; top level is `docs/`, `rom/README.md`, `switch/`, `tools/`.
+- `switch/` and `tools/` are original code written for this project; nothing is copied from `SSSV_Recomp`.
+- The only upstream-derived artifact is `docs/m03/patches/0001-n64modernruntime-switch-guards.patch`
+  (2,262 B), a patch against **`N64ModernRuntime`, which is GPL-3.0** — distributable under GPL-3.0 terms.
+- No releases exist; GitHub detects no licence, which is correct: no licence has been granted yet.
+
+The prohibition on `SSSV_Recomp` **code** is what keeps this compliant. That boundary must not
+erode: do not commit files from `..\SSSV-upstream` other than as GPL-3.0 runtime patches.
 
 ---
 

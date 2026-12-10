@@ -8,7 +8,7 @@ Overwritten each handoff. Not a log.
 
 **M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T03 done; **T04 evidence complete, awaiting the owner's decision on ADR 0002**.
 
-Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote.
+Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, `origin` = `https://github.com/Hellsing/sssv-nx.git` (**public**, D-14).
 
 Frozen M01 artifact: `out/smoke/sssvnx-smoke.nro`, 215,237 bytes, SHA-256 `dc28e3995940e570b8665834899c2cdcbe8000df057ea05c6087d93f711f4cd1`, built from `d35a8ee` (`d35a8ee2152e`).
 
@@ -20,7 +20,7 @@ Tool assets: `C:\tools\sssv-m02\` (`xxhsum`, `n64-toolchain`, `logs`).
 
 1. **ROM gate passed.** `rom/SpaceStation Silicon Valley (USA).z64`, 8,388,608 bytes, z64 `80 37 12 40`, XXH3-64 `912a068aadb0d0c5` via `xxhsum -H3`. The file is ignored by `*.z64`; the `rom/` folder is tracked by a README.
 2. **M02 opened** with a task graph (`docs/milestones/M02-desktop-baseline.md`); state table and `PROGRESS.md` updated.
-3. **D-9:** sibling pinned checkout supersedes M00-T03. Governance repo still has **no remote**; sibling push URL is `no_push`.
+3. **D-9:** sibling pinned checkout supersedes M00-T03. The governance repo now has a public `origin` (D-14, 2026-12-10) with a bounded source-only scope; the sibling's push URL stays `no_push`.
 4. **D-11:** clang-cl 22.1.3 installed via VS 18; libdragon MIPS64 prebuilt and xxhsum 0.8.4 verified by SHA-256.
 5. **T01–T07 done:** upstream `a4dbfe4` with matching submodules; N64Recomp/RSPRecomp built; `patches.elf` 158,032 B (ELF32 BE MIPS); 1812 functions generated; regenerated RSP is identical.
 6. **T08–T12 done:** `SSSVRecompiled.exe` 18,162,176 B (SHA-256 `a81c010c…c1daa3`), 95 warnings; runtime accepted the ROM and reached the title screen; codegen and patch regeneration are byte-identical across runs.
@@ -89,5 +89,5 @@ Full evidence: `docs/m03/t04/interface-spike.md`.
 - Build tree stays in OneDrive (D-1). The OneDrive client is not running on this host (D-12), but re-check each session.
 - `L:` is a network backup share. No build tree or toolchain there.
 - Do not re-add `C:\devkitPro\msys2\usr\bin` to the global PATH (T03 deviation 2).
-- No distribution of any kind: no remote in the governance repo, no push, no release, no upload.
+- Public **source** only (D-14): docs, tooling, stub, GPL-3.0 runtime patches. Never binaries/`.nro`, releases, ROM data, ROM-derived files, `SSSV_Recomp` code, or GLideN64. See `docs/licensing/position.md` §4.
 - `DEEPSEEK_API_KEY` is live in the environment. Do not paste environment dumps into transcripts that may be shared or synced.

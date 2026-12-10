@@ -42,6 +42,7 @@
 | D-11 | **Dependency package approved:** clang-cl (VS 18 component), libdragon MIPS64 prebuilt, xxhsum 0.8.4 | 2026-12-10 |
 | D-12 | **R8 re-scoped:** OneDrive client is not running (0 processes, 0 services) and the owner states it never will be. Re-verify each session; procedural, not enforced | 2026-12-10 |
 | D-13 | **M02 accepted `DONE`** with two waivers: second-machine check `NOT PERFORMED` (carried to M10); clean exit not honoured (frontend limitation) | 2026-12-10 |
+| D-14 | **Repo stays public:** `origin` = `https://github.com/Hellsing/sssv-nx.git` (public, `origin/main = 42e8913`). Scope: source only — original docs, tooling, Switch stub, GPL-3.0 runtime patches. Binaries/`.nro`, releases, ROM-derived files, `SSSV_Recomp` code and GLideN64 stay prohibited. Commits are authored as `Hellsing <info@hellsing.dev>`; repo-local git identity pinned to match | 2026-12-10 |
 
 ## Session log
 
@@ -63,6 +64,7 @@
 | 2026-12-10 | M03 | T03 verified: `libsssvnx_ultramodern.a` + `libsssvnx_librecomp.a`; runtime patch recorded; mods/LiveRecomp excluded |
 | 2026-12-10 | M03 | T04 spike measured: interfaces are a strict superset relation (+5/−0 virtuals, 0 signature changes); RT64's own interface cannot compile for `__SWITCH__`; sa2-nx interface yields **0** interface diagnostics across 9 RT64 TUs; deko3d fails RT64's interface with 18 missing entities |
 | 2026-12-10 | M03 | T04 also found: `plume_deko3d` needs uam as a **library** (`uam_api.h` absent from devkitPro) and RT64 needs a `select()` patch in `rt64_hlsl.h`. ECC subagent delegation **blocked** by `experimental.subagent_depth = 1` |
+| 2026-12-10 | gov | **D-14:** public repo kept with a bounded source-only scope. T04 commit re-authored from `SSSV agent <agent@local>` to `Hellsing <info@hellsing.dev>` (now `16d3cd6`); repo-local git identity pinned. Licensing §4, AGENTS.md, HANDOFF, RISKS updated to match |
 
 ---
 

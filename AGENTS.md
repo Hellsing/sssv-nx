@@ -23,7 +23,7 @@ Do not read the whole `docs/` tree by default. It is written to be loaded on dem
 | Rule | Reason |
 |---|---|
 | **Never commit ROM data or ROM-derived files.** `*.z64`, `RecompiledFuncs/`, `RecompiledPatches/`, `patches.bin`, `patches.elf` | `docs/licensing/position.md` §3. Gitignored — do not override |
-| **Nothing is distributed** — no push, no release, no upload, no public mirror | Upstream `SSSV_Recomp` has **no license**. Blocks M11 |
+| **Public source, no shipping** — `Hellsing/sssv-nx` is public by owner decision D-14. Allowed: original docs, tooling, the Switch stub, patches against GPL-3.0 runtime code. Forbidden: binaries/`.nro` releases, ROM or ROM-derived files, `SSSV_Recomp` code, GLideN64 | `docs/licensing/position.md` §4. Binary distribution still needs the §5 permission |
 | **No GLideN64 in any artifact** | GPL-2.0-only, incompatible with the GPL-3.0 runtime |
 | **No model or provider overrides** in any configuration | Project constraint |
 | **Do not modify global user config** (`~/.config/opencode`, `~/.claude`, ECC) | Out of scope for this repo |
@@ -55,7 +55,7 @@ A milestone is **not** passed because it compiles or because an agent says so.
 Ask before:
 
 - running system-wide installers (`winget`, `pacman`, `dkp-pacman`)
-- adding a git remote or pushing anywhere
+- adding or changing a git remote, or pushing anywhere (including `origin`)
 - deleting or rewriting files outside `docs/`
 - accepting an ADR or closing a milestone
 - sending anything off-machine (email, issue, upload)
@@ -77,6 +77,6 @@ Ask before:
 
 ## Repository facts
 
-- Branch `main`, no remote configured.
+- Branch `main`; `origin` = `https://github.com/Hellsing/sssv-nx.git` (public, D-14). Distribution scope is bounded by the hard rule above.
 - Upstream reference: `Cellenseres/SSSV_Recomp` @ `a4dbfe4` — read-only, never committed here.
 - Build tree is expected **inside OneDrive** by owner decision. See `docs/RISKS.md` R8 for the accepted mitigations.

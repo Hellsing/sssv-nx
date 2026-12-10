@@ -30,6 +30,18 @@ Do not read the whole `docs/` tree by default. It is written to be loaded on dem
 | **No invented commands, versions, or file paths** | Every claim in `docs/` names its evidence |
 | **Never mark a hardware test passed without a human running it** | Evidence rule below |
 
+## Search and working-directory discipline
+
+A login shell does not preserve the caller's directory. On this host `bash --login` starts in `/home/laris`, while a non-login `bash -c` keeps the caller's CWD. Every login-shell command must `cd` explicitly or use absolute paths.
+
+- Establish and verify the working directory before recursive searches or builds (`pwd`).
+- Restrict repository searches to the repository root or explicitly named source directories.
+- Never recurse into the Windows user profile, `AppData`, a filesystem root, or unrelated directories.
+- Search external dependency directories only when required, with a narrowly scoped path.
+- Always pass an explicit path operand to `grep -r` / `find`. A missing operand means `.`, which in a login shell is the home directory.
+- Prefer tracked-file searches (`git grep`) inside this repository.
+- Bound diagnostic output and execution time where supported (`head`, `--include`, `timeout`).
+
 ## Evidence rule
 
 A milestone is **not** passed because it compiles or because an agent says so.

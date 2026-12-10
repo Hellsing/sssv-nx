@@ -304,6 +304,31 @@ Screenshot or photo of launch screen and of a post-input screen, attached. On cr
 - `HANDOFF.md` rewritten.
 - Forward findings, **not implemented here**: M02 needs the upstream clone + ROM and depends on the undecided repo-bootstrap/remote question (M00-T03); RT64 SPIR-V enumeration belongs to M03; MSVC Build Tools already present for the desktop baseline; single physical disk is a single point of failure for the M10 artifact backup; build trees must never live on `L:`.
 
+## Operational incident — 2026-12-10 (unbounded grep)
+
+**What happened.** A diagnostic command launched through the shell tool as:
+
+```
+bash --login -c 'find /opt/devkitpro/libnx/include -name "console.h"; grep -rn "PrintConsole\* consoleInit\|void consoleUpdate\|void consoleExit" /opt/devkitpro/libnx/include/switch/display/console.h 2>/dev/null | head'
+```
+
+reached the runtime as `grep.exe -rn PrintConsole*` with **no path operand**. `grep -r` therefore searched `.` — the login shell's CWD, `/home/laris` — recursively through `.local`, `AppData`, browser profiles and locked registry databases. It ran 13:06:39–13:31:22 (~25 min) and produced ~22 KB of permission/busy diagnostics. No file was modified; the scan was read-only and unelevated.
+
+**Evidence (measured).**
+
+- Process tree: PowerShell 23080 → `bash.exe` 23008 → `grep.exe` 22024; command line `grep.exe -rn PrintConsole*`.
+- Output file `sh_25fd93190001k0GheVBqyFbsLZ.out` contains `.local/…` and `AppData/…` paths with `Permission denied` / `Device or resource busy`.
+- `bash --login -c 'pwd'` → `/home/laris`; `bash -c 'pwd'` from the repo → `/c/Users/laris/OneDrive/Dokumente/SSSV`.
+
+**Root cause.** Two independent factors:
+
+1. Nested double quotes inside a `bash -c` string passed through PowerShell's native argument marshalling were lost at execution, so bash delivered only `-rn PrintConsole*` to grep. The path, `2>/dev/null` and `| head` operands did not survive.
+2. `--login` resets the CWD to the MSYS home, so `grep -r` without a path defaulted to the Windows profile.
+
+**Uncertainty:** the exact PowerShell→bash tokenization cannot be reconstructed byte-for-byte from the surviving artifacts. What is proven is the argv grep actually received and the CWD it ran in.
+
+**Corrective action.** The process tree was terminated (`Stop-Process` on 22024/23008/23080). `AGENTS.md` now carries a "Search and working-directory discipline" section: verify CWD, always pass an explicit path operand, never recurse into the profile or `AppData`, prefer `git grep`, bound output and time. No global configuration, permissions, or system files were changed.
+
 ---
 
 ## Exit criteria

@@ -17,6 +17,7 @@ Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote. 
 3. Fixed review findings: final frame presented before PLUS exit, production-root header added, root-anchored paths, invocation guards, fail-closed identity, quoted paths, clean covers all output forms.
 4. Pinned `Makefile`, `*.mk` and `.gitattributes` itself to LF in `.gitattributes` (otherwise `core.autocrlf=true` checks them out CRLF).
 5. cpp-reviewer: no CRITICAL/HIGH/MEDIUM, 4 LOW. code-reviewer: APPROVE, no CRITICAL/HIGH, 3 MEDIUM (all fixed).
+6. Incident: an unbounded `grep -rn` lost its path operand and ran from the login shell's home directory, scanning `.local`/`AppData`. The process tree was terminated; `AGENTS.md` now carries search and working-directory rules. Read-only, no files changed.
 
 ## The one thing to know
 

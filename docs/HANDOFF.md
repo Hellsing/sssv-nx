@@ -6,48 +6,46 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M01 `ACTIVE`. T03 verified 2026-12-10. Next task is T04 (smoke app), not started.**
+**M01 `ACTIVE`. T03 and T04 verified 2026-12-10. Next task is T05 (build/artifact evidence), not started.**
 
-Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote. Toolchain is installed at `C:\devkitPro`.
+Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote. Toolchain at `C:\devkitPro`.
 
 ## What changed in the last session
 
-1. Installed **devkitPro 3.0.3** from the official GitHub release. SHA-256 `038A99DC84F1CA0B52E9E0E074A94A3B0672E6D7BF0988563F0AB0812DCBB38D`; Authenticode valid, signed by David Murphy (devkitpro.org). The installer installed the **Switch** group.
-2. Completed the MSYS2 core update: `pacman -Syu` upgraded 100, installed 32, removed 27, 0 pending.
-3. Verified the toolchain: **GCC 16.1.0** (`aarch64-none-elf`), binutils **2.46.0**, newlib `4.6.0.20260123`, libnx `4.12.0`, switch-tools `1.13.1`. 173 packages archived in `out/dkp-packages.txt`.
-4. **Reverted a global PATH change.** The installer had prepended `C:\devkitPro\msys2\usr\bin`, which shadowed `make`, `link`, `timeout` and others in every new shell. HKLM `Path` was restored byte-for-byte from backup (579 chars, 18 entries, `REG_SZ`); `DEVKITPRO`/`DEVKITARM`/`DEVKITPPC` were kept. Global `make` is Embarcadero again.
-5. Amended T03 criteria 1/2/4/6 to the real tool names: absolute GCC path, `elf2nro` (not `nx_create_nro`), `pacman` (no `dkp-pacman` wrapper), `DEVKITPRO` + `base_tools` PATH injection (no `DEVKITA64`).
-6. Filled `deps.lock.md` §4 with measured versions; updated `PROGRESS`, `milestones/index`, `env-setup`.
+1. Added `switch/smoke/Makefile` and `switch/smoke/source/main.c` from the installed libnx template (`switch-examples 20260201-1`), with three documented deltas: artifact placement under `out/smoke`, app metadata, and a traceable build id.
+2. Built successfully with devkitA64 GCC 16.1.0: AArch64 ELF (PIE, static), `.nro` with `NRO0` header, `.nacp`, `.map` — **0 warnings**.
+3. Fixed review findings: final frame presented before PLUS exit, production-root header added, root-anchored paths, invocation guards, fail-closed identity, quoted paths, clean covers all output forms.
+4. Pinned `Makefile`, `*.mk` and `.gitattributes` itself to LF in `.gitattributes` (otherwise `core.autocrlf=true` checks them out CRLF).
+5. cpp-reviewer: no CRITICAL/HIGH/MEDIUM, 4 LOW. code-reviewer: APPROVE, no CRITICAL/HIGH, 3 MEDIUM (all fixed).
 
 ## The one thing to know
 
-**Build inside the devkitPro MSYS shell, never from a plain Windows shell.**
+**Build with `make -C switch/smoke`, never `make -f` from the repo root** — the Makefile refuses that now, because sources are CWD-relative.
 
 ```bash
 "C:\devkitPro\msys2\usr\bin\bash.exe" --login
+make -C switch/smoke clean
+SOURCE_DATE_EPOCH=1796900400 make -C switch/smoke -j4
 ```
 
-Inside it: `make` is GNU 4.4.1, `DEVKITPRO=/opt/devkitpro`, and `devkitA64/base_tools` puts `tools/bin` and `devkitA64/bin` on the build PATH. Outside it, `make` is Embarcadero and no devkitPro tool resolves — by design, after the PATH correction.
-
-Second: `DEVKITPRO` at Windows level is `/opt/devkitpro`, an MSYS path. PowerShell commands must use `C:\devkitPro\...` explicitly.
+`SOURCE_DATE_EPOCH` fixes the UTC stamp. Without it, the stamp is build time and the artifact is not reproducible. The T04 artifact was built before its commit, so it legitimately says `d51a5aeb7c0b-dirty`; T05 must rebuild from the committed tree and record the clean id.
 
 ## What is not done
 
-- **T04 not started** — `switch/smoke/Makefile` + `source/main.c`.
-- T05 build evidence, T06 hardware test pending.
-- `deps.lock.md` §4 is filled; T07 remains the close-out.
+- **T05 not started** — clean-rebuild evidence, ELF/NRO hashes, artifact verification.
+- T06 hardware test pending. No physical Switch run has been claimed.
+- T07 close-out pending.
 - Repo bootstrap / remote strategy (M00-T03) still undecided; it bites at M02.
 
 ## Immediate next action
 
-Start **M01-T04 on approval**: add `switch/smoke/` from the libnx template with the banner, build id, heartbeat, button mask and PLUS-exit. Build with `elf2nro` via the upstream rules; do not begin until approved.
+Start **M01-T05 on approval**: clean rebuild from the committed tree with `SOURCE_DATE_EPOCH=1796900400`, record both builds, hashes, `readelf`, `.nro` header bytes, and state explicitly that a valid `.nro` is not evidence of execution. Do not begin without approval.
 
 ## Constraints to carry forward
 
-- Build tree stays in OneDrive (D-1). Accepted risk R8. The concrete hazard: `RecompiledFuncs/` or `patches.bin` reaching cloud storage is a licensing breach.
-- `L:` is a **network backup share**. No build tree or toolchain there.
-- No global PATH changes without approval. The installer's prepend was removed deliberately; do not re-add it.
-- License request deferred (D-3). Do not chase it. M11 stays blocked.
-- No system installs without approval. M01 requested exactly one: devkitPro — done.
+- Build tree stays in OneDrive (D-1), accepted risk R8. `RecompiledFuncs/`/`patches.bin` must never reach cloud storage.
+- `L:` is a network backup share. No build tree or toolchain there.
+- Do not re-add `C:\devkitPro\msys2\usr\bin` to the global PATH (T03 deviation 2).
+- No system installs or upgrades without approval.
 - No distribution of any kind: no remote, no push, no release, no upload.
 - `DEEPSEEK_API_KEY` is live in the environment. Do not paste environment dumps into transcripts that may be shared or synced.

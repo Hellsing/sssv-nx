@@ -10,12 +10,12 @@
 |---|---|
 | **Milestone** | `M01` — Toolchain smoke test |
 | **State** | M00 `DONE` (accepted 2026-12-10) · M01 `ACTIVE` |
-| **Last task** | M01-T03 — toolchain installed and verified (GCC 16.1.0, 173 packages) |
-| **Blocked by** | — (next: M01-T04) |
+| **Last task** | M01-T04 — smoke app builds; AArch64 ELF + NRO, 0 warnings |
+| **Blocked by** | — (next: M01-T05) |
 
 ## Next action
 
-> **One action only:** start M01-T04 on approval — add `switch/smoke/` (libnx template + smoke app) and build it; do not begin it without approval.
+> **One action only:** start M01-T05 on approval — clean rebuild from the committed tree, record ELF/NRO hashes and artifact evidence; do not begin it without approval.
 
 ## Open blockers
 
@@ -35,6 +35,7 @@
 | D-4 | **ADR 0001 accepted.** RT64 `9166076` on `plume`/`plume_deko3d` is the target architecture | 2026-12-10 |
 | D-5 | **M01 disk decision:** install M01 dependencies only. 125.74 GB free measured on C:; no cleanup, no relocation. 20 GB free-space guardrail replaces the 30 GB target | 2026-12-10 |
 | D-6 | **M01 toolchain:** devkitPro 3.0.3 installer + `pacman` inside `C:\devkitPro\msys2`. Installer's machine-PATH prepend removed (global `make`/`link` shadowing); PATH restored from backup. T03 criteria amended to `elf2nro`, `pacman`, absolute GCC path | 2026-12-10 |
+| D-7 | **Smoke build convention:** artifacts under `out/smoke`; identity = 12-char HEAD + `-dirty`; `SOURCE_DATE_EPOCH` fixes the UTC stamp; `Makefile`/`*.mk` pinned to LF | 2026-12-10 |
 
 ## Session log
 
@@ -43,6 +44,7 @@
 | 2026-12-10 | M00 | 8-document M0 set committed (`c5ae2f2`); pins independently re-verified; shader pipeline characterised |
 | 2026-12-10 | M01 | M01 opened; blind resume test PASS; disk measured; dependency inventory recorded; doc corrections C1–C7 |
 | 2026-12-10 | M01 | T03 verified: devkitPro 3.0.3 + `switch-dev` (GCC 16.1.0, libnx 4.12.0, 173 packages); installer PATH prepend reverted; criteria amended |
+| 2026-12-10 | M01 | T04 verified: smoke app builds AArch64 ELF + NRO, 0 warnings; reviews applied; `.gitattributes` pins Makefile to LF |
 
 ---
 

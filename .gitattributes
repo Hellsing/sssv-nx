@@ -1,5 +1,6 @@
 # Normalize line endings for documentation and source.
 * text=auto
+.gitattributes text eol=lf
 
 *.md      text eol=lf
 *.txt     text eol=lf
@@ -8,6 +9,8 @@
 CMakeLists.txt text eol=lf
 *.c       text eol=lf
 *.h       text eol=lf
+Makefile  text eol=lf
+*.mk      text eol=lf
 *.cxx     text eol=lf
 *.hpp     text eol=lf
 *.json    text eol=lf

@@ -180,21 +180,65 @@ Verification log: `out/m01-t03-verification.log` (2026-12-10T12:59:11+01:00).
 
 ---
 
-### T04 — Minimal native Switch application
+### T04 — Minimal native Switch application ✅
 
+**Verified 2026-12-10.** No hardware run is claimed; that is T06.
+
+**Created**
+
+| File | Purpose |
+|---|---|
+| `switch/smoke/Makefile` | Official libnx template + three documented deltas |
+| `switch/smoke/source/main.c` | Banner, build id, frame heartbeat, button mask, PLUS exit |
+
+Generated under `out/smoke/` (gitignored): `sssvnx-smoke.elf`, `.nro`, `.nacp`, `.map`, plus `obj/` (`main.o`, `main.d`, `sssvnx-smoke.lst`).
+
+**Provenance.** Template copied from the installed `switch-examples 20260201-1` at `/opt/devkitpro/examples/switch/templates/application/` (`Makefile` 7,654 bytes, `source/main.c` 1,820 bytes). Skeleton, comment style and Makefile body are upstream; deviations are listed below.
+
+**The three deltas**
+
+1. **D1 — artifact placement.** `TARGET`/`BUILD`/`OUTPUT`/`DEPSDIR` are anchored on the repository root and write to `out/smoke/`; `--nacp` and `-Wl,-Map` follow the artifact. The template's `BUILD != notdir(CURDIR)` guard cannot express a multi-component `BUILD`, so it is replaced by an `SSSVNX_SUBMAKE` sentinel, plus two guards: refuse invocation from outside `switch/smoke`, and refuse a recursive make without the top-level environment. `.nacp`/`.map` no longer land in the source tree.
+2. **D2 — metadata.** `APP_TITLE := SSSVRecomp-NX M01`, `APP_AUTHOR := SSSVRecomp-NX`, `APP_VERSION := 0.1.0-m01`.
+3. **D3 — build identity.** `BUILD_ID` = `git rev-parse --short=12 HEAD` plus `-dirty` when the tree differs; `BUILD_UTC` from `SOURCE_DATE_EPOCH` (or build time); `-ffile-prefix-map` strips absolute source paths. The build fails closed on an invalid `SOURCE_DATE_EPOCH`.
+
+Repository-level companion change: `.gitattributes` now pins `Makefile`, `*.mk` and `.gitattributes` itself to LF. Reason: with `core.autocrlf=true` a fresh checkout would otherwise materialise the Makefile as CRLF and make the build non-deterministic; a CRLF attributes file can also break its own patterns.
+
+**Build (actual)**
+
+```bash
+"C:\devkitPro\msys2\usr\bin\bash.exe" --login
+make -C switch/smoke clean
+SOURCE_DATE_EPOCH=1796900400 make -C switch/smoke -j4
 ```
-switch/smoke/Makefile            # official libnx template + 3 documented deltas
-switch/smoke/source/main.c       # ~60 lines, C
-out/smoke/sssvnx-smoke.{elf,nro,nacp,map}
-```
 
-Deliberately **not** the production build root. One header comment: *"M01 smoke test only. Production build root is `switch/CMakeLists.txt` (M03)."*
+`BUILD_EXIT=0`; `warning:` count **0**. Guard tests (all exit 2 as intended): `make -f switch/smoke/Makefile` from the repo root, `SSSVNX_SUBMAKE=1 make`, and `SOURCE_DATE_EPOCH=abc make`.
 
-**Source skeleton** (from the verified official template): `consoleInit` → `padConfigureInput(1, HidNpadStyleSet_NpadStandard)` → `padInitializeDefault` → `appletMainLoop()` → `padUpdate` → `consoleUpdate` → `consoleExit`. Plus: banner `SSSVRecomp-NX` / `M01 toolchain smoke test`; build id from `-DSSSVNX_BUILD_ID`; a frame counter printed every 60 frames (proves the loop advances); last button mask on change (proves input arrives); exit on **PLUS** → back to hbmenu. No ANSI cursor codes, no threads, no heap growth, no filesystem, no ROM.
+**Artifacts**
 
-**Makefile deltas only:** `TARGET := ssvnx-smoke`; output/build under `out/smoke/`; `APP_TITLE/APP_AUTHOR/APP_VERSION`; `BUILD_ID` from `git rev-parse --short=12 HEAD`, fixed `SOURCE_DATE_EPOCH`, `-ffile-prefix-map`. `switch_rules`, `-lnx`, and the upstream AArch64 flags stay untouched.
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `out/smoke/sssvnx-smoke.elf` | 2,941,816 | `b3eccbe886b1cb31f56a2c48f489485e7fabc0e582c5c4c635dca372ea63e5e0` |
+| `out/smoke/sssvnx-smoke.nro` | 215,237 | `b9da707ebb9c829081214d0929975452868d6e073f050ffb19fbf37045df942d` |
+| `out/smoke/sssvnx-smoke.nacp` | 16,384 | `9e2186d9b04514fea8171dd7ff8e9cf0ffdbcd7cd717c4eb872e720a7bb71f9c` |
+| `out/smoke/sssvnx-smoke.map` | 490,722 | `5ca61c6ccbd31009964408d11a7041d2aea5faf8953ae33ece94e40717cc0146` |
 
-**Acceptance:** zero warnings under the template's `-Wall`; every behaviour above present in source; `cpp-reviewer` and `code-reviewer` findings recorded — actual results only.
+- ELF: `ELF64`, `DYN` (PIE), `Machine: AArch64`, no `NEEDED` entries (static).
+- `.nro` header at offset 16: `4e 52 4f 30` (`NRO0`). Bytes recorded, not assumed.
+- Embedded identity: `d51a5aeb7c0b-dirty` / `2026-12-10T11:00:00Z`. The `-dirty` suffix is accurate: the build ran before the T04 commit. T05 must rebuild from the committed tree and record the clean id.
+- Scope: only `<stdio.h>` and `<switch.h>`; `LIBS := -lnx`; no ROM, game code, runtime, renderer, threads, heap growth, or filesystem.
+
+**Acceptance**
+
+| Criterion | Evidence |
+|---|---|
+| Zero warnings under `-Wall` | build log, `warning:` count 0 |
+| Banner, build id, heartbeat, mask, PLUS exit present in source | source review; `strings` on the ELF contains the banner, `M01 toolchain smoke test`, `build: %s / %s`, `buttons down: 0x%016llx`, `loop: %llu`, and the build id |
+| `cpp-reviewer` findings recorded | no CRITICAL/HIGH/MEDIUM; 4 LOW. Fixed: final frame not presented before exit, missing production-root header. Documented: `consoleInit` failure is silent (black screen), Joy-Con/Pro Controller required |
+| `code-reviewer` findings recorded | APPROVE, no CRITICAL/HIGH; 3 MEDIUM, all fixed: Makefile LF pin, root-anchored paths + invocation guards, T05 logging/hash commands. LOW fixes: sentinel guard, quoted paths, fail-closed identity, clean covers nsp/nso/npdm, D1 marker. Not applied: identity inputs re-evaluated in the sub-make (two extra git passes, functionally correct). Noted: `obj/` holds `main.o`, `main.d`, `.lst` — all inside `out/` |
+
+**Deviation from the plan text:** the template's recursion guard was replaced by a sentinel as part of D1 (the plan named three deltas but did not anticipate the guard). `.gitattributes` gained three lines. Both are recorded here.
+
+**Not claimed:** physical Switch execution. That is T06.
 
 ---
 
@@ -202,10 +246,13 @@ Deliberately **not** the production build root. One header comment: *"M01 smoke 
 
 ```bash
 cd /c/Users/laris/OneDrive/Dokumente/SSSV/switch/smoke
+mkdir -p ../../out/smoke
 export SOURCE_DATE_EPOCH=1796900400   # 2026-12-10T12:00:00+01:00
 make -j"$(nproc)" 2>&1 | tee ../../out/smoke/build-1.log
-make clean && make -j"$(nproc)" 2>&1 | tee ../../out/smoke/build-2.log
-sha256sum ../../out/smoke/sssvnx-smoke.{elf,nro}
+sha256sum ../../out/smoke/sssvnx-smoke.elf ../../out/smoke/sssvnx-smoke.nro | tee -a ../../out/smoke/build-1.log
+make clean
+make -j"$(nproc)" 2>&1 | tee ../../out/smoke/build-2.log
+sha256sum ../../out/smoke/sssvnx-smoke.elf ../../out/smoke/sssvnx-smoke.nro | tee -a ../../out/smoke/build-2.log
 ```
 
 ```powershell
@@ -240,6 +287,10 @@ Get-FileHash -Algorithm SHA256 out\smoke\sssvnx-smoke.elf, out\smoke\sssvnx-smok
 | 8 | Stability | no crash, hang, or system misbehaviour across both runs |
 
 Screenshot or photo of launch screen and of a post-input screen, attached. On crash: record the on-screen error and the console's crash-report location, then stop.
+
+**Controller requirement:** use a Joy-Con or Pro Controller. The app enables `HidNpadStyleSet_NpadStandard` only; GameCube pads and the N64 NSO controller are not readable through that style set (libnx 4.12.0 has no Lagon getter), so case 4 would fail with those.
+
+**If the screen stays black:** `consoleInit` failed (renderer/framebuffer init); the app does not surface a diagnostic for that path. Record it as a FAIL and stop.
 
 **State:** after T05 the milestone moves to `AWAITING_HARDWARE` — the only state an agent may declare alone. `DONE` requires the eight results from a named human.
 

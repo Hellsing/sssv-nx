@@ -204,26 +204,28 @@ exact versions are pinned once [shader-variants.md](renderer/shader-variants.md)
 
 Run in a fresh shell and record output.
 
-- [ ] `git --version`
-- [ ] `cmake --version` ≥ 3.20 (VS 18 bundled)
-- [ ] `ninja --version` (VS 18 bundled)
-- [ ] `clang-cl --version` (VS 18 component)
-- [ ] `cl` available (Developer PowerShell)
-- [ ] `mips64-elf-gcc --version`
-- [ ] `mips64-elf-gcc` compiles the ABI test in §7
-- [ ] `N64Recomp` runs
-- [ ] `RSPRecomp` runs
-- [ ] `aarch64-none-elf-gcc --version` (devkitA64; use the absolute path or a devkitPro MSYS build shell)
-- [ ] `elf2nro` prints usage (`nx_create_nro` is retired)
-- [ ] `pacman -Q` archived to `dkp-packages.txt`
-- [ ] Disk space ≥ 20 GB free on the install/build volume (guardrail, D-5 — the 30 GB target is retired)
-- [ ] Build tree inside OneDrive per D-1, with the R8 mitigations applied; ROM-derived directories excluded from sync
+- [x] `git --version` — 2.56.1.windows.2
+- [x] `cmake --version` ≥ 3.20 — 4.3.1-msvc1 (VS 18 bundled)
+- [x] `ninja --version` — 1.13.2 (VS 18 bundled)
+- [x] `clang-cl --version` — 22.1.3 (VS 18 component)
+- [x] `cl` available (Developer PowerShell)
+- [x] `mips64-elf-gcc --version` — GCC 16.2.0 (libdragon prebuilt)
+- [x] `mips64-elf-gcc` compiles the ABI test in §7 — `patches.elf` linked
+- [x] `N64Recomp` runs
+- [x] `RSPRecomp` runs
+- [x] `aarch64-none-elf-gcc --version` (devkitA64; use the absolute path or a devkitPro MSYS build shell) — M01
+- [x] `elf2nro` prints usage (`nx_create_nro` is retired) — M01
+- [x] `pacman -Q` archived to `dkp-packages.txt` — M01, 173 packages
+- [x] Disk space ≥ 20 GB free on the install/build volume (guardrail, D-5 — the 30 GB target is retired) — 126.9 GiB
+- [x] Build tree inside OneDrive per D-1; D-12 records that the OneDrive client is not running on this host, so ROM-derived directories cannot sync
+
+Verified 2026-12-10 during M02.
 
 ---
 
 ## 11. Open items
 
-- [ ] Resolve every `VERIFY` marker in [baseline-desktop.md](baseline-desktop.md) using the installed toolchain
+- [x] Resolve every `VERIFY` marker in [baseline-desktop.md](baseline-desktop.md) using the installed toolchain — 2026-12-10
 - [ ] Pin the shader tool versions after the M0-6 Step 4 proof
-- [ ] Confirm whether `SSSV_Recomp` requires Git LFS objects
-- [ ] Record the exact libdragon toolchain release used
+- [x] Confirm whether `SSSV_Recomp` requires Git LFS objects — `git lfs ls-files` is empty; not required
+- [x] Record the exact libdragon toolchain release used — `gcc-toolchain-mips64-win64.zip`, SHA-256 `bd201c35…d1d0`, GCC 16.2.0

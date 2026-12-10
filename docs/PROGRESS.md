@@ -9,13 +9,13 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M02` — Desktop baseline |
-| **State** | M01 `DONE` (accepted 2026-12-10) · **M02 `ACTIVE`** (T01–T07 done, T09 running) |
-| **Last task** | M02-T01–T07 — upstream pinned; N64Recomp/RSPRecomp built; `patches.elf` and codegen produced |
-| **Blocked by** | none for M02; no license reply (M11 only) |
+| **State** | M01 `DONE` (accepted 2026-12-10) · **M02 `ACTIVE`** (T01–T13 work complete; awaiting owner acceptance) |
+| **Last task** | M02-T08–T13 — desktop build, first run, reproducibility, docs corrected |
+| **Blocked by** | owner acceptance of M02 + two waivers; no license reply (M11 only) |
 
 ## Next action
 
-> **One action only:** finish M02-T09 — the clang-cl + Ninja build of `SSSVRecompiled` is running in `..\SSSV-upstream\build-m02`; record its result, then launch T10.
+> **One action only:** owner reviews `docs/milestones/M02-desktop-baseline.md` §Exit criteria and accepts M02, or records the two waivers (second-machine check `NOT PERFORMED`; clean exit not honoured).
 
 ## Open blockers
 
@@ -52,7 +52,8 @@
 | 2026-12-10 | M01 | T05 verified: two clean builds byte-identical; NRO header/segments/assets validated; artifact frozen for T06 |
 | 2026-12-10 | M01 | T06 verified: 8/8 PASS on `d35a8ee2152e`; image/observation requirement waived by owner; M01 open for T07 |
 | 2026-12-10 | M01 | M01 closed: T07 re-verified packages, PATH and frozen artifact; retrospective recorded; M02 blocked on ROM |
-| 2026-12-10 | M02 | Opened: ROM `912a068aadb0d0c5`; upstream `a4dbfe4` + submodules; N64Recomp built; `patches.elf` 158,032 B; 1812 functions generated; RSP identical; docs corrected |
+| 2026-12-10 | M02 | Opened: ROM `912a068aadb0d0c5`; upstream `a4dbfe4` + submodules; N64Recomp built; `patches.elf` 158,032 B; 1812 functions; RSP identical |
+| 2026-12-10 | M02 | Desktop build `SSSVRecompiled.exe` 18,162,176 B; title screen reached; codegen/patch regeneration byte-identical; docs corrected; awaiting acceptance |
 
 ---
 

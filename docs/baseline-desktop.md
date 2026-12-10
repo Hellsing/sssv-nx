@@ -5,7 +5,7 @@
 
 Purpose: produce a working **desktop** SSSV_Recomp build from a clean clone, so that (a) the renderer audit can be measured against a known-good reference, and (b) the Switch port has a control to compare against.
 
-> **Why this document is reconstructed, not transcribed.** Upstream `README.md` links to `BUILDING.md`, which does not exist in the tree. The procedure below is assembled from `.github/workflows/validate.yml`, `patches/Makefile`, and `CMakeLists.txt`. Where a detail could not be confirmed from source it is marked **VERIFY**.
+> **Why this document is reconstructed, not transcribed.** Upstream `README.md` links to `BUILDING.md`, which does not exist in the tree. The procedure below is assembled from `.github/workflows/validate.yml`, `patches/Makefile`, and `CMakeLists.txt`. Where a detail could not be confirmed from source it was marked **VERIFY**; every such marker was reproduced and resolved at M02 (2026-12-10), and the procedure below now includes the actual commands, versions and local compatibility patches.
 
 ---
 
@@ -190,19 +190,19 @@ SSSVRecompiled = PatchesLib + RecompiledFuncs + cellenseres_sdk
 ## 9. Baseline results (fill in)
 
 ```
-Date:                 
-Machine:              
-CPU / GPU:            
-OS:                   
-ROM XXH3-64:
-ROM hash check:       PASS / FAIL
-Build config:         
-Build time:           
-Binary size:          
-RDRAM size:           
-Renderer default:     
-First-run result:     
-Notes:                
+Date:                 2026-12-10
+Machine:              AMD Ryzen 7 5700U, 13.8 GB RAM, 16 logical CPUs
+CPU / GPU:            AMD Ryzen 7 5700U / AMD Radeon(TM) Graphics (integrated)
+OS:                   Microsoft Windows 11 Home 10.0.26300 (64-bit)
+ROM XXH3-64:          912a068aadb0d0c5
+ROM hash check:       PASS (runtime accepted; stored copy byte-identical)
+Build config:         RelWithDebInfo, clang-cl 22.1.3, Ninja 1.13.2, CMake 4.3.1-msvc1
+Build time:           not measured
+Binary size:          18,162,176 bytes (SHA-256 a81c010c…c1daa3)
+RDRAM size:           8 MB (osGetMemSize_recomp)
+Renderer default:     RT64 / D3D12 (AMD Radeon)
+First-run result:     launcher → Start Game → title screen (“PRESS START”); forced stop
+Notes:                two SDL header patches for clang 22; --parallel 3 (13.8 GB RAM)
 ```
 
 Attach: full build log, startup log, one reference screenshot. **Do not commit ROM-derived artifacts.**
@@ -211,10 +211,68 @@ Attach: full build log, startup log, one reference screenshot. **Do not commit R
 
 ## 10. Acceptance for M0-4
 
-- [ ] Clean clone builds with the commands above on a second machine, without undocumented steps
-- [ ] ROM hash check passes
-- [ ] Game boots to a controllable state
-- [ ] Logs captured and stored outside the repository
-- [ ] Every `VERIFY` marker in this document is resolved to a real value
+- [ ] Clean clone builds with the commands above on a second machine, without undocumented steps — **NOT PERFORMED** (single host; owner waiver required)
+- [x] ROM hash check passes
+- [x] Game boots to a controllable state — title screen reached; input not exercised
+- [x] Logs captured and stored outside the repository (`C:\tools\sssv-m02\logs`)
+- [x] Every `VERIFY` marker in this document is resolved to a real value
 
 If a step required improvisation, **edit this document** with the actual command. That is the whole deliverable: a procedure that a second person can follow.
+
+---
+
+## 11. M02 reproduction record — 2026-12-10
+
+**Outcome.** Clean pinned desktop build, first run to the title screen, deterministic generation.
+The full task breakdown and evidence are in [`milestones/M02-desktop-baseline.md`](milestones/M02-desktop-baseline.md).
+
+**Toolchain actually used.**
+
+| Tool | Version |
+|---|---|
+| CMake | 4.3.1-msvc1 (VS 18 BuildTools, off PATH) |
+| Ninja | 1.13.2 (VS 18 BuildTools, off PATH) |
+| clang-cl | 22.1.3 (VS 18 `VC.Tools.Llvm.x64`) |
+| MSVC headers/libs | 14.52.37025, Windows SDK 10.0.26100 |
+| libdragon MIPS64 | prebuilt `gcc-toolchain-mips64-win64.zip`, GCC 16.2.0 |
+| N64Recomp / RSPRecomp | built from `81213c18` with clang-cl + Ninja |
+| GNU make | 4.4.1 (devkitPro MSYS), exposed through a wrapper directory |
+
+**Configure/build command.**
+
+```powershell
+cmake -S <upstream> -B <upstream>\build-m02 -G Ninja `
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+  -DCMAKE_C_COMPILER=<vs18>\VC\Tools\Llvm\x64\bin\clang-cl.exe `
+  -DCMAKE_CXX_COMPILER=<vs18>\VC\Tools\Llvm\x64\bin\clang-cl.exe `
+  -DPATCHES_C_COMPILER=<tools>\n64-toolchain\bin\mips64-elf-gcc.exe `
+  -DPATCHES_LD=<tools>\n64-toolchain\bin\mips64-elf-ld.exe `
+  -DCMAKE_CXX_FLAGS="-Xclang -fexceptions -Xclang -fcxx-exceptions -fno-builtin-_m_prefetch"
+cmake --build <upstream>\build-m02 --target SSSVRecompiled --parallel 3
+```
+
+**Local compatibility patches (third-party headers only; no SSSV source edits).**
+
+1. `docs/m02/0001-sdl-m-prefetch-clang22.patch` — guards the `_m_prefetch` definition in
+   `lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/include/SDL_endian.h` to clang < 22.
+2. `docs/m02/0002-sdl2-2.30.3-m-prefetch-clang22.md` — the equivalent one-line change for the
+   CMake-fetched SDL 2.30.3 header.
+
+**Artifact identity.**
+
+| Artifact | Size | SHA-256 |
+|---|---|---|
+| `SSSVRecompiled.exe` | 18,162,176 B | `a81c010c…c1daa3` |
+| `build-m02/patches/patches.elf` | 158,032 B | `c89ed8bd…d71e65` |
+| `build-m02/patches/patches.bin` | 91,704 B | `ad77a918…26d5f1` |
+| `rsp/aspMain.cpp` | — | `6cf69115…39ef5c1` |
+
+**Generation.** Game code 1,812 functions / 37 files / 31,201,669 B; patches 574 functions;
+opcode histogram 315,861 words, 0 unknown (see [`m02/opcode-histogram.md`](m02/opcode-histogram.md)).
+
+**Reproducibility.** Two codegen runs: 0 file differences. Patch regeneration from deleted outputs:
+0 file differences, identical ELF/BIN hashes. Single host; second-machine check **NOT PERFORMED**.
+
+**Known limits.** The launcher/game process ignored `WM_CLOSE`, Alt+F4 and the in-app close during
+the first run and was force-stopped. Clean-exit behaviour is therefore **NOT PERFORMED**; it is not
+part of the M02 definition of done in `MASTER_PLAN.md:72`.

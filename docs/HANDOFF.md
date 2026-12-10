@@ -6,7 +6,7 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `ACTIVE`** — opened 2026-12-10 after the ROM gate passed. **M01 `DONE`** (accepted 2026-12-10).
+**M02 `ACTIVE`** — all task work T01–T13 complete 2026-12-10, awaiting owner acceptance. **M01 `DONE`** (accepted 2026-12-10).
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote.
 
@@ -23,8 +23,10 @@ Tool assets: `C:\tools\sssv-m02\` (`xxhsum`, `n64-toolchain`, `logs`).
 3. **D-9:** sibling pinned checkout supersedes M00-T03. Governance repo still has **no remote**; sibling push URL is `no_push`.
 4. **D-11:** clang-cl 22.1.3 installed via VS 18; libdragon MIPS64 prebuilt and xxhsum 0.8.4 verified by SHA-256.
 5. **T01–T07 done:** upstream `a4dbfe4` with matching submodules; N64Recomp/RSPRecomp built; `patches.elf` 158,032 B (ELF32 BE MIPS); 1812 functions generated; regenerated RSP is identical.
-6. **T09 in progress:** `SSSVRecompiled` is configuring/building in `..\SSSV-upstream\build-m02`.
+6. **T08–T12 done:** `SSSVRecompiled.exe` 18,162,176 B (SHA-256 `a81c010c…c1daa3`), 95 warnings; runtime accepted the ROM and reached the title screen; codegen and patch regeneration are byte-identical across runs.
 7. **D-12:** OneDrive client is not running (0 processes, 0 services); R8 is procedural only on this host.
+
+Two local third-party SDL header patches (clang 22) are recorded in `docs/m02/`. No SSSV source edits.
 
 ## The one thing to know
 
@@ -46,12 +48,12 @@ Third trap: N64Recomp does **not** normalize ROM byte order. Codegen must receiv
 
 ## What is not done
 
-- **M02 T08–T13** — patch artifacts, desktop build, first run, histogram, reproducibility, closure.
+- **M02 acceptance** — owner must accept or record two waivers: second-machine check `NOT PERFORMED`; clean exit not honoured (process force-stopped).
 - M11 license request — deferred by decision; do not chase.
 
 ## Immediate next action
 
-Finish **T09**: record the `SSSVRecompiled` build result from `..\SSSV-upstream\build-m02`. If it links, run **T10** (first launch) and capture the startup log and screenshot.
+Owner reviews `docs/milestones/M02-desktop-baseline.md` §Exit criteria and accepts M02, or records the two waivers. Evidence: title screen `C:\tools\sssv-m02\logs\t10-game2.png`; logs `t10-stdout.log` / `t10-stderr.log`; binary `..\SSSV-upstream\build-m02\SSSVRecompiled.exe`.
 
 ## Constraints to carry forward
 

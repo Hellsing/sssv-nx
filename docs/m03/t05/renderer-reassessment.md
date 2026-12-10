@@ -424,9 +424,10 @@ window (`docs/m03/link-graph.md:186-188`). The 8 MiB is `osMemSize`, not the all
 `MEM_W(offset, reg)` = `*(int32_t*)(rdram + (reg + offset - 0xFFFFFFFF80000000))`
 (`N64Recomp/include/recomp.h:95-108`). There is no masking and no bounds check. The 4 GiB
 `allocation_size` is the sign-extended 32-bit space; KSEG1 `0xA0000000` maps to offset `0x20000000`
-(512 MiB), i.e. the first byte past upstream's RW window. A local scan of the generated game code
-(not committed; exact addresses withheld as ROM-derived) found no KSEG1/KSEG2 access and a code
-ceiling below the 8 MiB RDRAM window. The runtime constants are:
+(512 MiB), i.e. the first byte past upstream's RW window. **Two independent local measurements**
+(a literal scan of the generated code and the overlay section table; neither committed, exact
+addresses withheld as ROM-derived) found no KSEG1/KSEG2 access and a code ceiling below the 8 MiB
+RDRAM window; the patch-data size agrees with that ceiling. The runtime constants are:
 
 | Item | Address | Offset |
 |---|---|---|
@@ -452,8 +453,10 @@ applet mode.
 ### 9.4 Recommendation for M04
 
 **Status: SUPPORTED HYPOTHESIS.** 64 MiB is derived from the static ceiling and the 16 MiB heap
-base; the gameplay pointer trace below is **HARDWARE TEST REQUIRED** before it is treated as the
-final size. 128 MiB is the RT64-reference value and the one-line fallback.
+base, corroborated by two independent scans of the generated code; it leaves a 48 MiB o1heap arena
+and a 4× margin over the runtime floor. The gameplay pointer trace below is **HARDWARE TEST
+REQUIRED** before it is treated as the final size. 128 MiB is the RT64-reference value and the
+one-line fallback.
 
 1. Add a `__SWITCH__` branch to `addresses.hpp`: `mem_size = SSSVNX_RDRAM_MIB * 1 MiB`
    (default **64**), `allocation_size = mem_size`.

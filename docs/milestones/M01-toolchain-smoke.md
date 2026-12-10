@@ -338,7 +338,24 @@ Screenshot or photo of launch screen and of a post-input screen, attached. On cr
 
 **If the screen stays black:** `consoleInit` failed (renderer/framebuffer init); the app does not surface a diagnostic for that path. Record it as a FAIL and stop.
 
-**State:** after T05 the milestone moves to `AWAITING_HARDWARE` — the only state an agent may declare alone. `DONE` requires the eight results from a named human.
+**State:** after T05 the milestone moves to `AWAITING_HARDWARE` — the only state an agent may declare alone. `DONE` requires the eight results from a named human, with the evidence below.
+
+**Result — user report, 2026-12-10 (recorded, not yet verified):**
+
+Tester: project owner, via session report. The report cites build `d35a8ee2152e` and SHA-256 `dc28e399…4cd1`. The artifact was re-checked after the report: 215,237 bytes, hash unchanged. Verbatim results:
+
+| # | Reported | Result |
+|---|---|---|
+| T06-1 | Anwendung startet ohne Absturz | PASS |
+| T06-2 | Initialisierung erfolgreich, Konsolenausgabe sichtbar | PASS |
+| T06-3 | Banner und Build-ID d35a8ee2152e stimmen | PASS |
+| T06-4 | Controller-Eingaben verändern die Button-Maske | PASS |
+| T06-5 | Frame-Heartbeat läuft kontinuierlich weiter | PASS |
+| T06-6 | PLUS beendet die Anwendung ordnungsgemäß | PASS |
+| T06-7 | Zweiter Start funktioniert ebenfalls | PASS |
+| T06-8 | Keine Abstürze, Freezes oder unerwarteten Systemfehler | PASS |
+
+**Evidence gap:** no launch-screen or post-input photo/screenshot was attached, and the "Hardware and observations" field is empty. The protocol above requires both images. T06 is therefore **user-reported PASS, not VERIFIED** until the images are supplied or the attachment requirement is explicitly waived. M01 stays `AWAITING_HARDWARE`; T07 is not authorized.
 
 ---
 

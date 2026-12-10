@@ -9,20 +9,20 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M01` — Toolchain smoke test |
-| **State** | M00 `DONE` · M01 `AWAITING_HARDWARE` (T05 verified 2026-12-10) |
-| **Last task** | M01-T05 — two clean builds, byte-identical; NRO structurally validated |
-| **Blocked by** | physical hardware test authorization (T06) |
+| **State** | M00 `DONE` · M01 `AWAITING_HARDWARE` (T05 verified; T06 user-reported 8/8 PASS, evidence pending) |
+| **Last task** | M01-T06 — hardware results reported PASS; launch/post-input images not supplied |
+| **Blocked by** | T06 evidence attachments or explicit waiver |
 
 ## Next action
 
-> **One action only:** run M01-T06 on authorization — copy `out/smoke/sssvnx-smoke.nro` (SHA-256 `dc28e399…4cd1`) to `sdmc:/switch/` and execute the eight hardware cases. No T06 result is assumed.
+> **One action only:** supply the T06 launch-screen and post-input images, or explicitly waive the attachment requirement. T07 is not authorized until T06 is verified.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
 | SSSV US 1.0 ROM not available | M02 | user | hash `0x912A068AADB0D0C5` |
-| Hardware test not authorized | M01-T06 | user | eight-case protocol in the milestone file |
+| T06 attachments or waiver missing | M01 | user | eight PASS reported; images pending |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
 ## Decisions on record
@@ -47,6 +47,7 @@
 | 2026-12-10 | M01 | T04 verified: smoke app builds AArch64 ELF + NRO, 0 warnings; reviews applied; `.gitattributes` pins Makefile to LF |
 | 2026-12-10 | M01 | Incident: unbounded grep (lost path operand + login-shell CWD) scanned the profile; process tree killed; AGENTS.md search-scope rule added |
 | 2026-12-10 | M01 | T05 verified: two clean builds byte-identical; NRO header/segments/assets validated; artifact frozen for T06 |
+| 2026-12-10 | M01 | T06 hardware report: 8/8 PASS on `d35a8ee2152e`; recorded, but launch/post-input images and observations are outstanding |
 
 ---
 

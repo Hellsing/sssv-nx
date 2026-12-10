@@ -1,6 +1,6 @@
 # ADR 0001 — Target architecture for SSSVRecomp-NX
 
-- **Status:** Proposed — awaiting acceptance at M0 exit
+- **Status:** **Accepted** — 2026-12-10 (accepted at M00 exit; decision content unchanged since proposal)
 - **Date:** 2026-12-10
 - **Deciders:** project owner
 - **Related:** [deps.lock.md](../deps.lock.md) · [licensing/position.md](../licensing/position.md) · [renderer/audit.md](../renderer/audit.md) · [renderer/shader-variants.md](../renderer/shader-variants.md)

@@ -26,7 +26,7 @@ Every milestone has exactly one state:
 
 | ID | Milestone | Gate type | State |
 |---|---|---|---|
-| M00 | Bootstrap & governance | Documents + verification records | `ACTIVE` |
+| M00 | Bootstrap & governance | Documents + verification records | `DONE` |
 | M01 | Toolchain smoke test | Cross-compile a hello-nx `.nro` | `PENDING` |
 | M02 | Desktop baseline | Reproduce upstream build with ROM | `BLOCKED` (needs ROM) |
 | M03 | ARM64 compile, stub entrypoint | ELF links against real runtime | `PENDING` |

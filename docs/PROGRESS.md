@@ -8,14 +8,14 @@
 
 | Field | Value |
 |---|---|
-| **Milestone** | `M00` — Bootstrap & governance |
-| **State** | `ACTIVE` |
-| **Last task** | M00-T01 (state files) · M00-T04 (shader inventory) |
-| **Blocked by** | nothing |
+| **Milestone** | `M01` — Toolchain smoke test (opening) |
+| **State** | M00 `DONE` (accepted 2026-12-10) · M01 `PENDING` |
+| **Last task** | M00-T05 — ADR 0001 accepted |
+| **Blocked by** | disk space, install approval |
 
 ## Next action
 
-> **One action only:** present M00 for acceptance — walk the user through the shader re-characterisation and get a yes/no on ADR 0001.
+> **One action only:** write `docs/milestones/M01-toolchain-smoke.md` to open M01, including the disk-space decision as its first task.
 
 ## Open blockers
 
@@ -34,6 +34,7 @@
 | D-1 | Build tree **stays in OneDrive** (owner choice). Mitigations recorded as R8 | 2026-12-10 |
 | D-2 | Governance files + shader inventory first; no toolchain installs yet | 2026-12-10 |
 | D-3 | License request **deferred** until later. Draft stays local, unsigned | 2026-12-10 |
+| D-4 | **ADR 0001 accepted.** RT64 `9166076` on `plume`/`plume_deko3d` is the target architecture | 2026-12-10 |
 
 ## Session log
 

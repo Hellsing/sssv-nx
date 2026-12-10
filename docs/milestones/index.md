@@ -12,7 +12,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 
 | ID | Milestone | State | Blocking input | Evidence required |
 |---|---|---|---|---|
-| M00 | Bootstrap & governance | `ACTIVE` | — | State files + pin verification + variant count + ADR approval |
+| M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `PENDING` | System installs; **disk space** | `hello-nx.nro` artifact + hardware launch log |
 | M02 | Desktop baseline | `BLOCKED` | **ROM** + MIPS toolchain | Build log, startup log, opcode histogram |
 | M03 | ARM64 compile (stub) | `PENDING` | M01 | aarch64 ELF + link map |
@@ -42,3 +42,12 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | Disk free below the 30 GB target | M01 | user |
 | No physical Switch | M04+ | user |
 | No license reply | M11 | user (deferred by decision) |
+
+## M00 retrospective
+
+Two things went wrong and are worth carrying forward:
+
+1. **The shader risk was mis-framed at first.** It described a Windows-only code path the port never reaches. Reading the source corrected it. Rule: characterise a subsystem from its call sites, not from its most complex file.
+2. **Two counts were wrong** (56 HLSL files, ~47 spec constants). Both were inherited from a research pass rather than measured. Rule: any number that appears in a plan gets a command that produces it.
+
+Both errors were caught inside one session at zero engineering cost — which is the argument for doing risk analysis before toolchain spend.

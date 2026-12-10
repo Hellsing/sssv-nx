@@ -59,7 +59,7 @@ Ask before:
 
 | Path | Why |
 |---|---|
-| `docs/adr/0001-*.md` | Decision record. Supersede with a new ADR, don't edit history |
+| `docs/adr/0001-*.md` | Decision record. Do not rewrite the decision, context, or alternatives. **Status-line changes on acceptance are permitted and expected** (M00-T05). Superseding a decision means writing `0002-*.md`, not editing the old one |
 | `.gitignore` / `.gitattributes` | Protect the ROM and line endings. Changes need a stated reason |
 | `docs/deps.lock.md` pins | Changing a pin requires re-running its §6 verification |
 

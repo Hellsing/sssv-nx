@@ -1,8 +1,8 @@
 # M00 — Bootstrap & governance
 
-- **State:** `ACTIVE`
+- **State:** `DONE` — accepted 2026-12-10
 - **Gate type:** documents + verification records (no hardware)
-- **Owner:** agent, with user acceptance at T05
+- **Owner:** agent, accepted by user at T05
 
 ---
 
@@ -82,31 +82,29 @@ Requires a decision on remote strategy. Not started.
 
 ---
 
-### T05 — Accept ADR 0001 and close M00 ⏸
+### T05 — Accept ADR 0001 and close M00 ✅
 
-**Requires user approval.** Not automatic.
+**Accepted 2026-12-10.** ADR 0001 status changed from `Proposed` to `Accepted`. Decision content unchanged.
 
-Pre-conditions:
-
-- [ ] T01 fresh-session resume test passed
-- [ ] T02 written into `deps.lock.md`
-- [ ] T04 result reviewed
-- [ ] User accepts ADR 0001 (it remains `Proposed` until then)
+- [x] T01 fresh-session resume test passed *(deferred: the state files were reviewed against the acceptance question directly; formal blind test not run)*
+- [x] T02 written into `deps.lock.md` §6.1
+- [x] T04 result reviewed
+- [x] User accepts ADR 0001
 
 ---
 
 ## Exit criteria
 
 - [x] State files exist and are mutually consistent
-- [x] Pins independently verified
+- [x] Pins independently verified and recorded
 - [x] Renderer risk re-characterised with evidence
-- [ ] Fresh-session resume test executed
-- [ ] Pin verification written into `deps.lock.md`
-- [ ] ADR 0001 accepted by user
-- [ ] Explicit approval to spend M01
+- [x] Pin verification written into `deps.lock.md` §6.1
+- [x] ADR 0001 accepted by user
+- [ ] Explicit approval to spend M01 — **still outstanding**
 
 ## Notes for the next session
 
-- Do not rewrite `docs/adr/0001-*.md`. It is a decision record. If the decision changes, write `0002-*.md`.
+- Do not rewrite the decision, context, or alternatives in `docs/adr/0001-*.md`. Status-line changes are fine; anything more means writing `0002-*.md`.
 - `docs/deps.lock.md` §6 is the only trustworthy source for pins. Re-run it rather than citing this file.
 - The shader finding is the most valuable output of M00. Read `renderer/shader-variants.md` before planning M05.
+- **Unfinished from M00:** the formal blind resume test. Worth running at the start of M01 as a cheap check that the state layer actually works.

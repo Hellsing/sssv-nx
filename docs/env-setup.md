@@ -1,0 +1,200 @@
+# Environment setup — Windows build host
+
+- **Status:** M0-7 / M0-8 record
+- **Date:** 2026-12-10
+
+Target: a Windows host that can build both the desktop baseline and the Switch `.nro` from the same tree, without OneDrive in the path.
+
+---
+
+## 1. Current machine state (verified 2026-12-10)
+
+| Tool | State |
+|---|---|
+| Git | ✅ `2.56.1.windows.2` |
+| Git LFS | ✅ `3.8.1` |
+| CMake | ❌ **not installed** |
+| Ninja | ❌ **not installed** |
+| MSYS2 | not verified |
+| devkitPro / devkitA64 | not verified |
+| libdragon MIPS toolchain | not verified |
+
+Everything below is therefore an install plan, not a record of what exists.
+
+---
+
+## 2. Work tree location (M0-8)
+
+**Do not build in `C:\Users\laris\OneDrive\Dokumente\SSSV`.**
+
+Three concrete reasons:
+
+1. **OneDrive sync churn.** Codegen writes thousands of generated files. Sync will fight the build, upload ROM-derived artifacts to cloud storage (a licensing problem — see [licensing/position.md](licensing/position.md) §3), and can lock files mid-write.
+2. **Path length.** The recompiler emits deeply nested paths. Windows `MAX_PATH` failures are common with tools that still use the ANSI API, and OneDrive adds prefix length.
+3. **Build I/O.** Object and intermediate files on a sync provider are measurably slower.
+
+**Recommended:** `C:\dev\SSSVRecomp-NX` on a local NTFS volume, excluded from any sync or backup tool that might upload generated code.
+
+The current documentation tree may stay where it is — it contains no ROM-derived content. Only the build tree must move.
+
+---
+
+## 3. CMake + Ninja
+
+```powershell
+winget install --id Kitware.CMake -e
+winget install --id Ninja-build.Ninja -e
+```
+
+Verify in a **new** shell (PATH changes need a fresh process):
+
+```powershell
+cmake --version    # expect >= 3.24
+ninja --version
+```
+
+If `winget` is unavailable, use the MSI from cmake.org and the Ninja release zip, placing `ninja.exe` somewhere on `PATH`.
+
+---
+
+## 4. MSYS2
+
+Required for the MIPS cross-toolchain and for POSIX-y build steps.
+
+```powershell
+winget install --id MSYS2.MSYS2 -e
+```
+
+Then, in the **MSYS2 UCRT64** shell:
+
+```bash
+pacman -Syu          # may require closing and reopening the shell
+pacman -S --needed base-devel git make
+```
+
+Verify:
+
+```bash
+gcc --version
+make --version
+```
+
+---
+
+## 5. Visual Studio Build Tools
+
+Needed for the desktop baseline (MSVC) and for DXC.
+
+```powershell
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e `
+  --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+Verify: `cl` is on `PATH` inside a **Developer PowerShell** prompt.
+
+---
+
+## 6. devkitPro / devkitA64
+
+Installs the AArch64 GCC, `libnx`, `deko3d`, `nx_create_nro`, `nx_generate_nacp`.
+
+1. Install devkitPro pacman per the official devkitPro documentation.
+2. Set the environment variables it requires (`DEVKITPRO`, `DEVKITA64`), typically `C:/devkitPro` and `C:/devkitPro/devkitA64`.
+3. Install packages:
+
+```bash
+dkp-pacman -S --needed switch-dev switch-tools
+dkp-pacman -S --needed switch-deko3d
+```
+
+Optional — **only if a Strategy-A diagnostic build is attempted**:
+
+```bash
+dkp-pacman -S --needed switch-sdl2 switch-mesa
+# expected: switch-sdl2 2.28.5, switch-mesa 20.1.0
+```
+
+Record the exact installed set:
+
+```bash
+dkp-pacman -Q | grep -E 'switch-(sdl2|mesa|deko3d|dev|tools)' > dkp-packages.txt
+```
+
+Paste that into [deps.lock.md](deps.lock.md) §4 to replace the "via devkitPro" placeholders.
+
+> `switch-mesa` is **not** on the critical path for Strategy B. Installing it is harmless but not required, and its 20.1.0 version is old enough that it should never become a dependency by accident.
+
+---
+
+## 7. libdragon MIPS64 toolchain
+
+Required to compile `patches/*.c` to `patches/patches.elf`. This is **not** devkitPro — devkitPro's MIPS toolchain targets the wrong ABI.
+
+1. Install libdragon's `gcc-toolchain-mips64` build for the host per its documentation.
+2. Put its `bin/` on `PATH` (the top-level `tools/bin` directory of the libdragon toolchain install).
+
+Verify the ABI the patches require actually works:
+
+```bash
+mips64-elf-gcc --version
+echo 'int main(void){return 0;}' > /tmp/t.c
+mips64-elf-gcc -mabi=32 -mips3 -fno-pic -ffreestanding -march=vr4300 -G0 -mno-abicalls -mlong-calls -c /tmp/t.c -o /tmp/t.o
+```
+
+If that compiles, the toolchain matches `patches/Makefile`.
+
+---
+
+## 8. N64Recomp
+
+```bash
+git clone https://github.com/N64Recomp/N64Recomp.git
+cd N64Recomp
+git checkout 81213c1831fab2521a6a5459c67b63437d67e253
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Add the resulting binary directory to `PATH`. Verify `N64Recomp` and `RSPRecomp` both run.
+
+---
+
+## 9. uam / shader tooling (Strategy B)
+
+| Tool | Purpose |
+|---|---|
+| DXC | HLSL → SPIR-V |
+| SPIRV-Cross | SPIR-V → GLSL |
+| `uam` | GLSL → DKSH |
+| deko3d headers | pipeline wiring |
+
+exact versions are pinned once [shader-variants.md](renderer/shader-variants.md) Step 4 proves the chain. Do not guess at versions before that measurement.
+
+---
+
+## 10. Verification checklist
+
+Run in a fresh shell and record output.
+
+- [ ] `git --version`
+- [ ] `cmake --version` ≥ 3.24
+- [ ] `ninja --version`
+- [ ] `cl` available (Developer PowerShell)
+- [ ] `mips64-elf-gcc --version`
+- [ ] `mips64-elf-gcc` compiles the ABI test in §7
+- [ ] `N64Recomp` runs
+- [ ] `RSPRecomp` runs
+- [ ] `aarch64-none-elf-gcc --version` (devkitA64)
+- [ ] `nx_create_nro --help` runs
+- [ ] `dkp-pacman -Q` archived to `dkp-packages.txt`
+- [ ] Disk space ≥ 30 GB free on the build volume
+- [ ] Build tree located outside OneDrive
+
+---
+
+## 11. Open items
+
+- [ ] Resolve every `VERIFY` marker in [baseline-desktop.md](baseline-desktop.md) using the installed toolchain
+- [ ] Pin the shader tool versions after the M0-6 Step 4 proof
+- [ ] Confirm whether `SSSV_Recomp` requires Git LFS objects
+- [ ] Record the exact libdragon toolchain release used

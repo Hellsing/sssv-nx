@@ -1,0 +1,23 @@
+# Normalize line endings for documentation and source.
+* text=auto
+
+*.md      text eol=lf
+*.txt     text eol=lf
+*.gitignore text eol=lf
+*.cmake   text eol=lf
+CMakeLists.txt text eol=lf
+*.c       text eol=lf
+*.h       text eol=lf
+*.cxx     text eol=lf
+*.hpp     text eol=lf
+*.json    text eol=lf
+*.toml    text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.sh      text eol=lf
+
+# Binary artifacts must never be normalized.
+*.bin     binary
+*.elf     binary
+*.nro     binary
+*.z64     binary

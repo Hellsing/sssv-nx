@@ -1,0 +1,132 @@
+# Licensing position — SSSVRecomp-NX
+
+- **Status:** M0-3 record. **Blocking gate for M8.**
+- **Date:** 2026-12-10
+
+This document records the license facts as found, the resulting distribution policy, and the permission request that must be filed before any public artifact exists.
+
+---
+
+## 1. Summary
+
+Two findings determine everything else:
+
+1. **`SSSV_Recomp` has no license.** No `LICENSE`, `LICENCE`, or `COPYING` file exists anywhere in the tree at `a4dbfe4`; the only licence file present is `assets/promptfont/LICENSE.txt`, which covers a bundled font. Under default copyright, **no rights are granted** — not to copy, not to modify, not to distribute. A derivative Switch port is therefore undocumented in its legality until the maintainer says otherwise.
+
+2. **GLideN64 is GPL-2.0-only and cannot ship in one binary with the GPL-3.0 runtime.** This is independent of finding 1. DK64Recomp-NX states the same incompatibility in its own `README.md:391`. The existence of that project is not evidence of legal compatibility; it is evidence that an undistributable build was produced.
+
+**Therefore: nothing is published, and nothing ships, until §5 is answered in writing.**
+
+---
+
+## 2. Component license table
+
+| Component | License | Combined-binary consequence |
+|---|---|---|
+| `SSSV_Recomp` | **none** | **No permission to copy, modify, or distribute.** Blocks public release entirely |
+| `SSSVRecompSyms` | unknown — verify | Symbol names; redistribution terms unconfirmed |
+| `RecompFrontend` | unknown — no root licence found | Not linked for MVP, so not yet binding |
+| `N64ModernRuntime` / `librecomp` / `ultramodern` | **GPL-3.0** (`COPYING`) | Copyleft: derivative must be GPL-3.0, with source offer |
+| `N64Recomp` (tool) | MIT | ✅ |
+| `RT64` — `Cellenseres` fork `9166076` | MIT (`LICENSE`) | ✅ |
+| `plume` + `plume_deko3d` | **MIT** | ✅ Explicitly MIT despite the GPL-3.0 host repo |
+| `deko3d` | zlib | ✅ |
+| `libnx` | ISC-style | ✅ |
+| `SDL2` | zlib | ✅ If used |
+| Mesa (devkitPro `switch-mesa` 20.1.0) | MIT | ✅ If used |
+| `sse2neon` | MIT | ✅ |
+| Ares-derived `rsp_vu_impl.hpp` | permissive ISC-like | ✅ |
+| **GLideN64** | **GPL-2.0-only** | ❌ **Incompatible with GPL-3.0 in one binary** |
+| `reNut` | **no license file** | ❌ Do not reuse any code |
+| `RaceWave46-Switch` | none | ❌ Contains no code to reuse (README only) |
+
+### 2.1 Why the GPL-2 / GPL-3 conflict is fatal and not a technicality
+
+GPL-2.0-only and GPL-3.0 are mutually incompatible: a single binary containing both has no license under which it can be conveyed. There is no "mere aggregation" defence when GLideN64 is linked into the same executable as the runtime. Making GLideN64 GPL-3.0-compatible would require the consent of every GLideN64 copyright holder, which is not obtainable in practice.
+
+**Consequence:** any Strategy-A build is a private diagnostic artifact. It may exist on your own hardware and must not be distributed in any form — no binary, no release, no CI artifact, no screenshot build.
+
+---
+
+## 3. ROM data — absolute prohibition
+
+Regardless of how the source licensing question resolves:
+
+- The `.nro` **must never contain ROM data, extracted assets, or ROM-derived artifacts.**
+- Generated code (`RecompiledFuncs/`, `RecompiledPatches/`, `patches.bin`) is derived from the ROM. Treat it as tainted: it may be built locally from a user-supplied ROM and **must not be committed or distributed**. Upstream already gitignores these paths; keep that.
+- The user must supply their own `SILICON VALLEY` US 1.0 ROM (hash `0x912A068AADB0D0C5`) at runtime.
+- Diagnostics logs must not embed asset bytes.
+
+---
+
+## 4. Distribution position (effective immediately)
+
+| Activity | Status |
+|---|---|
+| Private local research build | **Permitted** — this is the current scope |
+| Private, non-distributed GLideN64 diagnostic build | **Permitted** — never shared |
+| Public source repository | **PROHIBITED** pending §5 |
+| Public binary / `.nro` release | **PROHIBITED** pending §5 |
+| CI artifacts, screenshots of a build, uploaded logs | **PROHIBITED** pending §5 |
+| Any redistribution of modified `SSSV_Recomp` source | **PROHIBITED** pending §5 |
+
+This does not block M0–M7. It blocks M8. Work can proceed; shipping cannot.
+
+---
+
+## 5. Permission request — draft
+
+Send to the `Cellenseres` maintainer of `SSSV_Recomp`. Keep it short, specific, and easy to answer. Do not bundle it with other asks.
+
+> **Subject:** Permission to publish a Nintendo Switch port derived from SSSV_Recomp
+>
+> Hi — I've been studying `SSSV_Recomp` and would like to build a Nintendo Switch port (`SSSVRecomp-NX`) that reuses your recompilation output, symbol tables, patches and the `N64ModernRuntime`, driven by an MIT-licensed renderer on deko3d.
+>
+> I noticed the repository doesn't currently carry a licence file, so I want to ask rather than assume. Specifically:
+>
+> 1. May I create a **public fork** containing the Switch-specific build files and platform layer?
+> 2. May I **distribute compiled binaries** (`.nro`) that link your GPL-3.0 runtime, with full corresponding source published alongside?
+> 3. If you'd prefer a specific licence for `SSSV_Recomp` — MIT, GPL-3.0, or something else — which would you choose? I'll comply with whichever, and can send a PR adding the `LICENSE` file if you tell me which one.
+> 4. What are the redistribution terms for `SSSVRecompSyms` and `RecompFrontend`? I couldn't find a licence file in either.
+>
+> To be clear on scope: the port will contain **no ROM data or extracted assets**; users supply their own copy of the game. Patches remain yours; the Switch platform layer, build system and renderer backend would be mine, offered under whatever terms you prefer.
+>
+> Happy to keep everything private until you reply either way. Thanks for the recompilation work — it's what makes this possible at all.
+
+Record the reply verbatim in this file under §6. A verbal "sure, go ahead" is not sufficient for the binary-distribution question; ask for the licence name.
+
+---
+
+## 6. Permission reply (to be filled in)
+
+```
+Date:
+From:
+Decision:
+Licence granted for source:
+Licence granted for binaries:
+Conditions:
+```
+
+---
+
+## 7. Open questions
+
+| # | Question | Blocks |
+|---|---|---|
+| 1 | Will `Cellenseres` grant redistribution of modified source **and** binaries? | M8 |
+| 2 | Which licence, if any, will `SSSV_Recomp` adopt? | M8 |
+| 3 | `RecompFrontend` licence — no root licence file found | Only if the frontend is ever linked |
+| 4 | `SSSVRecompSyms` redistribution terms | Any distribution |
+
+---
+
+## 8. Audit checklist (CI, M8)
+
+- [ ] No `LICENSE`-less third-party code copied into the tree
+- [ ] No GLideN64 source or binary in any distributed artifact
+- [ ] `plume_deko3d*` files carry their MIT notice, not the host repo's GPL-3.0
+- [ ] Generated code directories gitignored and absent from release archives
+- [ ] No ROM data, asset dumps, or `patches.bin` in the release artifact
+- [ ] GPL-3.0 corresponding source published alongside any binary
+- [ ] Third-party notices file generated and shipped

@@ -1,0 +1,52 @@
+# --- ROM-derived artifacts: never commit (see docs/licensing/position.md §3) ---
+*.z64
+*.n64
+*.v64
+*.rom
+
+# Recompiler output — derived from the ROM at build time
+/RecompiledFuncs/
+/RecompiledPatches/
+/rsp/*.cpp
+!/rsp/aspMain.cpp
+/patches/patches.elf
+/patches/patches.bin
+/patches_bin.c
+
+# Extracted assets / asset dumps
+/assets/extracted/
+/assets/dump/
+
+# --- Build output ---
+/build/
+/build-*/
+/out/
+/cmake-build-*/
+*.nro
+*.nso
+*.nsp
+*.elf
+*.map
+
+# --- Shader caches and diagnostics ---
+*.dksh
+/shader-cache/
+/logs/
+*.log
+
+# --- Local toolchain and environment recordings ---
+/dkp-packages.txt
+/toolchain/
+
+# --- Editor / OS noise ---
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# --- OneDrive sync conflicts ---
+*conflict*
+*Copy of*

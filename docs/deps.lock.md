@@ -1,0 +1,179 @@
+# Dependency lock — SSSVRecomp-NX
+
+- **Status:** M0-2 record
+- **Date:** 2026-12-10
+
+Every pin below was resolved by cloning the repository and reading the actual git object, not by trusting a README. Each entry carries a verification command so the table can be re-checked without redoing the investigation.
+
+> **Provenance note.** These values were captured during the M0 research pass. They are recorded, not yet re-verified in this working tree (which is empty). Run §6 before treating any line as authoritative.
+
+---
+
+## 1. SSSV_Recomp (the upstream project)
+
+| Item | Value |
+|---|---|
+| Repository | `https://github.com/Cellenseres/SSSV_Recomp` |
+| Pinned commit | `a4dbfe40e205bd804c76db62227e94f6d5858a9b` |
+| License | **none present** — see [licensing/position.md](licensing/position.md) |
+| ROM expected hash | `0x912A068AADB0D0C5` |
+| Internal name | `SILICON VALLEY` |
+| Game id | `sssv.n64.us.1.0` |
+| Save type | `Eep4k` |
+
+---
+
+## 2. Submodule pins (authoritative — from `git ls-tree HEAD:lib`)
+
+| Path | Pinned commit | `.gitmodules` URL | URL correct? |
+|---|---|---|---|
+| `lib/N64ModernRuntime` | `ca568b6ad79b9029d14077f0c3ffa757727c5559` | `N64Recomp/N64ModernRuntime` (branch `main`) | ✅ |
+| `lib/RecompFrontend` | `b3b7ebb4ec1a8a763c0191486f1b3329f9499a48` | `N64Recomp/RecompFrontend` | ✅ |
+| `lib/rt64` | `9166076c81de25c45b6f87eda32c83a4e627d0b2` | `rt64/rt64` | ⚠️ **wrong repo** — §3 |
+| `SSSVRecompSyms` | `4334fb5bf4e3f1d7ce40cbd0e94f7753c2b9fc93` | `Cellenseres/SSSVRecompSyms.git` (branch `main`) | ✅ |
+| `lib/CellenseresSDK` | in-tree, not a gitlink | — | ✅ |
+
+`lib/CellenseresSDK` is a launcher-only library (3D launcher, cgltf, launcher music, ~2,233 LOC). It is **not needed** by the Switch port.
+
+---
+
+## 3. The RT64 fork — the pin that does not exist upstream
+
+`lib/rt64` is pinned to `9166076`, which is **HEAD of `Cellenseres/rt64`**, despite `.gitmodules` naming `rt64/rt64`.
+
+Verified relationship:
+
+```
+merge-base(9166076, rt64/rt64 main) = 6dc3d4d9
+pinned fork is 5 commits AHEAD of that base:
+  9166076  Add RGBA32 upload support to texture cache
+  c1edd13  Add rt64_gbi_s2d.cpp to CMake sources
+  810f49f  Clean up Sprite2D and S2DEX rendering
+  e792fcb  Add full-replacement sprite hashing
+  7624780  add S2DEX sprite/object support and fix prim depth normalization
+
+upstream rt64/rt64 main is 24 commits ahead of the base in total
+```
+
+`git merge-base --is-ancestor 9166076 d9817c68` exits **1** — the pinned commit is *not* on upstream `main`. Upstream `d9817c68` carries its own, **different** `src/gbi/rt64_gbi_s2dex.cpp` + `rt64_gbi_s2dex2.cpp`.
+
+**Consequence:** fetching `9166076` from `rt64/rt64` currently succeeds only because GitHub shares objects across the fork network. That is an accident of hosting, not a guarantee. The lock must point at `Cellenseres/rt64`.
+
+**Action (M0-2):** in *our* fork only, repoint `.gitmodules`:
+
+```
+[submodule "lib/rt64"]
+    path = lib/rt64
+    url = https://github.com/Cellenseres/rt64
+    branch = main
+```
+
+Do not send this upstream without discussing intent first.
+
+---
+
+## 4. Tools and toolchains
+
+| Component | Pin | License | Notes |
+|---|---|---|---|
+| `N64Recomp` (tool) | `81213c1831fab2521a6a5459c67b63437d67e253` | MIT | From `validate.yml` `N64RECOMP_COMMIT`. **Distinct** from the runtime's header submodule `2b6f0568` — do not conflate |
+| `N64ModernRuntime` headers submodule | `2b6f0568` | GPL-3.0 | Referenced by N64Recomp build; unrelated to the SSSV submodule pin above |
+| MIPS patch compiler | libdragon `gcc-toolchain-mips64` | — | **Not** devkitPro. Flags in `patches/Makefile` |
+| Switch toolchain | devkitA64 / devkitPro | — | GCC for AArch64, `nx_create_nro` |
+| `switch-sdl2` | `2.28.5` | zlib | Only needed if a Strategy-A fallback is built |
+| `switch-mesa` | `20.1.0` | MIT | Only needed if a Strategy-A fallback is built |
+| `deko3d` | via devkitPro | zlib | Required for Strategy B |
+| CMake | ≥ 3.24 | — | Not currently installed on the build machine |
+| Ninja | current stable | — | Not currently installed on the build machine |
+
+`SDL2_VERSION` default in CI is `2.30.3` for the *desktop* build. That is a different number from the devkitPro `switch-sdl2` 2.28.5 and should not be mixed up.
+
+---
+
+## 5. Reference repositories — usable vs. not
+
+| Repository | Resolved commit | License | Verdict |
+|---|---|---|---|
+| `Cellenseres/SSSV_Recomp` | `a4dbfe4` | **none** | Private investigation only |
+| `Cellenseres/rt64` | `9166076` | MIT | ✅ Use this pin |
+| `rt64/rt64` | `d9817c68` | MIT | ⚠️ Different S2DEX — do not substitute |
+| `N64Recomp/N64ModernRuntime` | `ca568b6` | GPL-3.0 | ✅ Copyleft |
+| `N64Recomp/N64Recomp` | CI pin `81213c18` | MIT | ✅ |
+| `gonetz/GLideN64` | `a04081ad` | **GPL-2.0-only** | ❌ Conflicts with GPL-3.0 |
+| `Trinalord777/DK64Recomp-NX` | `c8d12fe2` (`nx`) | GPL-3.0 | ⚠️ Patterns yes, code is copyleft |
+| `adumah/MegaMan64Recomp-NX` | `3970135e` | GPL-3.0 | ⚠️ Same |
+| `DomazinUS/RaceWave46-Switch` | `81ff926f` | none | ❌ **README only, no source** |
+| `devkitPro/pacman-packages` | — | MIT / zlib | ✅ Package source of truth |
+| `ChanseyIsTheBest/sa2-nx` | `56ecc20d` | GPL-3.0 repo, **MIT** for `plume_deko3d*` | ✅ The deko3d enabler |
+| `masterspike52/reNut` | `fd58b995` | **no license file** | ❌ Do not reuse |
+
+### 5.1 The `plume_deko3d` source of truth
+
+`sa2-nx/app/thirdparty/plume/`:
+
+```
+plume_deko3d.h
+plume_deko3d.cpp
+plume_deko3d_commands.cpp
+plume_deko3d_region.h
+```
+
+Header credit: *"plume deko3d back end (banjo-nx, 2026-10-17) … MIT, as plume. deko3d is zlib (fincs, devkitPro); the shaders are compiled by uam."* `sa2-nx/THIRD_PARTY_NOTICES.md` confirms the MIT grant for `plume_deko3d*`. Tag these files explicitly when vendoring; do not inherit the repository's GPL-3.0 label wholesale.
+
+---
+
+## 6. Verification recipe
+
+Run from a clean directory. Every check is read-only.
+
+```bash
+# 1. Upstream project and submodule gitlinks
+git clone https://github.com/Cellenseres/SSSV_Recomp.git
+cd SSSV_Recomp
+git rev-parse HEAD                      # expect a4dbfe40e205bd804c76db62227e94f6d5858a9b
+git ls-tree HEAD lib/                   # expect the four gitlinks in §2
+git ls-tree HEAD SSSVRecompSyms
+
+# 2. License state (expect the promptfont licence only)
+git ls-files | grep -iE '(^|/)(license|licence|copying)' || echo "NO ROOT LICENSE"
+
+# 3. Fork divergence
+git clone https://github.com/Cellenseres/rt64.git ../rt64-fork
+git -C ../rt64-fork rev-parse 9166076c81de25c45b6f87eda32c83a4e627d0b2
+git -C ../rt64-fork log --oneline 6dc3d4d9..9166076   # expect the 5 commits above
+
+git clone https://github.com/rt64/rt64.git ../rt64-upstream
+git -C ../rt64-upstream merge-base --is-ancestor 9166076c81de25c45b6f87eda32c83a4e627d0b2 origin/main
+echo "exit=$?"                          # expect exit=1 (NOT an ancestor)
+
+# 4. Claims that should come back empty
+git clone https://github.com/DomazinUS/RaceWave46-Switch.git ../racewave
+git -C ../racewave ls-files             # expect exactly: README.md
+
+# 5. RECOMP_FUNC_WEAK absence at the runtime pin
+git clone https://github.com/N64Recomp/N64ModernRuntime.git ../runtime
+git -C ../runtime checkout ca568b6ad79b9029d14077f0c3ffa757727c5559
+git -C ../runtime grep -n RECOMP_FUNC_WEAK || echo "ABSENT (expected)"
+```
+
+If any check disagrees with this document, **the document is wrong** — correct it before building on it.
+
+---
+
+## 7. Known-missing files in upstream (do not treat as local breakage)
+
+| Referenced by | Missing | Effect |
+|---|---|---|
+| `README.md` | `BUILDING.md` | Official build docs absent; CI YAML is the only source of truth |
+| `CMakeLists.txt` | `tools/verify_sssv_hook_callsites.py`, `tools/analyze_sssv_hook_clusters.py` | Those targets are dead |
+| `sssv.us.yaml` | `symbol_addrs.us.txt`, `src.us`, `tools/splat_ext` | Vestigial splat config (4,468 lines). The build uses `sssv.us.toml` |
+
+---
+
+## 8. Open items
+
+- [ ] Re-run §6 and sign off
+- [ ] Repoint `.gitmodules` `lib/rt64` to `Cellenseres/rt64` (our fork only)
+- [ ] Confirm `RecompFrontend` license state — no root license file was found
+- [ ] Confirm `SSSVRecompSyms` redistribution terms
+- [ ] Record the exact devkitPro package set after `dkp-pacman -Q` (see [env-setup.md](env-setup.md))

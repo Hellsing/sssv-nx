@@ -56,16 +56,30 @@ tree today; the pins come from [`docs/deps.lock.md`](docs/deps.lock.md).
 |---|---|---|---|---|
 | RT64 (`Cellenseres` fork) | `9166076` | MIT | Copyright (c) 2024 RT64 Contributors | No — sibling checkout only |
 | `plume` | RT64 contrib `51b1ad4` | MIT | Copyright (c) 2024 renderbag and contributors | No |
-| `plume_deko3d`, from `sa2-nx` | `56ecc20d` | **MIT**, despite the host repository being GPL-3.0 | per-file grant; see `sa2-nx/THIRD_PARTY_NOTICES.md` line 30 | No — vendored at M03-T05 |
+| `plume_deko3d`, from `sa2-nx` | `56ecc20d` | **MIT**, despite the host repository being GPL-3.0 | repository-level grant at `sa2-nx/THIRD_PARTY_NOTICES.md:29` (*"its deko3d back end (`plume_deko3d*`) is banjo-nx's, under the same licence"*); the `.cpp` files carry no per-file header | No — **vendoring deferred behind the T05 renderer gate** |
 | `deko3d` | devkitPro `0.5.0-1` | zlib | Copyright (C) 2018-2020 fincs | No — devkitPro package |
 | `libnx` | `4.12.0-1` | **ISC** | Copyright 2017-2018 libnx Authors | No — devkitPro package |
-| `uam` | `sa2-nx` `56ecc20d` | zlib (own files, fincs) + MIT (`mesa-imported/`) + **MPL-2.0** (SwitchWakerHD patches, asserted; no license text in the upstream tree) | see upstream `uam/LICENSE` and `uam/PATCHES.md` | No — vendored at M03-T05 |
+| `uam` | `sa2-nx` `56ecc20d` | zlib (own files, fincs) + MIT (`mesa-imported/`) + **MPL-2.0** (SwitchWakerHD patches) | `uam/LICENSE` reproduces **both** the zlib and the Mesa-MIT texts; `uam/PATCHES.md:1-9` restates the split. **The MPL-2.0 text is the only one absent** from the uam tree | No — **vendoring deferred behind the T05 renderer gate** |
 | SDL2 (`switch-sdl2`) | `2.28.5` | zlib | Sam Lantinga and contributors | No — **not installed** |
 | Mesa (`switch-mesa`) | `20.1.0` | MIT | Mesa contributors | No — **not installed** |
 
 MPL-2.0 is GPL-3.0-compatible through its secondary-license provision (§3.3). The text is
-pre-positioned at [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt) so that the uam audit at T05
-does not have to fetch it. **No MPL-2.0 code is in this repository today.**
+pre-positioned at [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt). **No MPL-2.0 code is in this
+repository today.**
+
+### 2.1 Open licence question — resolve before vendoring uam
+
+`uam_api.h`, `uam_api.cpp`, `generated/`, `tools/generate.sh` and `test/` are **sa2-nx's own files**
+inside `app/thirdparty/uam`, not upstream devkitPro uam. Two upstream statements overlap for them:
+
+- `uam/LICENSE` covers *"all files not included in `mesa-imported/`"* — zlib;
+- `sa2-nx/THIRD_PARTY_NOTICES.md:22` says *"the rest of this repository (`app/`, `tools/`, `docs/`) is
+  GPL-3.0"*.
+
+This is an ambiguity of scope, not a licensing conflict: both zlib and GPL-3.0 are compatible with the
+GPL-3.0 runtime, and [`LICENSES/Zlib.txt`](LICENSES/Zlib.txt) and `GPL-3.0.txt` are both carried.
+The vendored tree must state the correct licence per file group once the question is settled. **No
+uam source is in this repository today**, so nothing depends on the answer yet.
 
 ---
 

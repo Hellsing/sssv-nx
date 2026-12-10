@@ -110,6 +110,29 @@ notices those licences require. Corrected as follows:
 `LICENSES/MPL-2.0.txt` and `LICENSES/MIT.txt` are carried ahead of the T05 vendoring; no MPL-2.0
 or MIT-licensed third-party source is in the tree today.
 
+### 4.3 Vendoring gate — 2026-12-10
+
+M03-T05 measured the components it would have vendored and **stopped before vendoring any of them**
+([`m03/t05/integration-gate.md`](../m03/t05/integration-gate.md)). Two licence facts were corrected
+from first-hand reading:
+
+- `plume_deko3d*` **is** MIT, granted at repository level by `sa2-nx/THIRD_PARTY_NOTICES.md:29`. The
+  individual `.cpp` files carry no per-file header, so the vendored tree must ship the upstream
+  notice rather than rely on the files.
+- `uam/LICENSE` **does** contain both the zlib and the Mesa-MIT texts; only the **MPL-2.0** text is
+  absent, and this repository already carries it. The earlier "no licence text" wording was true of
+  MPL only.
+
+**Open, not blocking:** `uam_api.*`, `generated/` and `tools/` are sa2-nx's own files and sit
+ambiguously between `uam/LICENSE` (zlib, "all files not in `mesa-imported/`") and
+`sa2-nx/THIRD_PARTY_NOTICES.md:22` (GPL-3.0 for `app/`). Both outcomes are GPL-3.0-compatible and
+both licence texts are carried here, so this is a notice-accuracy question to settle before
+vendoring, not a distribution risk. See [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) §2.1.
+
+Earlier licence clarification would still reduce the risk of completing a technically successful but
+non-distributable port. That remains a recommendation for the owner, **not** authorisation to send
+the §5 request.
+
 This is an engineering compliance record, not legal advice.
 
 The prohibition on `SSSV_Recomp` **code** is what keeps this compliant. That boundary must not

@@ -9,15 +9,16 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T04 done; T05 next) |
-| **Last task** | M03-T04 audit — ADR 0002 revised and **accepted** (D-16); public compliance gaps closed (D-17) |
-| **Blocked by** | RDRAM reservation (M04); no license reply (M11 only). **T05 is not blocked** |
+| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T04 done; **T05 blocked at its renderer gate**) |
+| **Last task** | M03-T05 gate: full RT64 compile matrix recorded; renderer integration blocker verified and escalated |
+| **Blocked by** | **T05 renderer gate — owner decision required** ([`integration-gate.md`](m03/t05/integration-gate.md)); RDRAM reservation (M04); no license reply (M11 only) |
 
 ## Next action
 
-> **One action only:** T05 step 1 — run the full RT64 compile matrix under `-DHLSL_CPU -DFFX_GCC`
-> (`contrib/` and `gui/` excluded) and record every residual, classified, in
-> `docs/m03/t05/compile-matrix.md`. Do not freeze the RT64 patch set until that list exists.
+> **One action only:** owner decides [`docs/m03/t05/integration-gate.md`](m03/t05/integration-gate.md)
+> §8.2 — approve the DEKO3D shader + descriptor work as separate scoped work (A), descope T05 to
+> compile+link and carry the renderer to its own task (B, recommended), or re-evaluate the renderer
+> (C). **Do not freeze the RT64 patch set, vendor uam, or implement G1–G3 before that decision.**
 
 ## Open blockers
 
@@ -47,6 +48,8 @@
 | D-15 | **Opcode histogram withdrawn** from the public tree (`docs/m02/opcode-histogram.*`). Aggregate counts are almost certainly not protectable, but they are ROM-derived and §4 forbids ROM-derived data. Generator stays; its output path is now gitignored. Position §3 records the reasoning | 2026-12-10 |
 | D-16 | **ADR 0002 accepted.** Strategy B stands; evidence sections corrected after audit. T05 scope: full RT64 matrix first, **no `select()` patch**, three RT64 platform patches recorded, uam licensed and vendored. Owner chose the `__SWITCH__` header guard over installing `switch-sdl2` | 2026-12-10 |
 | D-17 | **Public notice obligations closed:** `LICENSES/` (GPL-3.0, MIT, Zlib, MPL-2.0), `THIRD_PARTY_NOTICES.md`, dated modification headers on both patches. Private LAN share path and the credential-name sentence redacted from published docs. No blanket repository licence — original material remains unlicensed until the owner decides | 2026-12-10 |
+| D-18 | **Architecture reaffirmed: stay on static recompilation.** The owner reassessed whether the matching decompilation (`mkst/sssv`) should become the production foundation and decided **no** — it still targets MIPS/VR4300, the 32-bit N64 ABI, big-endian data and libultra; its NON_MATCHING mode is not a native ARM64 source port, and switching would add 64-bit, pointer-layout, endianness, asset, overlay and system-integration work without removing the F3DEX/S2DEX rendering problem. `mkst/sssv` is a **technical reference only**, never a production codebase. ADR 0001 and ADR 0002 reaffirmed, not rewritten | 2026-12-10 |
+| D-19 | **T05 compile matrix recorded** (81 in-scope RT64 units: 54 clean / 27 failing at C++17; 3 root causes). Corrections: `char8_t` patch **withdrawn** (C++20 artifact — RT64 declares C++17), `-fno-exceptions` was a probe artifact, `sys/mman.h` added to the residual list, two hidden `static_assert`s found in `rt64_application_window.cpp`. **Renderer gate raised:** RT64 has no `DEKO3D` shader format, no HLSL→GLSL stage, and its descriptor layout needs 23 storage slots where 16 exist — none of which compile flags or vendoring can fix. T05 stops pending the owner's decision | 2026-12-10 |
 
 ## Session log
 
@@ -71,6 +74,7 @@
 | 2026-12-10 | gov | **D-14:** public repo kept with a bounded source-only scope. T04 commit re-authored from `SSSV agent <agent@local>` to `Hellsing <info@hellsing.dev>` (now `16d3cd6`); repo-local git identity pinned. Licensing §4, AGENTS.md, HANDOFF, RISKS updated to match |
 | 2026-12-10 | M03 | **T04 audit:** probe omitted `HLSL_CPU`/`FFX_GCC`; same 9 units re-run **886 → 2**. 86-of-221 unit sweep with correct defines: **50 clean / 36 failing** (SDL2 30, thread 1, `char8_t` 2, `zstd` 1, hasher 1). `select()` patch not required |
 | 2026-12-10 | gov | **D-15 / D-16 / D-17:** histogram withdrawn; ADR 0002 revised and accepted; `LICENSES/` + `THIRD_PARTY_NOTICES.md` + dated patch notices added; two personal-infrastructure disclosures redacted. Compliance findings and T05 scope recorded in M03 |
+| 2026-12-10 | M03 | **T05 gate:** full RT64 matrix recorded (`docs/m03/t05/compile-matrix.md`) — 81 in-scope units, 54 clean / 27 failing at C++17 under the real defines; include-path precedence proved worth 31 units; warnings deduplicated 674→17 (2 in RT64's own code). Three corrections to the accepted patch list. Renderer gate raised: shader-format, HLSL→GLSL and descriptor-capacity blockers verified against source; T05 stopped for owner decision |
 
 ---
 

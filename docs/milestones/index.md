@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile (stub) | `ACTIVE` | — | Stub NRO ✅ · runtime libs ✅ · interface decision ✅ (ADR 0002) · renderer link pending |
+| M03 | ARM64 compile (stub) | `BLOCKED` | M03-T05 renderer gate — owner decision | Stub NRO ✅ · runtime libs ✅ · interface decision ✅ (ADR 0002) · full RT64 matrix ✅ · **renderer gate open** |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |
@@ -38,6 +38,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | Blocker | Affects | Owner |
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
+| **T05 renderer gate** — RT64 has no `DEKO3D` shader format, no HLSL→GLSL stage, and a 23-vs-16 descriptor-slot mismatch | M03 → M04/M05 | **user** |
 
 ## M00 retrospective
 

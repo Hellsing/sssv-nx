@@ -104,5 +104,10 @@ Any of these reopens a decision rather than patching around it:
 1. Uber-only raster performance on GM20B is unacceptable → ADR 0001.
 2. SPIRV-Cross GLSL output is unusable for a shader that cannot be avoided → ADR 0001.
 3. `plume_deko3d` cannot cover RT64's RHI surface → ADR 0001.
+   **Evaluated 2026-12-10 at the T05 gate: trigger *not* fired as worded.** The backend implements the
+   interface and compiles clean against it. What was measured instead is a *capacity* mismatch —
+   RT64's raster descriptor set needs 23 storage ranges where 16 slots exist — recorded as G3 in
+   [`m03/t05/integration-gate.md`](m03/t05/integration-gate.md). Whether that warrants reopening
+   ADR 0001 is an owner decision.
 4. `RECOMP_FUNC_WEAK` cannot be solved without forking the runtime → new ADR.
 5. License reply forbids distribution → M10/M11 scope changes.

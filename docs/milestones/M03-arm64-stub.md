@@ -88,7 +88,7 @@ SSSVRecompiled.nro / .elf
 | T02 | `switch/` CMake root + libnx stub `.nro` | T01 | **done** |
 | T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
 | T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **done** — ADR 0002 accepted (D-16) |
-| T05 | deko3d backend + uam shader path | T04 | yes (bounded) |
+| T05 | deko3d backend + uam shader path | T04 | **blocked at renderer gate** — matrix done, decision required |
 | T06 | Full link with stub entrypoint + symbol audit | T03/T05 | yes |
 | T07 | Docs, corrections, closure | all | user accepts |
 
@@ -235,6 +235,48 @@ revision record and the corrected T05 scope.
 
 ### T05 — deko3d backend and uam shader path
 
+**Status 2026-12-10 — step 1 done, then STOPPED at the renderer gate.**
+
+Step 1 is complete: the full RT64 matrix exists at
+[`../m03/t05/compile-matrix.md`](../m03/t05/compile-matrix.md). 81 in-scope units, enumerated from the
+`SOURCES` list rather than a glob; **54 clean / 27 failing** at `-std=gnu++17` under RT64's own
+defines. Three root causes: SDL window header (24 units), `sys/mman.h` (2), thread
+`static_assert` (1). The include-path substitution is proved load-bearing: 31 units separate the
+vendored interface from RT64's own.
+
+**Four corrections to the scope below, from measurement:**
+
+1. **The `char8_t` patch is withdrawn.** Those sites fail only at C++20; RT64 declares
+   `CMAKE_CXX_STANDARD 17` (`CMakeLists.txt:3`). The RT64 target takes C++17. A C++20 build also
+   trips a GCC 16.1.0 internal compiler error in `rt64_dynamic_libraries.cpp`, which is a toolchain
+   defect, not a source one.
+2. **`sys/mman.h` is a real residual the list did not contain** — `common/rt64_mapped_file.h:12`.
+   Fixed by putting the existing `switch/compat` shim on the RT64 include path, not by an RT64 patch.
+3. **`rt64_application_window.cpp` needs body-level arms, not only an include guard**: it carries
+   its own `static_assert(false)` at `:125` and `:160`, masked by the SDL include failure.
+4. **`pthread_setname_np` must not be used.** It compiles under `_GNU_SOURCE` and fails to link —
+   the symbol is in no devkitA64 archive. Verified by an AArch64 link probe.
+
+**Why T05 stopped.** Step 6's acceptance ("shader blobs are deterministic") is unreachable, and not
+for a vendoring reason. Three blockers were verified against the pinned source:
+
+- **G1** — RT64 has no `RenderShaderFormat::DEKO3D` arm anywhere. Its `CREATE_SHADER_INPUTS` yields
+  `nullptr, 0` off Windows/Apple (`rt64_shader_library.cpp:168-174`) and `RasterShaderUber` hits
+  `default: assert(false); return;` (`rt64_raster_shader.cpp:439-441`), while the backend rejects
+  any non-`DEKO3D` shader (`plume_deko3d.cpp:2025`) and reports `shaderFormat = DEKO3D`
+  (`:3408`). Every `createShader` returns `nullptr`.
+- **G2** — uam consumes GLSL; the backend's blob is GLSL + optional DKSH
+  (`plume_deko3d.cpp:2029-2044`). RT64 produces HLSL and SPIR-V; no HLSL/SPIR-V→GLSL stage exists in
+  any of the three trees, and the binding-renumbering tool the backend's contract depends on
+  (`tools/deko3d_glsl.py`, cited at `plume_deko3d.cpp:2954`) is absent.
+- **G3** — RT64's raster set 0 declares **23 storage-buffer ranges** (`rt64_descriptor_sets.h:216-285`);
+  the backend keeps 16 slots per stage and one image table per command buffer
+  (`plume_deko3d_commands.cpp:1248-1252`, `:1196-1216`). Seven bindings are truncated and sets 1–3
+  hide set 0. No shader toolchain fixes this.
+
+Full evidence and the three options: [`../m03/t05/integration-gate.md`](../m03/t05/integration-gate.md).
+Steps 2–7 below are **not** started: no vendoring, no patch set frozen, no uam.
+
 **Scope** (corrected 2026-12-10, D-16). Measure before vendoring:
 
 1. **Full RT64 matrix under the correct defines.** All source units (not the 9-unit sample), with
@@ -294,7 +336,8 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] `switch/CMakeLists.txt` builds a libnx stub NRO (T02)
 - [x] `ultramodern` + `librecomp` compile for aarch64 (T03)
 - [x] RT64 × `plume_deko3d` interface decision recorded (T04) — **ADR 0002 accepted 2026-12-10 (D-16)**
-- [ ] deko3d backend + uam shaders link (T05)
+- [x] Full RT64 compile matrix recorded, every residual classified (T05 step 1) — [`../m03/t05/compile-matrix.md`](../m03/t05/compile-matrix.md)
+- [ ] deko3d backend + uam shaders link (T05 steps 2–7) — **blocked at the renderer gate**, decision required
 - [ ] Full stub link + symbol audit (T06)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)
 - [ ] Docs updated; governance tree clean (T07)
@@ -308,7 +351,8 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 |---|---|---|
 | plume interface divergence | **Resolved by measurement (T04)** — a strict superset relation, not divergent forks | T04 evidence: `docs/m03/t04/interface-spike.md`; ADR 0002 proposes the sa2-nx interface |
 | uam must be vendored, not invoked | **Medium–High** — `plume_deko3d` links uam via `uam_api.h`; devkitPro ships only `uam.exe`. New build surface; MPL-2.0 asserted with no text upstream | T05: vendor uam + `uamlib` after a file-level license audit; `LICENSES/MPL-2.0.txt` already present |
-| **RT64 has no Switch platform layer** (SDL2 window include, thread `static_assert`, `char8_t`, `zstd`) | **High** — 36 of 86 units fail under correct defines, incl. every `gbi/` file | T05: recorded patch set against the MIT pin; full matrix first. Owner chose header guard over installing `switch-sdl2` |
+| **RT64 has no Switch platform layer** (SDL2 window include, thread `static_assert`, `char8_t`, `zstd`) | **High** — measured 27 of 81 units fail at C++17; `char8_t` withdrawn | T05: recorded patch set; full matrix done. Owner chose header guard over installing `switch-sdl2` |
+| **RT64 cannot drive the deko3d backend at all** (no `DEKO3D` shader format, no HLSL→GLSL stage, 23 storage ranges vs 16 slots) | **Critical** — every `createShader` returns `nullptr`; verified statically, not by execution | [`../m03/t05/integration-gate.md`](../m03/t05/integration-gate.md); **owner decision required** before any further T05 work |
 | **RT64 interface divergence** | **Resolved** — strict superset; 0 changed signatures | ADR 0002 accepted |
 | uam source vs binary | Medium | `uam.exe` cannot serve this backend; vendor source with license review |
 | sljit JIT on Horizon | Medium | Exclude `LiveRecomp` from the MVP if precompiled code is enough |
@@ -344,5 +388,15 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 | 2026-12-10 | T04 | 86-of-221 unit sweep, correct defines, `contrib/`+`gui/` excluded | **50 clean / 36 failing** — SDL2 30, thread 1, `char8_t` 2, `zstd` 1, texture hasher 1 |
 | 2026-12-10 | gov | full-history audit of public `42e8913` | no ROM, binary, `SSSV_Recomp` code, GLideN64 or secret in any commit; 2 personal-infrastructure disclosures found |
 | 2026-12-10 | gov | licence-notice audit vs `LICENSES/` and patch headers | GPL-3.0 §5(a)/§4 and zlib clause 2 unmet → corrected same day |
+| 2026-12-10 | T05 | `compile_matrix.ps1` over the `SOURCES`-derived inventory, `-DHLSL_CPU -DFFX_GCC`, `contrib/`+`gui/` excluded | **81 in-scope units: 54 clean / 27 failing** at `gnu++17` |
+| 2026-12-10 | T05 | same run at `-std=gnu++20` | 51 clean / 30 failing — adds 2 `char8_t` units and 1 GCC ICE; **`char8_t` patch withdrawn** |
+| 2026-12-10 | T05 | `-Pass rt64iface` control (RT64's own plume copy at normal precedence) | 23 clean / 58 failing; **31 units** are exactly the interface category — precedence is load-bearing |
+| 2026-12-10 | T05 | warning deduplication over all 81 logs | 674 raw lines → **17 distinct**; 672 are one `hlslpp` header family, **2** are RT64's own code |
+| 2026-12-10 | T05 | `Get-ChildItem <rt64>/src` inventory vs CMake `SOURCES` regex | 591 files on disk = 81 in scope + 4 tools + 2 platform + 504 out of scope; no unclassified unit |
+| 2026-12-10 | T05 | `createShader` path read: `rt64_shader_library.cpp:156-174`, `rt64_raster_shader.cpp:416-442`, `plume_deko3d.cpp:2025,3408` | **G1** — no `DEKO3D` arm; every shader is `nullptr` |
+| 2026-12-10 | T05 | `plume_deko3d.cpp:2029-2044,2954`; `deko3d_glsl.py` absent from both trees | **G2** — uam takes GLSL; no HLSL/SPIR-V→GLSL stage exists |
+| 2026-12-10 | T05 | `rt64_descriptor_sets.h:216-285` counted; `plume_deko3d_commands.cpp:1248-1252,1196-1216` | **G3** — 23 storage ranges vs 16 slots; one image table per command buffer |
+| 2026-12-10 | T05 | `sa2-nx/THIRD_PARTY_NOTICES.md:29-30` read | `plume_deko3d*` MIT confirmed at repository level; "no grant" claim rejected |
+| 2026-12-10 | T05 | AArch64 link probe for `pthread_setname_np` | declared under `_GNU_SOURCE`, **absent from every archive** — link failure, not a shortcut |
 
 Logs: `C:\tools\sssv-m02\logs` (shared with M02; M03 uses `C:\tools\sssv-m03`).

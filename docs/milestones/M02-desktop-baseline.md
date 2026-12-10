@@ -84,7 +84,7 @@ Dependencies are listed explicitly; the sequence is **not** linear where paralle
 | T05 | N64Recomp / RSPRecomp build | T03 | no | **done** |
 | T06 | MIPS patches ELF | T03 | no | **done** |
 | T07 | ROM-dependent codegen | T01, T04, T05 | yes | **done** |
-| T11 | Opcode histogram + coverage | T07 | yes | pending |
+| T11 | Opcode histogram + coverage | T07 | yes | **done** |
 | T08 | Patch recompilation + `file_to_c` | T06, T07 | no | in progress (via T09) |
 | T09 | Desktop CMake configure/build | T07, T08 | no | in progress |
 | T10 | Desktop first run | T09 | yes | pending |
@@ -256,8 +256,11 @@ section descriptors in `SSSVRecompSyms/sssv.us.syms.toml` and counts 6-bit prima
 SPECIAL/SPECIAL2/SPECIAL3 breakdown. `--dump-context` is not available for this configuration, so
 the ROM is the source of truth.
 
-**Acceptance.** Histogram committed under `docs/m02/`; every unsupported opcode accounted for;
-function coverage reconciled against the dump counts.
+**Acceptance — met.** `docs/m02/opcode-histogram.md` and `.csv`: 3 sections, **1,812 functions**
+(matching codegen), **315,861 instruction words**; 42 primary opcodes and 34 SPECIAL functs, all
+mapped; **0 SPECIAL2**, 0 unknown. Two runs produced byte-identical Markdown
+(SHA-256 `3eabf439…3497`). No unsupported instruction was encountered — codegen would have
+failed otherwise.
 
 **Stop.** An unsupported instruction is required by the game → escalate, do not patch around it.
 
@@ -347,7 +350,7 @@ Definition of done, quoted from `MASTER_PLAN.md:72`:
 - [x] N64Recomp/RSPRecomp built at `81213c18`; nested `2b6f0568` not used (T05)
 - [x] `patches.elf` built with the libdragon ABI (T06)
 - [x] Codegen outputs and RSP diff recorded (T07)
-- [ ] Opcode histogram committed (T11)
+- [x] Opcode histogram committed (T11)
 - [ ] Patch artifacts generated (T08)
 - [ ] `SSSVRecompiled.exe` built; dependents captured (T09)
 - [ ] First run evidenced with log + screenshot (T10)
@@ -388,5 +391,6 @@ Definition of done, quoted from `MASTER_PLAN.md:72`:
 | 2026-12-10 | T05 | `cmake --build ... --target N64RecompCLI RSPRecomp` | 58/58, exit 0; both `.exe` run |
 | 2026-12-10 | T06 | `make ... CC=mips64-elf-gcc LD=mips64-elf-ld`; `readelf -h` | ELF32 BE MIPS; 158,032 bytes; flags `0x20001101` |
 | 2026-12-10 | T07 | `N64Recomp sssv.us.toml`; `RSPRecomp aspMain.toml` | 1812 functions; 37 files; RSP identical (no diff) |
+| 2026-12-10 | T11 | `python tools/m02/opcode_histogram.py ...` | 315,861 words; 42 primary / 34 SPECIAL; 0 unknown; two-run hash identical |
 
 Logs: `C:\tools\sssv-m02\logs\` (outside the repository).

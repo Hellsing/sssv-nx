@@ -1,0 +1,44 @@
+# Milestones — state table
+
+Authoritative pointer: [../PROGRESS.md](../PROGRESS.md). This file is the index; `PROGRESS.md` says who is doing what right now.
+
+## States
+
+`PENDING` → `ACTIVE` → { `BLOCKED` | `AWAITING_HARDWARE` | `REVIEW` } → `DONE`
+
+A milestone reaches `DONE` only with the evidence its definition of done requires. Compilation is not evidence.
+
+## Table
+
+| ID | Milestone | State | Blocking input | Evidence required |
+|---|---|---|---|---|
+| M00 | Bootstrap & governance | `ACTIVE` | — | State files + pin verification + variant count + ADR approval |
+| M01 | Toolchain smoke test | `PENDING` | System installs; **disk space** | `hello-nx.nro` artifact + hardware launch log |
+| M02 | Desktop baseline | `BLOCKED` | **ROM** + MIPS toolchain | Build log, startup log, opcode histogram |
+| M03 | ARM64 compile (stub) | `PENDING` | M01 | aarch64 ELF + link map |
+| M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
+| M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
+| M06 | First playable | `PENDING` | M05 | Human level-completion record |
+| M07 | Persistence & lifecycle | `PENDING` | M06 | Power-cycle test record |
+| M08 | Full gameplay | `PENDING` | M07 | Full playthrough record |
+| M09 | Performance | `PENDING` | M08 | Frame-time percentiles |
+| M10 | Release readiness | `PENDING` | M09 | Reproducible build audit |
+| M11 | Publication | `BLOCKED` | **License reply** | Written permission on file |
+
+## Transition rules
+
+- **`ACTIVE` requires a milestone file.** No milestone starts without a task breakdown in this directory.
+- **`DONE` requires the evidence cell to be filled** with a real path or a pasted command output.
+- **`BLOCKED` must name the blocker and its owner.** "Waiting" alone is not a state.
+- **`AWAITING_HARDWARE` is the only state an agent may declare alone.** Everything else needs the user's acceptance.
+- **`PENDING` milestones do not get task lists.** Write them when they activate.
+
+## Current blockers
+
+| Blocker | Affects | Owner |
+|---|---|---|
+| No ROM | M02 | user |
+| No toolchain installed | M01 | user (needs approval) |
+| Disk free below the 30 GB target | M01 | user |
+| No physical Switch | M04+ | user |
+| No license reply | M11 | user (deferred by decision) |

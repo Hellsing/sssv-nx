@@ -1,0 +1,70 @@
+# AGENTS.md
+
+Operational contract for any agent session working in this repository.
+
+## What this project is
+
+**SSSVRecomp-NX** — a native Nintendo Switch port of *Silicon Valley* (N64, US 1.0), built by recompiling game code to ARM64 and reusing `SSSV_Recomp`'s output. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
+
+**Current state: pre-code.** Documentation and planning only. There is no port code, no toolchain, no ROM in the tree.
+
+## Read order when starting a session
+
+1. `docs/PROGRESS.md` — current milestone, current task, next action. **Start here.**
+2. `docs/HANDOFF.md` — what the last session did and what it left unfinished.
+3. `docs/milestones/index.md` — the state table.
+4. The current milestone file in `docs/milestones/`.
+5. Only then load deeper docs (`MASTER_PLAN.md`, `RISKS.md`, ADRs) as the task requires.
+
+Do not read the whole `docs/` tree by default. It is written to be loaded on demand.
+
+## Hard rules
+
+| Rule | Reason |
+|---|---|
+| **Never commit ROM data or ROM-derived files.** `*.z64`, `RecompiledFuncs/`, `RecompiledPatches/`, `patches.bin`, `patches.elf` | `docs/licensing/position.md` §3. Gitignored — do not override |
+| **Nothing is distributed** — no push, no release, no upload, no public mirror | Upstream `SSSV_Recomp` has **no license**. Blocks M11 |
+| **No GLideN64 in any artifact** | GPL-2.0-only, incompatible with the GPL-3.0 runtime |
+| **No model or provider overrides** in any configuration | Project constraint |
+| **Do not modify global user config** (`~/.config/opencode`, `~/.claude`, ECC) | Out of scope for this repo |
+| **No invented commands, versions, or file paths** | Every claim in `docs/` names its evidence |
+| **Never mark a hardware test passed without a human running it** | Evidence rule below |
+
+## Evidence rule
+
+A milestone is **not** passed because it compiles or because an agent says so.
+
+- Host-side checks: paste the actual command and its actual output.
+- Hardware checks: require a named human test with logs or screenshots attached.
+- If a check could not run, record it as `NOT PERFORMED` with the blocking dependency. Never as "should work".
+
+## Approval gates
+
+Ask before:
+
+- running system-wide installers (`winget`, `pacman`, `dkp-pacman`)
+- adding a git remote or pushing anywhere
+- deleting or rewriting files outside `docs/`
+- accepting an ADR or closing a milestone
+- sending anything off-machine (email, issue, upload)
+
+## Definition of done for a task
+
+1. The deliverable exists at the path the milestone file names.
+2. Its verification command has been run, and the output recorded in the milestone file or `PROGRESS.md`.
+3. `git status --short` is clean after committing.
+4. `docs/PROGRESS.md` points at exactly **one** next action.
+
+## Do not touch
+
+| Path | Why |
+|---|---|
+| `docs/adr/0001-*.md` | Decision record. Supersede with a new ADR, don't edit history |
+| `.gitignore` / `.gitattributes` | Protect the ROM and line endings. Changes need a stated reason |
+| `docs/deps.lock.md` pins | Changing a pin requires re-running its §6 verification |
+
+## Repository facts
+
+- Branch `main`, no remote configured.
+- Upstream reference: `Cellenseres/SSSV_Recomp` @ `a4dbfe4` — read-only, never committed here.
+- Build tree is expected **inside OneDrive** by owner decision. See `docs/RISKS.md` R8 for the accepted mitigations.

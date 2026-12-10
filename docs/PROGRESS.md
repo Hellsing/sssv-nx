@@ -8,21 +8,22 @@
 
 | Field | Value |
 |---|---|
-| **Milestone** | `M01` — Toolchain smoke test |
-| **State** | M00 `DONE` · M01 `ACTIVE` (T06 verified 2026-12-10; T07 close-out awaits approval) |
-| **Last task** | M01-T06 — verified 8/8 PASS; image requirement waived by the owner |
-| **Blocked by** | T07 close-out approval |
+| **Milestone** | `M02` — Desktop baseline |
+| **State** | M01 `DONE` (accepted 2026-12-10) · M02 `BLOCKED` |
+| **Last task** | M01-T07 — M01 closed: packages, PATH and frozen artifact re-verified; retrospective recorded |
+| **Blocked by** | US 1.0 ROM (M02); repo bootstrap/remote decision |
 
 ## Next action
 
-> **One action only:** start M01-T07 on approval — close-out updates (deps check, install size, state docs). Do not begin it without approval.
+> **One action only:** obtain the SSSV US 1.0 ROM and verify its hash `0x912A068AADB0D0C5`; no M02 work starts without it.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
 | SSSV US 1.0 ROM not available | M02 | user | hash `0x912A068AADB0D0C5` |
-| T07 close-out approval | M01 | user | T06 verified; images waived |
+| Repo bootstrap/remote undecided | M02 | user | M00-T03; no remote configured |
+| Desktop toolchain incomplete | M02 | user | Windows CMake/Ninja, libdragon MIPS64, N64Recomp; installs need approval |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
 ## Decisions on record
@@ -36,6 +37,7 @@
 | D-5 | **M01 disk decision:** install M01 dependencies only. 125.74 GB free measured on C:; no cleanup, no relocation. 20 GB free-space guardrail replaces the 30 GB target | 2026-12-10 |
 | D-6 | **M01 toolchain:** devkitPro 3.0.3 installer + `pacman` inside `C:\devkitPro\msys2`. Installer's machine-PATH prepend removed (global `make`/`link` shadowing); PATH restored from backup. T03 criteria amended to `elf2nro`, `pacman`, absolute GCC path | 2026-12-10 |
 | D-7 | **Smoke build convention:** artifacts under `out/smoke`; identity = 12-char HEAD + `-dirty`; `SOURCE_DATE_EPOCH` fixes the UTC stamp; `Makefile`/`*.mk` pinned to LF | 2026-12-10 |
+| D-8 | **M01 closed.** T06 accepted with an explicit image/observation waiver; frozen NRO `dc28e399…4cd1` retained as the hardware-tested artifact | 2026-12-10 |
 
 ## Session log
 
@@ -48,6 +50,7 @@
 | 2026-12-10 | M01 | Incident: unbounded grep (lost path operand + login-shell CWD) scanned the profile; process tree killed; AGENTS.md search-scope rule added |
 | 2026-12-10 | M01 | T05 verified: two clean builds byte-identical; NRO header/segments/assets validated; artifact frozen for T06 |
 | 2026-12-10 | M01 | T06 verified: 8/8 PASS on `d35a8ee2152e`; image/observation requirement waived by owner; M01 open for T07 |
+| 2026-12-10 | M01 | M01 closed: T07 re-verified packages, PATH and frozen artifact; retrospective recorded; M02 blocked on ROM |
 
 ---
 

@@ -1,6 +1,6 @@
 # M01 — Switch toolchain and minimal NRO bring-up
 
-- **State:** `ACTIVE` — opened 2026-12-10
+- **State:** `DONE` — accepted 2026-12-10 (T06 hardware verified, T07 closed)
 - **Gate type:** toolchain + artifact + **human hardware test**
 - **Owner:** agent for T01–T05, T07; hardware test executed by the user at T06
 
@@ -311,7 +311,7 @@ All segment and asset ranges are inside the file; the codebin is contiguous.
 
 ---
 
-### T06 — Physical hardware validation 🔒 *human*
+### T06 — Physical hardware validation ✅ *human*
 
 | Item | Value |
 |---|---|
@@ -338,7 +338,7 @@ Screenshot or photo of launch screen and of a post-input screen, attached. On cr
 
 **If the screen stays black:** `consoleInit` failed (renderer/framebuffer init); the app does not surface a diagnostic for that path. Record it as a FAIL and stop.
 
-**State:** after T05 the milestone moves to `AWAITING_HARDWARE` — the only state an agent may declare alone. `DONE` requires the eight results from a named human, with the evidence below.
+**State:** after T05 the milestone moved to `AWAITING_HARDWARE` — the only state an agent may declare alone. `DONE` required the eight results from a named human, with the evidence below.
 
 **Result — user report, 2026-12-10 (accepted):**
 
@@ -355,17 +355,23 @@ Tester: project owner, via session report. The report cites build `d35a8ee2152e`
 | T06-7 | Zweiter Start funktioniert ebenfalls | PASS |
 | T06-8 | Keine Abstürze, Freezes oder unerwarteten Systemfehler | PASS |
 
-**Evidence waiver:** on 2026-12-10 the project owner explicitly waived the launch/post-input image requirement and the free-text observations. The eight results above are accepted as the T06 evidence; no images will be attached. **T06 is VERIFIED on this basis.** M01 remains open for T07 close-out, which is not yet authorized.
+**Evidence waiver:** on 2026-12-10 the project owner explicitly waived the launch/post-input image requirement and the free-text observations. The eight results above are accepted as the T06 evidence; no images will be attached. **T06 is VERIFIED on this basis.** T07 close-out is recorded below.
 
 ---
 
-### T07 — Close-out
+### T07 — Close-out ✅
 
-- Confirm `deps.lock.md` §4 still matches `pacman -Q` (measured versions were filled there at T03).
-- Record measured install size and free space after install.
-- `PROGRESS.md` → M01 `DONE`, exactly one next action (M02 desktop baseline vs ROM availability).
-- `HANDOFF.md` rewritten.
-- Forward findings, **not implemented here**: M02 needs the upstream clone + ROM and depends on the undecided repo-bootstrap/remote question (M00-T03); RT64 SPIR-V enumeration belongs to M03; MSVC Build Tools already present for the desktop baseline; single physical disk is a single point of failure for the M10 artifact backup; build trees must never live on `L:`.
+**Closed 2026-12-10.**
+
+- `deps.lock.md` §4 re-confirmed against `pacman -Q`: every listed version matches. `pacman -Q | sort` is byte-identical to the T03 archive (`out/dkp-packages.txt`, 173 packages); `pacman -Qu` = 0.
+- Install size: `du -sh /c/devkitPro` = **1.1 G**; pacman cache 198 M. Disk free at close: **126.9 GB** of 475.52 GB. Pre-install free space was 125.73 GB; other system activity changed free space between sessions, so the delta is not a clean measure of the install.
+- No unauthorized dependency or environment change: package set unchanged since T03; machine PATH still matches the pre-install backup (18 entries, no devkitPro entry); user PATH unchanged; global `make` resolves to Embarcadero; only `DEVKITPRO`, `DEVKITARM`, `DEVKITPPC` were added (accepted deviation).
+- Frozen NRO re-verified: **215,237 bytes**, SHA-256 `dc28e3995940e570b8665834899c2cdcbe8000df057ea05c6087d93f711f4cd1`, id `d35a8ee2152e`, timestamp `2026-12-10T11:00:00Z`. Not rebuilt or replaced.
+- T06 report and explicit image/observation waiver preserved; no re-test and no reinstated requirement.
+- Deviations reviewed: T03 criteria amendment (approved), installer PATH prepend removed (approved), `.gitattributes` LF pins (stated reason), `switch-dev` group composition (accepted), MSYS-style `DEVKITPRO` (accepted), reproducibility controls (accepted). None unaddressed.
+- State docs updated; M01 `DONE`.
+
+**Forward findings (not implemented):** M02 needs the ROM, the repo bootstrap/remote decision (M00-T03), Windows CMake/Ninja and the libdragon MIPS toolchain; RT64 SPIR-V enumeration belongs to M03; MSVC Build Tools 2019/2022/2026 are present; the single physical disk is the M10 artifact-backup risk; build trees must never live on `L:`.
 
 ## Operational incident — 2026-12-10 (unbounded grep)
 
@@ -401,8 +407,20 @@ reached the runtime as `grep.exe -rn PrintConsole*` with **no path operand**. `g
 - [x] Toolchain installed and verified (T03) — 2026-12-10
 - [x] Clean build produces AArch64 ELF and valid NRO (T04, T05)
 - [x] Checksums and build configuration recorded (T05)
-- [ ] Physical hardware test passed by the user (T06)
-- [ ] State docs updated, one next action (T07)
+- [x] Physical hardware test passed by the user (T06)
+- [x] State docs updated, one next action (T07)
+
+---
+
+## M01 retrospective
+
+1. **Isolate toolchain environments.** The installer wanted to prepend its MSYS2 `bin` to the global machine PATH, which shadowed `make`, `link` and Windows tools. Installing under `C:\devkitPro` and building from its own shell kept the host environment intact.
+2. **Verify working directory and actual argv across shell boundaries.** `bash --login` starts in `/home/laris`, and nested quoting through PowerShell can drop operands. One `grep -rn` lost its path and scanned the user profile. Explicit `cd`, explicit path operands, bounded output.
+3. **Scope recursive searches.** Repository root or named source directories, or `git grep`; never the profile, `AppData` or a filesystem root.
+4. **Distinguish installed tooling from installer behaviour.** Installer 3.0.3 is a 2018 downloader; the packages it installed are current (GCC 16.1.0, libnx 4.12.0). Judge the toolchain by `pacman -Q`, not by the installer version.
+5. **Require reproducible artifact identities.** Fixed `SOURCE_DATE_EPOCH`, `-ffile-prefix-map`, and a short-HEAD `-dirty` marker produced two byte-identical builds and an honest dirty-tree artifact.
+6. **Compilation, linking, packaging and execution are separate gates.** A valid `.nro`, matching hashes and a valid header do not prove execution; only T06 did.
+7. **Preserve hardware evidence and record waivers explicitly.** The T06 image/observation requirement was waived by the owner in writing; the eight results are the accepted evidence, and no visual evidence is implied.
 
 ---
 

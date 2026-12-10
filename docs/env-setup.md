@@ -1,9 +1,9 @@
 # Environment setup — Windows build host
 
-- **Status:** M0-7 / M0-8 record
+- **Status:** M0-7 / M0-8 record; §1 and §6 updated at M01 (2026-12-10)
 - **Date:** 2026-12-10
 
-Target: a Windows host that can build both the desktop baseline and the Switch `.nro` from the same tree, without OneDrive in the path.
+Target: a Windows host that can build both the desktop baseline and the Switch `.nro` from the same tree. The build tree stays inside OneDrive by decision D-1, with the R8 mitigations.
 
 ---
 
@@ -13,13 +13,13 @@ Target: a Windows host that can build both the desktop baseline and the Switch `
 |---|---|
 | Git | ✅ `2.56.1.windows.2` |
 | Git LFS | ✅ `3.8.1` |
-| CMake | ❌ **not installed** |
+| CMake | ⚠️ Windows CMake not installed; MSYS2 carries 4.5.1 inside `C:\devkitPro` |
 | Ninja | ❌ **not installed** |
-| MSYS2 | not verified |
-| devkitPro / devkitA64 | not verified |
-| libdragon MIPS toolchain | not verified |
+| MSYS2 | ✅ bundled with devkitPro at `C:\devkitPro\msys2` |
+| devkitPro / devkitA64 | ✅ installed 2026-12-10 — GCC 16.1.0 |
+| libdragon MIPS toolchain | ❌ **not installed** |
 
-Everything below is therefore an install plan, not a record of what exists.
+§6 is now a verified record for the Switch toolchain; the remaining sections are still install plans.
 
 ---
 

@@ -6,7 +6,7 @@ Operational contract for any agent session working in this repository.
 
 **SSSVRecomp-NX** — a native Nintendo Switch port of *Silicon Valley* (N64, US 1.0), built by recompiling game code to ARM64 and reusing `SSSV_Recomp`'s output. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
-**Current state: pre-code.** Documentation and planning only. There is no port code, no toolchain, no ROM in the tree.
+**Current state: M01 closed (2026-12-10).** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. No game code, runtime, renderer or ROM is in the tree. M02 is blocked on the ROM.
 
 ## Read order when starting a session
 

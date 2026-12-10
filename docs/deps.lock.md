@@ -94,7 +94,7 @@ Do not send this upstream without discussing intent first.
 
 `SDL2_VERSION` default in CI is `2.30.3` for the *desktop* build. That is a different number from the devkitPro `switch-sdl2` 2.28.5 and should not be mixed up.
 
-Switch package versions above were recorded 2026-12-10 from `pacman -Q` inside `C:\devkitPro\msys2`; the full archive is `out/dkp-packages.txt` (173 packages). The installer version 3.0.3 is unrelated to package versions.
+Switch package versions above were recorded 2026-12-10 from `pacman -Q` inside `C:\devkitPro\msys2`; the full archive is `out/dkp-packages.txt` (173 packages). The installer version 3.0.3 is unrelated to package versions. Re-confirmed at M01-T07: `pacman -Q | sort` is identical to that archive and `pacman -Qu` = 0.
 
 ---
 

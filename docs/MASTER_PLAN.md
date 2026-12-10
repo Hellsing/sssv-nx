@@ -1,7 +1,7 @@
 # Master plan — roadmap M00→M11
 
 - **Status:** living document
-- **Current state:** M01 active. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
+- **Current state:** M01 closed (2026-12-10). M02 is blocked on the ROM. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
 
 ---
 
@@ -27,7 +27,7 @@ Every milestone has exactly one state:
 | ID | Milestone | Gate type | State |
 |---|---|---|---|
 | M00 | Bootstrap & governance | Documents + verification records | `DONE` |
-| M01 | Toolchain smoke test | Cross-compile a `sssvnx-smoke.nro` | `ACTIVE` |
+| M01 | Toolchain smoke test | Cross-compile a `sssvnx-smoke.nro` | `DONE` |
 | M02 | Desktop baseline | Reproduce upstream build with ROM | `BLOCKED` (needs ROM) |
 | M03 | ARM64 compile, stub entrypoint | ELF links against real runtime | `PENDING` |
 | M04 | Runtime bring-up | Boots on hardware, 60 s stable | `PENDING` |

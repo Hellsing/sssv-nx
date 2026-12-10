@@ -9,20 +9,20 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M01` — Toolchain smoke test |
-| **State** | M00 `DONE` (accepted 2026-12-10) · M01 `ACTIVE` |
-| **Last task** | M01-T04 — smoke app builds; AArch64 ELF + NRO, 0 warnings |
-| **Blocked by** | — (next: M01-T05) |
+| **State** | M00 `DONE` · M01 `AWAITING_HARDWARE` (T05 verified 2026-12-10) |
+| **Last task** | M01-T05 — two clean builds, byte-identical; NRO structurally validated |
+| **Blocked by** | physical hardware test authorization (T06) |
 
 ## Next action
 
-> **One action only:** start M01-T05 on approval — clean rebuild from the committed tree, record ELF/NRO hashes and artifact evidence; do not begin it without approval.
+> **One action only:** run M01-T06 on authorization — copy `out/smoke/sssvnx-smoke.nro` (SHA-256 `dc28e399…4cd1`) to `sdmc:/switch/` and execute the eight hardware cases. No T06 result is assumed.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
 | SSSV US 1.0 ROM not available | M02 | user | hash `0x912A068AADB0D0C5` |
-| No physical Switch | M04+ | user | |
+| Hardware test not authorized | M01-T06 | user | eight-case protocol in the milestone file |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
 ## Decisions on record
@@ -46,6 +46,7 @@
 | 2026-12-10 | M01 | T03 verified: devkitPro 3.0.3 + `switch-dev` (GCC 16.1.0, libnx 4.12.0, 173 packages); installer PATH prepend reverted; criteria amended |
 | 2026-12-10 | M01 | T04 verified: smoke app builds AArch64 ELF + NRO, 0 warnings; reviews applied; `.gitattributes` pins Makefile to LF |
 | 2026-12-10 | M01 | Incident: unbounded grep (lost path operand + login-shell CWD) scanned the profile; process tree killed; AGENTS.md search-scope rule added |
+| 2026-12-10 | M01 | T05 verified: two clean builds byte-identical; NRO header/segments/assets validated; artifact frozen for T06 |
 
 ---
 

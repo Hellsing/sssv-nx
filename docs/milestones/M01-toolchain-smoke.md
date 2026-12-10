@@ -242,26 +242,72 @@ SOURCE_DATE_EPOCH=1796900400 make -C switch/smoke -j4
 
 ---
 
-### T05 — Build and artifact verification
+### T05 — Build and artifact verification ✅
+
+**Verified 2026-12-10.** Source revision **`d35a8ee2152e`** (the governance commit), work tree clean before and after both builds.
+
+**Build configuration.** devkitA64 GCC 16.1.0, binutils 2.46.0.20260210, libnx 4.12.0-1, switch-tools 1.13.1-1, GNU Make 4.4.1-3, `SOURCE_DATE_EPOCH=1796900400`.
+
+**Commands (actual, twice, each preceded by `make clean`):**
 
 ```bash
-cd /c/Users/laris/OneDrive/Dokumente/SSSV/switch/smoke
-mkdir -p ../../out/smoke
-export SOURCE_DATE_EPOCH=1796900400   # 2026-12-10T12:00:00+01:00
-make -j"$(nproc)" 2>&1 | tee ../../out/smoke/build-1.log
-sha256sum ../../out/smoke/sssvnx-smoke.elf ../../out/smoke/sssvnx-smoke.nro | tee -a ../../out/smoke/build-1.log
-make clean
-make -j"$(nproc)" 2>&1 | tee ../../out/smoke/build-2.log
-sha256sum ../../out/smoke/sssvnx-smoke.elf ../../out/smoke/sssvnx-smoke.nro | tee -a ../../out/smoke/build-2.log
+cd /c/Users/laris/OneDrive/Dokumente/SSSV
+export SOURCE_DATE_EPOCH=1796900400
+make -C switch/smoke clean
+make -C switch/smoke -j"$(nproc)" 2>&1 | tee out/smoke/build-1.log
+sha256sum out/smoke/sssvnx-smoke.elf out/smoke/sssvnx-smoke.nro out/smoke/sssvnx-smoke.nacp out/smoke/sssvnx-smoke.map > out/smoke/hashes-1.txt
+
+make -C switch/smoke clean
+make -C switch/smoke -j"$(nproc)" 2>&1 | tee out/smoke/build-2.log
+sha256sum out/smoke/sssvnx-smoke.elf out/smoke/sssvnx-smoke.nro out/smoke/sssvnx-smoke.nacp out/smoke/sssvnx-smoke.map > out/smoke/hashes-2.txt
 ```
 
-```powershell
-& "C:\devkitPro\devkitA64\bin\aarch64-none-elf-readelf.exe" -h out\smoke\sssvnx-smoke.elf   # Machine = AArch64, 64-bit
-& "C:\devkitPro\devkitA64\bin\aarch64-none-elf-readelf.exe" -d out\smoke\sssvnx-smoke.elf   # NEEDED entries
-Get-FileHash -Algorithm SHA256 out\smoke\sssvnx-smoke.elf, out\smoke\sssvnx-smoke.nro
-```
+`BUILD1_EXIT=0`, `BUILD2_EXIT=0`; `warning:` count **0** in both logs. `git status --porcelain` was empty before build 1, after build 1, and after build 2.
 
-**Acceptance:** ELF is AArch64/64-bit; `.nro` and `.nacp` exist and are non-empty; header bytes recorded verbatim (do not assert offsets from memory); SHA-256 of both artifacts pasted with timestamps; second clean build byte-identical **or** the differing bytes identified and the attempted mitigation recorded. A mismatch is reported, never smoothed over. The milestone file must state explicitly: **a valid `.nro` is not evidence of execution.**
+**Two-build comparison — identical**
+
+| Artifact | Bytes | SHA-256 (build 1 = build 2) |
+|---|---|---|
+| `sssvnx-smoke.elf` | 2,941,816 | `50369e99b090d6daac88acaeb0c8f646be3b813d24f3b7c585b4478a947759ca` |
+| `sssvnx-smoke.nro` | 215,237 | `dc28e3995940e570b8665834899c2cdcbe8000df057ea05c6087d93f711f4cd1` |
+| `sssvnx-smoke.nacp` | 16,384 | `9e2186d9b04514fea8171dd7ff8e9cf0ffdbcd7cd717c4eb872e720a7bb71f9c` |
+| `sssvnx-smoke.map` | 490,722 | `9ed407a942447c293022164e33b970cce6fcd696fff551e30e300e10f4c8bdd6` |
+
+`diff out/smoke/hashes-1.txt out/smoke/hashes-2.txt` → no output; `HASHES_IDENTICAL=YES`.
+
+**ELF**
+
+- `Class: ELF64`; `Data: 2's complement, little endian`; `Type: DYN (Position-Independent Executable file)`; `Machine: AArch64`; `Entry point 0x0`.
+- `readelf -d` → **no `NEEDED` entries** (static; only `-lnx`).
+- Embedded identity: **`d35a8ee2152e`**, no `-dirty`; timestamp **`2026-12-10T11:00:00Z`** (matches `SOURCE_DATE_EPOCH=1796900400`).
+
+**NRO structural validation** (parsed from `switch/nro.h`, not magic alone):
+
+| Field | Value |
+|---|---|
+| Magic at `0x10` | `0x304F524E` (`NRO0`) |
+| Header `size` | 192,512 (≤ file 215,237) |
+| Segment 0 (text) | offset 0, size 139,264 → end 139,264 |
+| Segment 1 (ro) | offset 139,264, size 32,768 → end 172,032 |
+| Segment 2 (rw) | offset 172,032, size 20,480 → end 192,512 |
+| `bss_size` | 16,384 |
+| Asset header at `size` | magic `0x54455341` (`ASET`), version 0 |
+| Icon | offset 56, size 6,285 (relative to asset header; within file) |
+| NACP | offset 6,341, size 16,384; absolute end = 215,237 = file size; matches standalone `.nacp` size |
+| RomFS | 0 / 0 |
+
+All segment and asset ranges are inside the file; the codebin is contiguous.
+
+**Artifact prepared for T06**
+
+- Path: `out/smoke/sssvnx-smoke.nro`
+- SHA-256: `dc28e3995940e570b8665834899c2cdcbe8000df057ea05c6087d93f711f4cd1`
+- Size: 215,237 bytes
+- Embedded id: `d35a8ee2152e` / `2026-12-10T11:00:00Z`
+- Source commit: `d35a8ee` (`d35a8ee2152e` short-12)
+- Build config: GCC 16.1.0, binutils 2.46.0, libnx 4.12.0, switch-tools 1.13.1, `SOURCE_DATE_EPOCH=1796900400`
+
+**A valid `.nro` is not evidence of execution.** Compilation, linking, reproducibility and header validation say nothing about behaviour on Nintendo Switch hardware; only T06 can establish that.
 
 ---
 
@@ -270,7 +316,7 @@ Get-FileHash -Algorithm SHA256 out\smoke\sssvnx-smoke.elf, out\smoke\sssvnx-smok
 | Item | Value |
 |---|---|
 | Artifact | `out/smoke/sssvnx-smoke.nro` |
-| Checksum | SHA-256 recorded at T05 |
+| Checksum | SHA-256 `dc28e3995940e570b8665834899c2cdcbe8000df057ea05c6087d93f711f4cd1` |
 | SD path | `sdmc:/switch/sssvnx-smoke.nro` |
 | Launch | hbmenu → **SSSVRecomp-NX M01** |
 | Expected | banner, `M01 toolchain smoke test`, `build: <rev>/<utc>`, incrementing `loop:` counter, `buttons down: 0x...`, `PLUS = exit` |
@@ -336,8 +382,8 @@ reached the runtime as `grep.exe -rn PrintConsole*` with **no path operand**. `g
 - [x] Storage measured and decision recorded (T01)
 - [x] Dependency inventory recorded, nothing installed (T02)
 - [x] Toolchain installed and verified (T03) — 2026-12-10
-- [ ] Clean build produces AArch64 ELF and valid NRO (T04, T05)
-- [ ] Checksums and build configuration recorded (T05)
+- [x] Clean build produces AArch64 ELF and valid NRO (T04, T05)
+- [x] Checksums and build configuration recorded (T05)
 - [ ] Physical hardware test passed by the user (T06)
 - [ ] State docs updated, one next action (T07)
 

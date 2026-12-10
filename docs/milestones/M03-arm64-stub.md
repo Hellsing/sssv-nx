@@ -87,7 +87,7 @@ SSSVRecompiled.nro / .elf
 | T01 | Link-graph reconnaissance and decision inputs | — | done |
 | T02 | `switch/` CMake root + libnx stub `.nro` | T01 | **done** |
 | T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
-| T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **user decision** |
+| T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | spike **done**; **user decision** on ADR 0002 |
 | T05 | deko3d backend + uam shader path | T04 | yes (bounded) |
 | T06 | Full link with stub entrypoint + symbol audit | T03/T05 | yes |
 | T07 | Docs, corrections, closure | all | user accepts |
@@ -180,26 +180,50 @@ excluded without changing `librecomp` semantics beyond a guard.
 
 ---
 
-### T04 — RT64 × plume_deko3d interface decision
+### T04 — RT64 × plume_deko3d interface decision (evidence complete — **awaiting owner decision**)
 
-**Scope.** Resolve the divergent interface before writing the backend into the build:
+**Status.** Spike done 2026-12-10. Evidence: [`../m03/t04/interface-spike.md`](../m03/t04/interface-spike.md).
+Proposal: [ADR 0002](../adr/0002-plume-interface-strategy.md) — **Proposed, not accepted.**
 
-- **Option A — port `plume_deko3d` to RT64's interface.** Keep ADR 0001's RT64 pin untouched; adapt
-  the MIT backend to RT64's `plume_render_interface.h`. Risk: the sa2-nx backend may rely on newer
-  interface members.
-- **Option B — adopt the sa2-nx plume interface for RT64.** Replace RT64's
-  `src/contrib/plume/plume_render_interface*.h` with the sa2-nx versions. Risk: RT64 may depend on
-  its own members; larger blast radius.
-- **Option C — keep both interfaces behind a shim.** Highest effort, best isolation.
+**Outcome.** The milestone's premise needed correcting. The interfaces are **not** divergent
+forks: the sa2-nx copy is a **strict superset** of RT64's, measured as +5/−0 virtual
+declarations, 0 removed enum members, 0 removed structs, and **0 of 115 shared signatures
+changed**. RT64's own interface additionally cannot compile for Switch at all — it ends with
+`static_assert(false, "RenderWindow was not defined for this platform.")`.
 
-**Deliverable.** A short decision record (`docs/adr/0002-...` if the choice changes ADR 0001's
-implementation assumptions) plus a spike that compiles one RHI translation unit against the chosen
-interface.
+**Probes.** devkitA64 GCC 16.1.0, `-fsyntax-only`, no artifact produced.
 
-**Acceptance.** One option chosen with evidence; a single RT64 RHI file compiles against
-`plume_deko3d`'s interface; the decision is recorded before T05.
+| Probe | Subject | Result |
+|---|---|---|
+| P01 | 1 RT64 TU vs RT64 interface | exit 1 — `RenderWindow` static_assert, 5 diagnostics |
+| P02 | same TU vs sa2-nx interface | **exit 0, zero diagnostics** |
+| P02b | 9 RT64 TUs, both interfaces | sa2-nx never adds an error; delta is exactly the `RenderWindow` cascade; **0** diagnostics name plume |
+| P03 | `plume_deko3d` vs RT64 interface | exit 1 — 26 diagnostics, **18 distinct missing entities** |
+| P03 control | `plume_deko3d` vs sa2-nx interface | **exit 0** on both `.cpp` files |
+| P05 | minimal adaptation | **NOT PERFORMED** — not justified: the 18 entities already exist |
 
-**Owner.** User decides; agent supplies the spike and consequences.
+**Recommendation (proposed).** Strategy B — compile RT64 `9166076` unchanged against the
+sa2-nx plume interface, substituted by include-path precedence inside `switch/`, with the
+`plume_deko3d` backend vendored unmodified. Weighted **4.55** vs A **2.60** vs C **3.40**. The
+upstream tree stays byte-for-byte unmodified, so the M02 desktop build cannot regress and
+rollback is deletion rather than a revert.
+
+**Two findings that change T05's scope:**
+
+1. **uam must be vendored as a static library.** `plume_deko3d` uses `uam_api.h`, not
+   `uam.exe`; `uam_api.h` is absent from devkitPro (`Get-ChildItem C:\devkitPro -Recurse
+   -Filter uam_api.h` → empty). T05's "try `uam.exe` first" option is closed for this backend.
+2. **RT64 needs a `select()` patch.** `src/shared/rt64_hlsl.h:271` collides with POSIX
+   `select()` in newlib. Interface-independent; required under every strategy.
+
+**Corrections to the T04 scope as originally written.** Options A/B/C remain the right shape,
+but "keep ADR 0001's RT64 pin untouched" (A) is unattainable as worded, and B is not a "larger
+blast radius" — it is the smaller one, because it touches no upstream file.
+
+**Acceptance.** Not met: the option is evidenced but **not decided by the owner**. Per
+governance, M03-D1 closes only on the user's acceptance of ADR 0002.
+
+**Owner.** User decides; agent supplied the spike and consequences.
 
 ---
 
@@ -247,7 +271,7 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] Link graph and gap analysis recorded (T01)
 - [x] `switch/CMakeLists.txt` builds a libnx stub NRO (T02)
 - [x] `ultramodern` + `librecomp` compile for aarch64 (T03)
-- [ ] RT64 × `plume_deko3d` interface decision recorded (T04)
+- [ ] RT64 × `plume_deko3d` interface decision recorded (T04) — evidence done; **ADR 0002 proposed, awaiting owner**
 - [ ] deko3d backend + uam shaders link (T05)
 - [ ] Full stub link + symbol audit (T06)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)
@@ -260,7 +284,9 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| plume interface divergence | **High** — blocks the backend | T04 spike before any integration; prefer porting the MIT backend |
+| plume interface divergence | **Resolved by measurement (T04)** — a strict superset relation, not divergent forks | T04 evidence: `docs/m03/t04/interface-spike.md`; ADR 0002 proposes the sa2-nx interface |
+| uam must be vendored, not invoked | **Medium–High** — `plume_deko3d` links uam via `uam_api.h`; devkitPro ships only `uam.exe`. New build surface + an unresolved MPL-2.0 notice claim | T05: vendor uam + `uamlib`, completing a file-level license audit first |
+| RT64 `select()`/newlib collision | Medium — `rt64_hlsl.h:271`; blocks every RT64 unit that includes hlsl | T05/T06: one-line qualification patch under `docs/m03/patches/` |
 | uam source vs binary | Medium | Try `uam.exe` first; vendor source only with license review |
 | sljit JIT on Horizon | Medium | Exclude `LiveRecomp` from the MVP if precompiled code is enough |
 | RT64 desktop assumptions (SDL2/NFD/DXC/imgui) | Medium | Compile the RT64 core only; no frontend in M03 |
@@ -281,5 +307,14 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 | 2026-12-10 | T02 | `readelf -h`, NRO header | ELF64 AArch64 PIE; `NRO0` at 0x10; NRO 208,952 B |
 | 2026-12-10 | T03 | `cmake --build ... --target sssvnx_ultramodern sssvnx_librecomp` | both archives built; 15 + 29 objects |
 | 2026-12-10 | T03 | `recomp.h:26-30`; patch symbol names | GCC `noipa`; suffixed patch symbols; no weak patch needed |
+| 2026-12-10 | T04 | `interface_inventory.py` (3 headers) | strict superset: virtuals 123→128 (+5/−0); enums 263→273 (0 removed); structs 80→81; **0** shared signatures changed |
+| 2026-12-10 | T04 | `callsite_audit.py` (221 RT64 files) | 94/115 virtuals reachable; 21 unreachable (10 raytracing, 4 capture/root, 7 present/vsync) |
+| 2026-12-10 | T04 | P01 devkitA64 `-fsyntax-only`, RT64 TU vs RT64 iface | **exit 1** — `static_assert: RenderWindow was not defined for this platform` |
+| 2026-12-10 | T04 | P02 same TU vs sa2-nx iface | **exit 0**, zero diagnostics |
+| 2026-12-10 | T04 | P02b 9 TUs × 2 interfaces | sa2-nx never adds an error; delta = `RenderWindow` cascade only; 0 diagnostics name plume |
+| 2026-12-10 | T04 | P03 `plume_deko3d` vs RT64 iface | **exit 1** — 26 diagnostics, 18 distinct missing entities |
+| 2026-12-10 | T04 | P03 control vs sa2-nx iface | **exit 0** on `plume_deko3d.cpp` + `plume_deko3d_commands.cpp` |
+| 2026-12-10 | T04 | `Get-ChildItem C:\devkitPro -Recurse -Filter uam_api.h` | empty — uam must be vendored as a library; G3 confirmed |
+| 2026-12-10 | T04 | `git -C lib/rt64 rev-parse HEAD`; `status --short --ignore-submodules=all` | `9166076` unchanged; tracked files clean |
 
 Logs: `C:\tools\sssv-m02\logs` (shared with M02; M03 uses `C:\tools\sssv-m03`).

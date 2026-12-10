@@ -6,7 +6,7 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T03 done; T04 next.
+**M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T03 done; **T04 evidence complete, awaiting the owner's decision on ADR 0002**.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, no remote.
 
@@ -53,14 +53,36 @@ Third trap: N64Recomp does **not** normalize ROM byte order. Codegen must receiv
 
 ## What is not done
 
-- **M03 T04–T07** — interface decision, deko3d link, symbol audit.
+- **M03 T04** — evidence done; **owner decision pending** on ADR 0002.
+- **M03 T05–T07** — deko3d + uam vendoring, link, symbol audit.
 - **M04 blocker** — RDRAM's 4 GiB virtual reservation (libnx).
 - M11 license request — deferred by decision; do not chase.
 
 ## Immediate next action
 
-Start **M03-T04**: build the interface spike — one RT64 RHI translation unit against
-`plume_deko3d` — and record the chosen option (port the backend, adopt the interface, or shim).
+The owner accepts or rejects **ADR 0002** (`docs/adr/0002-plume-interface-strategy.md`,
+status **Proposed**). It recommends compiling RT64 `9166076` unchanged against the sa2-nx
+plume interface via include-path precedence. If accepted, T05 begins: vendor the three
+interface headers + the four `plume_deko3d` files, audit and vendor uam, add the `select()`
+patch.
+
+## What T04 established (do not re-derive)
+
+- The two plume interfaces are **not divergent forks**. The sa2-nx copy is a strict
+  **superset**: virtuals 123→128 (+5/−0), enums 263→273 (0 removed), structs 80→81,
+  **0 of 115 shared signatures changed**. All five added virtuals have default bodies.
+- RT64's own interface **cannot compile for `__SWITCH__`** — it ends in
+  `static_assert(false, "RenderWindow was not defined for this platform.")`. Strategy A as
+  originally worded ("keep the RT64 pin untouched") is therefore unattainable.
+- With the sa2-nx interface, **0** diagnostics name plume across 9 RT64 renderer TUs.
+  With RT64's interface the same TUs fail only on the `RenderWindow` cascade.
+- `plume_deko3d` vs RT64's interface: 18 distinct missing entities. vs sa2-nx: exit 0.
+- **T05 scope grew twice:** (1) `plume_deko3d` uses `uam_api.h`, not `uam.exe` — uam must
+  be vendored and built as a static library, and it is **not reentrant**; (2) RT64 needs a
+  one-line `select()`/hlslpp fix in `src/shared/rt64_hlsl.h:271` (newlib collision,
+  interface-independent).
+
+Full evidence: `docs/m03/t04/interface-spike.md`.
 
 ## Constraints to carry forward
 

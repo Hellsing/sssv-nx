@@ -77,6 +77,14 @@ without its own `plume` backend, then link `plume_deko3d`.
 `plume_deko3d` is written against the `sa2-nx` interface; RT64 is written against its own.
 This is the milestone's central decision (T04).
 
+> **Correction (T04, 2026-12-10).** The hashes differ, but the *contents* do not diverge.
+> The sa2-nx copy is a **strict superset** of RT64's: virtuals 123→128 (+5/−0), enum
+> members 263→273 (0 removed), structs 80→81, and **0 of 115 shared signatures changed**.
+> What is genuinely absent is the `__SWITCH__` platform branch — RT64's `types.h` ends in
+> `static_assert(false, 'RenderWindow was not defined for this platform.')`. T01's hash
+> comparison was correct but did not license the 'divergent fork' reading; the decision is
+> smaller than this section implied. See [`t04/interface-spike.md`](t04/interface-spike.md).
+
 ### G3 — `PLUME_DEKO3D` expects uam **source**
 
 `sa2-nx/app/thirdparty/plume/CMakeLists.txt`:

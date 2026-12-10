@@ -9,19 +9,19 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T03 done) |
-| **Last task** | M03-T03 — `ultramodern` + `librecomp` built for aarch64; runtime patch recorded |
-| **Blocked by** | M03-D1 interface decision (T04); RDRAM reservation (M04); no license reply (M11 only) |
+| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T03 done; T04 evidence done) |
+| **Last task** | M03-T04 — interface spike measured; ADR 0002 proposed (not accepted) |
+| **Blocked by** | M03-D1 interface decision — **owner decision on ADR 0002**; RDRAM reservation (M04); no license reply (M11 only) |
 
 ## Next action
 
-> **One action only:** start M03-T04 — build the interface spike (one RT64 RHI translation unit against `plume_deko3d`) and record the chosen option (port backend / adopt interface / shim).
+> **One action only:** the owner accepts or rejects [ADR 0002](../adr/0002-plume-interface-strategy.md) (M03-D1). If accepted, T05 starts: vendor the sa2-nx plume interface + `plume_deko3d`, audit and vendor uam, add the `select()` patch.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| M03-D1 plume interface choice | M03 | user | RT64 and `plume_deko3d` interfaces differ; decide at T04 |
+| M03-D1 plume interface choice | M03 | user | **Evidence complete** (`docs/m03/t04/interface-spike.md`). sa2-nx is a strict superset of RT64's interface; ADR 0002 proposes Strategy B (4.55 vs 2.60 vs 3.40). Awaiting acceptance |
 | RDRAM 4 GiB virtual reservation | M04 | agent | M03 links with a failing `mman` shim; libnx reservation needed before execution |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
@@ -61,6 +61,8 @@
 | 2026-12-10 | M03 | Opened; T01 link graph recorded; plume interface divergence and `RECOMP_FUNC_WEAK` absence confirmed |
 | 2026-12-10 | M03 | T02 verified: `switch/` CMake root builds an AArch64 ELF + valid NRO (`sssvnx-stub.nro`, 208,952 B) |
 | 2026-12-10 | M03 | T03 verified: `libsssvnx_ultramodern.a` + `libsssvnx_librecomp.a`; runtime patch recorded; mods/LiveRecomp excluded |
+| 2026-12-10 | M03 | T04 spike measured: interfaces are a strict superset relation (+5/−0 virtuals, 0 signature changes); RT64's own interface cannot compile for `__SWITCH__`; sa2-nx interface yields **0** interface diagnostics across 9 RT64 TUs; deko3d fails RT64's interface with 18 missing entities |
+| 2026-12-10 | M03 | T04 also found: `plume_deko3d` needs uam as a **library** (`uam_api.h` absent from devkitPro) and RT64 needs a `select()` patch in `rt64_hlsl.h`. ECC subagent delegation **blocked** by `experimental.subagent_depth = 1` |
 
 ---
 

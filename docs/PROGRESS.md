@@ -10,19 +10,18 @@
 |---|---|
 | **Milestone** | `M01` — Toolchain smoke test |
 | **State** | M00 `DONE` (accepted 2026-12-10) · M01 `ACTIVE` |
-| **Last task** | M01-T01/T02 — disk measured (125.74 GB free), inventory recorded |
-| **Blocked by** | install approval (devkitPro) |
+| **Last task** | M01-T03 — toolchain installed and verified (GCC 16.1.0, 173 packages) |
+| **Blocked by** | — (next: M01-T04) |
 
 ## Next action
 
-> **One action only:** approve and execute M01-T03 — install devkitPro to `C:\devkitPro` per `milestones/M01-toolchain-smoke.md` §T03, then run its seven verification checks.
+> **One action only:** start M01-T04 on approval — add `switch/smoke/` (libnx template + smoke app) and build it; do not begin it without approval.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
 | SSSV US 1.0 ROM not available | M02 | user | hash `0x912A068AADB0D0C5` |
-| devkitPro toolchain not installed (no AArch64 cross-compiler) | M01 | user | needs install approval |
 | No physical Switch | M04+ | user | |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
@@ -35,6 +34,7 @@
 | D-3 | License request **deferred** until later. Draft stays local, unsigned | 2026-12-10 |
 | D-4 | **ADR 0001 accepted.** RT64 `9166076` on `plume`/`plume_deko3d` is the target architecture | 2026-12-10 |
 | D-5 | **M01 disk decision:** install M01 dependencies only. 125.74 GB free measured on C:; no cleanup, no relocation. 20 GB free-space guardrail replaces the 30 GB target | 2026-12-10 |
+| D-6 | **M01 toolchain:** devkitPro 3.0.3 installer + `pacman` inside `C:\devkitPro\msys2`. Installer's machine-PATH prepend removed (global `make`/`link` shadowing); PATH restored from backup. T03 criteria amended to `elf2nro`, `pacman`, absolute GCC path | 2026-12-10 |
 
 ## Session log
 
@@ -42,6 +42,7 @@
 |---|---|---|
 | 2026-12-10 | M00 | 8-document M0 set committed (`c5ae2f2`); pins independently re-verified; shader pipeline characterised |
 | 2026-12-10 | M01 | M01 opened; blind resume test PASS; disk measured; dependency inventory recorded; doc corrections C1–C7 |
+| 2026-12-10 | M01 | T03 verified: devkitPro 3.0.3 + `switch-dev` (GCC 16.1.0, libnx 4.12.0, 173 packages); installer PATH prepend reverted; criteria amended |
 
 ---
 

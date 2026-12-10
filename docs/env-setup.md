@@ -102,33 +102,37 @@ Verify: `cl` is on `PATH` inside a **Developer PowerShell** prompt.
 
 ## 6. devkitPro / devkitA64
 
-Installs the AArch64 GCC, `libnx`, `deko3d`, `nx_create_nro`, `nx_generate_nacp`.
+Installs the AArch64 GCC, `libnx`, `deko3d`, `elf2nro`, `nacptool`, `nxlink`.
 
-> **M01 scope (2026-12-10):** `switch-dev` + `switch-tools` only. `switch-deko3d` belongs to M03. The verified Windows install route, commands and the seven acceptance checks are recorded in [milestones/M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md) §T03 — use that, do not duplicate it here.
+> **M01 scope (2026-12-10):** `switch-dev` + `switch-tools` only. `switch-deko3d` is not a separate package — `deko3d` ships inside the `switch-dev` group and is therefore already installed. The verified Windows install route, commands and the seven acceptance checks are recorded in [milestones/M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md) §T03 — use that, do not duplicate it here.
+>
+> **Tool names (2026-12-10):** use `pacman` inside the devkitPro MSYS shell — there is no `dkp-pacman` wrapper in this install. Use `elf2nro`, not the retired `nx_create_nro`. The installer's machine-PATH entry was removed; run tools from the devkitPro MSYS shell or by absolute path under `C:\devkitPro`.
 
-1. Install devkitPro pacman per the official devkitPro documentation.
-2. Set the environment variables it requires (`DEVKITPRO`, `DEVKITA64`), typically `C:/devkitPro` and `C:/devkitPro/devkitA64`.
-3. Install packages:
+1. Install devkitPro 3.0.3 from the official installer. It bundles a customised MSYS2 with devkitPro pacman at `C:\devkitPro\msys2`.
+2. The installer sets machine `DEVKITPRO=/opt/devkitpro` (an MSYS path) plus `DEVKITARM`/`DEVKITPPC`, and prepends `C:\devkitPro\msys2\usr\bin` to the machine PATH. M01 **removed that PATH entry** so global `make`/`link` are not shadowed (see `milestones/M01-toolchain-smoke.md`, T03 deviation 2). `DEVKITA64` is not set by any official component and is not needed — `devkitA64/base_tools` injects `$DEVKITPRO/devkitA64/bin` into the build PATH.
+3. Install packages from the devkitPro MSYS shell:
 
 ```bash
-dkp-pacman -S --needed switch-dev switch-tools
-dkp-pacman -S --needed switch-deko3d
+pacman -Syu --noconfirm
+pacman -S --needed switch-dev switch-tools
 ```
+
+`deko3d`, `uam`, `switch-cmake` and `switch-examples` arrive as `switch-dev` group members; there is no separate `switch-deko3d` package.
 
 Optional — **only if a Strategy-A diagnostic build is attempted**:
 
 ```bash
-dkp-pacman -S --needed switch-sdl2 switch-mesa
+pacman -S --needed switch-sdl2 switch-mesa
 # expected: switch-sdl2 2.28.5, switch-mesa 20.1.0
 ```
 
 Record the exact installed set:
 
 ```bash
-dkp-pacman -Q | grep -E 'switch-(sdl2|mesa|deko3d|dev|tools)' > dkp-packages.txt
+pacman -Q | sort > dkp-packages.txt
 ```
 
-Paste that into [deps.lock.md](deps.lock.md) §4 to replace the "via devkitPro" placeholders.
+The 2026-12-10 archive (173 packages) is reflected in [deps.lock.md](deps.lock.md) §4.
 
 > `switch-mesa` is **not** on the critical path for Strategy B. Installing it is harmless but not required, and its 20.1.0 version is old enough that it should never become a dependency by accident.
 
@@ -192,9 +196,9 @@ Run in a fresh shell and record output.
 - [ ] `mips64-elf-gcc` compiles the ABI test in §7
 - [ ] `N64Recomp` runs
 - [ ] `RSPRecomp` runs
-- [ ] `aarch64-none-elf-gcc --version` (devkitA64)
-- [ ] `nx_create_nro --help` runs
-- [ ] `dkp-pacman -Q` archived to `dkp-packages.txt`
+- [ ] `aarch64-none-elf-gcc --version` (devkitA64; use the absolute path or a devkitPro MSYS build shell)
+- [ ] `elf2nro` prints usage (`nx_create_nro` is retired)
+- [ ] `pacman -Q` archived to `dkp-packages.txt`
 - [ ] Disk space ≥ 20 GB free on the install/build volume (guardrail, D-5 — the 30 GB target is retired)
 - [ ] Build tree inside OneDrive per D-1, with the R8 mitigations applied; ROM-derived directories excluded from sync
 

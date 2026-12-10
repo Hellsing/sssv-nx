@@ -79,14 +79,22 @@ Do not send this upstream without discussing intent first.
 | `N64Recomp` (tool) | `81213c1831fab2521a6a5459c67b63437d67e253` | MIT | From `validate.yml` `N64RECOMP_COMMIT`. **Distinct** from the runtime's header submodule `2b6f0568` — do not conflate |
 | `N64ModernRuntime` headers submodule | `2b6f0568` | GPL-3.0 | Referenced by N64Recomp build; unrelated to the SSSV submodule pin above |
 | MIPS patch compiler | libdragon `gcc-toolchain-mips64` | — | **Not** devkitPro. Flags in `patches/Makefile` |
-| Switch toolchain | devkitA64 / devkitPro | — | GCC for AArch64, `nx_create_nro`. **Version unrecorded** — replaced by `dkp-pacman -Q` output at M01-T07 |
-| `switch-sdl2` | `2.28.5` | zlib | Only needed if a Strategy-A fallback is built |
-| `switch-mesa` | `20.1.0` | MIT | Only needed if a Strategy-A fallback is built |
-| `deko3d` | via devkitPro | zlib | Required for Strategy B (M03; version unrecorded until then) |
-| CMake | ≥ 3.24 | — | Not currently installed on the build machine |
-| Ninja | current stable | — | Not currently installed on the build machine |
+| Switch toolchain | devkitA64 `r30-1` — GCC `16.1.0-1`, binutils `2.46.0-1`, newlib `4.6.0.20260123-4`, rules `1.1.1-1` | GPL-3.0 (GCC runtime exception) | Installed 2026-12-10 at `C:\devkitPro`. Windows-level `DEVKITPRO=/opt/devkitpro` (MSYS path) |
+| `libnx` | `4.12.0-1` | MIT | Installed 2026-12-10 via `switch-dev` |
+| `switch-tools` | `1.13.1-1` | — | `elf2nro`, `nxlink`, `nacptool`; `nx_create_nro` no longer exists |
+| `switch-sdl2` | `2.28.5` | zlib | Only needed if a Strategy-A fallback is built — **not installed** |
+| `switch-mesa` | `20.1.0` | MIT | Only needed if a Strategy-A fallback is built — **not installed** |
+| `deko3d` | `0.5.0-1` | zlib | Required for Strategy B. Installed 2026-12-10 as a `switch-dev` group member, ahead of M03 |
+| `uam` | `1.1.0-2` | — | Shader compiler; `switch-dev` group member, installed 2026-12-10 |
+| `switch-cmake` / `devkita64-cmake` | `1.5.2-1` / `1.1.3-1` | — | CMake toolchain files only; no Windows CMake installed |
+| `make` (MSYS2) | `4.4.1-3` | GPL-3.0 | GNU Make inside `C:\devkitPro\msys2\usr\bin`; **not** on the global PATH |
+| `msys2-runtime` | `3.6.12-1` | — | Bundled MSYS2, updated 2026-12-10 |
+| CMake | ≥ 3.24 | — | **Windows CMake not installed.** MSYS2 ships `cmake 4.5.1-1` inside `C:\devkitPro\msys2`, not on the project PATH |
+| Ninja | current stable | — | Not installed |
 
 `SDL2_VERSION` default in CI is `2.30.3` for the *desktop* build. That is a different number from the devkitPro `switch-sdl2` 2.28.5 and should not be mixed up.
+
+Switch package versions above were recorded 2026-12-10 from `pacman -Q` inside `C:\devkitPro\msys2`; the full archive is `out/dkp-packages.txt` (173 packages). The installer version 3.0.3 is unrelated to package versions.
 
 ---
 
@@ -197,4 +205,4 @@ Executed against fresh clones under `%TEMP%\sssv-research`. Every claim in §2�
 - [ ] Repoint `.gitmodules` `lib/rt64` to `Cellenseres/rt64` (our fork only)
 - [ ] Confirm `RecompFrontend` license state — no root license file was found
 - [ ] Confirm `SSSVRecompSyms` redistribution terms
-- [ ] Record the exact devkitPro package set after `dkp-pacman -Q` (see [env-setup.md](env-setup.md))
+- [x] Exact devkitPro package set recorded from `pacman -Q` at M01-T03 (`out/dkp-packages.txt`, 173 packages)

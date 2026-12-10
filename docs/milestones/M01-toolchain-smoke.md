@@ -87,56 +87,96 @@ DriveLetter FreeGB TotalGB
 
 | # | Item | Source | Command | Verify | Admin | Rollback |
 |---|---|---|---|---|---|---|
-| D1 | devkitPro Updater `3.0.3` | `github.com/devkitPro/installer/releases/latest` | run installer, root `C:\devkitPro` | `Test-Path C:\devkitPro\dkp-pacman` | **UAC** | uninstaller, or remove dir + `DEVKITPRO`/`DEVKITA64` + PATH entry |
-| D2 | `switch-dev` | `pkg.devkitpro.org` | `dkp-pacman -S --needed switch-dev switch-tools` | `aarch64-none-elf-gcc --version` | no | `dkp-pacman -Rns` |
-| D3 | `switch-tools` | same | same | `nx_create_nro --help`, `nxlink --help` | no | as D2 |
+| D1 | devkitPro Updater `3.0.3` | `github.com/devkitPro/installer/releases/latest` | run installer, root `C:\devkitPro` | `Test-Path C:\devkitPro\msys2\usr\bin\pacman.exe` | **UAC** | `C:\devkitPro\uninst.exe`, or remove dir + `DEVKITPRO`/`DEVKITARM`/`DEVKITPPC` |
+| D2 | `switch-dev` | `pkg.devkitpro.org` | `pacman -S --needed switch-dev switch-tools` | absolute `aarch64-none-elf-gcc --version` | no | `pacman -Rns` |
+| D3 | `switch-tools` | same | same | `elf2nro` usage, `nxlink --help` | no | as D2 |
 | D4 | GNU make | bundled in devkitPro MSYS2 | — | `make --version` inside devkitPro MSYS | no | n/a |
 
-- D1 sets `DEVKITPRO`, `DEVKITA64` and a PATH entry — the only system-wide change M01 needs.
-- `switch-tools` membership inside `switch-dev` is unconfirmed; `--needed` makes the explicit install idempotent either way. Confirm with `dkp-pacman -Sg switch-dev`.
-- **Deferred, with the milestone that needs them:** CMake ≥ 3.24 + Ninja + `switch-deko3d` (M03); libdragon MIPS64, N64Recomp, RSPRecomp (M02); MSVC/SDL2/DXC/SPIRV-Cross/`uam` (M02/M05). A second MSYS2 is **not** installed: D1 already provides one.
+- D1 set `DEVKITPRO`, `DEVKITARM`, `DEVKITPPC` and a machine-PATH entry. **The PATH entry was removed at T03** (deviation 2); `DEVKITA64` was never set by the installer.
+- `switch-tools` **is** a `switch-dev` group member (confirmed 2026-12-10); `--needed` keeps the explicit install idempotent.
+- **Deferred, with the milestone that needs them:** Windows CMake ≥ 3.24 + Ninja (M03; MSYS2 carries `cmake 4.5.1` but no Ninja); libdragon MIPS64, N64Recomp, RSPRecomp (M02); MSVC/SDL2/DXC/SPIRV-Cross (M02/M05). `deko3d` and `uam` are **not** deferred — they arrive with `switch-dev`. A second MSYS2 is **not** installed.
 
 ---
 
-### T03 — Toolchain installation and verification ⏳ *blocked on approval*
+### T03 — Toolchain installation and verification ✅
 
-**Route:** the official Windows installer. Verified from the devkitPro wiki: on Windows, the graphical installer is the supported path and it bundles a customised MSYS2 already configured with devkitPro pacman. `winget` has no devkitPro package (measured). No substitute is invented.
+**Verified 2026-12-10.** Criteria 1, 2, 4 and 6 were rewritten at approval time because the original text named commands that no longer exist in the current devkitPro layout. No toolchain failure occurred; the amendment is recorded below.
 
-```powershell
-# T03.1 pre-install record
-(Get-Date).ToString('o')
-Get-Volume -DriveLetter C | Select-Object DriveLetter,@{n='FreeGB';e={[math]::Round($_.SizeRemaining/1GB,2)}}
-```
+**Installer provenance**
 
-```text
-# T03.2 installer (user approval + UAC)
-https://github.com/devkitPro/installer/releases/latest
-asset: devkitProUpdater-3.0.3.exe (196304 bytes)
-root: C:\devkitPro      select: devkitA64 / Switch development
-```
+| Item | Value |
+|---|---|
+| Source | `github.com/devkitPro/installer/releases/download/v3.0.3/devkitProUpdater-3.0.3.exe` |
+| Size | `196304` bytes — matches the GitHub asset metadata |
+| SHA-256 | `038A99DC84F1CA0B52E9E0E074A94A3B0672E6D7BF0988563F0AB0812DCBB38D` |
+| Authenticity | Authenticode **Valid**; signer `CN="Open Source Developer, David Murphy"`, `davem@devkitpro.org` |
+| Published checksum | **none** — the release carries no digest or checksum asset |
 
-```bash
-# T03.3 inside "devkitPro > MSYS"
-dkp-pacman -Syu
-dkp-pacman -Sg switch-dev                        # record members
-dkp-pacman -Si $(dkp-pacman -Sg switch-dev | awk '{print $2}') \
-  | grep -E '^(Package|Download Size|Installed Size)'   # measured size BEFORE install
-dkp-pacman -S --needed switch-dev switch-tools
-```
+**Pre-install safeguards (2026-12-10T12:37+01:00)**
 
-**Acceptance — all seven, with pasted output:**
+- Backups outside the repo: `C:\Users\laris\sssv-env-backup\m01-t03-20261210-123755\` — machine/user registry exports plus raw PATH text. Not committed.
+- Machine PATH: 579 chars, 18 entries, `REG_SZ`, no devkitPro entry.
+- User PATH: 1493 chars, 21 entries. All `DEVKIT*` variables empty.
+- Resolution: `make` → Embarcadero 37.0, `powershell` → System32, `git` → Program Files, `python` → `C:\Python315`.
+- Disk: 125.73 GB free.
 
-1. `aarch64-none-elf-gcc --version` reports a GCC targeting `aarch64-none-elf`.
-2. `nx_create_nro --help` and `nxlink --help` execute.
-3. `make --version` is **GNU Make**, not the Embarcadero binary.
-4. `dkp-pacman -Q | sort > /c/Users/laris/OneDrive/Dokumente/SSSV/out/dkp-packages.txt` written; package count recorded.
-5. `du -sh /c/devkitPro` recorded.
-6. `DEVKITPRO` and `DEVKITA64` resolve in a **fresh** shell.
-7. `int main(void){return 0;}` cross-compiles to an AArch64 object — proves the compiler runs, not just that a file exists.
+**Upstream issues investigated first**
 
-**Rollback:** uninstaller if present (verify its path at install time — do not assume), otherwise remove `C:\devkitPro` and the two env vars and the MSYS2 PATH entry.
+- **#15 (PATH loss, open since 2019):** the NSIS script reads the machine PATH, strips old devkitPro entries, prepends `msys2\usr\bin`, writes it back. Truncation is the failure mode; 3.0.3 was rebuilt with 8192-char NSIS strings. Here PATH was 579 chars, so **no truncation occurred** (579 → 606, zero entries lost). The ordering side effect did occur and was corrected (deviation 2).
+- **#59 (core update aborts package install, closed as expected behaviour):** the installer's single `pacman -Syu` left upgrades pending. A second `-Syu` upgraded 100, installed 32, removed 27, reached 0 pending.
 
-**Stop conditions:** installer fails on Windows 11 26300 → stop, do not improvise a different route, request approval for the MSYS2 + dkp-repo fallback. Measured install > 15 GB → stop and re-measure. `make` resolves to Embarcadero → stop.
+**Executed**
+
+1. Installer 3.0.3 (GUI, UAC): default `C:\devkitPro`, "Download and install", "Keep downloaded files". The **Switch development** group was selected, so the installer installed `switch-dev` at 12:50 (`installed.ini` → `[SwitchDev] Enabled=1`; other six groups `Enabled=0`).
+2. `pacman -Syu --noconfirm` (12:53–12:54) — 100 upgraded, 32 installed, 27 removed, 0 pending. Log: `out/m01-t03-pacman-syu.log`.
+3. `pacman -S --needed --noconfirm switch-dev switch-tools` — "nothing to do". Log: `out/m01-t03-group.log`.
+4. `pacman -Q | sort > out/dkp-packages.txt` — 173 packages.
+
+**Verification — all seven pass under the amended criteria**
+
+| # | Amended criterion | Result |
+|---|---|---|
+| 1 | `C:\devkitPro\devkitA64\bin\aarch64-none-elf-gcc --version` | **PASS** — `(devkitA64) 16.1.0`; `-dumpmachine` → `aarch64-none-elf`; ld/readelf → GNU Binutils 2.46.0.20260210 |
+| 2 | `elf2nro` usage + `nxlink --help` | **PASS** — both execute; `nx_create_nro` absent (`switch-tools 1.13.1` ships `elf2nro`) |
+| 3 | GNU Make inside devkitPro MSYS | **PASS** — `/usr/bin/make`, GNU Make 4.4.1 (package `4.4.1-3`) |
+| 4 | `pacman -Q` archive | **PASS** — 173 packages, `out/dkp-packages.txt`, 3276 bytes |
+| 5 | `du -sh /c/devkitPro` | **PASS** — 1.1 G allocated; 1.66 GB logical across 26,610 files; 1.49 GB / 25,007 files at install completion; 198 M is the pacman cache |
+| 6 | `DEVKITPRO` resolves and compiler is reachable in the build environment | **PASS** — `DEVKITPRO=/opt/devkitpro`; `$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc` executable; `base_tools:15` prepends `tools/bin` and `devkitA64/bin` to PATH. `DEVKITA64` is undefined by design — `devkit-env.sh` sets only PRO/ARM/PPC |
+| 7 | Trivial source cross-compiles | **PASS** — ELF64, `Machine: AArch64`, `Type: REL`, gcc exit 0 |
+
+Verification log: `out/m01-t03-verification.log` (2026-12-10T12:59:11+01:00).
+
+**Installed versions** — the installer version 3.0.3 is unrelated to package versions:
+
+| Package | Version |
+|---|---|
+| `devkita64-gcc` | `16.1.0-1` |
+| `devkita64-binutils` | `2.46.0-1` |
+| `devkita64-newlib` | `4.6.0.20260123-4` |
+| `devkita64-rules` | `1.1.1-1` |
+| `devkitA64` | `r30-1` |
+| `libnx` | `4.12.0-1` |
+| `switch-tools` | `1.13.1-1` |
+| `deko3d` | `0.5.0-1` |
+| `uam` | `1.1.0-2` |
+| `switch-cmake` | `1.5.2-1` |
+| `switch-examples` | `20260201-1` |
+| `catnip` | `0.2.0-1` |
+| `general-tools` | `1.4.4-1` |
+| `make` | `4.4.1-3` |
+| `msys2-runtime` | `3.6.12-1` |
+| `cmake` (MSYS2, not Windows) | `4.5.1-1` |
+
+**Deviations and corrections**
+
+1. **Amended criteria 1/2/4/6.** The original text named a bare `aarch64-none-elf-gcc`, `nx_create_nro`, `dkp-pacman`, and `DEVKITA64`, none of which exist in the current layout. Approved by the user and applied 2026-12-10.
+2. **Global PATH side effect — corrected.** The installer prepended `C:\devkitPro\msys2\usr\bin` to the machine PATH, shadowing `make` (GNU), `link` (GNU coreutils), `timeout`, `sort`, `find`, `tar`, `curl` in every new shell. That violated the project rule against replacing Embarcadero Make globally and endangered MSVC/C++Builder linkers. With approval, HKLM `Path` was restored byte-for-byte to the backed-up 579-char `REG_SZ` value (18 entries); `DEVKITPRO`/`DEVKITARM`/`DEVKITPPC` were kept. Verified: `make` → Embarcadero, `timeout` → System32, `link` unshadowed. Record: `PATH-restore-result.txt`.
+3. **`DEVKITPRO` is MSYS-style** (`/opt/devkitpro`), not `C:/devkitPro`. PowerShell steps use `C:\devkitPro\...`; M03's native CMake must be given the Windows path explicitly.
+4. **`switch-dev` is not minimal.** The group pulls `deko3d`, `uam`, `switch-cmake`, `switch-examples`, `devkitA64-gdb`, `catnip`. Unavoidable. No desktop renderer, no Mesa, no SDL2, no second MSYS2 was installed.
+
+**Size and space:** 125.73 → 124.13 GB free (1.60 GB net); 1.49 GB at install completion, 1.1 G after obsolete packages were removed.
+
+**Rollback:** `C:\devkitPro\uninst.exe` (registered as `devkitProUpdater 3.0.3` under WOW6432Node). PATH can be restored from the `.reg` backup. No other system change was made.
 
 ---
 
@@ -169,8 +209,8 @@ sha256sum ../../out/smoke/sssvnx-smoke.{elf,nro}
 ```
 
 ```powershell
-& "$env:DEVKITPRO\devkitA64\bin\aarch64-none-elf-readelf.exe" -h out\smoke\sssvnx-smoke.elf   # Machine = AArch64, 64-bit
-& "$env:DEVKITPRO\devkitA64\bin\aarch64-none-elf-readelf.exe" -d out\smoke\sssvnx-smoke.elf   # NEEDED entries
+& "C:\devkitPro\devkitA64\bin\aarch64-none-elf-readelf.exe" -h out\smoke\sssvnx-smoke.elf   # Machine = AArch64, 64-bit
+& "C:\devkitPro\devkitA64\bin\aarch64-none-elf-readelf.exe" -d out\smoke\sssvnx-smoke.elf   # NEEDED entries
 Get-FileHash -Algorithm SHA256 out\smoke\sssvnx-smoke.elf, out\smoke\sssvnx-smoke.nro
 ```
 
@@ -207,7 +247,7 @@ Screenshot or photo of launch screen and of a post-input screen, attached. On cr
 
 ### T07 — Close-out
 
-- Fill `deps.lock.md` §4 with the real `dkp-pacman -Q` versions (replacing every "via devkitPro" placeholder).
+- Confirm `deps.lock.md` §4 still matches `pacman -Q` (measured versions were filled there at T03).
 - Record measured install size and free space after install.
 - `PROGRESS.md` → M01 `DONE`, exactly one next action (M02 desktop baseline vs ROM availability).
 - `HANDOFF.md` rewritten.
@@ -219,7 +259,7 @@ Screenshot or photo of launch screen and of a post-input screen, attached. On cr
 
 - [x] Storage measured and decision recorded (T01)
 - [x] Dependency inventory recorded, nothing installed (T02)
-- [ ] Toolchain installed and verified (T03) — **blocked on user approval**
+- [x] Toolchain installed and verified (T03) — 2026-12-10
 - [ ] Clean build produces AArch64 ELF and valid NRO (T04, T05)
 - [ ] Checksums and build configuration recorded (T05)
 - [ ] Physical hardware test passed by the user (T06)

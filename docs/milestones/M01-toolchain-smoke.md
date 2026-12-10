@@ -41,7 +41,7 @@ At `HEAD = 2a93a839d198`, working tree clean, no remote.
 | Item | Value | How |
 |---|---|---|
 | Free space, C: | 125.74 GB of 475.52 GB | `Get-Volume -DriveLetter C` |
-| Other volumes | one 1.15 GB EFI/recovery volume; `L:` is a **network share** (`\\192.168.178.34\LarissaBackup`, DriveType 4) | `Get-CimInstance Win32_LogicalDisk` |
+| Other volumes | one 1.15 GB EFI/recovery volume; `L:` is a **network share** (private LAN address, redacted 2026-12-10; DriveType 4) | `Get-CimInstance Win32_LogicalDisk` |
 | `C:\devkitPro` | absent | `Test-Path C:\devkitPro` → `False` |
 | `C:\msys64` | absent | `Test-Path C:\msys64` → `False` |
 | CMake / Ninja | absent | `Get-Command cmake,ninja` → 0 results |

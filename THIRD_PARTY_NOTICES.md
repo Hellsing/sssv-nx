@@ -1,0 +1,89 @@
+# Third-party notices — SSSVRecomp-NX
+
+- **Status:** M0-3 record, created 2026-12-10
+- **Applies to:** `https://github.com/Hellsing/sssv-nx` at the commit that adds this file
+
+This repository publishes **original project material** and **two source patches**. It contains
+no third-party source tree. Nothing is copied from `SSSV_Recomp`, and no binary is published.
+
+License texts are in [`LICENSES/`](LICENSES/).
+
+---
+
+## 1. Third-party material present in this repository
+
+### 1.1 `docs/m03/patches/0001-n64modernruntime-switch-guards.patch`
+
+| Field | Value |
+|---|---|
+| Upstream | [`N64Recomp/N64ModernRuntime`](https://github.com/N64Recomp/N64ModernRuntime) |
+| Pin | `ca568b6ad79b9029d14077f0c3ffa757727c5559` (see [`docs/deps.lock.md`](docs/deps.lock.md) §2) |
+| License | **GPL-3.0** — [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt) |
+| Copyright | N64ModernRuntime contributors |
+| Modified by | SSSVRecomp-NX, **2026-12-10** |
+| Change | `__SWITCH__` platform guards in three files, so the runtime compiles for `aarch64-none-elf` |
+| Notice | Carried in the patch header, per GPL-3.0 §5(a) |
+
+One hunk modifies `thirdparty/concurrentqueue/lightweightsemaphore.h`, which is **zlib**, not
+GPL-3.0:
+
+- Copyright (c) 2015 Jeff Preshing; adapted and extended by Cameron Desrochers.
+- The hunk is an altered source version, plainly marked as such in the patch header, per zlib
+  clause 2. Text: [`LICENSES/Zlib.txt`](LICENSES/Zlib.txt).
+
+The patch reproduces upstream context lines solely so it can be applied; it conveys no
+`SSSV_Recomp` code.
+
+### 1.2 `docs/m02/0001-sdl-m-prefetch-clang22.patch`
+
+| Field | Value |
+|---|---|
+| Upstream | SDL 2.26.3 headers, vendored in RT64's `src/contrib/mupen64plus-win32-deps` |
+| License | **zlib** — [`LICENSES/Zlib.txt`](LICENSES/Zlib.txt) |
+| Copyright | Copyright (C) 1997-2023 Sam Lantinga `<slouken@libsdl.org>` |
+| Modified by | SSSVRecomp-NX, **2026-12-10** |
+| Change | Guards the `_m_prefetch` workaround to `__clang_major__ < 22` (clang 22 makes it a builtin) |
+| Notice | Carried in the patch header, per zlib clause 2 |
+
+---
+
+## 2. Components linked at build time — not present in this repository
+
+Listed so that the obligations are recorded before vendoring. None of these files is in the
+tree today; the pins come from [`docs/deps.lock.md`](docs/deps.lock.md).
+
+| Component | Pin | License | Copyright | In this repo? |
+|---|---|---|---|---|
+| RT64 (`Cellenseres` fork) | `9166076` | MIT | Copyright (c) 2024 RT64 Contributors | No — sibling checkout only |
+| `plume` | RT64 contrib `51b1ad4` | MIT | Copyright (c) 2024 renderbag and contributors | No |
+| `plume_deko3d`, from `sa2-nx` | `56ecc20d` | **MIT**, despite the host repository being GPL-3.0 | per-file grant; see `sa2-nx/THIRD_PARTY_NOTICES.md` line 30 | No — vendored at M03-T05 |
+| `deko3d` | devkitPro `0.5.0-1` | zlib | Copyright (C) 2018-2020 fincs | No — devkitPro package |
+| `libnx` | `4.12.0-1` | **ISC** | Copyright 2017-2018 libnx Authors | No — devkitPro package |
+| `uam` | `sa2-nx` `56ecc20d` | zlib (own files, fincs) + MIT (`mesa-imported/`) + **MPL-2.0** (SwitchWakerHD patches, asserted; no license text in the upstream tree) | see upstream `uam/LICENSE` and `uam/PATCHES.md` | No — vendored at M03-T05 |
+| SDL2 (`switch-sdl2`) | `2.28.5` | zlib | Sam Lantinga and contributors | No — **not installed** |
+| Mesa (`switch-mesa`) | `20.1.0` | MIT | Mesa contributors | No — **not installed** |
+
+MPL-2.0 is GPL-3.0-compatible through its secondary-license provision (§3.3). The text is
+pre-positioned at [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt) so that the uam audit at T05
+does not have to fetch it. **No MPL-2.0 code is in this repository today.**
+
+---
+
+## 3. Excluded material
+
+| Component | License | Why it is excluded |
+|---|---|---|
+| `SSSV_Recomp` source | **none present** — no rights granted | No code from it is copied or published; only patches against the GPL-3.0 runtime |
+| **GLideN64** | **GPL-2.0-only** | Incompatible with the GPL-3.0 runtime in one binary; never linked, never vendored |
+| `reNut` | no license file | Do not reuse any code |
+
+---
+
+## 4. Original project material
+
+The contents of `docs/`, `tools/`, `switch/` and the top-level files, excluding the two patches in
+§1, are original work of the SSSVRecomp-NX project. **No license is granted for them at this
+time.** GitHub reporting "no license" is accurate.
+
+Choosing a project-wide license later does not relicense any component in §1 or §2; their terms
+stay with their copyright holders.

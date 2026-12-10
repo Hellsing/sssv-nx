@@ -1,3 +1,22 @@
+Modified source notice — GPL-3.0 §5(a) and zlib clause 2
+=========================================================
+
+This patch modifies N64ModernRuntime,
+https://github.com/N64Recomp/N64ModernRuntime, pinned at
+ca568b6ad79b9029d14077f0c3ffa757727c5559, which is licensed under the GNU
+General Public License, version 3. See LICENSES/GPL-3.0.txt.
+
+Modified by the SSSVRecomp-NX project, https://github.com/Hellsing/sssv-nx,
+on 2026-12-10. Changes: added __SWITCH__ platform guards to three files so the
+runtime compiles for aarch64-none-elf with devkitA64.
+
+The hunk against thirdparty/concurrentqueue/lightweightsemaphore.h modifies a
+zlib-licensed component (concurrentqueue, Cameron Desrochers and moodycamel
+contributors). That hunk is an altered source version and is plainly marked as
+such by this notice, per zlib licence clause 2. See LICENSES/Zlib.txt.
+
+Target: the N64ModernRuntime source root.
+
 diff --git a/thirdparty/concurrentqueue/lightweightsemaphore.h b/thirdparty/concurrentqueue/lightweightsemaphore.h
 index 41ba094..d823322 100644
 --- a/thirdparty/concurrentqueue/lightweightsemaphore.h

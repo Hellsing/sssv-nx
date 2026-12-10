@@ -21,6 +21,10 @@
 /assets/extracted/
 /assets/dump/
 
+# ROM-derived statistics — withdrawn from the tree by D-15 (2026-12-10).
+# tools/m02/opcode_histogram.py writes here by default; that output is not publishable.
+/docs/m02/opcode-histogram.*
+
 # --- Build output ---
 /build/
 /build-*/

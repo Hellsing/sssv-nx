@@ -2,12 +2,22 @@
 
 - **Date:** 2026-12-10
 - **Task:** M03-T04 (bounded architectural feasibility spike)
-- **State:** evidence collected; **decision is the user's** (M03-D1)
+- **State:** evidence collected; decision **accepted** in ADR 0002 (M03-D1 / D-16), which corrects
+  §5, §8 and §10. This document is retained as the dated record.
 - **Starting checkpoint:** `42e8913`
 - **Nothing was executed on hardware. No renderer functionality is claimed.**
 
 This document answers one question with measurements: *how must the RT64 fork and the
 `plume_deko3d` backend be joined on Switch?* It does not implement the join.
+
+> **Correction, 2026-12-10 (post-audit).** The compile probe behind the residual analysis passed
+> only `-D__SWITCH__ -DRT_ENABLED=0`, while RT64's own `CMakeLists.txt:296-297` applies `HLSL_CPU`
+> and `FFX_GCC` directory-wide. Re-running the same nine units under the real defines takes the
+> residual from **886 to 2** diagnostics, and the `select()` collision in §5/§8/§10 is an artifact
+> of the omission — **no patch is required**. The interface measurements in §3–§4 are unaffected:
+> both probe flavours used identical flags, so the delta cancels the configuration. RT64's actual
+> Switch blockers (SDL2 window, thread `static_assert`, `char8_t`, `zstd`) are enumerated in
+> ADR 0002 §Correction. Read §5 as a record of what the probe returned, not as a work item.
 
 ---
 

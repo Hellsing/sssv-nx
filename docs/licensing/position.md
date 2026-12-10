@@ -31,7 +31,7 @@ Two findings determine everything else:
 | `RT64` — `Cellenseres` fork `9166076` | MIT (`LICENSE`) | ✅ |
 | `plume` + `plume_deko3d` | **MIT** | ✅ Explicitly MIT despite the GPL-3.0 host repo |
 | `deko3d` | zlib | ✅ |
-| `libnx` | ISC-style | ✅ |
+| `libnx` | **ISC** (`LICENSE.md`) | ✅ |
 | `SDL2` | zlib | ✅ If used |
 | Mesa (devkitPro `switch-mesa` 20.1.0) | MIT | ✅ If used |
 | `sse2neon` | MIT | ✅ |
@@ -56,6 +56,13 @@ Regardless of how the source licensing question resolves:
 - Generated code (`RecompiledFuncs/`, `RecompiledPatches/`, `patches.bin`) is derived from the ROM. Treat it as tainted: it may be built locally from a user-supplied ROM and **must not be committed or distributed**. Upstream already gitignores these paths; keep that.
 - The user must supply their own `SILICON VALLEY` US 1.0 ROM (hash `0x912A068AADB0D0C5`) at runtime.
 - Diagnostics logs must not embed asset bytes.
+- **Withdrawn 2026-12-10 (D-15).** `docs/m02/opcode-histogram.{csv,md}` — aggregate MIPS opcode
+  frequencies, 77 rows — were published as "generated from the verified US 1.0 ROM". Aggregate
+  counts carrying no code, addresses or assets are very unlikely to form a protectable portion of
+  the ROM, but they *are* ROM-derived, and §4 prohibits ROM-derived data in the public tree. The
+  files were removed rather than carve an exception into a boundary that is easier to keep
+  absolute. The generator `tools/m02/opcode_histogram.py` stays: it is original code and produces
+  output that is gitignored.
 
 ---
 
@@ -80,9 +87,30 @@ scope the policy rather than remove it. Content audit of `42e8913`:
 
 - No `.z64` in any commit; top level is `docs/`, `rom/README.md`, `switch/`, `tools/`.
 - `switch/` and `tools/` are original code written for this project; nothing is copied from `SSSV_Recomp`.
-- The only upstream-derived artifact is `docs/m03/patches/0001-n64modernruntime-switch-guards.patch`
-  (2,262 B), a patch against **`N64ModernRuntime`, which is GPL-3.0** — distributable under GPL-3.0 terms.
-- No releases exist; GitHub detects no licence, which is correct: no licence has been granted yet.
+- Two upstream-derived artifacts, both recorded patches:
+  `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` (3,170 B) against
+  **`N64ModernRuntime`, GPL-3.0**; and `docs/m02/0001-sdl-m-prefetch-clang22.patch` (1,246 B)
+  against **SDL2 2.26.3 headers, zlib**. Both are distributable under their upstream terms.
+- No releases exist; GitHub detects no licence, which is correct: no licence has been granted for
+  the original project material yet.
+
+### 4.2 Notice obligations — closed 2026-12-10
+
+The audit at M03-T04 found that the repo conveyed modified GPL-3.0 and zlib code without the
+notices those licences require. Corrected as follows:
+
+| Obligation | Instrument |
+|---|---|
+| GPL-3.0 §4/§6 — recipients receive the licence text | [`LICENSES/GPL-3.0.txt`](../../LICENSES/GPL-3.0.txt) |
+| GPL-3.0 §5(a) — prominent modification notice with date | Header of `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` |
+| zlib clause 2 — altered versions plainly marked | Headers of both patch files |
+| zlib clause 3 — notice not removed | [`LICENSES/Zlib.txt`](../../LICENSES/Zlib.txt), reproduced verbatim |
+| Component-level accuracy | [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) |
+
+`LICENSES/MPL-2.0.txt` and `LICENSES/MIT.txt` are carried ahead of the T05 vendoring; no MPL-2.0
+or MIT-licensed third-party source is in the tree today.
+
+This is an engineering compliance record, not legal advice.
 
 The prohibition on `SSSV_Recomp` **code** is what keeps this compliant. That boundary must not
 erode: do not commit files from `..\SSSV-upstream` other than as GPL-3.0 runtime patches.
@@ -144,4 +172,6 @@ Conditions:
 - [ ] Generated code directories gitignored and absent from release archives
 - [ ] No ROM data, asset dumps, or `patches.bin` in the release artifact
 - [ ] GPL-3.0 corresponding source published alongside any binary
-- [ ] Third-party notices file generated and shipped
+- [x] Third-party notices file present at the repo root (`THIRD_PARTY_NOTICES.md`, 2026-12-10) — ships with any future artifact
+- [x] Licence texts present in `LICENSES/` — GPL-3.0, MIT, Zlib, MPL-2.0, ISC
+- [x] Patch files carry dated modification notices (GPL-3.0 §5(a), zlib clause 2)

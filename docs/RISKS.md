@@ -8,7 +8,7 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 | R2 | **GLideN64 is GPL-2.0-only** → poisons any combined binary | H | **Critical** | MIT renderer chosen; GLideN64 forbidden in artifacts | Artifact audit at M10 |
 | R3 | **RT64 shader translation to DKSH** — was framed as an explosion | **L** | M | Revised 2026-12-10: uber-only mode reduces the raster path to a **fixed, small** set of SPIR-V blobs. See `renderer/shader-variants.md` | Count confirmed at M05 |
 | R3b | **Uber-only raster is slower than optimized shaders** — replaced R3 as the real renderer risk | M | **H** | Measure frame time at M05; acceptable floor decided before M06 | M05 frame-time data |
-| R4 | `plume_deko3d` RHI coverage incomplete | M | H | Third-party MIT, unknown maturity; M03 links early to fail fast | M03 link + M05 render |
+| R4 | `plume_deko3d` RHI coverage incomplete | M | H | Third-party MIT, unknown maturity; M03 links early to fail fast. **T04:** compiles against the sa2-nx interface with exit 0; 94/115 virtuals reached, 21 unreachable and not Switch requirements | M03 link + M05 render |
 | R5 | RT64 fork drift — pin not on upstream `main` | M | M | Never track upstream; `.gitmodules` repoint planned | Clean-clone test |
 | R6 | **`RECOMP_FUNC_WEAK` absent at `ca568b6`** → patch override fails at link | **H** | M | Minimal documented runtime patch; isolate behind a patch queue | Link map shows patched symbol wins |
 | R7 | ~~Disk ≈26 GB < 30 GB target~~ → **downgraded 2026-12-10:** measured **125.74 GB free** on C:. Only one local volume; `L:` is a network backup share and cannot host build trees | **L** | L | Re-measure before each install; keep ≥ 20 GB free. M01 installs dependencies only (D-5) | Free-space figure recorded at M01-T01; guardrail maintained |
@@ -20,7 +20,11 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 | R13 | Applet vs title mode memory for the `.nro` | M | M | RDRAM is only 8 MB; RT64 caches are the real cost | M04 memory log |
 | R14 | `SSSVRecompSyms` / `RecompFrontend` license unknown | M | L | Frontend unused for MVP; syms terms to confirm | License reply |
 | R15 | Upstream desktop regression while porting | M | M | Desktop build stays green; never patch upstream silently | CI-equivalent run |
-| R16 | **Credential exposure** — API key present in environment; transcripts live in OneDrive | M | **H** | Rotate key if any log/transcript is shared or exported. Do not paste env dumps | Key rotated or transcripts confirmed local-only |
+| R16 | **Credential exposure** — credentials live in the environment; transcripts live in OneDrive | M | **H** | Rotate if any log/transcript is shared or exported. Do not paste env dumps; do not name a credential and its status in a public doc (redacted 2026-12-10) | Key rotated or transcripts confirmed local-only |
+| R17 | **RT64 has no Switch platform layer** — SDL2 window include, thread `static_assert`, `char8_t`, `zstd` | **H** | **H** | 36 of 86 units fail under correct defines. T05 records a patch set against the MIT pin; full matrix measured before any patch is frozen | T05 matrix: every residual classified and resolved |
+| R18 | **Vendored `plume_deko3d` drifts from its origin** — carries another project's inline workarounds (`port 166`, `sasrt-nx`, `banjo-nx`, `checkGuards`, `collectRetired`) | M | M | Accepted by necessity: no alternative backend. Re-vendor deliberately, never cherry-pick silently; record the pin in `deps.lock.md` | A re-vendor is executed and diffed |
+| R19 | ~~Patch files and `core.autocrlf=true`~~ — **closed 2026-12-10:** `*.patch` was not pinned to LF, so a Windows checkout rewrote patches to CRLF (`git diff` warned on both). `*.patch eol=lf` added to `.gitattributes` | — | — | **Resolved by pinning**, not by procedure | `git check-attr eol -- docs/m03/patches/*.patch` → `eol: lf` |
+| R20 | **uam is not reentrant** — parallel shader compiles corrupt state | M | **H** | Serialise every uam invocation; never raise the shader build to `--parallel` | Build log showing single-threaded uam |
 
 ---
 

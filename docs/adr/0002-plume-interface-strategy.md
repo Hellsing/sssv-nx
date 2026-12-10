@@ -1,6 +1,8 @@
 # ADR 0002 — Plume interface strategy for the Switch renderer
 
-- **Status:** **Proposed** — awaiting the project owner (M03-D1). **Not accepted.**
+- **Status:** **Accepted** — M03-D1, decided by the project owner on 2026-12-10. Revised the
+  same day after the independent T04 audit; the decision, context and alternatives are unchanged,
+  the evidence sections are corrected. See [§Revision record](#revision-record).
 - **Date:** 2026-12-10
 - **Deciders:** project owner (decision required)
 - **Supersedes:** nothing. **Amends the implementation assumptions of** [ADR 0001](0001-target-architecture.md) §Decision row "Graphics RHI"; its decision, context and alternatives are left untouched.
@@ -57,6 +59,47 @@ A was the initial hypothesis and was **not** treated as predetermined.
 7. **The shader path needs uam as a library, not `uam.exe`.** `uam_api.h` is absent from
    devkitPro; the uam source must be vendored. This closes T05's "try `uam.exe` first" option.
 
+### Correction after the T04 audit (same day, 2026-12-10)
+
+The probe that produced items 3–4 passed only `-D__SWITCH__ -DRT_ENABLED=0`, while RT64's own
+`CMakeLists.txt:296-297` applies `HLSL_CPU` and `FFX_GCC` to the whole `rt64` target. Without
+`HLSL_CPU`, `rt64_hlsl.h:7` selects the fallback branch, so the reported residual was a probe
+configuration artifact. Re-running the same nine units under the real defines:
+
+| Unit | T04 flags | With `-DHLSL_CPU -DFFX_GCC` |
+|---|---:|---:|
+| `rt64_render_target.cpp` | 90 | 0 |
+| `rt64_texture_cache.cpp` | 271 | 2 |
+| `rt64_vertex_processor.cpp` | 214 | 0 |
+| `rt64_projection_processor.cpp` | 301 | 0 |
+| `rt64_vi_renderer.cpp` | 10 | 0 |
+| the four remaining units | 0 | 0 |
+| **Total** | **886** | **2** |
+
+So: 99.8 % of the residual was configuration, `select()` is not reached under RT64's real
+defines, and **no `select()` patch is required**. The interface verdict is unaffected — both probe
+flavours used identical flags, so the delta cancels the configuration.
+
+The nine-unit sample also hid RT64's actual Switch blockers. A sweep of **86 of the 221** source
+units (`contrib/` and `gui/` excluded) under the correct defines leaves **50 clean, 36 failing**,
+in these families:
+
+| Root cause | Units | Evidence |
+|---|---:|---|
+| `SDL.h: No such file or directory` | 30 | `hle/rt64_application_window.h:15-19` — unconditional after only `_WIN32`/`__APPLE__` guards |
+| `static_assert(false, "Unimplemented")` | 1 | `common/rt64_thread.cpp:51, 65` |
+| `char8_t` → `std::string` | 2 | `common/rt64_filesystem_directory.h:29,88`; `common/rt64_replacement_database.cpp:152,157` |
+| `zstd.h` | 1 | `common/rt64_filesystem_zip.cpp:8` |
+| texture hasher (desktop tool) | 1 | 20 errors; not an MVP dependency |
+
+The SDL2 group contains every `gbi/` file (`rt64_gbi_s2dex.cpp`, `rt64_gbi_f3dex.cpp`,
+`rt64_gbi_extended.cpp`, `rt64_gbi_s2d.cpp`) — the S2DEX/F3DEX capability ADR 0001 selected
+RT64 for — plus `rt64_interpreter.cpp`, `rt64_state.cpp`, `rt64_rdp.cpp` and
+`rt64_present_queue.cpp`. None was in the nine-unit sample.
+
+**The interface claim stands exactly as measured. "RT64 compiles for Switch" was never
+established, and is not true today.** §Consequences records what follows.
+
 ### Weighted comparison (from the spike, §9)
 
 | Strategy | Weighted score | Note |
@@ -87,6 +130,14 @@ Concretely:
 | Desktop build | unaffected — never sees the vendored headers |
 | Dependencies | no pin changes |
 | Shader compiler | vendored uam static library (T05), after a file-level license audit |
+
+**Scope of "unmodified" (clarified 2026-12-10).** The interface substitution never edits the
+upstream tree: it is include-path precedence applied from `switch/`. RT64 nevertheless needs its
+own platform enablement — the SDL2 window include, thread name/priority, and the `char8_t` sites
+of §Correction. Those are carried as **recorded patch files against the MIT pin**, applied to the
+sibling checkout exactly as `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` already
+is. The tree stays unmodified at rest; no ad-hoc edit is made in it. The earlier "byte-for-byte"
+wording described the interface change and was read as a blanket guarantee it does not provide.
 
 ---
 
@@ -143,28 +194,52 @@ precedence achieves the same substitution with a deletion-only rollback.
   divergence: if upstream plume changes an RT64-relevant declaration, the vendored copy must be
   refreshed deliberately, not automatically.
 - The port now depends on the sa2-nx lineage for interface evolution.
-- **uam must be vendored** (T05), which is a larger scope than "run `uam.exe`" and carries an
-  unresolved license-notice question (§Provenance).
+- **uam must be vendored** (T05), which is a larger scope than "run `uam.exe`". The
+  license-notice question is resolved in §Provenance.
+- **RT64 needs three small platform fixes plus one dependency decision before it links at all**
+  (SDL2 window include, thread name/priority, `char8_t` sites; `zstd` for the zip filesystem).
+  "Zero RT64 source changes" is true of the interface and false of the build; the patches are
+  recorded, not invented at build time.
 - **Runtime semantics remain unproven.** Compilation says nothing about frame-in-flight
   resource reuse; that is M05's job.
 
 ### Neutral / open
 
 - `RenderCommandSemaphore` is ignored by the deko3d backend, and `RenderSwapChain::wait()` is
-  empty. Both are plausibly correct for deko3d's ordered queues, but neither is verified.
-- The `select()`/hlslpp collision in `rt64_hlsl.h` is independent of this decision and must be
-  patched either way.
+  empty. **Both are now explained, statically, not by observation.** The backend has one queue:
+  `createCommandQueue` (`plume_deko3d.cpp:3338-3340`) only wraps the type tag, and every
+  submission goes to `device->queue`, so submission order already serialises what semaphores order
+  in Vulkan (`plume_deko3d_commands.cpp:2384-2386`). RT64 gates the wait on a capability —
+  `rt64_present_queue.cpp:445`, called at `:397-399` — and the backend's capability block sets
+  only `shaderFormat` and `deviceNames`, so `presentWait` keeps its default `false`
+  (`plume_render_interface_types.h:1790-1791`). The empty `wait()` is dead code on this backend.
+  Runtime confirmation still belongs to M05.
+- The `select()`/hlslpp collision was an artifact of probing without `HLSL_CPU`: under RT64's real
+  defines the fallback branch is not compiled. **No patch is required.** See §Correction.
+- `plume_deko3d` carries another project's workarounds inline (`// port 166`, `// port 167`,
+  `// sasrt-nx`, `// banjo-nx`, `device->checkGuards()`, `collectRetired()`). Vendoring it accepts
+  that history as a long-term maintenance liability. No alternative backend exists.
+- The uam patch set is asserted MPL-2.0 with **no MPL license text anywhere in the upstream
+  tree**; the per-file markers (`SwitchWakerHD patch N`) are present, the text is not. The
+  licence is recorded; the text is carried in `LICENSES/MPL-2.0.txt` and ships with the vendored
+  tree at T05.
 
 ---
 
 ## Provenance and licensing
 
-MIT (plume, `plume_deko3d`, RT64), zlib (deko3d, uam's own files), MIT (uam `mesa-imported/`).
+MIT (plume, `plume_deko3d`, RT64), zlib (deko3d, uam's own files), MIT (uam `mesa-imported/`),
+ISC (libnx).
 All compatible with the GPL-3.0 runtime. No GPL-2.0-only code. GLideN64 stays excluded.
 
-**Unresolved:** `plume_deko3d.h`'s header comment claims "SwitchWakerHD's patches MPL-2.0",
-while the vendored uam tree documents zlib + MIT and contains no MPL marker. Resolve before
-vendoring uam; the shipped notice must be accurate.
+**Resolved 2026-12-10.** The MPL claim attaches to **uam**, not to plume. `plume_deko3d.h:3-4`
+reads: "deko3d is zlib (fincs, devkitPro); the shaders are compiled by uam (thirdparty/uam: zlib,
+Mesa's files MIT, SwitchWakerHD's patches MPL-2.0)". `sa2-nx/THIRD_PARTY_NOTICES.md:30` and
+`uam/PATCHES.md:1,9` say the same, and every upstream change is marked `SwitchWakerHD patch N`.
+
+The label is therefore documented; the MPL-2.0 **text** is absent from the uam tree. MPL-2.0 is
+GPL-3.0-compatible through its secondary-licence provision (§3.3). At T05 the vendored tree must
+reproduce the per-file markers and ship `LICENSES/MPL-2.0.txt`, which this repository now carries.
 
 ---
 
@@ -176,12 +251,31 @@ vendoring uam; the shipped notice must be accurate.
 3. The uam license audit returns a term incompatible with GPL-3.0 distribution (would reopen
    the entire renderer choice, not just this ADR).
 4. ADR 0001's own revisit triggers fire.
+5. T05's full RT64 matrix finds a defect family beyond the three recorded in §Correction.
 
 ---
 
 ## Acceptance
 
-**This ADR is Proposed.** M03-D1 is owned by the user. Per the project's governance, an
-architectural decision is not accepted by an agent, and ADR 0001's recorded decision, context
-and alternatives are not rewritten — this document records a changed *implementation
-assumption* under that decision, not a replacement of it.
+**Accepted by the project owner on 2026-12-10 (M03-D1).** The decision, context and alternatives
+are as proposed; what changed on acceptance day is the evidence around them. ADR 0001's recorded
+decision is not rewritten — this document records a changed *implementation assumption* under it.
+
+### Revision record
+
+| # | Correction | Evidence |
+|---|---|---|
+| 1 | The 886-diagnostic residual was 99.8 % probe configuration; the probe omitted RT64's own `HLSL_CPU`/`FFX_GCC` | `tools/m03/t04/probe_compile.ps1:52` vs `lib/rt64/CMakeLists.txt:296-297`; `rt64_hlsl.h:7`; 886 → 2 |
+| 2 | The `select()` patch is **not required**; dropped from T05 | same |
+| 3 | RT64's real blockers: SDL2/window (30 units, incl. every `gbi/` file), thread `static_assert`, `char8_t`, `zstd` | 86-unit sweep — 50 clean, 36 failing |
+| 4 | uam MPL question resolved: the claim attaches to uam, the text is absent, MPL is GPL-3.0-compatible | `plume_deko3d.h:3-4`; `uam/PATCHES.md:1,9` |
+| 5 | `presentWait`/`displayTiming` defaults are at `:1790-1791`, not `:1846-1847` | `plume_render_interface_types.h` |
+| 6 | `RenderCommandSemaphore` / `wait()` explained by construction | `plume_deko3d.cpp:3338-3340`; `rt64_present_queue.cpp:397-399,445` |
+
+Correction 1–3 come from a single-reviewer audit. No independent specialist agent ran
+(`experimental.subagent_depth` is 1, and the session was itself a subagent). The figures are
+reproducible from the recorded commands; that is a weaker substitute for corroboration, and is
+not claimed to be one.
+
+**T05 gains one acceptance criterion:** a full RT64 compile matrix under the correct defines,
+every residual classified, measured before any patch set is frozen.

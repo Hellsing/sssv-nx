@@ -1,3 +1,17 @@
+Modified source notice — zlib clause 2
+======================================
+
+This patch modifies the SDL2 2.26.3 headers vendored in RT64's
+src/contrib/mupen64plus-win32-deps tree, licensed under the zlib licence. See
+LICENSES/Zlib.txt.
+
+Modified by the SSSVRecomp-NX project, https://github.com/Hellsing/sssv-nx,
+on 2026-12-10. Change: the _m_prefetch workaround in SDL_endian.h is now
+guarded to __clang_major__ < 22, because clang 22 makes _m_prefetch a builtin.
+This is an altered source version and is plainly marked as such by this notice.
+
+Target: lib/rt64/src/contrib/mupen64plus-win32-deps in the upstream checkout.
+
 diff --git a/SDL2-2.26.3/include/SDL_endian.h b/SDL2-2.26.3/include/SDL_endian.h
 index 582c3a8..826e651 100644
 --- a/SDL2-2.26.3/include/SDL_endian.h

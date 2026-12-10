@@ -81,7 +81,7 @@ The governance repo is not modified. Do not send this upstream without discussin
 | `N64ModernRuntime` nested tool copy | `2b6f0568` | GPL-3.0 | A gitlink **inside** `N64ModernRuntime` (`lib/N64ModernRuntime/N64Recomp`), not a submodule of the N64Recomp tool. **Do not build it** |
 | MIPS patch compiler | libdragon prebuilt `gcc-toolchain-mips64-win64.zip` | — | **Not** devkitPro. 103,193,777 bytes; SHA-256 `bd201c35afee4aceb9d2a80c6dc9d25eb2a4d426b1b26ef38e33881641b4d1d0`. No MSYS2 needed on Windows. Flags in `patches/Makefile` |
 | Switch toolchain | devkitA64 `r30-1` — GCC `16.1.0-1`, binutils `2.46.0-1`, newlib `4.6.0.20260123-4`, rules `1.1.1-1` | GPL-3.0 (GCC runtime exception) | Installed 2026-12-10 at `C:\devkitPro`. Windows-level `DEVKITPRO=/opt/devkitpro` (MSYS path) |
-| `libnx` | `4.12.0-1` | MIT | Installed 2026-12-10 via `switch-dev` |
+| `libnx` | `4.12.0-1` | ISC | Installed 2026-12-10 via `switch-dev`. Upstream `LICENSE.md` is the ISC text (corrected 2026-12-10; this row said MIT) |
 | `switch-tools` | `1.13.1-1` | — | `elf2nro`, `nxlink`, `nacptool`; `nx_create_nro` no longer exists |
 | `switch-sdl2` | `2.28.5` | zlib | Only needed if a Strategy-A fallback is built — **not installed** |
 | `switch-mesa` | `20.1.0` | MIT | Only needed if a Strategy-A fallback is built — **not installed** |

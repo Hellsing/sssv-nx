@@ -256,7 +256,9 @@ section descriptors in `SSSVRecompSyms/sssv.us.syms.toml` and counts 6-bit prima
 SPECIAL/SPECIAL2/SPECIAL3 breakdown. `--dump-context` is not available for this configuration, so
 the ROM is the source of truth.
 
-**Acceptance — met.** `docs/m02/opcode-histogram.md` and `.csv`: 3 sections, **1,812 functions**
+**Acceptance — met.** The histogram Markdown and CSV were **withdrawn from the public tree by
+D-15** (2026-12-10) as ROM-derived data; the measurement below stands, the artifact is not
+published. Result: 3 sections, **1,812 functions**
 (matching codegen), **315,861 instruction words**; 42 primary opcodes and 34 SPECIAL functs, all
 mapped; **0 SPECIAL2**, 0 unknown. Two runs produced byte-identical Markdown
 (SHA-256 `3eabf439…3497`). No unsupported instruction was encountered — codegen would have

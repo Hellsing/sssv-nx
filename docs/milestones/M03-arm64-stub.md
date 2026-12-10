@@ -87,7 +87,7 @@ SSSVRecompiled.nro / .elf
 | T01 | Link-graph reconnaissance and decision inputs | — | done |
 | T02 | `switch/` CMake root + libnx stub `.nro` | T01 | **done** |
 | T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
-| T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | spike **done**; **user decision** on ADR 0002 |
+| T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **done** — ADR 0002 accepted (D-16) |
 | T05 | deko3d backend + uam shader path | T04 | yes (bounded) |
 | T06 | Full link with stub entrypoint + symbol audit | T03/T05 | yes |
 | T07 | Docs, corrections, closure | all | user accepts |
@@ -180,10 +180,11 @@ excluded without changing `librecomp` semantics beyond a guard.
 
 ---
 
-### T04 — RT64 × plume_deko3d interface decision (evidence complete — **awaiting owner decision**)
+### T04 — RT64 × plume_deko3d interface decision (DONE)
 
 **Status.** Spike done 2026-12-10. Evidence: [`../m03/t04/interface-spike.md`](../m03/t04/interface-spike.md).
-Proposal: [ADR 0002](../adr/0002-plume-interface-strategy.md) — **Proposed, not accepted.**
+[ADR 0002](../adr/0002-plume-interface-strategy.md) — **accepted by the owner 2026-12-10 (D-16)**,
+after a same-day audit corrected its evidence sections. The decision is unchanged.
 
 **Outcome.** The milestone's premise needed correcting. The interfaces are **not** divergent
 forks: the sa2-nx copy is a **strict superset** of RT64's, measured as +5/−0 virtual
@@ -208,37 +209,58 @@ sa2-nx plume interface, substituted by include-path precedence inside `switch/`,
 upstream tree stays byte-for-byte unmodified, so the M02 desktop build cannot regress and
 rollback is deletion rather than a revert.
 
-**Two findings that change T05's scope:**
+**Findings that change T05's scope** (revised 2026-12-10 after the audit):
 
 1. **uam must be vendored as a static library.** `plume_deko3d` uses `uam_api.h`, not
    `uam.exe`; `uam_api.h` is absent from devkitPro (`Get-ChildItem C:\devkitPro -Recurse
    -Filter uam_api.h` → empty). T05's "try `uam.exe` first" option is closed for this backend.
-2. **RT64 needs a `select()` patch.** `src/shared/rt64_hlsl.h:271` collides with POSIX
-   `select()` in newlib. Interface-independent; required under every strategy.
+2. **The `select()` patch is not required.** The original claim came from a probe that omitted
+   RT64's own `HLSL_CPU`/`FFX_GCC` defines (`lib/rt64/CMakeLists.txt:296-297`). Under the real
+   defines `rt64_hlsl.h:7` takes the hlslpp branch and the fallback `select_uint` is not compiled.
+   Re-measured residual on the same nine units: **886 → 2**.
+3. **RT64 needs three platform fixes before it links** (SDL2 window include, thread
+   name/priority, `char8_t` sites), carried as recorded patches against the MIT pin. The 9-unit
+   sample missed all of them; a sweep of **86 of 221** source units is **50 clean, 36 failing**,
+   and the SDL2 group is every `gbi/` file — the capability ADR 0001 selected RT64 for.
 
 **Corrections to the T04 scope as originally written.** Options A/B/C remain the right shape,
-but "keep ADR 0001's RT64 pin untouched" (A) is unattainable as worded, and B is not a "larger
-blast radius" — it is the smaller one, because it touches no upstream file.
+but "keep ADR 0001's RT64 pin untouched" (A) is unattainable as worded. B no longer touches no
+upstream file: the *interface* substitution touches none, but RT64's own platform enablement
+does. That work is recorded as patches, not ad-hoc edits.
 
-**Acceptance.** Not met: the option is evidenced but **not decided by the owner**. Per
-governance, M03-D1 closes only on the user's acceptance of ADR 0002.
-
-**Owner.** User decides; agent supplied the spike and consequences.
+**Acceptance — met.** Owner accepted Strategy B on 2026-12-10 (D-16). ADR 0002 carries the
+revision record and the corrected T05 scope.
 
 ---
 
 ### T05 — deko3d backend and uam shader path
 
-**Scope.** Vendor the MIT `plume_deko3d` files into `switch/thirdparty/plume_deko3d/` with the
-upstream MIT notice and explicit attribution (deps.lock §5.1), then compile and link:
+**Scope** (corrected 2026-12-10, D-16). Measure before vendoring:
 
-- `plume_deko3d.cpp`, `plume_deko3d_commands.cpp`, `plume_deko3d_region.h`.
-- `libdeko3d.a` from `C:\devkitPro\libnx\lib`.
-- Shader path: compile the required DKSH with `uam.exe`, or vendor the uam source with its license
-  if the patched build is required. Record the exact shader set and hashes.
+1. **Full RT64 matrix under the correct defines.** All source units (not the 9-unit sample), with
+   `-DHLSL_CPU -DFFX_GCC`, `contrib/` and `gui/` excluded. Classify every remaining error. This
+   list, not the ADR prose, is what T06 inherits.
+2. **Vendor the interface** — sa2-nx `56ecc20d`, MIT: `plume_render_interface.h`,
+   `plume_render_interface_types.h`, `plume_render_interface_builders.h` into
+   `switch/thirdparty/plume/`, ordered before `<rt64>/src/contrib/plume`. The per-file MIT grant
+   governs; the host repository's GPL-3.0 label does not.
+3. **Vendor the backend** — the four MIT `plume_deko3d*` files into
+   `switch/thirdparty/plume_deko3d/`, with the upstream notice and attribution (deps.lock §5.1).
+4. **uam** — file-level licence audit, then vendor with `zlib` (own files), `MIT`
+   (`mesa-imported/`), `MPL-2.0` (SwitchWakerHD patches, per-file markers preserved) and a
+   `uamlib` static target. The MPL text is already in `LICENSES/`.
+5. **RT64 platform patch set** — recorded patches under `docs/m03/patches/`, applied to the
+   sibling checkout: `__SWITCH__` guard around the SDL includes in `hle/rt64_application_window.h`;
+   thread branches in `common/rt64_thread.cpp`; the `char8_t` sites. Owner chose the header guard
+   over installing `switch-sdl2`; no dependency change. Separately classify `rt64_filesystem_zip.cpp`
+   (`zstd.h`): supply the dependency, or record that zip-based texture replacement is outside MVP.
+6. **Link** `libdeko3d.a` from `C:\devkitPro\libnx\lib`; produce deterministic shader blobs and
+   record the shader set with hashes.
+7. **Notices** — update `THIRD_PARTY_NOTICES.md` if any vendored file's terms differ from §2.
 
-**Acceptance.** The deko3d backend and deko3d appear in the link map; shader blobs are produced
-deterministically; no GPL code from `sa2-nx` is copied — only the MIT `plume_deko3d*` files.
+**Acceptance.** The compile matrix is recorded with every residual classified; the deko3d backend
+and deko3d appear in the link map; shader blobs are deterministic; no GPL code from `sa2-nx` is
+copied — only the MIT `plume*` files; every vendored component has its notice and licence text.
 
 ---
 
@@ -271,7 +293,7 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] Link graph and gap analysis recorded (T01)
 - [x] `switch/CMakeLists.txt` builds a libnx stub NRO (T02)
 - [x] `ultramodern` + `librecomp` compile for aarch64 (T03)
-- [ ] RT64 × `plume_deko3d` interface decision recorded (T04) — evidence done; **ADR 0002 proposed, awaiting owner**
+- [x] RT64 × `plume_deko3d` interface decision recorded (T04) — **ADR 0002 accepted 2026-12-10 (D-16)**
 - [ ] deko3d backend + uam shaders link (T05)
 - [ ] Full stub link + symbol audit (T06)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)
@@ -285,11 +307,12 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 | Risk | Impact | Mitigation |
 |---|---|---|
 | plume interface divergence | **Resolved by measurement (T04)** — a strict superset relation, not divergent forks | T04 evidence: `docs/m03/t04/interface-spike.md`; ADR 0002 proposes the sa2-nx interface |
-| uam must be vendored, not invoked | **Medium–High** — `plume_deko3d` links uam via `uam_api.h`; devkitPro ships only `uam.exe`. New build surface + an unresolved MPL-2.0 notice claim | T05: vendor uam + `uamlib`, completing a file-level license audit first |
-| RT64 `select()`/newlib collision | Medium — `rt64_hlsl.h:271`; blocks every RT64 unit that includes hlsl | T05/T06: one-line qualification patch under `docs/m03/patches/` |
-| uam source vs binary | Medium | Try `uam.exe` first; vendor source only with license review |
+| uam must be vendored, not invoked | **Medium–High** — `plume_deko3d` links uam via `uam_api.h`; devkitPro ships only `uam.exe`. New build surface; MPL-2.0 asserted with no text upstream | T05: vendor uam + `uamlib` after a file-level license audit; `LICENSES/MPL-2.0.txt` already present |
+| **RT64 has no Switch platform layer** (SDL2 window include, thread `static_assert`, `char8_t`, `zstd`) | **High** — 36 of 86 units fail under correct defines, incl. every `gbi/` file | T05: recorded patch set against the MIT pin; full matrix first. Owner chose header guard over installing `switch-sdl2` |
+| **RT64 interface divergence** | **Resolved** — strict superset; 0 changed signatures | ADR 0002 accepted |
+| uam source vs binary | Medium | `uam.exe` cannot serve this backend; vendor source with license review |
 | sljit JIT on Horizon | Medium | Exclude `LiveRecomp` from the MVP if precompiled code is enough |
-| RT64 desktop assumptions (SDL2/NFD/DXC/imgui) | Medium | Compile the RT64 core only; no frontend in M03 |
+| RT64 desktop assumptions (NFD/DXC/imgui) | Medium | Compile the RT64 core only; no frontend in M03 |
 | `RECOMP_FUNC_WEAK` absence | Medium | **Resolved by evidence:** GCC path is `noipa`, patch symbols are suffixed; no weak interposition needed |
 | RDRAM needs a 4 GiB virtual reservation (`mmap`) | **High — M04** | Implement with libnx virtual memory in M04; M03 links with a failing shim |
 | Build time on 13.8 GB host | Low | `--parallel 3`; keep the build under `out/m03` |
@@ -316,5 +339,10 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 | 2026-12-10 | T04 | P03 control vs sa2-nx iface | **exit 0** on `plume_deko3d.cpp` + `plume_deko3d_commands.cpp` |
 | 2026-12-10 | T04 | `Get-ChildItem C:\devkitPro -Recurse -Filter uam_api.h` | empty — uam must be vendored as a library; G3 confirmed |
 | 2026-12-10 | T04 | `git -C lib/rt64 rev-parse HEAD`; `status --short --ignore-submodules=all` | `9166076` unchanged; tracked files clean |
+| 2026-12-10 | T04 | `lib/rt64/CMakeLists.txt:296-297` vs `tools/m03/t04/probe_compile.ps1:52` | probe omitted `HLSL_CPU`/`FFX_GCC`; `rt64_hlsl.h:7` gates hlslpp and `interop::` behind `HLSL_CPU` |
+| 2026-12-10 | T04 | same 9 TUs re-run with `-DHLSL_CPU -DFFX_GCC` | **886 → 2** diagnostics; `select()` not compiled under real defines |
+| 2026-12-10 | T04 | 86-of-221 unit sweep, correct defines, `contrib/`+`gui/` excluded | **50 clean / 36 failing** — SDL2 30, thread 1, `char8_t` 2, `zstd` 1, texture hasher 1 |
+| 2026-12-10 | gov | full-history audit of public `42e8913` | no ROM, binary, `SSSV_Recomp` code, GLideN64 or secret in any commit; 2 personal-infrastructure disclosures found |
+| 2026-12-10 | gov | licence-notice audit vs `LICENSES/` and patch headers | GPL-3.0 §5(a)/§4 and zlib clause 2 unmet → corrected same day |
 
 Logs: `C:\tools\sssv-m02\logs` (shared with M02; M03 uses `C:\tools\sssv-m03`).

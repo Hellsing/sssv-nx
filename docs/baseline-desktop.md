@@ -268,7 +268,9 @@ cmake --build <upstream>\build-m02 --target SSSVRecompiled --parallel 3
 | `rsp/aspMain.cpp` | — | `6cf69115…39ef5c1` |
 
 **Generation.** Game code 1,812 functions / 37 files / 31,201,669 B; patches 574 functions;
-opcode histogram 315,861 words, 0 unknown (see [`m02/opcode-histogram.md`](m02/opcode-histogram.md)).
+opcode histogram 315,861 words, 0 unknown. The histogram files were **withdrawn from the public
+tree by D-15** (2026-12-10) as ROM-derived data; the generator `tools/m02/opcode_histogram.py`
+remains, and its output path is gitignored.
 
 **Reproducibility.** Two codegen runs: 0 file differences. Patch regeneration from deleted outputs:
 0 file differences, identical ELF/BIN hashes. Single host; second-machine check **NOT PERFORMED**.

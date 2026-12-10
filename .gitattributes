@@ -19,6 +19,11 @@ Makefile  text eol=lf
 *.yaml    text eol=lf
 *.sh      text eol=lf
 
+# Recorded patches must survive a Windows checkout byte-identically.
+# Without this, core.autocrlf=true rewrites them to CRLF and `git apply` can reject
+# the context. Added 2026-12-10 (R19). Verify with: git -C . check-attr eol -- *.patch
+*.patch   text eol=lf
+
 # Binary artifacts must never be normalized.
 *.bin     binary
 *.elf     binary

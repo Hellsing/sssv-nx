@@ -1,10 +1,10 @@
 # HIL — hardware-in-the-loop console harness
 
-Status: **INCIDENT — B00 PREPARED, AWAITING_BOOT** (2026-12-11).
+Status: **B00 PASS (hardware-verified) — B01 candidate prepared, not installed** (2026-12-11).
 
-The first physical boot with the HIL additions failed: fatal **2001-0132 (0x10801)** in
-`am`, firmware 22.5.0. Both new boot-affecting components are now disabled and the
-pre-install configuration is restored byte-for-byte. See §8 before any further change.
+The console booted successfully with the B00 baseline: the sys-autopilot startup flag removed and
+`system_settings.ini` restored byte-for-byte. The resource-reduced B01 candidate is built and
+measured but **not deployed**. See §8 and §9.
 
 This document is the durable record of the physical-console test setup. It holds
 no credentials, addresses or device identifiers; the bearer token lives in
@@ -172,6 +172,7 @@ rebuilt; their hashes match the recorded values byte-for-byte.
 | Capability | Status |
 |---|---|
 | Boot with HIL additions | **FAIL** — 2001-0132 (0x10801) in `am`; see §8 |
+| **B00 boot (hardware)** | **PASS** — console booted normally, 2026-12-11 |
 | Console reachability / status | NOT PERFORMED — console offline |
 | Screenshot acquisition | NOT PERFORMED — console offline |
 | Model vision | **PASS** (offline: synthetic target interpreted correctly) |
@@ -371,3 +372,90 @@ than either boot test, but it is a larger change and should not precede B01.
 Records note: the upstream PR that slims the sysmodule also reports that, on a similar
 FW 22.5.0 / AMS 1.12.2 / emuMMC setup, the System group had only ~3.6 MB free before the change —
 which is consistent with, but not proof of, this hypothesis on this console.
+
+## 9. B01 — lightweight sys-autopilot
+
+### B00 hardware acceptance
+
+**PASS**, confirmed by the owner on 2026-12-11: the console booted into Horizon OS without a
+crash with the B00 baseline. This proves the failure is associated with the changed
+configuration, **not** that sys-autopilot alone or the GDB stub alone is the cause. Isolation is
+still B01/B02.
+
+### nxlink status on the running console
+
+The console is reachable on the LAN (same /24 as the host), and TCP 4150 is closed — confirming
+the sysmodule is disabled. **Netloader is not running** (`nxlink` reports that the connection to
+the console failed). The frozen probes call `consoleInit()` only; they do **not** call
+`nxlinkStdio()`, so `nxlink -s` cannot capture their output even when netloader is up. Their
+results are written to `sdmc:/mem_probe.log`, `sdmc:/SmokeTest-trace.log` and
+`sdmc:/nvk-v01-caps.log`.
+
+Consequence: the probes can be deployed and launched over nxlink once netloader is started, but
+retrieving the logs needs either SD access or an on-console file service. Netloader activation in
+**title-override** mode (hold R on a title, then start netloader in hbmenu) is a physical action
+and is the only outstanding step for the hardware tests.
+
+### Candidate builds (measured, not estimated)
+
+All builds use devkitA64 GCC 16.1.0 + libnx 4.12.0 from the installed devkitPro, in
+`out/hil/build/`. The NPDM (title id, services, `pool_partition: 2`, stack) is **byte-identical**
+across baseline and candidates (`648DAA16…`). Same-directory rebuilds are byte-identical.
+
+| Candidate | Base | Change | `.bss` | vs stock | NSP |
+|---|---|---|---:|---:|---:|
+| stock | 1.6.0 | — | 6,528,360 | — | 258,766 |
+| **B (recommended)** | 1.6.0 | heap 1 MiB, chunk 64 KiB, +2 guards | **2,399,592** | **−63.2 %** | 259,136 |
+| B2 | 1.6.0 | heap 512 KiB, chunk 64 KiB | 1,875,304 | −71.3 % | 258,829 |
+| A (upstream PR #30 head) | **1.5.0** | heap 512 KiB, chunk 64 KiB, titles stub | 1,839,672 | −71.8 % | 236,130 |
+
+**NSP size is not memory.** The candidate NSPs are nearly the same size as stock because the
+compressed NSO changes little; the reduction is in `.bss`, which the kernel reserves against
+System Pool 2 at process creation. The `.bss` column uses `aarch64-none-elf-size` totals, which
+include the TLS sections; compare candidates with that same command, not with `readelf` section
+sizes, which are 2,128 B lower for every build that has TLS.
+
+Candidate A is based on **1.5.0**, not 1.6.0. It therefore predates the 1.6.0 HTTP keep-alive fix
+that OpenCode's Streamable-HTTP MCP client needs. It is the smallest but functionally the
+weakest for this harness.
+
+### Candidate C (analysis only, not built)
+
+Removing `install.o` (236 KiB at 64 KiB chunk, 1.22 MB at stock), `titles.o` (147 KiB),
+`saves.o` (41 KiB) and `oauth.o` (52 KiB), plus their routes and MCP tools, would bring the
+1.6.0 BSS to roughly **1.8–1.9 MB with a 1 MiB heap** (~1.4 MB with 512 KiB), and would let the
+NPDM drop `ncm`, `ns:am2` and `es`. That is the best long-term footprint. It requires real route
+and generated-tool surgery, not just unused endpoints: a compiled-in static buffer is charged
+whether or not its endpoint is called. It is **not** the B01 candidate because it is a larger,
+less-reviewed change.
+
+### Recommendation
+
+**B01 = candidate B**: 1.6.0 with two constants changed (`INNER_HEAP_SIZE` 0x400000 → 0x100000;
+`INSTALL_CHUNK` 0x100000 → 0x10000) plus two defensive `json_escape` return checks (see below).
+Rationale: −63 % BSS, 1.6.0 feature parity, a small reviewable diff, stock title/audctl behaviour,
+and **741 KiB** of heap headroom after the 303,104 B BSD transfer memory. Candidate B2 (512 KiB) is
+**not viable**: fixed transfer memory plus a legal 32 KiB `read_file` peaks at ~539 KB, which
+exceeds 512 KiB. Candidate A is not preferred because of its 1.5.0 base; candidate C is future work.
+
+The heap audit also found two upstream OOB-read defects where `json_escape`'s `(size_t)-1`
+overflow return was ignored (`files.c:134`, on the required file-listing path, and
+`routes.c:584`, on the non-required install message). The candidate checks both; this is a
+4-line guard, not a behaviour change, and `.bss` is unchanged.
+
+The frozen B01 artifact is `out/hil/build/candB/sys-autopilot.nsp`, SHA-256
+`1A25D24314E6CD6D71D89D3944C77D4851A002CEDF04F85E78FFC9F91F21EBC1` (259,136 B). The
+provisioner requires it as `-ExpectedCandidateSha256`, so a rebuild cannot silently replace the
+reviewed bytes. The exact source change is `tools/hil/patches/sys-autopilot-lightweight-1.6.0.patch`
+(against tag `1.6.0`, commit `031797c758e113b794840188df83187f5eb30b16`); it applies cleanly to a
+fresh checkout and reproduces the candidate source byte-for-byte.
+
+### What B01 must not change
+
+GDB off, HTC off, SysDVR absent, every pre-existing sysmodule untouched, bootloader/NAND/emuMMC
+untouched. Authentication is preserved but the **bearer token is rotated**: the provisioner
+requires `-RotateToken`, rewrites the `[server]` token on the card and in
+`%LOCALAPPDATA%\sssvnx-hil` together, verifies they match, and deletes any `tokens.txt` (which can
+hold minted tokens that a static-token rotation would not invalidate). It pins both the candidate
+hash and the current image hash, parses credentials only from `[server]`, and refuses if
+`system_settings.ini` is not at the B00 baseline hash.

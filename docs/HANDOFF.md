@@ -7,91 +7,81 @@ Overwritten each handoff. Not a log.
 ## Where we are
 
 **M02 `DONE`**, **M01 `DONE`**, **M03 `ACTIVE`** (T05 at the V01/V02 hardware gate; ADR 0002
-accepted, ADR 0003 proposed). **HIL is in INCIDENT state**: the first physical boot with the
-new harness failed, and **B00** (known-good baseline) is prepared and waiting for a boot test.
+accepted, ADR 0003 proposed). **HIL**: B00 **PASS** on hardware; a resource-reduced **B01**
+candidate is built and measured but **not installed**. No project test NRO has run yet.
 
-Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`. This incident session
-started at `ebf3228`.
+Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`. This session started at
+`ebf3228`; the incident record is committed.
 
 ## The one thing to know
 
-**The console did not boot with the HIL additions.** Fatal **2001-0132 (`0x10801`)** in
-`am`, firmware **22.5.0**, Atmosphère **1.12.2-master-4e3f37038**, before either test NRO ran.
-`0x10801` is kernel **LimitReached**, a generic resource-limit result. Memory-budget exhaustion
-is a primary candidate (the kernel returns it when a `PhysicalMemoryMax` reservation fails), but
-it is not a synonym for physical RAM exhaustion, and it is not proof that `am` is the culprit.
+**B00 passed on hardware.** The console boots with the sys-autopilot startup flag removed and
+`system_settings.ini` byte-identical to its pre-install hash. That establishes the failure is
+associated with the changed configuration — **not** which component caused it. Attribution still
+needs B01 (autopilot only) and B02 (GDB only).
 
-Leading hypothesis, from evidence rather than guesswork: **shared System pool exhaustion
-(`PhysicalMemoryMax`) dominated by sys-autopilot 1.6.0's static BSS**. Its NPDM sets
-`pool_partition: 2`; the inner heap is a 4 MiB `.bss` array (`source/main.c:19,37`) and the
-installer chunk another 1 MiB (`source/common/install.c:191,216`), with the **total** BSS at
-~6.5 MiB source-visible (~6.64 MiB measured) once the 512 KiB JPEG buffer, 144 KiB control-data
-buffer, ~176 KiB `JsonDoc` statics and ~167 KiB install parsers are counted. The kernel reserves
-`bss_size` against the System pool at process creation. Upstream issue/PR **#30** reports the
-same class of crash on FW 22.x (it is 2001-0131 / FW 22.1.0 / AMS 1.11.1 — similar, not
-identical). Threads and handles are not plausible: the sysmodule creates exactly one thread.
-
-The GDB stub is a **weak** candidate: Atmosphère #2834 has the same `am` offsets but a different
-result (`0x25A0B`), a deeper stack that differs, and `enable_htc = 1`; htc stayed disabled here.
-`dmnt.gen2` is itself a Pool 2 process (~176 KiB socket pool plus threads), so it is a plausible
-co-factor if the margin was already thin, not the dominant consumer. It was still removed so B00
-matches the last known-good state exactly. **None of this is proven yet** — B00/B01 are the
-discriminating experiments.
+The console is **running now**, reachable on the LAN, with TCP 4150 closed (sysmodule disabled).
+**Netloader is not running**, and the frozen probes call `consoleInit()` only — they do **not**
+call `nxlinkStdio()`, so `nxlink -s` cannot capture their output. Their results go to
+`sdmc:/mem_probe.log`, `sdmc:/SmokeTest-trace.log`, `sdmc:/nvk-v01-caps.log`.
 
 ## What changed this session
 
-1. **Evidence preserved** in `out/hil/incidents/boot-2001-0132/`: the fatal report, the 99 KB
-   `am` crash report, sys-autopilot's log, dns.mitm startup log, a redacted config, and snapshots
-   of the relevant upstream issues. Originals were left on the card.
-2. **B00 applied.** `atmosphere/contents/4200000000004150/flags/boot2.flag` removed and
-   quarantined host-side; `atmosphere/config/system_settings.ini` restored by targeted removal
-   and verified **byte-identical** to its pre-install hash `DC87C2CC…` (`git diff` exit 0).
-3. **Incident backup** `out/hil/sd-backups/20261211-081644-incident/`; manifest
-   `out/hil/manifests/20261211-081644-b00-recovery.json`.
-4. **Skill updated** with the boot-change serialization lesson and the `0x10801` interpretation.
-5. **Security follow-up applied**: stale installer retired (it had targeted the OneDrive
-   path), `Restore-B00.ps1` added as the hash-verified inverse of B00, rollback manifest
-   `backupPath` confined, and the boot2 inventory corrected to **seven** sysmodules
-   (emuiibo and MissionControl were missed because their title IDs start with `0100`).
-6. **Token rotation is DEFERRED — REQUIRES_CARD.** The owner removed the SD card during
-   this step; the rotation aborted before writing, so host and card tokens still match.
-   Rotate both together before B01.
+1. **B00 recorded as hardware-verified PASS**; the boot incident, evidence and recovery remain in
+   `docs/HIL.md` §8 and `out/hil/incidents/boot-2001-0132/`.
+2. **nxlink audited**: console reachable, netloader absent, probes lack stdio redirection.
+3. **Candidates built and measured** from pinned 1.6.0 (devkitA64 GCC 16.1.0, libnx 4.12.0):
 
-ECC `cpp-reviewer` (sysmodule resource audit) and `security-reviewer` (recovery safety)
-were run; findings are applied or recorded.
+   | Candidate | Base | `.bss` |
+   |---|---|---:|
+   | stock 1.6.0 | 1.6.0 | 6,526,232 |
+   | **B (recommended)** | 1.6.0 | **2,399,592** |
+   | B2 | 1.6.0 | 1,875,304 |
+   | A (PR #30 head) | 1.5.0 | 1,839,672 |
+
+   NPDM byte-identical; same-directory rebuild byte-identical. Candidate A predates the 1.6.0
+   HTTP keep-alive fix, which matters for the MCP transport.
+
+   The heap audit settled the heap size: the BSD transfer memory alone is **303,104 B**, and a
+   legal 32 KiB MCP `read_file` peaks near 230 KB, so **1 MiB is required** and 512 KiB is
+   arithmetically unusable. The audit also found two upstream `json_escape` overflow checks
+   missing; both are fixed in candidate B (4 lines, `.bss` unchanged). Final artifact:
+   `out/hil/build/candB/sys-autopilot.nsp`, SHA-256 `1A25D243…EBC1`, 259,136 B.
+4. **`tools/hil/Provision-B01.ps1`** prepared: fail-closed, backups, `files[]` manifest the
+   generic rollback can consume, dry-run default. **Not run.**
+5. Three specialist reviews were requested (cpp resource/heap, security/auth, code/PS-5.1).
 
 ## What is not done
 
-- **B00 hardware result** — the gate.
-- **B01** (autopilot only) and **B02** (GDB only) isolation — not prepared, deliberately.
-- All C01–C07 capability checks, HIL-001…004, V01/V02.
-- SysDVR stays staged and inactive.
+- **HIL-002 (memory probe)** and **HIL-003 (NVK V01/V02)** — blocked on netloader.
+- **B01 install and boot test** — needs an SD-card session, and only after the probe runs if
+  possible.
+- **B02** (GDB isolation).
+- **Candidate C** (strip install/saves/titles/oauth) — analysis only, ~1.8–1.9 MB with 1 MiB heap.
+- Token rotation (needs the card; host and card tokens currently match).
+- All C01–C07 capability checks, because the control sysmodule is intentionally disabled.
 
 ## Immediate next action
 
-Owner: safely eject the card, insert it, boot Atmosphère normally, and report **booted** /
-**same fatal** / **different fatal**. Then resume the incident workflow from B00.
+Owner, on the console: open **hbmenu in title-override mode** (hold `R` while launching a title)
+and start **netloader**, then confirm it is listening. That unblocks nxlink deployment of the
+frozen probes. Do not install B01 while the card is in the console for those runs.
 
 ## Non-negotiables
 
-- Do **not** re-enable sys-autopilot or the GDB stub before B00 is known.
-- Do **not** enable two boot-affecting components in one transition again.
-- Do **not** remove pre-existing sysmodules without a specific evidence-backed proposal and
-  owner approval.
-- Do **not** update CFW, firmware or bootloader as a speculative fix.
-- Public **source** only (D-14): no binaries, ROM data, ROM-derived files, `SSSV_Recomp` code,
-  GLideN64. Never commit console addresses, volume serials, tokens, backups or crash dumps.
-- Do not start V03/V04 or integrate RT64 while T05 is at the hardware gate.
+- Do **not** re-enable the stock sys-autopilot 1.6.0 to "reproduce" the crash.
+- Do **not** enable two boot-affecting components in one transition.
+- Do **not** remove pre-existing sysmodules without an evidence-backed proposal and owner approval.
+- Do **not** update CFW, firmware or bootloader.
+- Public **source** only (D-14). Never commit console addresses, volume serials, tokens, backups,
+  build outputs or crash dumps. `out/` is gitignored.
+- Do not start V03/V04, integrate RT64, or accept ADR 0003.
 
-## If the console does not boot with B00
+## B01 install procedure (when authorised)
 
-Re-inspect the recovery diff before changing anything else. The baseline is exact: the settings
-file hashes to its pre-install value and no other file was modified. If the same fatal recurs
-with no HIL components active, the cause is not this installation; collect the new report and
-compare process, result code and module offsets against the preserved evidence.
-
-## Re-enabling later
-
-Copy the quarantined flag back only after the B01 decision. A slimmer sys-autopilot build
-(upstream PR #30: 512 KiB heap, 64 KiB chunk) would be a new artifact needing its own review and
-hash. It is not installed.
+1. Mount the card; confirm the volume serial and the B00 settings hash (`DC87C2CC…`).
+2. `tools/hil/Provision-B01.ps1 -SdRoot D:\ -ExpectedVolumeSerial <serial>` (dry run first).
+3. `-Apply`; it backs up the current exefs, installs candidate B and creates the boot2 flag, and
+   writes a rollback-compatible manifest.
+4. Boot on hardware. If it crashes with `0x10801` again, roll back and try B2 (512 KiB) as the
+   next single change.

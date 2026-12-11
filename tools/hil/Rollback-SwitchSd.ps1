@@ -1,4 +1,4 @@
-﻿# Roll back the SSSVRecomp-NX HIL installation on the Switch SD card.
+# Roll back the SSSVRecomp-NX HIL installation on the Switch SD card.
 #
 # Reads the manifest written by out/hil/install-sd.ps1, verifies the target
 # volume, and either restores the backed-up original or removes the file that
@@ -22,13 +22,14 @@ $DryRun = -not $Apply
 if (-not (Test-Path -LiteralPath $Manifest)) { throw "manifest not found: $Manifest" }
 $m = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
 
+if (-not $SdRoot.EndsWith('\')) { $SdRoot += '\' }
 if (-not (Test-Path -LiteralPath $SdRoot)) { throw "SD root not found: $SdRoot" }
 $vol = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($SdRoot.TrimEnd('\'))'"
 if (-not $vol) { throw "no volume at $SdRoot" }
 if (($m.PSObject.Properties.Name -contains 'volumeSerial') -and $m.volumeSerial -and $vol.VolumeSerialNumber -ne $m.volumeSerial) {
     throw "volume serial mismatch: manifest $($m.volumeSerial), current $($vol.VolumeSerialNumber). Refusing."
 }
-foreach ($marker in @('atmosphere\package3', 'HATS_VERSION.txt', 'switch')) {
+foreach ($marker in @('atmosphere\package3', 'HATS_VERSION.txt', 'bootloader\hekate_ipl.ini', 'switch')) {
     if (-not (Test-Path -LiteralPath (Join-Path $SdRoot $marker))) {
         throw "SD marker missing: $marker. Wrong volume?"
     }
@@ -83,7 +84,11 @@ foreach ($f in @($m.files)) {
     }
     # A manifest is data: confine backupPath to the recorded backup root and
     # reject UNC paths so a tampered manifest cannot copy an arbitrary file.
-    if ($f.backupPath -like '\\*') {
+    if (-not $backupRoot) {
+        $refusals.Add("$rel has no backupDir in the manifest; refusing an unconfined restore")
+        continue
+    }
+    if (($f.backupPath -like '\\*') -or ($f.backupPath -like '//*')) {
         $refusals.Add("$rel backup path is a UNC path; refusing")
         continue
     }

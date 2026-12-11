@@ -1,0 +1,57 @@
+diff --git a/source/common/files.c b/source/common/files.c
+index 5105bda..f596451 100644
+--- a/source/common/files.c
++++ b/source/common/files.c
+@@ -131,7 +131,11 @@ char *files_build_listing(const char *fspath, const char *userpath,
+ 
+     char head[600];
+     char escaped[520];
+-    json_escape(userpath, strlen(userpath), escaped, sizeof(escaped));
++    if (json_escape(userpath, strlen(userpath), escaped, sizeof(escaped)) == (size_t)-1) {
++        closedir(dir);
++        *err = "path too long to encode";
++        return NULL;
++    }
+     int n = snprintf(head, sizeof(head), "{\"path\":\"%s\",\"entries\":[", escaped);
+     ok = buf_append(&json, &len, &cap, head, (size_t)n);
+ 
+diff --git a/source/common/install.c b/source/common/install.c
+index 4dc9ed8..b0182ce 100644
+--- a/source/common/install.c
++++ b/source/common/install.c
+@@ -188,7 +188,7 @@ long install_prefix_read(void *ctx, void *buf, size_t len) {
+ 
+ // --- helpers -----------------------------------------------------------------
+ 
+-#define INSTALL_CHUNK 0x100000            // 1 MiB streaming chunk
++#define INSTALL_CHUNK 0x10000            // 64 KiB streaming chunk
+ #define MAX_FILES 64                      // NSP/XCI have a handful of entries
+ 
+ // A unified content entry, with the file's ABSOLUTE byte offset within the
+diff --git a/source/common/routes.c b/source/common/routes.c
+index 19162f1..c0b1a3b 100644
+--- a/source/common/routes.c
++++ b/source/common/routes.c
+@@ -581,7 +581,8 @@ static void handle_install(HttpRequest *req) {
+     install_stream(install_body_read, req, req->content_length, storage, &res);
+ 
+     char esc[256];
+-    json_escape(res.message, strlen(res.message), esc, sizeof(esc));
++    if (json_escape(res.message, strlen(res.message), esc, sizeof(esc)) == (size_t)-1)
++        esc[0] = '\0';
+     if (res.ok) {
+         http_send_json(req->fd, 200,
+                        "{\"ok\":true,\"titleId\":\"%016llx\",\"version\":%u,\"message\":\"%s\"}",
+diff --git a/source/main.c b/source/main.c
+index 8d237e7..f7f5ae8 100644
+--- a/source/main.c
++++ b/source/main.c
+@@ -16,7 +16,7 @@
+ // Inner heap: socket transfer memory + stdio buffers + dir listing JSON +
+ // headroom for the title installer (ncm IPC, mounting the cnmt NCA). The large
+ // fixed buffers (JPEG, I/O, HDLS workmem, install chunk) are static bss.
+-#define INNER_HEAP_SIZE 0x400000
++#define INNER_HEAP_SIZE 0x100000
+ 
+ #ifdef __cplusplus
+ extern "C" {

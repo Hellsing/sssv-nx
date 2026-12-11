@@ -323,6 +323,8 @@ console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
 | Host harness | restricted 17-tool MCP adapter, CLI, deterministic image oracle, 16/16 self-checks |
 | Vision | model interpreted a synthetic target correctly (offline evidence) |
 | Boot with HIL additions | **FAIL** — `2001-0132 (0x10801)` in `am` on FW 22.5.0; evidence preserved, **B00** baseline restored |
+| B00 boot | **PASS** (hardware, 2026-12-11) |
+| B01 candidate | built and measured (`.bss` 2,399,592 vs 6,526,232 stock); **not installed** |
 | Hardware results | **none** — no test NRO has run; V01/V02 remain AWAITING_HARDWARE |
 
 **Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work

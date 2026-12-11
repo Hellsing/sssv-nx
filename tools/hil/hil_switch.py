@@ -251,9 +251,15 @@ def valid_host(host: str) -> str:
 
 def load_config() -> HilConfig:
     cfg = HilConfig()
-    path = CONFIG_PATH if CONFIG_PATH.exists() else (LEGACY_SECRETS_DIR / "hil-config.json")
-    if path.exists():
-        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    legacy_cfg = LEGACY_SECRETS_DIR / "hil-config.json"
+    legacy_token = LEGACY_SECRETS_DIR / "sys-autopilot.token"
+    if legacy_cfg.exists() or legacy_token.exists():
+        raise HilError(
+            f"legacy secrets path {LEGACY_SECRETS_DIR} exists. Move it to {SECRETS_DIR} "
+            "and delete it: credentials must live outside the sync root."
+        )
+    if CONFIG_PATH.exists():
+        raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
         cfg.host = str(raw.get("host", "") or "")
         cfg.port = int(raw.get("port", 4150) or 4150)
         cfg.token = str(raw.get("token", "") or "")
@@ -264,11 +270,9 @@ def load_config() -> HilConfig:
     if os.environ.get("HIL_SWITCH_TOKEN"):
         cfg.token = os.environ["HIL_SWITCH_TOKEN"]
     if not cfg.token:
-        for candidate in (SECRETS_DIR / "sys-autopilot.token",
-                          LEGACY_SECRETS_DIR / "sys-autopilot.token"):
-            if candidate.exists():
-                cfg.token = candidate.read_text(encoding="utf-8").strip()
-                break
+        token_file = SECRETS_DIR / "sys-autopilot.token"
+        if token_file.exists():
+            cfg.token = token_file.read_text(encoding="utf-8").strip()
     return cfg
 
 

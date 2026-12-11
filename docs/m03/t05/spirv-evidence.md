@@ -1,5 +1,10 @@
 # SPIR-V evidence — pinned RT64 raster blobs
 
+> **Superseding update — 2026-12-11.** Genuine Khronos SPIRV-Tools **v2024.4** was
+> built project-local and the full 56-blob corpus validated. See §8. The
+> "not installed / NOT PERFORMED" statements in the original text below are
+> **historical** and no longer describe the current state.
+
 - **Date:** 2026-12-11
 - **Tooling:** Khronos `spirv-val` and `spirv-dis` are **not installed** on this
   host. No independent validation or disassembly was performed with them.
@@ -98,3 +103,45 @@ The smallest compatible portable dependency is the Khronos SPIRV-Tools
 system-wide installer and no global PATH change are required if placed under a
 project-local tools directory. Approval is requested before installation. Until
 then, `spirv-val` / `spirv-dis` remain **NOT PERFORMED**.
+
+---
+
+## 8. Genuine SPIRV-Tools validation (2026-12-11)
+
+- **Source:** KhronosGroup/SPIRV-Tools `v2024.4`, full commit
+  `4d2f0b40bfe290dea6c6904dafdf7fd8328ba346` (tag ref verified); SPIRV-Headers
+  `3f17b2af6784bfa2c5aa5dbb8e0e74a607dd8b3b` (from the v2024.4 `DEPS`).
+- **Archives:** `SPIRV-Tools-v2024.4.tar.gz` SHA-256
+  `8620A1FF8886B9ED33905464B085C444725597C1115242E0B82E213B7B3558A1`;
+  `SPIRV-Headers-3f17b2a.tar.gz` SHA-256
+  `2301E11E5C77213258D6863BF4E6C607A8C6431FA8336E98AC6A2131BD6284F8`.
+- **Build:** MSVC 19.52.37032.0 x64, CMake 4.3.1 + Ninja, `SPIRV_SKIP_TESTS=ON`.
+- **Binaries:** `spirv-val.exe` SHA-256
+  `A2C24EE19AB3A4C5DDB80C90843D35101E2C34283C24E2A7CF26D803D9E53E87`;
+  `spirv-dis.exe` SHA-256
+  `C35BA9CCED88EEB8A00DFD9F7461665F4A3FEDF16B59BBD7C34FD682F27C97B3`.
+  `--version`: `SPIRV-Tools v2024.4 unknown hash, 2026-12-11T12:26:10+00:00`;
+  `spirv-dis` target SPIR-V 1.5.
+- **Invocation paths:**
+  `C:\tools\sssv-m03\spirv-tools\build\tools\spirv-val.exe` and `spirv-dis.exe`.
+  Not committed; not on PATH.
+- **Target environment:** `--target-env vulkan1.0 --scalar-block-layout`. This is
+  the real pinned configuration: RT64's CMake uses
+  `-fspv-target-env=vulkan1.0 -fvk-use-dx-layout`, and plume enables
+  `VK_EXT_scalar_block_layout`. Strict `vulkan1.0` without scalar layout fails 13
+  blobs (the `RDPParams` vec3 at offset 92, `RasterParams` push constants); that is
+  a property of the DX layout, not a shader defect. `--relax-block-layout` alone
+  does not accept them.
+- **Corpus:** all **56** `.hlsl.spv` files in
+  `SSSV-upstream/build-m02/src/shaders` � **56 PASS / 0 FAIL**. Summary:
+  `out/analysis/spirv-validation.txt`.
+- **Disassembly:** `out/analysis/spirv/RasterPSDynamic.{spvasm,named.spvasm}` and
+  `RasterVSDynamic.spvasm`. Fragment outputs `Location 0 Index 0/1`; capabilities
+  `ShaderNonUniform` and `SampledImageArrayNonUniformIndexing`; extension
+  `SPV_EXT_descriptor_indexing`; `gTextures` set 1 binding 0, `gTMEM` set 2 binding 0.
+- **Device enablement:** the probe now enables and records `scalarBlockLayout`
+  (chained `VkPhysicalDeviceScalarBlockLayoutFeatures`) and `dualSrcBlend`;
+  `V03-A16/A17` report both `yes` on hardware.
+- **Limitations:** the validator proves module validity under that environment, not
+  driver execution. Execution evidence is V04/V06. A grammar parser remains
+  supplementary evidence, not a validator.

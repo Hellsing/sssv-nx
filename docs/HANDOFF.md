@@ -50,8 +50,10 @@ positive reply.
    PASS, artifact `C0CD7EDC…`. Records in
    `docs/m03/t05/native-nxlink-acceptance.md` §7.
 6. **ADR:** split into [ADR 0003A](../adr/0003a-rt64-vulkan-route.md) (route) and
-   [ADR 0003B](../adr/0003b-nvk-driver-production.md) (driver/production). Both
-   **PROPOSED, not accepted**. 0003 retained as history.
+   [ADR 0003B](../adr/0003b-nvk-driver-production.md) (driver/production). The final
+   architect review returns **0003A ACCEPT WITH CONDITIONS** (document corrections
+   applied) and **0003B REVISE** (C1 partial; C3/C5/C6/C7 unmet; C4 owner). Both remain
+   **PROPOSED, not accepted**. See `docs/m03/t05/adr-0003-final-review.md`.
 
 ## What is not done
 

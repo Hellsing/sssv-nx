@@ -14,6 +14,11 @@
 - **Historical record:** [ADR 0003](0003-nvk-renderer-path.md) is retained for
   traceability. It is superseded **in part** by this ADR and by 0003B; it is not
   rewritten, and its earlier evidence updates remain valid as history.
+- **Would supersede, if accepted:** ADR 0001 §Decision rows **Graphics RHI**
+  (`plume` + `plume_deko3d` → Vulkan/plume) and **Presentation** (deko3d →
+  `VK_NN_vi_surface`). ADR 0001 remains accepted until this proposal is accepted;
+  its decision, context and alternatives are not rewritten. deko3d stays as the
+  contingency.
 
 ---
 
@@ -34,7 +39,8 @@ produced the following **Vulkan-route** evidence:
 | V03 RT64 descriptor/resource layouts | **PASS** | 66-range common set, 21-range RSP set, 8192-entry variable/partial/UAB texture set |
 | V04 surviving fixtures (V04-5j excluded) | **PASS** | 7/56 blobs; `HistogramClearCS`, `FbWriteColorCS`, `RSPProcessCS`, `VideoInterfacePSRegular`, raster attachment 0; V04-5j withdrawn |
 | V06 runtime texture indexing | **PASS** | genuine `RasterVSDynamic`/`RasterPSDynamic`; indices 0,1,2,3,8191 exact; variable counts 4 and 64 exact |
-| Dual-source blending | **PASS** | one attachment; production `SRC1_ALPHA`/`ONE_MINUS_SRC1_ALPHA`; state A readback exact `(32,16,8,7)` and `(128,112,104,7)`; ignored second source would be `(128,64,32,7)` |
+| Dual-source blending | **PASS** | one attachment; production `SRC1_ALPHA`/`ONE_MINUS_SRC1_ALPHA`; state A readback exact `(32,16,8,7)` and `(128,112,104,7)`; state B `(95,48,24,7)`/`(127,64,32,7)` is ≤1 LSB red against the derived `(96,48,24,7)`/`(128,64,32,7)`. A **±1 LSB blend tolerance** was declared for the pass criterion; the derived numbers were not changed. Ignored second source would be `(128,64,32,7)`, distinct from states A/B |
+| Texture-index divergence | **uniform per draw** | `rdpTileIndex` is per-draw instance data; `NonUniformResourceIndex` is exercised with one value per draw. Divergent indices within a single draw are **not possible** through the genuine parameter path (V06 §8) |
 | SPIR-V validation | **PASS** | 56/56 blobs, SPIRV-Tools v2024.4, `--target-env vulkan1.0 --scalar-block-layout` (DXC target vulkan1.0; plume enables `VK_EXT_scalar_block_layout`) |
 | Native nxlink acceptance | **PASS ×2** | two complete deploy→launch→live-log→clean-exit→post-exit capture cycles, self-hash identity |
 
@@ -59,7 +65,8 @@ renderer route for the production port, with these fixed points:
 | Fallback | deko3d plume — **contingency only**, not a near-term parallel implementation |
 
 **Out of scope of 0003A:** driver selection, production enablement, pipeline caching,
-descriptor-lifetime policy, and the first content bring-up. Those are 0003B.
+descriptor-lifetime policy, runtime specialization (C6), and the first content
+bring-up. Those are 0003B.
 
 ## Alternatives
 
@@ -73,14 +80,37 @@ descriptor-lifetime policy, and the first content bring-up. Those are 0003B.
 
 Positive: no renderer data-model change; the Vulkan backend and SPIR-V corpus exist at the
 pin; the 23-vs-16 deko3d capacity problem does not apply; the route is now supported by
-executed fixtures, not source reading.
+executed fixtures for the resource, dynamic-index and dual-source surfaces. It is **not**
+supported by an RT64 frame or by content execution; C7 and F3DEX/S2D/S2DEX remain
+source-only.
 
 Negative: the route depends on an experimental, unofficial driver (0003B); the production
-seam (C7) is still unexercised; the shader corpus is only partially executed (7/56 before
-V06, 9/56 with V06's genuine blobs); F3DEX/S2D/S2DEX is NOT VERIFIED.
+seam (C7) is still unexercised; the shader corpus is only partially executed (9/56 with
+V06's genuine blobs); F3DEX/S2D/S2DEX is NOT VERIFIED.
+
+**Patch/effort context (restored from ADR 0003):** the platform patch set is **4 RT64
+files / 7 hunks** (including the `__SWITCH__` window header guard) and **6 plume hunks**,
+plus the `switch/` renderer-context glue. It excludes the renderer-context glue, the frame
+loop, the pipeline-cache work (C3, M) and the descriptor-lifetime work (C5, S–M), which
+are 0003B production items. This is not a schedule promise.
+
+## Gate predicate (single, explicit)
+
+0003A may be accepted when **all** of the following hold:
+
+1. V01, V02 and V03 pass on the physical console;
+2. V04 passes for the surviving fixtures, with V04-5j excluded;
+3. V06 passes (runtime indices 0–3/8191, production variable counts, one-attachment
+   dual-source within the declared ±1 LSB blend tolerance);
+4. the 56-blob SPIR-V corpus validates under the pinned DXC/plume environment;
+5. at least one complete native nxlink acceptance cycle passes with artifact identity.
+
+All five are met as of 2026-12-11. C3, C4, C5, C6, C7 and C8 are **not** part of this
+predicate; they are 0003B gates.
 
 ## Acceptance
 
-**Not accepted.** The owner may accept this route when satisfied that the gate above is
-met. Acceptance of 0003A does **not** accept Option P as a production dependency and does
-not authorise T06/M04. 0003B remains open.
+**Not accepted.** The owner may accept this route when the gate predicate above is met
+(it is met) and the document corrections are in place. Acceptance of 0003A does **not**
+accept Option P as a production dependency, does not accept 0003B, and does not authorise
+T06/M04. 0003B is an independent decision and remains proposed.

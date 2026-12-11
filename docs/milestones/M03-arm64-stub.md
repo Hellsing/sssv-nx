@@ -302,7 +302,7 @@ primary candidate and Option P as a bounded probe. Starting checkpoint `7d16294`
 | Reproducibility | clean rebuild in the recorded build directory reproduces both NRO hashes exactly; a different directory changes the linker build-id at offset `0x40` |
 | ECC review | `cpp-reviewer`, `code-reviewer`, `architect`; fixed a hardware-fatal `padUpdate(0)` null call, a latent null-call path after device-load failure, instance teardown, swapchain entry-point guard, and assertion quality in the memory probe |
 | V03 static fixtures | 62 pinned SPIR-V blobs parsed; 28 declared descriptor sets parsed. Reproduces **23** storage-class raster ranges (19 SSBO + 4 storage texel), **21** RSP (9 SSBO + 12 uniform texel), 8,192-image variable array |
-| V03/V04 hardware | **NOT TESTED / NOT BUILT** — gated on V01/V02 per reassessment §18 |
+| V03/V04 hardware | **PASS (2026-12-11).** `rt64-vk` probe 90 checks / 0 failures twice; 66-range common set, 21-range RSP set and 8192-entry texture set accepted and executed; five genuine shader fixtures byte/value-exact |
 | Option A | source pinned at `4a04094`; **BLOCKED ON APPROVAL** — [`../m03/t05/option-a-requirements.md`](../m03/t05/option-a-requirements.md) lists the exact MSYS2/LLVM/Rust/portlib set |
 | Production integration | none; deko3d remains the fallback; ADR 0003 remains proposed |
 
@@ -339,7 +339,7 @@ position, a one-element image-info array for an 8192-count write, and an SPIR-V 
 freeing those buffers, hangs NVK; destroying resources before the pool completes. Neither finding
 changes the V03/V04 verdict, which is about creation and execution.
 
-Still **NOT TESTED**: full F3DEX/S2D/S2DEX rendering, the production renderer selection, and an actual RT64 frame (C7). The C3/C5/C6/C8 evidence update below supersedes the earlier 'pipeline caching / runtime specialisation not tested' statement.
+C7 is now **PARTIAL** (T05b): a genuine pinned RT64 Application, F3DEX fill/triangle, VI swapchain and GPU readback pass for 3/10/100 frames, and a real RGBA16 textured draw through TextureCache/TextureDecodeCS passes. Still open: the runtime `RendererContext` glue, 8-uber-pipeline proof through the application, physical panel assertion, and full F3DEX/S2D/S2DEX content.
 all-zero spec-constant raster state never samples), runtime raster specialisation, pipeline caching,
 and full F3DEX/S2D/S2DEX rendering. **ADR 0003 remains proposed; the deko3d T05 scope below is
 unchanged and still blocked on the owner.**
@@ -352,14 +352,14 @@ builders. Full record: [`../m03/t05/pipeline-cache-results.md`](../m03/t05/pipel
 |---|---|
 | C3 pipeline cache | **MEASURED.** 8 genuine uber states; 5 fresh-process samples for A/B/D; C destroys/recreates 5×. A: state0 6.718 s, states1–7 ~2.11 s. B: state0 ~6.72 s, states1–7 0.043–0.051 ms. D: 614,552 B loaded in ~0.27 ms, state0 2.5–3.35 ms, 8/8 feedback hits. Cache 614,552 B / 4 object records; all scenario/state readbacks identical |
 | C5 churn | **ORDER-B SOAK PASS.** 110/110 and 1000/1000 iterations; app-owned peak 46,144 B → 0 B; order-A control **NOT PERFORMED**; driver heap reports zero |
-| C6 specialization/texture | **PASS (scoped).** 3 non-default spec states raw vs respv-baked identical (`(255,0,0,7)`); all 6 optimized blobs match host SHA and validate with `spirv-val`; 7 N64 formats match the derived oracle; CI/TLUT and production RGBA8 output **NOT tested** |
-| C7 RT64 frame | **NOT PERFORMED.** [`../m03/t05/c7-boundary.md`](../m03/t05/c7-boundary.md): SDL2 application window, no `__SWITCH__` swapchain arm, volk loader. T05b is the smallest additional authorization; C7 is not waived |
+| C6 specialization/texture | **PASS (RGBA8 scope).** 3 non-default spec states raw vs respv-baked identical (`(255,0,0,7)`); all 6 optimized blobs match host SHA and validate with `spirv-val`; the corrected `TextureDecodeCS` (`8D153E66…`, Rgba8) matches a derived 8-bit oracle for 11 formats incl. CI4 palette 0/1 and CI8 RGBA16/IA16 — 39 checks / 0 failures. YUV and CI8 palette selection remain untested |
+| C7 RT64 frame | **PARTIAL (T05b).** Genuine RT64 Application (not `RendererContext`), F3DEX GBI, VI `VK_NN_vi_surface` swapchain and GPU readback; 3/10/100-frame runs PASS (307/0 at 100); RGBA16 textured quad PASS (13/0). The NVK present-wait capability quirk was required. C7 is not closed |
 | C8 corpus | **62/62 PASS** (56 RT64 + 6 frontend); clocks not read; F3DEX/S2D/S2DEX NOT VERIFIED |
 | Netloader | A later bounded nxlink transaction (`c3a-20261211-1500`) proved restoration after the final acceptance cycle; HOME screenshot alone is not proof |
 
 The perf artifact is `rt64-perf.nro` SHA-256 `F12669AF…659C`; matching
 ELF/map are archived under `out/frozen/m03-t05/`. ADR 0003A/0003B remain
-**PROPOSED**. C7 is the remaining T05 execution gate; C4 remains the owner's.
+ADR 0003A is **ACCEPTED route-only** (2026-12-11); ADR 0003B remains **PROPOSED**. C7 remains PARTIAL and C4 remains the owner's. T05b does not accept production driver provenance or authorise T06/M04.
 
 **Hardware harness (2026-12-11).** The owner authorized direct SD-card provisioning and made the
 console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).

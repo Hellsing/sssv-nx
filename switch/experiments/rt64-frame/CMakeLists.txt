@@ -63,6 +63,7 @@ set(CMAKE_CXX_EXTENSIONS ON)
 
 set(SSSVNX_ARCH_FLAGS -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -ftls-model=local-exec)
 set(SSSVNX_PROBE_ID "rt64-frame-1" CACHE STRING "Build identity recorded by the target")
+option(SSSVNX_T05B_TRACE "Enable the T05b display-list/RSP diagnostic traces" OFF)
 
 set(RT64 "${SSSVNX_RT64_STAGED_DIR}")
 set(BACKEND "${SSSVNX_RT64_STAGED_DIR}/../backend")
@@ -220,6 +221,10 @@ target_compile_definitions(rt64-frame PRIVATE
     VK_USE_PLATFORM_VI_NN=1
     SSSVNX_PROBE_ID="${SSSVNX_PROBE_ID}"
 )
+
+if(SSSVNX_T05B_TRACE)
+    target_compile_definitions(rt64-frame PRIVATE SSSVNX_T05B_TRACE=1)
+endif()
 
 target_include_directories(rt64-frame PRIVATE
     "${SHADER_GEN_DIR}"                 # corrected TextureDecodeCS header

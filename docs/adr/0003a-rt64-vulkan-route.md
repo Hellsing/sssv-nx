@@ -1,7 +1,9 @@
-# ADR 0003A — RT64 + Vulkan + plume renderer route (proposed)
+# ADR 0003A — RT64 + Vulkan + plume renderer route (accepted route-only)
 
-- **Status:** **PROPOSED — NOT ACCEPTED.** Split from ADR 0003 on 2026-12-11 after the
-  ECC `architect` review returned REVISE (C1). The owner decides.
+- **Status:** **ACCEPTED — ROUTE ONLY (2026-12-11).** The owner authorized
+  route-only acceptance after the C1 corrections and the architect re-review.
+  This accepts the renderer **route**, not a production dependency and not
+  ADR 0003B. Acceptance scope is exactly the single predicate below.
 - **Date:** 2026-12-11.
 - **Deciders:** project owner.
 - **Related:** [ADR 0001](0001-target-architecture.md) ·
@@ -14,11 +16,11 @@
 - **Historical record:** [ADR 0003](0003-nvk-renderer-path.md) is retained for
   traceability. It is superseded **in part** by this ADR and by 0003B; it is not
   rewritten, and its earlier evidence updates remain valid as history.
-- **Would supersede, if accepted:** ADR 0001 §Decision rows **Graphics RHI**
+- **Supersedes, route-only:** ADR 0001 §Decision rows **Graphics RHI**
   (`plume` + `plume_deko3d` → Vulkan/plume) and **Presentation** (deko3d →
-  `VK_NN_vi_surface`). ADR 0001 remains accepted until this proposal is accepted;
-  its decision, context and alternatives are not rewritten. deko3d stays as the
-  contingency.
+  `VK_NN_vi_surface`). ADR 0001's decision, context and alternatives are not
+  rewritten. deko3d stays as the contingency. This supersession does not extend
+  to driver provenance, distribution or production readiness.
 
 ---
 
@@ -119,15 +121,22 @@ After the predicate was met, the 0003B gates produced:
 |---|---|
 | C3 pipeline cache | **measured** — 5 fresh-process samples per A/B/D, 5 recreate rounds for C; D cuts the first pipeline from 6.718 s to 2.5–3.35 ms with 8/8 feedback hits; 614,552 B / 4 serialized objects; identical output in every scenario ([results](../m03/t05/pipeline-cache-results.md)) |
 | C5 descriptor churn | **order-B soak PASS** — 110/110 and 1000/1000; app-owned peak 46,144 B → 0; order-A control NOT PERFORMED; driver heap reports zero |
-| C6 specialisation/texture | **PASS (scoped)** — 3 non-default states raw vs respv-baked identical, pixel `(255,0,0,7)`; 6/6 optimized blobs match host SHA and `spirv-val`; 7 N64 formats match the derived oracle; CI/TLUT and production RGBA8 output NOT tested |
-| C8 corpus | **62/62** SPIR-V modules validate |
-| C7 RT64 frame | **NOT PERFORMED** — the route still depends on the T05b platform seam (SDL2 application window, no `__SWITCH__` swapchain arm, volk); see [`c7-boundary.md`](../m03/t05/c7-boundary.md). This is a route-execution qualification, not a predicate change |
+| C6 specialisation/texture | **PASS (scoped)** — 3 non-default states raw vs respv-baked identical, pixel `(255,0,0,7)`; 6/6 optimized blobs match host SHA and `spirv-val`; corrected RGBA8 `TextureDecodeCS` `8D153E66…` passes 11 formats (RGBA16, IA16, IA8, I8, I4, IA4, RGBA32, CI4 palette 0/1, CI8 RGBA16/IA16), 39/0 checks. YUV and CI8 palette selection remain untested |
+| C8 corpus | **62/62** pinned SPIR-V modules validate; the corrected decode blob validates separately |
+| C7 RT64 frame | **PARTIAL (T05b)** — genuine `RT64::Application::setup`, F3DEX fill/triangle and a real RGBA16 textured draw through TextureCache/TextureDecodeCS/VI present/GPU readback; 3/10/100-frame runs pass (307/0 at 100), clean teardown. Not closed: no runtime `RendererContext` glue, no 8-uber-pipeline proof through the application, physical panel output not asserted, and the route is Application-level only |
 
-This evidence does **not** accept 0003A or 0003B; the owner decides.
+This evidence does **not** accept 0003B or close C7. The owner accepted 0003A
+route-only on 2026-12-11.
 
 ## Acceptance
 
-**Not accepted.** Acceptance would be route selection only. It does **not** accept Option P as a production dependency, accept 0003B, authorize T06/M04, or change the M03 exit criterion; the proposed T05a/T05b restructuring remains unaccepted. The owner may accept this route when the gate predicate above is met
-(it is met) and the document corrections are in place. Acceptance of 0003A does **not**
-accept Option P as a production dependency, does not accept 0003B, and does not authorise
-T06/M04. 0003B is an independent decision and remains proposed.
+**ACCEPTED — route only (2026-12-11).** The single gate predicate above was met
+and the C1 text corrections were applied. The acceptance covers the renderer
+route: RT64 `9166076` + Vulkan + plume Vulkan + the ADR 0002 interface, with the
+V01–V06, SPIR-V and native-nxlink evidence named by the predicate.
+
+It does **not** accept Option P as a production dependency, does **not** accept
+ADR 0003B, does **not** close C3/C5/C6/C7/C8, and does **not** authorize T06/M04.
+C7 remains PARTIAL; the two-frame/three-frame/multi-frame synthetic evidence is a
+platform-seam result, not a full game frame. 0003B is an independent decision and
+remains PROPOSED.

@@ -452,21 +452,40 @@ struct DecodeCase {
     uint32_t address;
     uint32_t stride;
     bool rgba8_output;
+    uint32_t tlut;
+    uint32_t palette;
 };
 
+/* The corrected T05b shader declares [[vk::image_format("rgba8")]], so every
+ * case writes to the production R8G8B8A8_UNORM view. The seven direct-colour
+ * formats are the existing C6 oracles; the four CI cases add nontrivial TLUT
+ * entries and, for CI4, palette selection. */
 const DecodeCase kDecodeCases[] = {
-    {"rgba16", 0, 2, 0, 16, false},
-    {"ia16", 3, 2, 0, 16, false},
-    {"ia8", 3, 1, 0, 8, false},
-    {"i8", 4, 1, 0, 8, false},
-    {"i4", 4, 0, 0, 4, false},
-    {"ia4", 3, 0, 0, 4, false},
-    {"rgba32", 0, 3, 0, 32, false},
-    /* The production decode target is RGBA8 while the pinned shader declares
-     * its storage image as Rgba32f. That is a format mismatch, so the
-     * production combination is recorded as not validated instead of being
-     * presented as a passing case. */
+    {"rgba16", 0, 2, 0, 16, true, 0, 0},
+    {"ia16", 3, 2, 0, 16, true, 0, 0},
+    {"ia8", 3, 1, 0, 8, true, 0, 0},
+    {"i8", 4, 1, 0, 8, true, 0, 0},
+    {"i4", 4, 0, 0, 4, true, 0, 0},
+    {"ia4", 3, 0, 0, 4, true, 0, 0},
+    {"rgba32", 0, 3, 0, 32, true, 0, 0},
+    {"ci4_pal0", 2, 0, 0, 4, true, 0x8000, 0},
+    {"ci4_pal1", 2, 0, 0, 4, true, 0x8000, 1},
+    {"ci8_rgba16", 2, 1, 0, 8, true, 0x8000, 0},
+    {"ci8_ia16", 2, 1, 0, 8, true, 0xC000, 0},
 };
+
+void build_tlut(uint8_t *tmem)
+{
+    /* The palette half of TMEM is 0x800..0xFFF, addressed as 16-bit entries
+     * high byte first. Fill every slot with a distinct pattern so CI4 palette
+     * selection (0x800 + palette*0x80 + index*8) and CI8 direct indexing
+     * (0x800 + index*8) both read nontrivial, ordered values. */
+    for (uint32_t offset = 0; offset < 0x800; offset += 2) {
+        const uint16_t value = uint16_t(0xF801u ^ (offset * 0x1111u));
+        tmem[0x800 + offset + 0] = uint8_t(value >> 8);
+        tmem[0x800 + offset + 1] = uint8_t(value & 0xFF);
+    }
+}
 
 struct DecodeResources {
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
@@ -607,6 +626,8 @@ texture_decode_part()
         uint8_t tmem[kTmemBytes] = {};
         for (uint32_t i = 0; i < kTmemBytes; i++)
             tmem[i] = static_cast<uint8_t>((i * 73u + 19u) & 0xFFu);
+        if (c.tlut != 0)
+            build_tlut(tmem);
 
         ProbeImage tmem_image = {};
         if (!probe_create_image_1d(kTmemBytes, VK_FORMAT_R8_UINT,
@@ -664,8 +685,8 @@ texture_decode_part()
         job.push.siz = c.siz;
         job.push.address = c.address;
         job.push.stride = c.stride;
-        job.push.tlut = kTlutNone;
-        job.push.palette = 0;
+        job.push.tlut = c.tlut;
+        job.push.palette = c.palette;
         const bool dispatched = probe_submit("texture decode", record_decode,
                                              &job);
         if (!dispatched) {
@@ -685,7 +706,7 @@ texture_decode_part()
             for (uint32_t y = 0; y < kTexDim; y++) {
                 for (uint32_t x = 0; x < kTexDim; x++) {
                     const Float4 e = sample_tmem(tmem, x, y, c.siz, c.fmt,
-                                                 c.address, c.stride, 0, 0);
+                                                 c.address, c.stride, c.tlut, c.palette);
                     const uint8_t expected[4] = {
                         static_cast<uint8_t>(std::lround(
                             std::fmin(std::fmax(e.r, 0.0f), 1.0f) * 255.0f)),
@@ -696,8 +717,13 @@ texture_decode_part()
                         static_cast<uint8_t>(std::lround(
                             std::fmin(std::fmax(e.a, 0.0f), 1.0f) * 255.0f))};
                     const uint8_t *g = gpu + (y * kTexDim + x) * 4;
-                    if (g[0] != expected[0] || g[1] != expected[1] ||
-                        g[2] != expected[2] || g[3] != expected[3]) {
+                    /* The shader stores float4 into an RGBA8 UNORM image; the
+                     * conversion is round(clamp(f)*255). Allow 1 LSB for the
+                     * driver's float-to-unorm rounding. */
+                    if (std::abs(int(g[0]) - int(expected[0])) > 1 ||
+                        std::abs(int(g[1]) - int(expected[1])) > 1 ||
+                        std::abs(int(g[2]) - int(expected[2])) > 1 ||
+                        std::abs(int(g[3]) - int(expected[3])) > 1) {
                         if (bad < 3)
                             note("%s mismatch (%u,%u) gpu=%u,%u,%u,%u "
                                  "expected=%u,%u,%u,%u",
@@ -720,7 +746,7 @@ texture_decode_part()
             for (uint32_t y = 0; y < kTexDim; y++) {
                 for (uint32_t x = 0; x < kTexDim; x++) {
                     const Float4 e = sample_tmem(tmem, x, y, c.siz, c.fmt,
-                                                 c.address, c.stride, 0, 0);
+                                                 c.address, c.stride, c.tlut, c.palette);
                     const float *g = gpu + (y * kTexDim + x) * 4;
                     if (std::fabs(g[0] - e.r) > 1e-5f ||
                         std::fabs(g[1] - e.g) > 1e-5f ||
@@ -751,9 +777,10 @@ texture_decode_part()
     }
 
     decode_teardown(&res);
-    note("C6 texture formats tested: RGBA16, IA16, IA8, I8, I4, IA4, RGBA32");
-    note("C6 texture formats NOT tested: CI4/CI8/TLUT, YUV, 32-bit "
-         "non-RGBA; palette addressing needs a trusted reference first");
+    note("C6 texture formats tested (RGBA8 production output): RGBA16, IA16, "
+         "IA8, I8, I4, IA4, RGBA32, CI4 palette 0/1, CI8 RGBA16/IA16 TLUT");
+    note("C6 texture formats NOT tested: YUV, 32-bit non-RGBA, CI8 palette "
+         "selection (the pinned shader addresses CI8 from palette 0 only)");
     return all_ok;
 }
 

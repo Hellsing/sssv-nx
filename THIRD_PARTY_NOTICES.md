@@ -90,10 +90,25 @@ repository does not redistribute it.
 
 ---
 
-## 2. Components linked at build time — not present in this repository
+### 1.3 T05b RT64 platform patch, corrected decode shader and vendored plume interface
 
-Listed so that the obligations are recorded before vendoring. None of these files is in the
-tree today; the pins come from [`docs/deps.lock.md`](docs/deps.lock.md).
+| Field | Value |
+|---|---|
+| Upstream | RT64 (`Cellenseres` fork) pin `9166076`; plume `51b1ad4`; sa2-nx plume interface `56ecc20d` |
+| License | **MIT** — [`switch/thirdparty/plume/LICENSE`](switch/thirdparty/plume/LICENSE) |
+| Copyright | Copyright (c) 2024 RT64 Contributors; Copyright (c) 2024 renderbag and contributors |
+| Modified by | SSSVRecomp-NX, **2026-12-11** |
+| Change | `switch/experiments/rt64-frame/patches/0001-rt64-switch-platform.patch` adds Horizon platform arms (thread names, `VK_NN_vi_surface`, loaderless ICD dispatch, `TRANSFER_SRC` usage, the NVK present-wait capability quirk) plus optional display-list trace guards. `switch/experiments/rt64-frame/shaders/TextureDecodeCS.hlsl` pins the storage image to `rgba8`. |
+| Notice | Dated modification headers in the patch and shader; MIT text in the vendored directory |
+
+`switch/thirdparty/plume/plume_render_interface*.h` is the **sa2-nx superset**
+interface (`56ecc20d`), not RT64's contrib `51b1ad4` copy. It is present in the
+repository for the T05b build only; its MIT licence text ships beside it.
+
+## 2. Components linked at build time - not present in this repository
+
+Listed so that the obligations are recorded before vendoring. None of the section 2
+components is in the tree today; the pins come from [`docs/deps.lock.md`](docs/deps.lock.md).
 
 | Component | Pin | License | Copyright | In this repo? |
 |---|---|---|---|---|

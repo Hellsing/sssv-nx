@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile (stub) | `ACTIVE` | **C7 T05b authorization** (owner) + C4 driver decision | Stub NRO ok ? runtime libs ok ? interface decision ok (ADR 0002) ? full RT64 matrix ok ? V01?V06 hardware PASS ? C3 cache measured ? C5 order-B soak PASS ? C6 scoped PASS ? C8 62/62 ? **C7 NOT PERFORMED (T05b)** |
+| M03 | ARM64 compile (stub) | `ACTIVE` | **T05b open defects** (C7 partial) + C4 driver decision | Stub NRO ok ? runtime libs ok ? interface decision ok (ADR 0002) ? full RT64 matrix ok ? V01?V06 hardware PASS ? C3 cache measured ? C5 order-B soak PASS ? C6 scoped PASS ? C8 62/62 ? **C7 PARTIAL (T05b: 3/10/100 frames + textured draw PASS; runtime RendererContext and 8-pipeline proof open)** |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |
@@ -38,7 +38,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | Blocker | Affects | Owner |
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
-| **V01/V02 hardware test** — `nvk-smoke.nro` and `mem-probe.nro` are built and hashed; neither has run on a console | M03 → M04/M05 | **user** |
+| **C7 completion** ? runtime `RendererContext` glue, 8-uber-pipeline proof through the application, physical panel assertion | M03 ? M04/M05 | **agent/user** |
 | **Option A prerequisites** — MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd; exact request recorded | M03 production candidate | **user** |
 
 ## M00 retrospective

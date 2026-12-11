@@ -97,15 +97,35 @@ int main(int argc, char **argv) {
         run_id = (run_id * 131U) + uint8_t(c);
     }
 
+    bool textured = false;
+    for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--textured") == 0) {
+            textured = true;
+        }
+    }
+
+    // The frame count is the evaluation stage: 3, 10 or 100 consecutive frames.
+    // Bounded so an unattended harness cannot request an unbounded run.
+    uint32_t frame_count = 3;
+    const std::string frames_text = ArgValue(argc, argv, "--frames=");
+    if (!frames_text.empty()) {
+        const long requested = std::strtol(frames_text.c_str(), nullptr, 10);
+        if ((requested >= 1) && (requested <= 100)) {
+            frame_count = uint32_t(requested);
+        }
+    }
+
     sssvnx_log("=== SSSVRecomp-NX T05b RT64 frame ===");
     sssvnx_log("[i] build: %s", SSSVNX_PROBE_ID);
     sssvnx_log("[i] nxlink fd: %d", nxlink_fd);
     sssvnx_log("[i] auto-sleep disabled: %d", 1);
+    sssvnx_log("[i] frames requested: %u", frame_count);
+    sssvnx_log("[i] textured: %d", textured ? 1 : 0);
     if (!run_id_text.empty()) {
         sssvnx_log("RUN_ID=%s", run_id_text.c_str());
     }
 
-    const sssvnx::FrameRunResult result = sssvnx::RunSyntheticRt64Frame(run_id);
+    const sssvnx::FrameRunResult result = sssvnx::RunSyntheticRt64Frame(run_id, frame_count, textured);
 
     sssvnx_log("SUMMARY: setup=%d gbi=%d frames=%d checks=%u failures=%u size=%ux%u red=%u white=%u black=%u",
         result.setup_ok ? 1 : 0,

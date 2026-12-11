@@ -360,14 +360,22 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                   "skipped: readiness is the actual nxlink transaction (UDP discovery is one-shot)")
 
     if ensure:
-        ensured = ensure_netloader(client, host, timeout_s=max(wait_ready_s, 90))
+        try:
+            ensured = ensure_netloader(client, host, timeout_s=max(wait_ready_s, 90))
+        except hil.HilError as exc:
+            result["ensureNetloader"] = {"ready": False, "error": str(exc)}
+            result["inputCleared"] = cleanup_input(client)
+            result["failureCategory"] = "process_error"
+            finish()
+            raise NxlinkError("process_error", f"ensure_netloader failed: {exc}") from exc
         result["ensureNetloader"] = ensured
         if not ensured.get("ready"):
+            result["inputCleared"] = cleanup_input(client)
             result["failureCategory"] = "no_netloader"
             finish()
             raise NxlinkError("no_netloader",
                               "Sphaira's NXLink receiver did not come up")
-        check("netloader_ensured", True,
+        check("netloader_ensured", ensured.get("ready") is True,
               f"attempts={ensured.get('attempts')} elapsedMs={ensured.get('elapsedMs')}")
 
     if wait_ready_s > 0:
@@ -589,8 +597,11 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         on_card_matches=identity_ok,
     )
     result["failureCategory"] = category
+    check("input_cleared", result.get("inputCleared") is True,
+          "clear_input after the run")
     required_names = {"netloader_ready", "nxlink_exited", "run_marker_seen",
-                      "app_result_pass", "app_exit_clean", "on_card_identity"}
+                      "app_result_pass", "app_exit_clean", "on_card_identity",
+                      "input_cleared"}
     if require_capture:
         # The post-exit HOME frame is the required fresh-screenshot evidence.
         # An in-run capture of a console-framebuffer app is attempted and
@@ -606,66 +617,107 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     return result
 
 
-def ensure_netloader(client, host: str, timeout_s: int = 90) -> dict:
-    """Feedback-driven Sphaira NXLink bring-up from any capturable state.
+def _capture_is_usable(shot: dict) -> bool:
+    """A capture is usable only if it has real content, not a black frame."""
+    try:
+        stats = hil.image_stats(Path(shot["path"]))
+    except (hil.HilError, OSError, KeyError):
+        return False
+    return (stats.get("distinctColors", 0) > 1
+            and stats.get("darkFraction", 1.0) < 0.995)
 
-    Every transition is driven by an observed screenshot or the UDP discovery
-    answer, not by a fixed long sleep. The close dialog and HOME frame differ
-    in JPEG size by roughly 2x on this console; the threshold only chooses the
-    next input, and the netloader probe remains the success gate.
+
+def ensure_netloader(client, host: str, timeout_s: int = 90) -> dict:
+    """Bounded, evidence-driven Sphaira NXLink bring-up.
+
+    Safety contract:
+    - At most one HOME press is used to leave a foreground app; the old
+      16-press loop is gone because repeated HOME presses trip the same-button
+      dialog guard.
+    - Every input decision is preceded by a capture. A black/unverifiable frame
+      returns `screen-unverified`; it never blind-taps.
+    - A (confirm/launch) is only pressed after a verified non-black frame, and
+      X is only followed by A when the post-X capture was verified.
+    - The UDP discovery answer remains the success gate. A silent probe is not
+      proof of absence, so a silent result only ends the attempt; it never
+      proves failure by itself.
+    - `timeout_s` bounds the whole routine, and input is always cleared.
     """
     started = time.monotonic()
-    probe = probe_netloader(host, timeout=1.0)
-    if probe.get("ready"):
-        return {"ready": True, "alreadyReady": True, "probe": probe}
+    deadline = started + max(15, int(timeout_s))
+    attempts = 0
+    last_shot = None
+    try:
+        probe = probe_netloader(host, timeout=1.0)
+        if probe.get("ready"):
+            return {"ready": True, "alreadyReady": True, "probe": probe}
 
-    home_shot = None
-    for _ in range(16):
-        try:
-            home_shot = client.save_screenshot(label="ensure-netloader", force=True)
-            break
-        except hil.HilError as exc:
-            if "0xe0ce" in str(exc):
-                # A foreground app owns the panel; one HOME returns to the menu.
-                client.tap(["HOME"], 80)
-                time.sleep(0.4)
-                continue
-            raise
-    if home_shot is None:
-        return {"ready": False, "error": "no capturable screen",
+        # Reach a capturable frame. 0xe0ce means a foreground app owns the
+        # panel; one HOME is enough. Do not repeat it.
+        for capture_attempt in range(2):
+            if time.monotonic() >= deadline:
+                break
+            try:
+                last_shot = client.save_screenshot(label="ensure-screen", force=True)
+                break
+            except hil.HilError as exc:
+                if "0xe0ce" in str(exc) and capture_attempt == 0:
+                    client.tap(["HOME"], 80)
+                    time.sleep(1.0)
+                    continue
+                return {"ready": False, "state": "capture-failed",
+                        "error": str(exc),
+                        "elapsedMs": int((time.monotonic() - started) * 1000)}
+        if last_shot is None:
+            return {"ready": False, "state": "screen-unverified",
+                    "elapsedMs": int((time.monotonic() - started) * 1000)}
+        if not _capture_is_usable(last_shot):
+            return {"ready": False, "state": "screen-unverified",
+                    "screenshot": last_shot,
+                    "elapsedMs": int((time.monotonic() - started) * 1000)}
+
+        # X opens the close dialog only when a title is active. Confirm it only
+        # when the post-X capture is usable; otherwise A is the launch press.
+        for attempt in range(3):
+            if time.monotonic() >= deadline:
+                break
+            attempts = attempt + 1
+            client.tap(["X"], 80)
+            time.sleep(0.5)
+            try:
+                shot = client.save_screenshot(label="ensure-x", force=True)
+            except hil.HilError as exc:
+                if "0xe0ce" in str(exc):
+                    break
+                raise
+            if _capture_is_usable(shot):
+                client.tap(["A"], 80)   # confirm close dialog
+                time.sleep(0.8)
+            client.tap(["A"], 80)       # launch the selected tile
+
+            probe_deadline = min(deadline, time.monotonic() + 10)
+            while time.monotonic() < probe_deadline:
+                probe = probe_netloader(host, timeout=0.7)
+                if probe.get("ready"):
+                    return {"ready": True, "attempts": attempts,
+                            "elapsedMs": int((time.monotonic() - started) * 1000),
+                            "probe": probe,
+                            "screenshot": last_shot}
+                time.sleep(0.35)
+
+            if time.monotonic() >= deadline:
+                break
+            client.tap(["HOME"], 80)
+            time.sleep(0.6)
+
+        return {"ready": False, "attempts": attempts,
+                "state": "no-netloader",
                 "elapsedMs": int((time.monotonic() - started) * 1000)}
-
-    # If the panel already shows the close dialog, confirm it first.
-    if home_shot["bytes"] < 120000:
-        client.tap(["A"], 80)
-        time.sleep(0.4)
-
-    for attempt in range(5):
-        # X opens "close software" only when a title is active; otherwise this
-        # is a no-op and the next A launches the selected tile.
-        client.tap(["X"], 80)
-        time.sleep(0.3)
-        shot = client.save_screenshot(label="ensure-x", force=True)
-        if shot["bytes"] < 120000:
-            client.tap(["A"], 80)
-            time.sleep(0.4)
-        client.tap(["A"], 80)
-
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            probe = probe_netloader(host, timeout=0.7)
-            if probe.get("ready"):
-                return {"ready": True, "attempts": attempt + 1,
-                        "elapsedMs": int((time.monotonic() - started) * 1000),
-                        "probe": probe}
-            time.sleep(0.35)
-
-        # Return to the menu for the next attempt.
-        client.tap(["HOME"], 80)
-        time.sleep(0.4)
-
-    return {"ready": False, "attempts": 5,
-            "elapsedMs": int((time.monotonic() - started) * 1000)}
+    finally:
+        try:
+            client.clear_input()
+        except hil.HilError:
+            pass
 
 
 def restore_netloader(client, host: str, timeout_s: int = 30,

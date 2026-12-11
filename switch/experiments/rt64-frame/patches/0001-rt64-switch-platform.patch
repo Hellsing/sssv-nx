@@ -197,7 +197,26 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          for (uint32_t i = 0; i < queueFamilyCount; i++) {
              for (uint32_t j = 0; j < queueFamilies[i].queues.size(); j++) {
                  vkGetDeviceQueue(vk, i, j, &queueFamilies[i].queues[j].vk);
-@@ -4457,13 +4532,30 @@
+@@ -4125,8 +4200,18 @@
+         capabilities.bufferDeviceAddress = bufferDeviceAddressSupported;
+         capabilities.samplerMirrorClampToEdge = supportedOptionalExtensions.find(VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME) != supportedOptionalExtensions.end();
+         capabilities.presentWait = presentWaitSupported;
+         capabilities.displayTiming = supportedOptionalExtensions.find(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) != supportedOptionalExtensions.end();
++#ifdef __SWITCH__
++        // SSSVRecomp-NX 2026-12-11 (T05b): NVK advertises VK_KHR_present_wait
++        // but vkWaitForPresentKHR does not return for the third present even
++        // with the 100 ms timeout used by VulkanSwapChain::wait(); the present
++        // thread blocks before vkQueuePresentKHR. Treat present wait as
++        // unavailable on this driver instead of waiting on an event that never
++        // arrives. Acquire, fences and the swapchain image count still bound
++        // the queue.
++        capabilities.presentWait = false;
++#endif
+         capabilities.maxTextureSize = physicalDeviceProperties.limits.maxImageDimension2D;
+         capabilities.preferHDR = memoryHeapSize > (512 * 1024 * 1024);
+         capabilities.dynamicDepthBias = true;
+         capabilities.queryPools = true;
+@@ -4457,13 +4542,30 @@
      VulkanInterface::VulkanInterface(RenderWindow sdlWindow) {
  #else
      VulkanInterface::VulkanInterface() {
@@ -228,7 +247,7 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
          appInfo.pApplicationName = "plume";
          appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-@@ -4574,8 +4666,24 @@
+@@ -4574,8 +4676,24 @@
          }
  
          volkLoadInstance(instance);
@@ -289,7 +308,7 @@ diff --git a/gbi/rt64_gbi_f3d.cpp b/gbi/rt64_gbi_f3d.cpp
              const uint8_t siz = (*dl)->p0(19, 2);
              const uint16_t width = (*dl)->p0(0, 12) + 1;
              const uint32_t address = (*dl)->w1;
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] SETCIMG fmt=%u siz=%u width=%u addr=%08X\n", fmt, siz, width, address);
 +#endif
              state->rsp->setColorImage(fmt, siz, width, address);
@@ -316,7 +335,7 @@ diff --git a/gbi/rt64_gbi_rdp.cpp b/gbi/rt64_gbi_rdp.cpp
  
          void setFillColor(State *state, DisplayList **dl) {
              const uint32_t color = (*dl)->w1;
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] SETFILLCOLOR %08X\n", color);
 +#endif
              state->rdp->setFillColor(color);
@@ -328,7 +347,7 @@ diff --git a/gbi/rt64_gbi_rdp.cpp b/gbi/rt64_gbi_rdp.cpp
              const int32_t uly = (*dl)->p0(0, 12);
              const int32_t lrx = (*dl)->p1(12, 12);
              const int32_t lry = (*dl)->p1(0, 12);
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] SETSCISSOR mode=%u %d,%d-%d,%d\n", mode, ulx, uly, lrx, lry);
 +#endif
              state->rdp->setScissor(mode, ulx, uly, lrx, lry);
@@ -340,11 +359,11 @@ diff --git a/gbi/rt64_gbi_rdp.cpp b/gbi/rt64_gbi_rdp.cpp
              const int32_t uly = (*dl)->p1(0, 12);
              const int32_t lrx = (*dl)->p0(12, 12);
              const int32_t lry = (*dl)->p0(0, 12);
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] FILLRECT %d,%d-%d,%d\n", ulx, uly, lrx, lry);
 +#endif
              state->rdp->fillRect(ulx, uly, lrx, lry);
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] FILLRECT done\n");
 +#endif
          }
@@ -522,7 +541,7 @@ diff --git a/hle/rt64_interpreter.cpp b/hle/rt64_interpreter.cpp
      void Interpreter::processDisplayLists(uint32_t dlStartAdddress, DisplayList *dlStart) {
          assert(hleGBI != nullptr);
  
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] processDisplayLists start addr=%08X\n", dlStartAdddress);
 +#endif
          state->dlCpuProfiler.start();
@@ -534,7 +553,7 @@ diff --git a/hle/rt64_interpreter.cpp b/hle/rt64_interpreter.cpp
              }
              else {
                  func = hleGBI->map[opCode];
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +                std::fprintf(stderr, "[t05b-trace] op=%02X w0=%08X w1=%08X func=%p\n", opCode, dl->w0, dl->w1, (void *)func);
 +#endif
  
@@ -544,7 +563,17 @@ diff --git a/hle/rt64_interpreter.cpp b/hle/rt64_interpreter.cpp
 diff --git a/hle/rt64_present_queue.cpp b/hle/rt64_present_queue.cpp
 --- a/hle/rt64_present_queue.cpp
 +++ b/hle/rt64_present_queue.cpp
-@@ -353,12 +353,14 @@
+@@ -2,8 +2,9 @@
+ // RT64
+ //
+ 
+ #include "rt64_present_queue.h"
++
+ 
+ #include "common/rt64_thread.h"
+ #include "rhi/rt64_render_hooks.h"
+ 
+@@ -353,12 +354,14 @@
                      drawHook(commandList, swapChainFramebuffer);
                  }
  
@@ -606,7 +635,7 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
          const uint32_t rdramAddress = fromSegmentedMasked(address);
          const FixedMatrix *fixedMatrix = reinterpret_cast<FixedMatrix *>(state->fromRDRAM(rdramAddress));
          const hlslpp::float4x4 floatMatrix = fixedMatrix->toMatrix4x4();
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] matrix addr=%08X params=%02X m00=%f m03=%f m30=%f m33=%f\n",
 +            address, params, floatMatrix[0][0], floatMatrix[0][3], floatMatrix[3][0], floatMatrix[3][3]);
 +#endif
@@ -619,7 +648,7 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
      void RSP::computeModelViewProj() {
          const hlslpp::float4x4 &viewProjMatrix = viewProjMatrixStack[projectionMatrixStackSize - 1];
          modelViewProjMatrix = hlslpp::mul(modelMatrixStack[modelMatrixStackSize - 1], viewProjMatrix);
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] computeMVP model00=%f viewproj00=%f result00=%f projmask=%u loadmask=%u\n",
 +            modelMatrixStack[modelMatrixStackSize - 1][0][0], viewProjMatrix[0][0], modelViewProjMatrix[0][0], projMask, loadMask);
 +#endif
@@ -632,7 +661,7 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
              const interop::RSPViewport &viewport = viewportStack[viewportStackSize - 1];
              posTransformed.emplace_back(tfPos);
              posScreen.emplace_back((tfPos.xyz / hlslpp::float3(tfPos.w, -tfPos.w, tfPos.w)) * viewport.scale + viewport.translate);
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            if (i < 3) {
 +                const auto &screen = posScreen.back();
 +                std::fprintf(stderr, "[t05b-trace] vtx%u pos=%f,%f,%f tf=%f,%f,%f,%f screen=%f,%f,%f\n",
@@ -649,7 +678,7 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
      }
  
      void RSP::drawIndexedTri(uint32_t a, uint32_t b, uint32_t c, bool rawGlobalIndices) {
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] drawTri begin %u,%u,%u\n", a, b, c);
 +#endif
          // Copy mode is not supported when drawing regular tris and crashes the hardware.
@@ -661,7 +690,7 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
          }
          
          state->rdp->checkFramebufferPair();
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] drawTri fbPair done\n");
 +#endif
          
@@ -671,12 +700,12 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
          FramebufferPair &fbPair = workload.fbPairs[workload.currentFramebufferPairIndex()];
          const Projection::Type projType = getCurrentProjectionType();
          if (!fbPair.inProjection(curViewProjIndex, projType)) {
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] drawTri flush+projection begin\n");
 +#endif
              state->flush();
              addCurrentProjection(projType);
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] drawTri flush+projection done\n");
 +#endif
          }
@@ -688,11 +717,11 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
          }
  
          if (state->checkDrawState()) {
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] drawTri loadDrawState begin\n");
 +#endif
              state->loadDrawState();
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +            std::fprintf(stderr, "[t05b-trace] drawTri loadDrawState done\n");
 +#endif
          }
@@ -704,7 +733,7 @@ diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
          }
  
          drawCall.triangleCount++;
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] drawTri end count=%u\n", drawCall.triangleCount);
 +#endif
      }
@@ -731,7 +760,7 @@ diff --git a/hle/rt64_state.cpp b/hle/rt64_state.cpp
      }
  
      void State::loadDrawState() {
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] loadDrawState begin\n");
 +#endif
          const bool gpuCopiesEnabled = ext.emulatorConfig->framebuffer.copyWithGPU;
@@ -743,14 +772,14 @@ diff --git a/hle/rt64_state.cpp b/hle/rt64_state.cpp
              drawCall.extendedFlags = rdp->extended.drawExtendedFlags;
          }
  
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] loadDrawState end\n");
 +#endif
          drawStatus.clearChanges();
      }
  
      void State::flush() {
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] flush begin triangles=%u\n", drawCall.triangleCount);
 +#endif
          if (drawCall.triangleCount == 0) {
@@ -762,7 +791,7 @@ diff --git a/hle/rt64_state.cpp b/hle/rt64_state.cpp
          drawCall.minWorldMatrix = USHRT_MAX;
          drawCall.maxWorldMatrix = 0;
          drawCall.triangleCount = 0;
-+#ifdef __SWITCH__
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
 +        std::fprintf(stderr, "[t05b-trace] flush end\n");
 +#endif
      }

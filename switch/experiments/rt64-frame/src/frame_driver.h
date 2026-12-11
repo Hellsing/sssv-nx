@@ -17,7 +17,10 @@ namespace sssvnx {
     };
 
     // Builds the genuine RT64 Application, installs the F3DEX GBI, renders the
-    // deterministic fill/triangle frames, captures the presented swapchain
-    // image, verifies the regions and tears everything down.
-    FrameRunResult RunSyntheticRt64Frame(uint32_t run_id);
+    // requested number of deterministic fill/triangle frames (1..100), captures
+    // each presented swapchain image, verifies the regions and tears everything
+    // down. Frame 0 is a fill only; frame 1 centres the triangle; later frames
+    // move it deterministically so ring-buffer reuse and content changes are
+    // both observable.
+    FrameRunResult RunSyntheticRt64Frame(uint32_t run_id, uint32_t frame_count, bool textured);
 }

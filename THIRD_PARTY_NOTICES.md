@@ -71,7 +71,7 @@ assets or generated game code is present in that directory.
 | Path | `thirdparty/o1heap/o1heap/` |
 | License | **MIT**, Copyright (c) 2020 Pavel Kirienko — [`LICENSES/MIT.txt`](LICENSES/MIT.txt) |
 | Modified by | **No modifications.** Copied verbatim for the isolated memory probe |
-| Local identity | `o1heap.c` SHA-256 `3D165D5A…8ED65`; `o1heap.h` SHA-256 `6B17FF00…61ACC`; see `switch/experiments/mem-probe/vendor/o1heap/README.md` |
+| Local identity | `o1heap.c`: upstream/working-copy SHA-256 `3D165D5A…8ED65`, repository blob (LF-normalized) `FE223F15…ED2E8`; `o1heap.h`: upstream/working-copy `6B17FF00…61ACC`, repository blob `1E7C080A…CEBE8`. See `switch/experiments/mem-probe/vendor/o1heap/README.md` |
 | Scope | Probe only. The production runtime remains the external pinned dependency and is not vendored |
 
 ### 1.5 External NVK driver SDK (not in this repository)

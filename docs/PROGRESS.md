@@ -17,7 +17,7 @@
 
 > **One action only:** restore a stable netloader and run the prepared V06
 > `DYNAMIC_RENDER_PARAMS` fixture (`out/rt64-vk-v06/rt64-vk.nro`,
-> SHA-256 `6C3F261C…` ) on hardware, then hand the corrected evidence to the
+> SHA-256 `9F3438BA…` ) on hardware, then hand the corrected evidence to the
 > architect/owner for the ADR 0003 decision. The Sphaira NXLink freeze and HOME
 > sleep are the current operational blockers; see `docs/HIL.md` §11.
 
@@ -26,7 +26,7 @@
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
 | Sphaira NXLink freeze + HOME sleep | HIL | agent/owner | Sphaira 1.6.0 stops processing the launch event after "Verbunden"; a sleeping console needs a physical wake. Autonomous `/power/restart` works, but netloader recovery does not. See HIL §11 |
-| V06 dynamic indexing not run | M03 | agent | Fixture compiled (`out/rt64-vk-v06/rt64-vk.nro`, `6C3F261C…`); hardware run blocked by the HIL blocker |
+| V06 dynamic indexing not run | M03 | agent | Fixture compiled (`out/rt64-vk-v06/rt64-vk.nro`, `9F3438BA…`); hardware run blocked by the HIL blocker |
 | Dual-source oracle | M03 | agent | V04-5j withdrawn; the observed attachment-1 write is a potential NVK defect. V06 one-attachment test is prepared, not run |
 | ADR 0003 acceptance | M03 | user | V01–V05 evidence is complete; V06/driver provenance are inputs. The decision is not made |
 | Driver provenance review | M03 | user | Reviewed in `driver-provenance.md`: integrity and lineage verified, deterministic rebuild not established. Production selection still requires a decision |
@@ -107,7 +107,7 @@
 | 2026-12-11 | HIL | **V01/V02 PASS:** NVK probe launched autonomously via injected input; V01 caps complete (API 1.3.305, descriptor indexing, 2.3 GiB heap); V02 swapchain 3×1280×720 FIFO, acquire/submit/present `VK_SUCCESS`, uniform clear frame RGB 12/89/229, clean `+` exit recorded. HIL-003/004 PASS. Option P only |
 | 2026-12-11 | M03 | **V03/V04 PASS, V05 measured (hardware, Option P):** `rt64-vk` probe, 90 checks / 0 failures twice. 66-range common set, 21-range RSP set, 8192-entry texture set all accepted and executed; 5 genuine shader fixtures byte/value-exact; raster pipeline 569.68 ms to create, submit 0.060 ms, dispatch 5.6 µs. Three probe defects fixed; one driver teardown-ordering defect recorded. ADR 0003 still proposed |
 | 2026-12-11 | HIL | **NXLink launch path established:** Sphaira's receiver starts NROs over `nxlink -s` without controller navigation; `sssvnx-rt64-vk` added to the writable prefixes and `/rt64-vk.log` to the readable files. Console recovered twice from hung probes via HOME → close, no reboot |
-| 2026-12-11 | gov | **D-27/D-28/D-29:** native tooling policy persisted in AGENTS.md + skill; autonomous restart implemented and tested; V04-5j withdrawn and driver provenance reviewed. HIL self-check 25/25. V06 fixture compiled (`6C3F261C…`), hardware run blocked by Sphaira NXLink freeze/HOME sleep |
+| 2026-12-11 | gov | **D-27/D-28/D-29:** native tooling policy persisted in AGENTS.md + skill; autonomous restart implemented and tested; V04-5j withdrawn and driver provenance reviewed. HIL self-check 25/25. V06 fixture compiled (`9F3438BA…`), hardware run blocked by Sphaira NXLink freeze/HOME sleep |
 
 ---
 

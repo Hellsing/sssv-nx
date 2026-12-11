@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-11
 - **Artifact:** `out/rt64-vk-v06/rt64-vk.nro`, 12,464,184 B,
-  SHA-256 `6C3F261C809037A96AAC4FFF3D5543485532B6C16668C050F74585415669AAF2`
+  SHA-256 `9F3438BAE567B3FA82A9950E5982BADEEF2975088027020AE5628CC536163084`
 - **Source:** `switch/experiments/rt64-vk/v06.cpp`
 - **Status:** compiled and hash-recorded; **hardware run NOT PERFORMED** (netloader
   freeze/HOME sleep). This is the only remaining V03/V04 gate item besides the
@@ -72,11 +72,12 @@ srcColorBlendFactor = SRC1_COLOR, dstColorBlendFactor = ZERO
 srcAlphaBlendFactor = SRC1_ALPHA, dstAlphaBlendFactor = ZERO
 ```
 
-The shader state selects `SHADE` (`ccL = 0x436800`). Expected attachment 0 is
-`(128,64,32,7)` — the shader's `SHADE` RGB and coverage alpha. This is the
-correct interface: `Location 0 Index 1` is the second blend source for
-attachment 0, not attachment 1. If V06 produces a different result or writes a
-nonexistent attachment, that is a driver defect, not an oracle change.
+The shader state selects `SHADE` (`ccL = 0x446200`: color `(SHADE - 0) *
+TEXEL0_ALPHA + 0`, with `texVal0.a = 1` when texturing is off). Expected
+attachment 0 is `(128,64,32,7)` — the shader's `SHADE` RGB and coverage alpha.
+This is the correct interface: `Location 0 Index 1` is the second blend source
+for attachment 0, not attachment 1. If V06 produces a different result or writes
+a nonexistent attachment, that is a driver defect, not an oracle change.
 
 ## 4. SPIR-V / struct evidence
 

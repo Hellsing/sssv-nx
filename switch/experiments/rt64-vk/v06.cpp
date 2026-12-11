@@ -581,7 +581,9 @@ v06_run()
      * attachment 0 is (shade.rgb * 1, coverage alpha * 1) = (128,64,32,7). */
     if (dual != VK_NULL_HANDLE) {
         RenderParams shade = {};
-        shade.ccL = (4u << 20) | (6u << 15) | (6u << 12) | (4u << 9);
+        // (SHADE - 0) * TEXEL0_ALPHA + 0; texVal0 is (0,0,0,1) when texturing
+        // is off, so C is 1.0 and the result is SHADE.
+        shade.ccL = (4u << 20) | (8u << 15) | (6u << 12) | (1u << 9);
         shade.flags = 0;
         probe_upload(&dynamic_params, &shade, sizeof(shade));
         job.pipeline = dual;

@@ -54,7 +54,7 @@ production dependency. deko3d remains the fallback.
 6. **V06 prepared:** genuine `RasterVSDynamic`/`RasterPSDynamic` fixture drives
    `GPUTile.textureIndex` into `gTextures[8192]` (sparse 0–3 and 8191) and a
    one-attachment dual-source control. Artifact:
-   `out/rt64-vk-v06/rt64-vk.nro`, 12,464,184 B, SHA-256 `6C3F261C…`. **Not run.**
+   `out/rt64-vk-v06/rt64-vk.nro`, 12,464,184 B, SHA-256 `9F3438BA…`. **Not run.**
 7. **Driver provenance:** `docs/m03/t05/driver-provenance.md`. Published hashes
    match; lineage is `nxvk` `switch-mesa-25.0.7` (branch head `96e6e7b`), Mesa
    25.0.7, packaged by `jhuz0/nvk-switch`. Deterministic rebuild is **not**

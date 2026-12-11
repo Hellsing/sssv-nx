@@ -23,6 +23,7 @@ import json
 import os
 import random
 import re
+import socket
 import string
 import subprocess
 import sys
@@ -78,6 +79,8 @@ READ_FILES = (
     "/nvk-v01-caps.log",
     "/mem_probe.log",
     "/rt64-vk.log",
+    "/nxlink-accept.log",
+    "/set-sleep.log",
     "/config/sys-autopilot/log.txt",
 )
 
@@ -416,7 +419,31 @@ class SwitchClient:
             raise HilError(f"unexpected screenshot content-type: {ctype!r}")
         return data
 
-    def save_screenshot(self, run_dir: Path | None = None, label: str = "screen") -> dict:
+    def save_screenshot(self, run_dir: Path | None = None, label: str = "screen",
+                        force: bool = False) -> dict:
+        if not force:
+            # A capture while Sphaira's NXLink receiver is active has wedged the
+            # sys-autopilot HTTP thread and Sphaira's nxlink handler on this
+            # console. Use the TCP netloader probe for Sphaira state instead;
+            # `force` is only for a deliberate, reviewed Sphaira UI capture.
+            try:
+                host = valid_host(self.config.host or self.config.mdns)
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(1.5)
+                try:
+                    if s.connect_ex((host, 28280)) == 0:
+                        raise HilError(
+                            "refusing screenshot while Sphaira's netloader is active "
+                            "(known capture hazard); probe TCP 28280 instead, or pass force"
+                        )
+                finally:
+                    s.close()
+            except (OSError, HilError) as exc:
+                if isinstance(exc, HilError) and "refusing" in str(exc):
+                    raise
+                # A probe failure is not evidence that Sphaira is absent; let the
+                # capture path report its own error.
+                pass
         run_dir = (run_dir or (RUNS_DIR / new_run_id("shot"))).resolve()
         if not run_dir.is_relative_to(RUNS_DIR.resolve()):
             raise HilError("screenshot directory outside the run tree")
@@ -479,6 +506,10 @@ class SwitchClient:
 
     def clear_input(self) -> dict:
         return self._request("POST", "/input/clear", b"{}")
+
+    def restart(self) -> dict:
+        """Authenticated sys-autopilot power restart (owner-authorized recovery)."""
+        return self._request("POST", "/power/restart", b"{}")
 
     def list_dir(self, path: str) -> dict:
         norm = check_remote_dir(path)

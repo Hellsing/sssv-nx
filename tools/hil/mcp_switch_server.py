@@ -25,6 +25,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hil_switch as hil  # noqa: E402
+import nxlink_runner as nxr  # noqa: E402
+import recovery as rec  # noqa: E402
 
 SERVER_NAME = "sssvnx-hil"
 SERVER_VERSION = "1.0.0"
@@ -76,6 +78,8 @@ TOOLS = [
         "inputSchema": schema({
             "label": {"type": "string", "description": "filename label"},
             "include_image": {"type": "boolean", "default": False},
+            "force_sphaira": {"type": "boolean", "default": False,
+                              "description": "override the Sphaira netloader capture guard"},
         }),
     },
     {
@@ -116,13 +120,67 @@ TOOLS = [
     },
     {
         "name": "switch_deploy_nro",
-        "description": "Verify a local NRO's SHA-256, upload it to an approved /switch/sssvnx-* "
-                       "path, and confirm the console-side hash matches.",
+        "description": "FALLBACK ONLY (not the default): verify a local NRO's SHA-256, upload it "
+                       "to an approved /switch/sssvnx-* path, and confirm the console-side hash. "
+                       "Routine deployment must use switch_nxlink_run.",
         "inputSchema": schema({
             "local_path": {"type": "string", "description": "path relative to the repo root"},
             "remote_path": {"type": "string", "description": "e.g. /switch/sssvnx-hil/app.nro"},
             "expected_sha256": {"type": "string"},
         }, ["local_path", "remote_path"]),
+    },
+    {
+        "name": "switch_nxlink_run",
+        "description": "DEFAULT NRO workflow. Verify the local SHA-256, require Sphaira's "
+                       "netloader on TCP 28280, upload and launch over devkitPro nxlink with "
+                       "--args, capture live stdout/stderr, require a unique RUN_ID marker and "
+                       "RESULT:PASS, re-hash the on-card artifact, capture a post-exit "
+                       "screenshot, clear input, and record deployment_method=nxlink. The "
+                       "caller must restore the netloader afterwards.",
+        "inputSchema": schema({
+            "local_path": {"type": "string"},
+            "remote_path": {"type": "string",
+                            "description": "/switch/sssvnx-<area>/<name>.nro"},
+            "args": {"type": "string", "maxLength": 512, "default": ""},
+            "run_id": {"type": "string"},
+            "marker": {"type": "string", "description": "must begin RUN_ID="},
+            "log_path": {"type": "string", "description": "approved SD log for stale-marker check"},
+            "timeout_s": {"type": "integer", "minimum": 10, "maximum": 300, "default": 120},
+            "require_pass": {"type": "boolean", "default": True},
+            "expected_sha256": {"type": "string"},
+            "foreground": {"type": "string", "enum": ["normal", "sphaira"], "default": "normal",
+                            "description": "sphaira skips the pre-launch capture (known hazard)"},
+        }, ["local_path", "remote_path"]),
+    },
+    {
+        "name": "switch_netloader_status",
+        "description": "Probe Sphaira's NXLink receiver on TCP 28280 (read-only).",
+        "inputSchema": schema({}),
+    },
+    {
+        "name": "switch_netloader_restore",
+        "description": "Best-effort return to a verified netloader-ready state (HOME, launch "
+                       "the active Sphaira tile, then probe TCP 28280). Takes the device lock and "
+                       "captures before input; the result is verified, never assumed.",
+        "inputSchema": schema({}),
+    },
+    {
+        "name": "switch_recover",
+        "description": "Autonomous recovery: verify status/screenshot; wake the panel if the "
+                       "capture is unavailable; if HTTP is wedged and netloader is up, launch the "
+                       "nxlink recovery NRO; otherwise restart over the authenticated power route. "
+                       "Returns PHYSICAL_ACTION_REQUIRED only when both paths are down.",
+        "inputSchema": schema({}),
+    },
+    {
+        "name": "switch_reboot",
+        "description": "Owner-authorized console restart over the authenticated sys-autopilot "
+                       "POST /power/restart route, then wait for the service to return. Requires "
+                       "confirm=true. This is a recovery capability, not a normal test step.",
+        "inputSchema": schema({
+            "confirm": {"type": "boolean", "description": "must be true"},
+            "timeout_s": {"type": "integer", "minimum": 30, "maximum": 600, "default": 180},
+        }, ["confirm"]),
     },
     {
         "name": "switch_launch_nro",
@@ -266,7 +324,8 @@ def tool_status(_args):
 
 def _screenshot(args, frame_label="screen"):
     client = _client()
-    res = client.save_screenshot(label=frame_label)
+    res = client.save_screenshot(label=frame_label,
+                                 force=bool(args.get("force_sphaira", False)))
     _mark_capture(res["path"])
     stats = hil.image_stats(Path(res["path"]))
     payload = {
@@ -352,7 +411,61 @@ def tool_deploy(args):
     with hil.device_lock("deploy"):
         res = _client().upload_bytes(data, args["remote_path"], expected)
     res["local"] = str(local)
+    res["deployment_method"] = "hil-upload"
+    res["fallbackReason"] = "explicit switch_deploy_nro call; not the default workflow"
     return ok_text(res)
+
+
+def tool_nxlink_run(args):
+    try:
+        local = _repo_path(args["local_path"], ".nro")
+    except hil.HilError as exc:
+        return err_text(str(exc))
+    run_id = args.get("run_id") or hil.new_run_id("nxlink")
+    marker = args.get("marker") or f"RUN_ID={run_id}"
+    try:
+        with hil.device_lock("nxlink-run", wait_seconds=60):
+            res = nxr.run_nxlink(
+                _client(), local_nro=local, remote_path=args["remote_path"],
+                args=args.get("args", ""), marker=marker,
+                timeout_s=int(args.get("timeout_s", 120)),
+                log_path=args.get("log_path") or None, run_id=run_id,
+                require_pass=bool(args.get("require_pass", True)),
+                expected_sha256=args.get("expected_sha256") or None,
+                foreground=args.get("foreground", "normal"),
+            )
+    except nxr.NxlinkError as exc:
+        return err_text(f"{exc.category}: {exc}")
+    return ok_text(res)
+
+
+def tool_netloader_status(_args):
+    cfg = hil.load_config()
+    host = hil.valid_host(cfg.host or cfg.mdns)
+    return ok_text(nxr.probe_netloader(host))
+
+
+def tool_netloader_restore(_args):
+    cfg = hil.load_config()
+    host = hil.valid_host(cfg.host or cfg.mdns)
+    with hil.device_lock("netloader-restore"):
+        res = nxr.restore_netloader(_client(), host)
+    return ok_text(res)
+
+
+def tool_recover(_args):
+    cfg = hil.load_config()
+    host = hil.valid_host(cfg.host or cfg.mdns)
+    res = rec.recover(_client(), host, allow_reboot=True)
+    return ok_text(res)
+
+
+def tool_reboot(args):
+    if not args.get("confirm"):
+        return err_text("reboot requires confirm=true (owner-authorized recovery)")
+    with hil.device_lock("reboot", wait_seconds=5):
+        res = rec.restart_http(_client(), int(args.get("timeout_s", 180)))
+    return ok_text(res) if res.get("ok") else err_text(res.get("error", str(res)))
 
 
 def _tail_bytes(client, path: str, n: int = 4096) -> bytes | None:
@@ -716,6 +829,11 @@ HANDLERS = {
     "switch_set_stick": tool_stick,
     "switch_clear_input": tool_clear,
     "switch_deploy_nro": tool_deploy,
+    "switch_nxlink_run": tool_nxlink_run,
+    "switch_netloader_status": tool_netloader_status,
+    "switch_netloader_restore": tool_netloader_restore,
+    "switch_recover": tool_recover,
+    "switch_reboot": tool_reboot,
     "switch_launch_nro": tool_launch,
     "switch_wait_for_result": tool_wait,
     "switch_read_log": tool_read_log,

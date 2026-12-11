@@ -6,7 +6,7 @@ Operational contract for any agent session working in this repository.
 
 **SSSVRecomp-NX** — a native Nintendo Switch port of *Silicon Valley* (N64, US 1.0), built by recompiling game code to ARM64 and reusing `SSSV_Recomp`'s output. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
-**Current state: M03 BLOCKED at the T05 renderer gate (2026-12-10). M02 DONE.** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored — never commit it. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary `build-m02\SSSVRecompiled.exe` reaches the title screen. M03-T01 recorded the link graph in `docs/m03/link-graph.md`; T02 added `switch/CMakeLists.txt` (stub AArch64 NRO); T03 built the runtime static libraries; T04's interface decision is **ADR 0002, accepted** (D-16); T05's **full RT64 compile matrix is recorded** but T05 **stopped at a renderer gate** that needs an owner decision — see `docs/m03/t05/integration-gate.md` before touching `switch/` or the RT64 patch set. No game code is in this tree.
+**Current state: M03 ACTIVE, T05 continuing on Option P (2026-12-11). M02 DONE.** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored — never commit it. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary `build-m02\SSSVRecompiled.exe` reaches the title screen. M03-T01 recorded the link graph in `docs/m03/link-graph.md`; T02 added `switch/CMakeLists.txt` (stub AArch64 NRO); T03 built the runtime static libraries; T04's interface decision is **ADR 0002, accepted** (D-16). T05's RT64 compile matrix and V01–V05 hardware probes are recorded; **ADR 0003 remains proposed, not accepted**, and the production renderer has not migrated. Read `docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before touching `switch/` or the RT64 patch set. No game code is in this tree.
 
 ## Read order when starting a session
 
@@ -29,6 +29,124 @@ Do not read the whole `docs/` tree by default. It is written to be loaded on dem
 | **Do not modify global user config** (`~/.config/opencode`, `~/.claude`, ECC) | Out of scope for this repo |
 | **No invented commands, versions, or file paths** | Every claim in `docs/` names its evidence |
 | **Never mark a hardware test passed without a human running it** | Evidence rule below |
+
+## Native Switch tooling policy (owner-mandated, 2026-12-11)
+
+Use established Switch-development tools for their intended purpose. A custom
+equivalent, a file-browser navigation or an ad-hoc upload is not an acceptable
+default. This policy is binding for every agent session and is mirrored in the
+project `switch-hardware-testing` skill.
+
+### Build and packaging
+
+Use the existing CMake build, the pinned devkitA64 GCC, the installed libnx and
+devkitPro packaging tools, `elf2nro` for NRO packaging, and SHA-256 for artifact
+identity. Every hardware-tested artifact keeps a matching ELF and linker map.
+Do not replace native build tools with custom equivalents.
+
+### NRO deployment and launch
+
+**Mandatory primary tool: devkitPro `nxlink`.** The installed executable is
+`C:\devkitPro\tools\bin\nxlink.exe`. Inspect its help before changing usage.
+Routine deployment uses explicit target addressing and an approved
+project-specific destination, with an argument array rather than shell string
+concatenation:
+
+```
+nxlink -a <configured-switch-address> -s -p /switch/sssvnx-<area>/<name>.nro <local.nro> --args "--test=<id> --run-id=<id>"
+```
+
+Verified semantics (switch-tools `nxlink.c`, Sphaira `source/nxlink.cpp`):
+`-p` is the **console-side upload path**, not a host path; it may be an absolute
+`/switch/...` path, and Sphaira creates parent directories recursively. `--args`
+is parsed into NRO arguments. Do not assume semantics beyond the installed
+source. Verify the destination root exists and is an approved
+`/switch/sssvnx-*` path. Never put credentials or sensitive data in launch
+arguments. `nxlink` writes the NRO to the card and Sphaira launches it, so the
+on-card artifact can and must be re-hashed after launch.
+
+**Netloader:** Sphaira's native NXLink network option is the primary netloader;
+the hbmenu netloader is the fallback. Sphaira is a netloader provider and
+recovery interface, not a file browser for routine deployment. After a
+successful test exit, restore a verified netloader-ready state before the next
+build.
+
+**Default workflow:** build → verify local artifact → acquire exclusive device
+lock → verify current screen → ensure netloader → nxlink transfer and launch →
+verify on-card identity → collect live logs → evaluate → capture evidence →
+clean exit → restore netloader. Every run result records
+`deployment_method = nxlink`. A fallback must diagnose the actual nxlink
+failure, make at most two justified recovery attempts, record the failure
+category and the exact fallback reason, and must not be silently normalized.
+File-browser navigation is a last-resort recovery procedure only.
+
+### Live logging
+
+**Mandatory primary tool: `nxlink -s` server mode.** New test applications
+integrate libnx nxlink logging (`nxlinkStdio()` / `nxlinkConnectToHost()`), close
+the socket during cleanup, and emit a unique run-ID marker. Capture stdout and
+stderr into per-run local logs, use bounded host timeouts, and terminate only the
+nxlink process owned by the current run. nxlink process exit is not proof of
+application success: require the run marker and the application's own result
+marker. Durable SD-card logs remain the secondary evidence channel. A frozen
+artifact without nxlink instrumentation is preserved and a separately
+identified instrumented build is made when needed.
+
+### Console observation and control
+
+**Mandatory primary tool: the repaired sys-autopilot through the restricted
+`hil` MCP adapter** (or its operator CLI). Use it for status, screenshots,
+buttons, sticks, input cleanup, SD-card hash verification, scoped log retrieval,
+crash retrieval, netloader navigation and ordinary-exit recovery. Do not use
+sys-autopilot's file upload as the default NRO deployment mechanism; use it only
+for scoped non-NRO files, verification, diagnostics or a documented nxlink
+fallback. Preserve authentication and every HIL access restriction. Never bypass
+the restricted adapter through unrestricted sysmodule APIs.
+
+### FTP and recovery
+
+Sphaira's FTP service is only for authorized bulk non-NRO data transfer or an
+explicitly justified recovery. It is not part of the routine
+build-deploy-launch cycle. Verify destination paths and hashes. Never transfer
+ROMs or prohibited game-derived data outside the established local workflow.
+
+### Crash debugging
+
+Use the installed devkitA64 GNU Binutils (`aarch64-none-elf-addr2line`,
+`readelf`, `objdump`, `nm`) with matching ELF symbols and module-relative
+addresses; do not guess from absolute addresses. The approved interactive
+debugger is devkitA64 GDB against Atmosphère's standalone stub, but GDB remains
+disabled in the current boot configuration and needs a separate B02
+authorization. For ordinary work use nxlink logs, durable SD traces, crash
+reports, symbolization and targeted instrumentation. Do not install another
+debugging sysmodule.
+
+### Shader toolchain
+
+Use the pinned DXC, Khronos `spirv-val` and `spirv-dis` where installed, the
+official SPIR-V grammar, and existing resource-reflection tools/manifests.
+Validate for the correct Vulkan target environment and investigate every
+validation failure. Do not introduce a GLSL/DKSH conversion pipeline into the
+Vulkan route, and do not rewrite a general-purpose validator because a tool is
+missing; request a consolidated portable-dependency approval instead.
+
+### GPU correctness, performance and capture
+
+Require Vulkan API result checks, deterministic synthetic resources, GPU
+readback, independently justified CPU/mathematical references, and
+exact-or-tolerance comparisons. Screenshots are observation evidence; GPU
+readback is the primary correctness evidence where practical. Never replace
+exact shader verification with a subjective visual assessment.
+
+Use Vulkan timestamp queries with `timestampValidBits` / `timestampPeriod` and
+synchronization verified, libnx system ticks for CPU timing, read-only libnx
+clock/memory queries and Vulkan memory-budget queries where supported. Refer to
+`nxvk-bench` for Switch-specific benchmarking. Do not install monitoring
+sysmodules for clocks, and do not change CPU/GPU/memory clocks. Separate GPU
+execution, CPU submission, fence-wait and pipeline-creation time.
+
+SysDVR remains the approved capture candidate but is **deferred**; do not
+activate it or install another capture sysmodule during ordinary work.
 
 ## Search and working-directory discipline
 

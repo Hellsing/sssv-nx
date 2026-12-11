@@ -1,6 +1,6 @@
 # HIL — hardware-in-the-loop console harness
 
-Status: **OPERATIONAL — B01 boot PASS, hardware autonomy verified; V01–V04 PASS, V05 measured** (2026-12-11).
+Status: **OPERATIONAL — B01 boot PASS; V01–V04 PASS, V05 measured; native nxlink cycle proven; autonomous restart added** (2026-12-11).
 
 The resource-reduced B01 build is installed and boots the console. Screenshots, controller input,
 file access and authenticated status all work from the host, and the frozen NVK probe was launched
@@ -555,3 +555,74 @@ Full results: [`m03/t05/v03-v04-hardware-results.md`](m03/t05/v03-v04-hardware-r
 
 **Scope:** this is **Option P** (NVK 25.0.7) only. It does not verify Option A, it does not accept
 ADR 0003, and it does not open V03/V04.
+
+## 11. Native nxlink workflow, recovery, and control-plane hazards (2026-12-11)
+
+### 11.1 Native nxlink cycle — proven
+
+The owner-mandated primary path is devkitPro `nxlink` into Sphaira's NXLink
+receiver, with `nxlink -s` live logs. One complete cycle is proven on hardware:
+
+| Check | Result |
+|---|---|
+| Build/packaging | AArch64 ELF + NRO, SHA-256 recorded |
+| Explicit `-p` destination | `/switch/sssvnx-hil/nxlink-accept.nro` |
+| `--args` delivery | `--test=NX-002 --mode=accept --run-id=accept-20261211-113824` |
+| Unique live marker | `RUN_ID=accept-20261211-113824` received over `nxlink -s` |
+| App mode | `APPLET_TYPE=0` (`AppletType_Application`) |
+| Result | `RESULT: PASS checks=5 failures=0`, `APP_EXIT=clean` |
+| On-card identity | console SHA-256 equals the local NRO |
+| Clean exit | app returned to HOME; Sphaira was replaced |
+
+Evidence: `out/hil/evidence/nxlink-accept-accept-20261211-113824.log`.
+The newer self-hashing acceptance NRO (`out/nxlink-accept/nxlink-accept.nro`,
+`33A3E26C…`) adds `SELF_SHA256` and a short hold; it compiled but the
+hardware run is **blocked** by the Sphaira freeze below.
+
+### 11.2 Autonomous recovery — owner-authorized
+
+`sys-autopilot` 1.6.0 exposes authenticated `POST /power/restart` even though the
+restricted adapter previously did not surface it. The owner authorized autonomous
+recovery on 2026-12-11. New commands/tools:
+
+```
+python tools/hil/switch_hil.py reboot --confirm
+python tools/hil/switch_hil.py recover
+python tools/hil/switch_hil.py relaunch-sphaira
+```
+
+`reboot --confirm` was executed successfully on hardware: the console returned
+with `uptimeSeconds=8`, same firmware/Atmosphere. The nxlink recovery-NRO fallback
+(`out/reboot/reboot.nro`, `spsmShutdown(true)`) is built and hash-recorded but not
+exercised because Sphaira's netloader was wedged. A **sleeping** console still
+needs a physical wake: injected input cannot wake the OS, and the HTTP listener
+wakes only the sysmodule, not the panel.
+
+### 11.3 Control-plane hazards (must be respected)
+
+1. **Do not request a screenshot while Sphaira's NXLink receiver is active.**
+   On this console a `caps:sc` capture in that state hung the HTTP thread and
+   Sphaira's nxlink handler; the console needed Sphaira closed or a reboot.
+   The client now refuses captures when TCP 28280 is open (`--force-sphaira`
+   bypasses it for a deliberate, reviewed UI capture). Sphaira also exposes FTP
+   on TCP 5000; hbmenu's netloader does not.
+2. **Sphaira 1.6.0 NXLink "Verbunden" freeze.** Sphaira shows its connected
+   notification and stops processing the launch event; `nxlink` then hangs before
+   upload or at "Connected". A fresh Sphaira launch sometimes clears it; a clean
+   reboot is reliable. This is why the operational nxlink proof above was run
+   before the freeze and why later self-hash runs are **NOT PERFORMED**.
+3. **Sleep.** `setsysGetSleepSettings` reports handheld and console plans **5
+   (Never)** on this console; a one-shot setter (`/switch/sssvnx-hil/set-sleep.nro`)
+   verified and re-applied them (`RESULT: PASS`). The console still sleeps at HOME
+   after idle; `spsm` sleep plans do not cover that path. Physical wake is the
+   only reliable recovery once asleep.
+4. **Do not infer application mode from the UI.** Use `appletGetAppletType()`; the
+   proved value is `0` (`Application`).
+
+### 11.4 HIL tooling regression
+
+`python tools/hil/switch_hil.py self-check` is **25/25 PASS** (16 original +
+9 nxlink/recovery checks: default nxlink selection, destination policy,
+artifact identity, stale marker, fallback classification, process ownership,
+timeout, input cleanup, device-lock ownership). The MCP server code now exposes
+the new tools; the already-running MCP process must be restarted to pick them up.

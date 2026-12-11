@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,6 +18,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hil_switch as hil  # noqa: E402
+import nxlink_runner as nxr  # noqa: E402
+import recovery as rec  # noqa: E402
 
 DEVKIT_GDB = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-gdb.exe"
 DEVKIT_ADDR2LINE = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-addr2line.exe"
@@ -32,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status")
-    s = sub.add_parser("screenshot"); s.add_argument("--label", default="screen"); s.add_argument("--stats", action="store_true")
+    s = sub.add_parser("screenshot"); s.add_argument("--label", default="screen"); s.add_argument("--stats", action="store_true"); s.add_argument("--force-sphaira", action="store_true")
     s = sub.add_parser("press"); s.add_argument("buttons", nargs="+"); s.add_argument("--ms", type=int, default=100)
     s = sub.add_parser("sequence"); s.add_argument("json", help="JSON list of {buttons:[...],durationMs,waitMs}")
     s = sub.add_parser("stick"); s.add_argument("side", choices=["left", "right"]); s.add_argument("x", type=float); s.add_argument("y", type=float); s.add_argument("--ms", type=int, default=250)
@@ -46,6 +49,16 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("gdb"); s.add_argument("--pid", type=int); s.add_argument("--elf"); s.add_argument("--timeout", type=int, default=45)
     s = sub.add_parser("run-test"); s.add_argument("test_id"); s.add_argument("--timeout", type=int, default=180)
     s = sub.add_parser("nxlink"); s.add_argument("nro"); s.add_argument("--timeout", type=int, default=60)
+    s = sub.add_parser("nxlink-run"); s.add_argument("nro"); s.add_argument("--remote", required=True)
+    s.add_argument("--args", default=""); s.add_argument("--marker", default="")
+    s.add_argument("--log-path", default=""); s.add_argument("--timeout", type=int, default=120)
+    s.add_argument("--run-id", default=""); s.add_argument("--no-require-pass", action="store_true")
+    s.add_argument("--sha256", default=""); s.add_argument("--foreground", choices=["normal", "sphaira"], default="normal")
+    s = sub.add_parser("netloader"); s.add_argument("--restore", action="store_true")
+    s = sub.add_parser("reboot"); s.add_argument("--confirm", action="store_true")
+    s.add_argument("--timeout", type=int, default=180)
+    s = sub.add_parser("recover"); s.add_argument("--no-reboot", action="store_true")
+    sub.add_parser("relaunch-sphaira")
     sub.add_parser("auth-check")
     sub.add_parser("stop")
     sub.add_parser("self-check")
@@ -63,7 +76,7 @@ def main(argv=None) -> int:
         if args.cmd == "status":
             emit(client.status())
         elif args.cmd == "screenshot":
-            res = client.save_screenshot(label=args.label)
+            res = client.save_screenshot(label=args.label, force=args.force_sphaira)
             if args.stats:
                 res["stats"] = hil.image_stats(Path(res["path"]))
             emit(res)
@@ -208,6 +221,64 @@ def main(argv=None) -> int:
             )
             emit({"host": host, "artifactSha256": digest, "exit": proc.returncode,
                   "output": (proc.stdout + "\n" + proc.stderr)[:12000]})
+        elif args.cmd == "nxlink-run":
+            nro = Path(args.nro).resolve()
+            if not nro.is_relative_to(hil.REPO_ROOT.resolve()):
+                raise hil.HilError("nro must stay inside the repository")
+            if nro.suffix.lower() != ".nro":
+                raise hil.HilError("only .nro artifacts may be launched")
+            run_id = args.run_id or hil.new_run_id("nxlink")
+            marker = args.marker or f"RUN_ID={run_id}"
+            try:
+                with hil.device_lock("nxlink-run"):
+                    res = nxr.run_nxlink(
+                        client, local_nro=nro, remote_path=args.remote, args=args.args,
+                        marker=marker, timeout_s=args.timeout,
+                        log_path=args.log_path or None, run_id=run_id,
+                        require_pass=not args.no_require_pass,
+                        expected_sha256=args.sha256 or None,
+                        foreground=args.foreground,
+                    )
+            except nxr.NxlinkError as exc:
+                emit({"ok": False, "runId": run_id, "deploymentMethod": "nxlink",
+                      "failureCategory": exc.category, "error": str(exc),
+                      "detail": exc.detail})
+                return 1
+            except hil.HilError as exc:
+                emit({"ok": False, "runId": run_id, "deploymentMethod": "nxlink",
+                      "failureCategory": "process_error", "error": str(exc)})
+                return 1
+            emit(res)
+            return 0 if res.get("verdict") == "PASS" else 1
+        elif args.cmd == "netloader":
+            cfg = hil.load_config()
+            host = hil.valid_host(cfg.host or cfg.mdns)
+            if args.restore:
+                with hil.device_lock("netloader-restore"):
+                    res = nxr.restore_netloader(client, host)
+            else:
+                res = nxr.probe_netloader(host)
+            emit(res)
+            return 0 if res.get("ready") else 1
+        elif args.cmd == "reboot":
+            if not args.confirm:
+                emit({"ok": False, "error": "reboot requires --confirm (owner-authorized recovery)"})
+                return 2
+            res = rec.restart_http(client, args.timeout)
+            emit(res)
+            return 0 if res.get("ok") else 1
+        elif args.cmd == "recover":
+            cfg = hil.load_config()
+            host = hil.valid_host(cfg.host or cfg.mdns)
+            res = rec.recover(client, host, allow_reboot=not args.no_reboot)
+            emit(res)
+            return 0 if res.get("ok") else 1
+        elif args.cmd == "relaunch-sphaira":
+            cfg = hil.load_config()
+            host = hil.valid_host(cfg.host or cfg.mdns)
+            res = rec.restart_and_launch_sphaira(client, host)
+            emit(res)
+            return 0 if res.get("ok") else 1
         elif args.cmd == "auth-check":
             import urllib.error
             import urllib.request
@@ -303,6 +374,109 @@ def hil_self_check() -> dict:
         rejects(lambda: hil.clamp_duration(99999))
 
     c("duration_bounds", duration_bounds)
+
+    def nxlink_default_selection():
+        if nxr.select_deployment_method({}) != "nxlink":
+            raise AssertionError("default deployment is not nxlink")
+        if nxr.select_deployment_method({"deployment_method": "legacy-file-browser"}) != "legacy-file-browser":
+            raise AssertionError("explicit fallback not honoured")
+    c("nxlink_default_selection", nxlink_default_selection)
+
+    def nxlink_destination_policy():
+        if nxr.validate_nxlink_destination("/switch/sssvnx-hil/app.nro") != "/switch/sssvnx-hil/app.nro":
+            raise AssertionError("approved destination was changed")
+        rejects(lambda: nxr.validate_nxlink_destination("/switch/other/app.nro"))
+        rejects(lambda: nxr.validate_nxlink_destination("/switch/sssvnx-hil/../x.nro"))
+        rejects(lambda: nxr.validate_nxlink_destination("/switch/sssvnx-hil/app.bin"))
+    c("nxlink_destination_policy", nxlink_destination_policy)
+
+    def nxlink_artifact_identity():
+        p = Path(__file__).resolve()
+        _, digest = nxr.artifact_identity(p, None)
+        if len(digest) != 64:
+            raise AssertionError("sha256 is not 64 hex chars")
+        try:
+            nxr.artifact_identity(p, "0" * 64)
+        except nxr.NxlinkError as exc:
+            if exc.category != "artifact_mismatch":
+                raise AssertionError(f"wrong category: {exc.category}")
+        else:
+            raise AssertionError("hash mismatch was accepted")
+    c("nxlink_artifact_identity", nxlink_artifact_identity)
+
+    def nxlink_stale_marker():
+        if not nxr.marker_is_stale("old RUN_ID=abc line", "RUN_ID=abc"):
+            raise AssertionError("stale marker not detected")
+        if nxr.marker_is_stale("nothing here", "RUN_ID=abc"):
+            raise AssertionError("fresh log flagged stale")
+    c("nxlink_stale_marker", nxlink_stale_marker)
+
+    def nxlink_fallback_classification():
+        cases = [
+            (dict(netloader_ready=False, output="", exit_code=None, timed_out=False,
+                  marker_seen=False), "no_netloader"),
+            (dict(netloader_ready=True, output="", exit_code=None, timed_out=True,
+                  marker_seen=False), "timeout"),
+            (dict(netloader_ready=True, output="", exit_code=0, timed_out=False,
+                  marker_seen=True), "ok"),
+            (dict(netloader_ready=True, output="", exit_code=0, timed_out=False,
+                  marker_seen=True, on_card_matches=False), "artifact_mismatch"),
+            (dict(netloader_ready=True, output="bind: address already in use",
+                  exit_code=1, timed_out=False, marker_seen=False), "port_in_use"),
+        ]
+        for kwargs, expected in cases:
+            got = nxr.classify_failure(**kwargs)
+            if got != expected:
+                raise AssertionError(f"expected {expected}, got {got} for {kwargs}")
+    c("nxlink_fallback_classification", nxlink_fallback_classification)
+
+    def nxlink_process_ownership():
+        p1 = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(30)"])
+        p2 = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(30)"])
+        try:
+            nxr._terminate_owned(p1, grace=2)
+            if p1.poll() is None:
+                raise AssertionError("owned process survived termination")
+            if p2.poll() is not None:
+                raise AssertionError("unrelated process was terminated")
+        finally:
+            nxr._terminate_owned(p2, grace=2)
+    c("nxlink_process_ownership", nxlink_process_ownership)
+
+    def nxlink_timeout_handling():
+        d = hil.OUT_ROOT / "self-check"
+        res = nxr.run_bounded(
+            [sys.executable, "-c", "import time;time.sleep(10)"], 1,
+            d / "timeout.out", d / "timeout.err")
+        if not res["timedOut"] or res["exit"] is None:
+            raise AssertionError(f"timeout not enforced: {res}")
+    c("nxlink_timeout_handling", nxlink_timeout_handling)
+
+    def nxlink_input_cleanup():
+        class Fake:
+            def __init__(self):
+                self.cleared = 0
+            def clear_input(self):
+                self.cleared += 1
+                return {}
+        fake = Fake()
+        if not nxr.cleanup_input(fake) or fake.cleared != 1:
+            raise AssertionError("cleanup did not clear input")
+        class Bad:
+            def clear_input(self):
+                raise hil.HilError("offline")
+        if nxr.cleanup_input(Bad()) is not False:
+            raise AssertionError("cleanup failure was not reported")
+    c("nxlink_input_cleanup", nxlink_input_cleanup)
+
+    def device_lock_owner_record():
+        with hil.device_lock("self-check-owner", wait_seconds=5):
+            holder = json.loads(hil.LOCK_PATH.read_text(encoding="utf-8"))
+            if holder.get("owner") != "self-check-owner" or holder.get("pid") != os.getpid():
+                raise AssertionError(f"lock owner mismatch: {holder}")
+        if hil.LOCK_PATH.exists():
+            raise AssertionError("lock not released")
+    c("device_lock_owner_record", device_lock_owner_record)
 
     def image_oracle():
         png = hil.OUT_ROOT / "vision-test" / "vision-target.png"

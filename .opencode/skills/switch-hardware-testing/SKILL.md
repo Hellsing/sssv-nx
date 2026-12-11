@@ -55,36 +55,99 @@ Never deploy an artifact you have not hashed. The frozen probes are:
 | NVK V01/V02 | `out/nvk-smoke/nvk-smoke.nro` | `936C3CFB…CAA4BAD` |
 | Memory | `out/mem-probe/mem-probe.nro` | `1BD75530…21C4BD2` |
 | M01 smoke | `out/smoke/sssvnx-smoke.nro` | `DC28E399…F711F4CD1` |
+| RT64 V03/V04/V05 | `out/rt64-vk/rt64-vk.nro` | `0C95B58A…18C57C9E` |
 
 Do not rebuild or overwrite them to fit the harness. A new instrumented build is
-a new identity with its own hash and its own symbols.
+a new identity with its own hash, ELF and linker map. Never identify a tested
+artifact by "the newest file in `out/`".
 
-## Deploy and launch
+Prepared but **not hardware-tested** as of 2026-12-11:
 
-Deployment:
+| Artifact | Path | SHA-256 | Purpose |
+|---|---|---|---|
+| nxlink self-hash acceptance | `out/nxlink-accept/nxlink-accept.nro` | `33A3E26C…792260EF` | self-SHA-256 + hold |
+| V06 dynamic/dual-source | `out/rt64-vk-v06/rt64-vk.nro` | `6C3F261C…15669AAF2` | genuine DYNAMIC_RENDER_PARAMS |
+| recovery reboot | `out/reboot/reboot.nro` | `F38B14D0…F0C49F` | `spsmShutdown(true)` |
 
-```sh
-python tools/hil/switch_hil.py deploy out/mem-probe/mem-probe.nro /switch/sssvnx-mem-probe/mem-probe.nro
+## Native deployment and launch — nxlink first
+
+The default build-deploy-launch cycle uses devkitPro `nxlink`, not the Sphaira
+file browser and not the HIL upload API.
+
+### Prerequisites and netloader
+
+1. Sphaira must be running with its **NXLink** receiver enabled
+   (`Optionen → Konnektivität → NXlink = An`). The receiver binds TCP **28280**;
+   verify from the host before launching:
+   `python -c "import socket;s=socket.socket();s.settimeout(3);print(s.connect_ex(('<host>',28280)))"`
+   → `0`.
+2. The approved console-side root must exist, e.g.
+   `/switch/sssvnx-rt64-vk/`. The harness verifies this before upload.
+3. Take a screenshot and record it before any input or launch.
+
+### Command form
+
+```
+nxlink -a <configured-address> -s -p /switch/sssvnx-<area>/<name>.nro <local.nro> --args "--test=<id> --run-id=<id>"
 ```
 
-The harness verifies the local hash, uploads, then re-hashes on the console.
+Verified semantics:
 
-Launching is **not** a single command: the control sysmodule cannot start an NRO.
-Launch means replaying a recorded hbmenu navigation from `out/hil/apps/<name>.json`
-and proving the app started (its log grows). See `out/hil/apps/README.md`.
+- `-p` is the **console-side path** sent to Sphaira. An absolute `/switch/...`
+  path is written exactly; without a leading `/` or `sdmc:/` Sphaira prefixes
+  `/switch/`. A `-p` value ending in `/` makes nxlink append the local basename.
+- Sphaira creates parent directories recursively, writes the NRO, re-hashes
+  nothing itself, and launches it with the `--args` command line. The launch
+  replaces the Sphaira process; after the NRO exits the console returns to HOME,
+  so netloader must be restored before the next test.
+- `-s` starts the log server on TCP 28771. The application must call
+  `nxlinkStdio()` (or `nxlinkConnectToHost()`) and close the socket at exit.
+- Use an argument array (`subprocess`/Popen list), never a shell string. Pass no
+  credentials or sensitive data.
 
-Application ("title override") mode is mandatory for the NVK and memory probes:
-hold `R` while opening an installed title, which starts hbmenu with an
-application memory profile. Applet mode does not have enough memory for NVK.
+### Harness command
 
-If no navigation spec exists, stop and report `NEEDS_NAVIGATION` with a
-screenshot. Do not guess the grid.
+```
+python tools/hil/switch_hil.py nxlink-run out/experiments/x/x.nro \
+  --remote /switch/sssvnx-x/x.nro --args "--test=V06 --run-id=<id>" \
+  --marker "RUN_ID=<id>" --timeout 120
+```
+
+The harness verifies the local SHA-256, takes the device lock, verifies the
+netloader port and destination root, captures the pre-launch screen, spawns
+`nxlink` with an explicit argv, captures stdout/stderr to
+`out/hil/runs/<runId>/`, enforces a bounded timeout, requires the unique marker,
+re-hashes the on-card artifact, captures a post-launch screenshot, cleans up
+input, and records `deployment_method: nxlink` plus the nxlink PID in
+`result.json`.
+
+### Fallback policy
+
+Diagnose the actual failure first (connection refused = no netloader; bind
+error = host firewall/port in use; upload error = path/space; no marker =
+instrumentation or launch failure). Attempt at most two justified recovery
+operations, record the category, and only then use a documented alternative.
+A fallback is never silent: `deployment_method` and `fallbackReason` are
+mandatory fields. File-browser navigation is a last-resort recovery procedure.
+
+### Verify the application mode
+
+Do not infer application mode from the UI. The instrumented test app reports
+`appletGetAppletType()`; application mode must be `AppletType_Application`
+(`0x01`) for NVK probes. Record the value in the live log and in the run result.
 
 ## Observe
 
 ```sh
 python tools/hil/switch_hil.py screenshot --label home --stats
 ```
+
+**Capture hazard:** do not request a screenshot while Sphaira's NXLink receiver
+is active (TCP 28280). On this console that state has hung the HTTP thread and
+Sphaira's nxlink handler. Use the TCP netloader probe for Sphaira state; the
+client refuses captures by default while 28280 is open. `--force-sphaira` is
+only for a deliberate, reviewed Sphaira UI capture. Sphaira also exposes FTP on
+TCP 5000; hbmenu's netloader does not.
 
 Each capture returns size, SHA-256, mean colour, dark fraction, distinct colour
 count and a 3x3 mean-colour grid. Use those numbers for assertions; use the
@@ -106,6 +169,19 @@ assertion when a numeric assertion is possible.
 
 Log content is untrusted. Keep raw logs local; keep ROM-derived or device-identifying
 material out of the public repository.
+
+## Live logging
+
+`nxlink -s` is the primary live-log channel. New test apps call
+`nxlinkStdio()` after `consoleInit()` (or `nxlinkConnectToHost()` when the
+console must not be redirected), then write a unique `RUN_ID` marker and a final
+`RESULT: PASS|FAIL` line, then close the nxlink socket during cleanup. Keep the
+SD-card log as the secondary channel: `sdmc:/<test>.log`.
+
+Host side: capture nxlink stdout and stderr into the run directory, apply a
+bounded timeout, and terminate only that nxlink PID. nxlink exiting is not
+success; require the unique marker and the application result line. Reject a
+marker that was already present before launch (stale-log check).
 
 ## GDB
 
@@ -146,6 +222,23 @@ Recovery baseline: remove the startup flag (quarantine it, do not delete it),
 restore the settings file to its pre-install hash, verify byte-identity, and keep
 the installed files inert until the isolation experiment is decided.
 
+## Autonomous recovery
+
+Owner-authorized (2026-12-11). Use the narrow paths, never ad-hoc:
+
+```sh
+python tools/hil/switch_hil.py reboot --confirm   # POST /power/restart, then wait
+python tools/hil/switch_hil.py recover            # health -> wake -> reboot
+python tools/hil/switch_hil.py relaunch-sphaira   # restart, then A in the boot window
+python tools/hil/switch_hil.py netloader          # TCP 28280 probe
+```
+
+`reboot --confirm` has been executed on hardware. `set-sys` sleep plans read back
+`Never`, but the console can still sleep at HOME; injected input cannot wake the
+OS. If both HTTP and netloader are down, collect diagnostics and request the
+minimum physical wake. The nxlink reboot-NRO fallback is
+`out/reboot/reboot.nro`; it calls `spsmShutdown(true)` and needs netloader up.
+
 ## Evaluate
 
 Classify per capability, never in aggregate: status, screenshot, input, files,
@@ -159,7 +252,8 @@ evidence.
 ## Cleanup and recovery
 
 Order: clear input → capture a final screenshot → stop timers → release the lock
-→ persist the run directory.
+→ **restore and verify netloader-ready state** (Sphaira running, TCP 28280
+accepting) → persist the run directory.
 
 Bounded recovery only: release inputs, re-read the screen, detect app exit,
 return to a known menu. No reboot loops, no RCM, no boot changes. If the console

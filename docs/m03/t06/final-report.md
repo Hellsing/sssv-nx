@@ -26,6 +26,7 @@
   continuation record: §21.
 - **Starting HEAD:** `fea53682a4fcf6a6b252c5576a17489c1f9e13a8`.
 - **Continuation starting HEAD:** `2b9ef5096bef6074febc6f9fab48aba7ff1ea6fb`.
+- **Continuation source commit:** `2524b98cdb5a981736613720e3d07b74a1b5a9ef`; the docs commit that adds this continuation follows.
 - **Final code HEAD for the hardware artifact:** `ff94a90` (the control build
   with the C++ lifetime fixes); the earlier diagnostic frame/device-loss build
   is `11c4e5a`. The docs commit that adds this report follows.

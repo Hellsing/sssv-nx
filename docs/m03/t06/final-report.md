@@ -82,7 +82,7 @@ frame evidence because its submit failed with the device.
 |---|---|---|
 | `architect` | T05 closure consistency, memory architecture, T06 boundaries | C7 status propagation (ADR/milestone/PROGRESS), T06/M04 wording, KSEG1 claim not evidenced, patch reproducibility, weak-symbol/T03 contradiction, missing unknown-ucode fallback, ROM fail-closed, forced-PASS semantics, experiments dependency, build provenance |
 | `security-reviewer` | secrets, ROM path, memory safety, diagnostics, publication | HIL game folder was readable (ROM/saves); fixed to write-only with exact log/NRO reads. Adapter publication gate. Upload XXH3 identity. Run-ID injection. Forced-exit PASS. ROM size/stored-copy fail-closed. Patch notices. Pointer logging (accepted low-risk, local log). |
-| `cpp-reviewer` | C++ memory/lifetime/threading | Launched on the final T06 code; findings are recorded in the commit if returned before closure. |
+| `cpp-reviewer` | C++ memory/lifetime/threading | **Returned.** HIGH: RDRAM was released while the leaked timer thread could still dereference it → RDRAM is retained on Horizon until process exit; `ucode`/`ucode_data` were hashed before a bounds check → now rejected above 8 MiB; the capture buffer was destroyed before the present thread joined → destroyed after `Application::end()`; a failed `plume` buffer handle was unchecked → `VK_NULL_HANDLE` rejected; partial-init exceptions skipped `Application::end()` → now torn down; `FindRom` throwing filesystem calls → `error_code`; save failure and grace exits now count as failures. |
 | `code-reviewer` | evidence integrity/failure handling | **Returned.** Found that the G-render/readback claim was unsupported: the device was lost at `update_screen #4` **before** the first `send_dl`, and the mapped buffer was an undefined copy. Also identified the 3.52 MiB capture buffer against 3.95 MiB free memory as the leading confound and the misleading `RESULT: PASS`/watchdog wording. All applied in this revision. |
 
 Build-resolution work was performed directly in the main session (the
@@ -118,10 +118,17 @@ Applied corrections from the reviews:
 10. The code-reviewer's evidence audit is applied: the G-render claim and the
    "rendered and read back" ordering are withdrawn; the device was lost at
    `update_screen #4` **before** the first `send_dl`; the mapped buffer is not
-   a frame proof; the 3.52 MiB capture buffer against 3.95 MiB free memory is
-   the leading confound; game5's `RESULT: PASS` was a grace-triggered return,
-   now `RESULT: FAIL grace=1`; the save-write failure now counts as a failure;
-   the unknown-ucode fallback is prepared only on a hash miss.
+   a frame proof; the 3.52 MiB capture buffer against 3.95 MiB free memory was
+   the leading hypothesis, **ruled out** by the no-readback control; game5's
+   `RESULT: PASS` was a grace-triggered return, now `RESULT: FAIL grace=1`; the
+   save-write failure now counts as a failure; the unknown-ucode fallback is
+   prepared only on a hash miss.
+11. The cpp-reviewer's lifetime findings are applied: RDRAM is retained on
+   Horizon while the leaked timer thread exists; `ucode`/`ucode_data` are
+   bounds-checked before hashing; the capture buffer is destroyed after
+   `Application::end()`; the readback `VkBuffer` handle is validated; partial
+   initialization calls `Application::end()`; `FindRom` uses `error_code`;
+   the quit/current-game race is gated on Switch.
 
 ## 5. Native RDRAM implementation and invariants
 

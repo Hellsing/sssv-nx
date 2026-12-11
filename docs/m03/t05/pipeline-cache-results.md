@@ -32,6 +32,13 @@ once and reused, as the real uber path does. Each scenario is a fresh
 application process. **This is not a cold-GPU measurement**: the in-process
 driver caches start empty, GPU/system caches do not.
 
+Pinned call sites: `rt64_raster_shader.cpp:403-490` (the 8-state loop and
+thread assignment), `:561-585` (state 0 first, then the rest),
+`rt64_raster_shader_cache.cpp:75-105` (uber cache setup). The module pair cost
+**0.599–0.606 ms** per process. A draw + readback is **0.42–0.43 ms CPU /
+0.139–0.142 ms GPU timestamp** per state; all states are fully covered
+(1,024/1,024 pixels).
+
 | Scenario | Cache object | Runs |
 |---|---|---|
 | A | `VK_NULL_HANDLE` | 5 |
@@ -147,7 +154,10 @@ Analysis (`respv::Shader::parse`): VS 0.144 ms, PS 11.150 ms. Every state is
 byte-identical across repeats (`vs_deterministic=yes`, `deterministic=yes`) and
 changes the input. **All six optimized blobs re-created on the host with the
 same SHA-256 as the device and pass `spirv-val --target-env vulkan1.0
---scalar-block-layout`.** Spec order is RT64's: `omL, omH, ccL, ccH, flags`.
+--scalar-block-layout`.** `spirv-dis` on
+`out/respv-host/dev1-RasterPSSpecConstant.spvasm` succeeds and contains **zero**
+`OpSpecConstant`/`SpecId` instructions: the five constants are baked. Spec order
+is RT64's: `omL, omH, ccL, ccH, flags`.
 
 ### 3.2 Specialized execution
 

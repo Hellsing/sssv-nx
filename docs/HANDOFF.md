@@ -17,20 +17,26 @@ started at `ebf3228`.
 
 **The console did not boot with the HIL additions.** Fatal **2001-0132 (`0x10801`)** in
 `am`, firmware **22.5.0**, Atmosphère **1.12.2-master-4e3f37038**, before either test NRO ran.
-`0x10801` is kernel **LimitReached**, not "out of RAM" and not proof that `am` is the culprit.
+`0x10801` is kernel **LimitReached**, a generic resource-limit result. Memory-budget exhaustion
+is a primary candidate (the kernel returns it when a `PhysicalMemoryMax` reservation fails), but
+it is not a synonym for physical RAM exhaustion, and it is not proof that `am` is the culprit.
 
-Leading hypothesis, from evidence rather than guesswork: **sys-autopilot 1.6.0 starves System
-Memory Pool 2**. Its NPDM sets `pool_partition: 2`; the pinned source reserves a 4 MiB inner
-heap (`source/main.c:19`) plus a 1 MiB installer chunk (`source/common/install.c:191,216`) and
-other static buffers. Upstream issue/PR **#30** documents this exact boot crash (`2001-0131/0132`,
-`0x10801`, `am`) on firmware 22.x with other sysmodules resident; **#28** reports the same code
-from the screenshot path. This console already ran sys-clk, sys-patch, ldn_mitm, SaltyNX,
-nx-ovlloader and MissionControl.
+Leading hypothesis, from evidence rather than guesswork: **shared System pool exhaustion
+(`PhysicalMemoryMax`) dominated by sys-autopilot 1.6.0's static BSS**. Its NPDM sets
+`pool_partition: 2`; the inner heap is a 4 MiB `.bss` array (`source/main.c:19,37`) and the
+installer chunk another 1 MiB (`source/common/install.c:191,216`), with the **total** BSS at
+~6.5 MiB source-visible (~6.64 MiB measured) once the 512 KiB JPEG buffer, 144 KiB control-data
+buffer, ~176 KiB `JsonDoc` statics and ~167 KiB install parsers are counted. The kernel reserves
+`bss_size` against the System pool at process creation. Upstream issue/PR **#30** reports the
+same class of crash on FW 22.x (it is 2001-0131 / FW 22.1.0 / AMS 1.11.1 — similar, not
+identical). Threads and handles are not plausible: the sysmodule creates exactly one thread.
 
-The GDB stub is a **weak** candidate: Atmosphère #2834 has the same `am` offsets but blames
-`enable_htc = 1`, and htc stayed disabled here. It was still removed so B00 matches the last
-known-good state exactly. **None of this is proven yet** — B00/B01 are the discriminating
-experiments.
+The GDB stub is a **weak** candidate: Atmosphère #2834 has the same `am` offsets but a different
+result (`0x25A0B`), a deeper stack that differs, and `enable_htc = 1`; htc stayed disabled here.
+`dmnt.gen2` is itself a Pool 2 process (~176 KiB socket pool plus threads), so it is a plausible
+co-factor if the margin was already thin, not the dominant consumer. It was still removed so B00
+matches the last known-good state exactly. **None of this is proven yet** — B00/B01 are the
+discriminating experiments.
 
 ## What changed this session
 

@@ -231,23 +231,39 @@ upstream issue snapshots). Originals were left on the card.
 ### Result-code interpretation
 
 `0x10801` is module 1 (Kernel), description 132, `LimitReached`. It is a
-generic kernel resource limit, **not** a synonym for out-of-RAM. Candidates are
-process slots, threads, handles, and pool memory. The crash being in `am` does
-not mean `am` caused it; `am` is one of the first processes that must create
-other processes, so it is a common victim of an exhausted limit.
+generic resource-limit result: memory-budget exhaustion is a **primary candidate**
+(the kernel returns it when a `PhysicalMemoryMax` reservation fails), but it is
+not a synonym for physical RAM exhaustion. Process slots, threads, handles and
+pool memory are all candidates. The crash being in `am` does not mean `am` caused
+it; `am` is one of the first processes that must create other processes, so it is
+a common victim of an exhausted limit.
 
 ### Leading hypothesis (evidence-supported, not yet proven by isolation)
 
-**System Memory Pool 2 starvation caused by sys-autopilot 1.6.0.**
+**Shared System resource-limit exhaustion (most plausibly `PhysicalMemoryMax`) on
+Pool 2, dominated by sys-autopilot 1.6.0's static BSS; `am` is the victim.**
 
-- Its NPDM (`sys-autopilot.json`) sets `pool_partition: 2`.
-- Pinned 1.6.0 source allocates `INNER_HEAP_SIZE 0x400000` (4 MiB,
-  `source/main.c:19`) plus `static u8 g_chunk[0x100000]` (1 MiB,
-  `source/common/install.c:191,216`) plus other static buffers.
-- Upstream issue/PR **#30** describes this exact boot crash (`2001-0131/0132`,
-  `0x10801`, `am`) and attributes it to Pool 2 exhaustion on firmware 22.x when
-  other standard sysmodules are present. **#28** reports the same code from the
-  screenshot path on 22.1.0. **#27** reports a boot crash on another program id.
+- Its NPDM (`sys-autopilot.json`) sets `pool_partition: 2`, i.e. the shared System
+  resource group.
+- The inner heap is a `static u8 inner_heap[0x400000]` in `.bss`
+  (`source/main.c:19,37`), not a separate kernel heap; the kernel reserves `bss_size`
+  against `PhysicalMemoryMax` at process creation. `static u8 g_chunk[0x100000]`
+  (`source/common/install.c:191,216`) is also BSS.
+- **Correct arithmetic**: 4 MiB heap + 1 MiB chunk = 5.0 MiB, but the *total* BSS is
+  ~6.5 MiB source-visible (~6.64 MiB measured): the JPEG buffer is 512 KiB
+  (`screen.c:8`), `titles.c:56` 144 KiB, the `JsonDoc` statics ~176 KiB, and the
+  install parser buffers ~167 KiB. Those are why the figure is ~6.5–6.7 MB, not 5 MB.
+  Adding 4+1 MiB *on top of* the BSS total would double-count.
+- Threads/handles are **not** plausible: the sysmodule creates exactly **one**
+  thread (single-threaded server; no `threadCreate`/`pthread_create` anywhere) and
+  uses a 256-handle table.
+- Upstream issue/PR **#30** reports the **same class** of boot crash
+  (`2001-0131`, `0x10801`, `am`) and attributes it to Pool 2 exhaustion on
+  firmware 22.x with other sysmodules present. It is a similar report, not an
+  identical environment: #30 is FW 22.1.0 / AMS 1.11.1, this console is FW 22.5.0 /
+  AMS 1.12.2. **#28** (same code from the screenshot path) is weak evidence for
+  `caps:sc`: the same upstream maintainer later noted the `am` crash had occurred
+  before the screenshot call. **#27** reports a boot crash on another program id.
 - This console already runs **seven** boot-time sysmodules — sys-clk, sys-patch,
   ldn_mitm, SaltyNX, nx-ovlloader, MissionControl (`010000000000bd00`) and
   emuiibo (`0100000000000352`) — so Pool 2 was already partly committed. Earlier
@@ -261,10 +277,16 @@ the same code on 22.5.0 with `hid` instead of `am`.
 ### GDB stub assessment
 
 Atmosphère issue #2834 documents an `am` crash at the **same module offsets**
-(`+0x390b4` / `+0x34034`), but with result `0x25A0B` and `enable_htc = 1`.
-Atmosphère maintainers state htc is the non-functional part and that the
-standalone gdbstub itself is supported. Here `enable_htc` stayed disabled, so
-the GDB stub is a **weak** candidate, not the leading one. It was removed anyway
+(`+0x390b4` / `+0x34034`), but with a **different result** (`0x25A0B` vs
+`0x10801`), `enable_htc = 1`, and a deeper stack that differs — same abort path,
+not established as the same cause. Atmosphère maintainers state htc is the
+non-functional part and that the standalone gdbstub itself is supported. Here
+`enable_htc` stayed disabled.
+
+`dmnt.gen2` is itself a Pool 2 process with a ~176 KiB socket pool plus threads,
+so it is a plausible **co-factor** if the System margin was already thin, but it
+is far smaller than the sysmodule's BSS and there is no evidence it attached to or
+blocked `am`. It is a weak candidate, not the leading one. It was removed anyway
 so the boot baseline matches the last known-good state exactly.
 
 ### Alternative hypotheses
@@ -329,3 +351,23 @@ directory as a "game mod". Two of those are system modules — MissionControl
 (`010000000000bd00`) and emuiibo (`0100000000000352`) — so the pre-existing
 boot2 set is **seven**, not five. All seven flags were present and untouched;
 the B00 manifest records the full list.
+
+### Next experiments (only after the B00 result)
+
+| Gate | Configuration | If it boots | If it crashes |
+|---|---|---|---|
+| **B01** | sys-autopilot auto-start only; GDB off; HTC off; SysDVR off; everything else byte-identical to B00 | the GDB stub or an interaction is implicated → B02 | autopilot alone is sufficient; the next single change is a reduced-BSS build |
+| **B02** | GDB stub only; autopilot auto-start off | the two are individually tolerable; the combination is the problem | the GDB stub/dmnt.gen2 is implicated |
+
+If B01 fails, the smallest evidence-driven next build is the **same source with reduced static
+BSS**: `INNER_HEAP_SIZE` 0x80000 (512 KiB) and `INSTALL_CHUNK` 0x10000 (64 KiB), services
+unchanged. That directly tests the Pool 2 mechanism: a clean boot implicates static demand; a
+crash implicates service/session behaviour or the pre-existing baseline. It is a **new artifact
+identity** and needs the owner's approval to build and install; it is not prepared here.
+
+A boot-time probe that reads the System group's free `PhysicalMemoryMax` would be more direct
+than either boot test, but it is a larger change and should not precede B01.
+
+Records note: the upstream PR that slims the sysmodule also reports that, on a similar
+FW 22.5.0 / AMS 1.12.2 / emuMMC setup, the System group had only ~3.6 MB free before the change —
+which is consistent with, but not proof of, this hypothesis on this console.

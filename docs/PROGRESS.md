@@ -9,23 +9,25 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** (B01 boot PASS, autonomy verified) · **V01/V02 PASS** |
-| **Last task** | 2026-12-11: B01 installed over FTP and boots; auth 401/200, screenshots, input, file access verified; NVK V01/V02 run twice (owner + autonomous) with visible clear and clean exit. HIL-002/003/004 PASS |
-| **Blocked by** | **Owner decision on the renderer gate** — V01/V02 cleared; V03/V04 and ADR 0003 acceptance are not authorized yet |
+| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** · **V01/V02/V03/V04 `PASS`** · **V05 measured** |
+| **Last task** | 2026-12-11: RT64-on-NVK feasibility executed on hardware. V03 PASS (66-range common set, 21-range RSP set, 8192-entry texture set), V04 PASS (5 genuine shader fixtures, byte/value-exact), V05 measured (pipeline creation 570 ms dominates; submit 60 µs). Two runs, 90 checks / 0 failures each. See `docs/m03/t05/v03-v04-hardware-results.md` |
+| **Blocked by** | **Owner decision on ADR 0003** — the V01–V05 gate is satisfied, but acceptance, the driver provenance/licensing review and production integration are not authorized |
 
 ## Next action
 
-> **One action only:** owner decides the next renderer step now that V01/V02 passed — authorise
-> V03/V04 hardware probes, or accept/defer proposed ADR 0003. Do not start production RT64
-> integration or approve Mesa Option A from this session.
+> **One action only:** owner reviews `docs/m03/t05/v03-v04-hardware-results.md` and decides whether to
+> accept proposed ADR 0003 with Option P as the experimental production candidate (deko3d retained as
+> fallback), or to require a driver provenance/reproducibility review first. Do not start T06,
+> production RT64 integration, or M04 from this session.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| Netloader activation | HIL | user | Console boots (B00 PASS) but netloader is off; probes cannot be deployed or logs read without it. See `docs/HIL.md` §9 |
-| B01 install window | HIL | user | Candidate built and measured; needs an SD-card session. Not before the probes run |
-| Option A prerequisites | M03 | user | MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd. Exact request in `docs/m03/t05/option-a-requirements.md` |
+| ADR 0003 acceptance | M03 | user | V01–V05 evidence is complete; the decision is not made. Everything downstream (T05b, T06 target, renderer split) waits on it |
+| Driver provenance/licensing review | M03 | user | Option P is a prebuilt archive with published hashes but no reproducible build record in this tree. Required before production selection, not before further experiments |
+| Descriptor-array dynamic indexing | M03 | agent | NOT TESTED: the all-zero spec-constant raster state never samples the 8192-entry array. Needs a `DYNAMIC_RENDER_PARAMS` blob fixture |
+| Teardown ordering defect | M03 | agent | NVK hangs freeing a buffer after its descriptor pool was destroyed; destroy resources before the pool. Backend rule or driver fix required |
 | RDRAM allocation | M04 | agent | 64 MiB hypothesis; host reference passes 78/78; hardware probe built. The gameplay pointer trace is still required per reassessment §9 |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
@@ -58,6 +60,7 @@
 | D-23 | **Boot incident `2001-0132 (0x10801)` in `am` on FW 22.5.0.** No test NRO ran. Evidence preserved under `out/hil/incidents/boot-2001-0132/`. `0x10801` verified as kernel **LimitReached**. Leading hypothesis: **System Memory Pool 2 starvation from sys-autopilot 1.6.0** (4 MiB inner heap + 1 MiB installer chunk + BSS; NPDM `pool_partition: 2`), matching upstream issues #30/#28. The GDB stub is a weak candidate (Atmosphère #2834 blames `enable_htc`, which stayed disabled). **B00** restores the pre-install baseline: boot2 flag quarantined, `system_settings.ini` byte-identical to its pre-install hash. New policy: boot-affecting changes are serialized one at a time with a physical boot check. No CFW, firmware, bootloader or sysmodule removed | 2026-12-11 |
 | D-24 | **B00 PASS, hardware-verified by the owner.** The console boots with the restored baseline, so the failure is tied to the changed configuration; individual attribution still requires B01/B02. **B01 candidate selected: B** — sys-autopilot 1.6.0 with `INNER_HEAP_SIZE` 1 MiB and `INSTALL_CHUNK` 64 KiB, `.bss` **2,399,592** vs stock **6,528,360** (−63 %), NPDM byte-identical, rebuild byte-identical. Candidate A (upstream PR #30 head) is **1.5.0**-based and lacks the 1.6.0 keep-alive fix; B2 (512 KiB) is the fallback; candidate C (strip install/saves/titles/oauth) is deferred. **Not deployed.** Netloader is off and the probes lack `nxlinkStdio`, so hardware tests wait on the owner | 2026-12-11 |
 | D-25 | **B01 BOOT PASS and HIL is operational.** Candidate B was installed over Sphaira's FTP (no card removal) with the token rotated on card+host and `tokens.txt` absent; every write was verified by read-back. Port 4150 returns **401 unauthenticated / 200 authenticated**; screenshots, controller input, file read/write and scoped-path denials all work. **V01/V02 PASS** on both runs: V01 caps (API 1.3.305, descriptor indexing, 2.3 GiB heap) and V02 presentation (swapchain 3×1280×720 FIFO, acquire/submit/present all `VK_SUCCESS`, captured uniform clear frame RGB 12/89/229, clean exit via `+`). **HIL-002/003/004 PASS.** This is Option P only; ADR 0003 is **not** accepted, Option A is unchanged, and V03/V04 is not started | 2026-12-11 |
+| D-26 | **V03/V04 PASS and V05 measured on hardware (Option P).** Two consecutive runs of `rt64-vk.nro` (`0C95B58A…`, `D97F9838…`) completed **90 checks / 0 failures** each. V03: 23/23 limits and features; 66-range common set with 18 immutable samplers, 21-range RSP set, 3-range framebuffer set and 8192-entry variable/partial/update-after-bind texture set all create; 8192 descriptors update in **0.29 ms**; an 8192-slot pool allocates an 8192-count set. V04: `HistogramClearCS` byte-exact, `FbWriteColorCS` byte-exact through a storage texel buffer, `RSPProcessCS` exact against an analytic CPU reference, `VideoInterfacePSRegular` exact, and the full raster pipeline (sets 0–3, 2×8192 arrays) draws `(0,0,0,7)` colour and `(255,255,255,255)` coverage on all 1024 pixels. V05: pipeline creation dominates (**569.68 ms** for the raster pipeline) against a **0.060 ms** submit+fence and **5.6 µs** dispatch; 64 MiB host write 5177 MiB/s; 16 MiB device copy 3597 MiB/s; descriptor updates 0.1 µs each. Three probe defects were found and fixed (immutable-sampler indexing, a one-element image-info array for 8192 descriptors, and an SPIR-V opcode decode). **New driver finding:** destroying a descriptor pool before the buffers it referenced, then freeing them, hangs NVK; resources must be destroyed before the pool. ADR 0003 remains **proposed, not accepted**; deko3d G1/G2/G3 remain unresolved; no production integration | 2026-12-11 |
 
 ## Session log
 
@@ -94,6 +97,8 @@
 | 2026-12-11 | HIL | **HIL-002 PASS on hardware:** memory probe via Sphaira NXlink, `checks=78 failures=0`, arena 50,331,488 B, 383/23 block counts — identical to the host reference. Evidence: owner photo; `sdmc:/mem_probe.log` pending. NVK V01/V02 not run |
 | 2026-12-11 | HIL | **B01 installed over Sphaira FTP and booted:** candidate B `1A25D243…`, token rotated card+host, `tokens.txt` absent, flag created last; every write read back. Port 4150 **401/200**, status Atmosphère 1.12.2 / FW 22.5.0. Screenshots, input, file hash/read/write and path denials verified |
 | 2026-12-11 | HIL | **V01/V02 PASS:** NVK probe launched autonomously via injected input; V01 caps complete (API 1.3.305, descriptor indexing, 2.3 GiB heap); V02 swapchain 3×1280×720 FIFO, acquire/submit/present `VK_SUCCESS`, uniform clear frame RGB 12/89/229, clean `+` exit recorded. HIL-003/004 PASS. Option P only |
+| 2026-12-11 | M03 | **V03/V04 PASS, V05 measured (hardware, Option P):** `rt64-vk` probe, 90 checks / 0 failures twice. 66-range common set, 21-range RSP set, 8192-entry texture set all accepted and executed; 5 genuine shader fixtures byte/value-exact; raster pipeline 569.68 ms to create, submit 0.060 ms, dispatch 5.6 µs. Three probe defects fixed; one driver teardown-ordering defect recorded. ADR 0003 still proposed |
+| 2026-12-11 | HIL | **NXLink launch path established:** Sphaira's receiver starts NROs over `nxlink -s` without controller navigation; `sssvnx-rt64-vk` added to the writable prefixes and `/rt64-vk.log` to the readable files. Console recovered twice from hung probes via HOME → close, no reboot |
 
 ---
 

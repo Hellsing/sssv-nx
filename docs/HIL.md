@@ -1,6 +1,6 @@
 # HIL — hardware-in-the-loop console harness
 
-Status: **OPERATIONAL — B01 boot PASS, hardware autonomy verified; V01/V02 PASS** (2026-12-11).
+Status: **OPERATIONAL — B01 boot PASS, hardware autonomy verified; V01–V04 PASS, V05 measured** (2026-12-11).
 
 The resource-reduced B01 build is installed and boots the console. Screenshots, controller input,
 file access and authenticated status all work from the host, and the frozen NVK probe was launched
@@ -131,6 +131,7 @@ atmosphere/contents/4200000000004150/exefs.nsp
 atmosphere/contents/4200000000004150/flags/boot2.flag
 config/sys-autopilot/config.ini
 switch/sssvnx-nvk-smoke/nvk-smoke.nro      936C3CFB…CAA4BAD
+switch/sssvnx-rt64-vk/rt64-vk.nro           0C95B58A…18C57C9E
 switch/sssvnx-mem-probe/mem-probe.nro      1BD75530…21C4BD2
 switch/sssvnx-smoke/sssvnx-smoke.nro       DC28E399…F711F4CD1
 switch/sssvnx-hil/README.TXT
@@ -537,6 +538,20 @@ as a uniform frame, mean RGB (12, 89, 229), `distinctColors=1` (`v02-clear-frame
 
 **HIL-004 — repeatability: PASS.** Two independent runs produced fresh trace sequences, distinct
 observations and separate evidence; inputs were cleared after each; Sphaira remained usable.
+
+### HIL-005 — V03/V04 RT64 feasibility: **PASS** (2026-12-11)
+
+| Field | Value |
+|---|---|
+| Artifact | `out/rt64-vk/rt64-vk.nro`, 12,337,208 B, `0C95B58A…18C57C9E` |
+| Launch | Sphaira NXLink receiver (`nxlink -s`), application mode; no controller navigation needed |
+| Runs | two consecutive, **90 checks / 0 failures** each |
+| Logs | `out/hil/evidence/20261211-rt64-vk/rt64-vk-pass1.log` (9,211 B, `88C537DD…`) and `…-pass2.log` (9,555 B, `FED17041…`) |
+| Screen | `out/hil/runs/shot-20261211-090338-lq4i/` (RESULT line), post-exit `…-090355-b28o/` |
+| Recovery | two probe hangs closed via HOME → Software beenden; no reboot, no boot-config change |
+
+Full results: [`m03/t05/v03-v04-hardware-results.md`](m03/t05/v03-v04-hardware-results.md).
+**Scope:** Option P only. ADR 0003 remains proposed; deko3d findings are unchanged.
 
 **Scope:** this is **Option P** (NVK 25.0.7) only. It does not verify Option A, it does not accept
 ADR 0003, and it does not open V03/V04.

@@ -313,7 +313,36 @@ artifact and does not block V01/V02.
 complete (`nvk-v01-caps.log`); V02 swapchain 3×1280×720 FIFO with acquire/submit/present all
 `VK_SUCCESS`, a captured uniform clear frame (RGB 12/89/229), and a clean `+` exit. The memory probe
 also passed on hardware: 78/78. Evidence: `docs/HIL.md` §10, `out/hil/evidence/20261211-nvk/`.
-V03/V04 are **not** started and ADR 0003 is **not** accepted. Neither artifact has been run on a console.
+V03/V04 were **not started** at that point and ADR 0003 is **not** accepted.
+
+**V03/V04 hardware result 2026-12-11 (Option P): both `PASS`; V05 measured.**
+The isolated probe `switch/experiments/rt64-vk/` reproduces RT64's declared layouts from
+`rt64_descriptor_sets.h` and executes the pinned M02 SPIR-V blobs. Two consecutive runs completed
+**90 checks / 0 failures** each. Evidence:
+[`../m03/t05/v03-v04-hardware-results.md`](../m03/t05/v03-v04-hardware-results.md).
+
+| Gate | Result |
+|---|---|
+| V03-A limits/features | **PASS 23/23** — per-stage/per-set limits 1048576, push 256 B, all indexing features present |
+| V03-B layouts | **PASS** — common 66 ranges (18 immutable samplers), texture 8192 variable/partial/UAB, framebuffer 3, RSP 21, raster pipeline layout 4 sets |
+| V03-C worst-case texture set | **PASS** — pool 0.20 ms, counts `{0,1,64,1024,8192}`, 8192 descriptors in one update **0.29 ms**, sparse partial binding, 8192-slot pool |
+| V04-1 `HistogramClearCS` | **PASS** — byte-exact against `(x*y) >> 2` word stores |
+| V04-2 `FbWriteColorCS` | **PASS** — 16 RGBA8 texels byte-exact through a storage texel buffer |
+| V04-3 `RSPProcessCS` | **PASS** — 12 uniform texel + 9 SSBO; `dstPos/dstTc/dstCol` exact |
+| V04-4 `VideoInterfacePSRegular` | **PASS** — output equals input RGB, alpha 1.0 |
+| V04-5 raster pair | **PASS** — 4 sets, 2×8192 arrays; every pixel `(0,0,0,7)` and coverage `(255,255,255,255)` |
+| V05 | measured — raster pipeline create **569.68 ms**, submit **0.060 ms**, dispatch **5.6 µs**, 64 MiB host write 5177 MiB/s |
+
+Three probe defects were found and fixed during the work (immutable-sampler indexing by range
+position, a one-element image-info array for an 8192-count write, and an SPIR-V opcode decode). One
+**driver** finding remains: destroying a descriptor pool before the buffers it referenced, then
+freeing those buffers, hangs NVK; destroying resources before the pool completes. Neither finding
+changes the V03/V04 verdict, which is about creation and execution.
+
+Still **NOT TESTED**: dynamic indexing into the 8,192-entry sampled-image array at draw time (the
+all-zero spec-constant raster state never samples), runtime raster specialisation, pipeline caching,
+and full F3DEX/S2D/S2DEX rendering. **ADR 0003 remains proposed; the deko3d T05 scope below is
+unchanged and still blocked on the owner.**
 
 **Hardware harness (2026-12-11).** The owner authorized direct SD-card provisioning and made the
 console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
@@ -398,6 +427,7 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] `ultramodern` + `librecomp` compile for aarch64 (T03)
 - [x] RT64 × `plume_deko3d` interface decision recorded (T04) — **ADR 0002 accepted 2026-12-10 (D-16)**
 - [x] Full RT64 compile matrix recorded, every residual classified (T05 step 1) — [`../m03/t05/compile-matrix.md`](../m03/t05/compile-matrix.md)
+- [x] **V03/V04 PASS on hardware (Option P)** — RT64 layouts and genuine shaders execute; [`../m03/t05/v03-v04-hardware-results.md`](../m03/t05/v03-v04-hardware-results.md)
 - [ ] deko3d backend + uam shaders link (T05 steps 2–7) — **blocked at the renderer gate**, decision required
 - [ ] Full stub link + symbol audit (T06)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)

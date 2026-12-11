@@ -1,8 +1,9 @@
-# V03/V04 RT64 resource fixtures — prepared, not executed
+# V03/V04 RT64 resource fixtures — prepared, executed on hardware
 
-Status: **PREPARED / STATIC ONLY / AWAITING V01-V02 HARDWARE PASS.** Nothing in this directory is a
-hardware result. V03 and V04 remain `NOT TESTED` until the owner runs V01/V02 and the primary session
-opens them per [`../../t05/renderer-reassessment.md`](../../t05/renderer-reassessment.md) §18.
+Status: **EXECUTED ON HARDWARE (2026-12-11).** The static fixtures below fed the
+V03/V04 probe; results are in
+[`../v03-v04-hardware-results.md`](../v03-v04-hardware-results.md). V03 and V04
+are **PASS** on the Option P NVK driver; ADR 0003 remains proposed.
 
 Two static fixtures answer the two halves of the V03 question:
 

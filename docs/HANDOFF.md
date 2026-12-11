@@ -6,67 +6,71 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `DONE`**, **M01 `DONE`**, **M03 `ACTIVE`**. **HIL is OPERATIONAL**: the resource-reduced
-sys-autopilot (B01) is installed, boots the console, and gives the agent authenticated status,
-screenshots, controller input, and scoped file access. **V01/V02 PASS on hardware** (Option P),
-and the memory probe passes 78/78.
+**M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE`**. **HIL is OPERATIONAL.**
+**V01/V02 PASS** (driver + presentation), **V03/V04 PASS** (RT64 descriptor
+feasibility and genuine shader execution), **V05 measured**. All on **Option P**
+(NVK 25.0.7) on the physical console, FW 22.5.0 / Atmosphère 1.12.2.
 
-Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`. Incident record began at
-`ebf3228`.
+Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`.
 
 ## The one thing to know
 
-**The stock sys-autopilot build was the boot crash; the repaired one boots.** Stock 1.6.0 demanded
-6,528,360 B of System Pool 2 and fataled `am` with `2001-0132` at boot. B01 (same 1.6.0 source,
-1 MiB heap, 64 KiB install chunk, two `json_escape` guards) is 2,399,592 B and boots. Attribution
-is still not proven component-by-component — B01 differs from stock in the two constants and the
-guards — but the Pool 2 mechanism is strongly supported.
+**RT64's declared Vulkan layouts and its real shaders execute on NVK.** The
+66-range common set with 18 immutable samplers, the 21-range RSP set, the
+8,192-entry variable texture set, and a 4-set raster pipeline binding 2×8,192
+sampled images all create and run. The raster fixture produces exactly the
+colour derived from its zero specialisation state, `(0,0,0,7)`, with
+`(255,255,255,255)` in the coverage target.
 
-This session proved the agent can drive the console end-to-end: it launched `nvk-smoke.nro` from
-Sphaira through injected input, captured the V02 clear frame, and exited cleanly with `+`.
+**ADR 0003 is still proposed, not accepted.** deko3d's G1/G2/G3 are untouched.
+Option P is a probe, not a production dependency.
 
 ## What changed
 
-1. **B01 installed over Sphaira's FTP** (no card removal): exefs `1A25D243…`, token rotated on card
-   and host, `tokens.txt` absent, `boot2.flag` created last; every write verified by read-back.
-   Backup `out/hil/sd-backups/20261211-091411-b01-ftp/`, manifest
-   `out/hil/manifests/20261211-091411-b01-ftp-install.json`.
-2. **Capabilities verified:** 401/200 auth, `/status`, 1280×720 screenshots, `RIGHT` moved the
-   HOME selection, on-card NRO hashes match, log read, scoped write + read-back, denied paths.
-3. **V01/V02 PASS:** `nvk-v01-caps.log` complete; V02 swapchain 3×1280×720 FIFO with
-   acquire/submit/present all `VK_SUCCESS`; uniform clear frame RGB 12/89/229 captured; clean exit.
-4. **HIL-002 PASS** (78/78, capacities match the host reference) and **HIL-004** repeatability via
-   two independent NVK runs.
-5. Evidence in `out/hil/evidence/20261211-nvk/` and results in `out/hil/results/`.
+1. **New probe:** `switch/experiments/rt64-vk/` — V03/V04/V05 in one NRO, 12,337,208 B,
+   SHA-256 `0C95B58A…18C57C9E` (run 2) and `D97F9838…65C35C7` (run 1).
+2. **Results:** `docs/m03/t05/v03-v04-hardware-results.md` — 90 checks, 0 failures,
+   twice. Raw logs in `out/hil/evidence/20261211-rt64-vk/`.
+3. **Two driver-relevant findings:**
+   - Pipeline creation dominates: **569.68 ms** for the largest raster pipeline,
+     against **0.060 ms** submit+fence and **5.6 µs** per dispatch. A pipeline
+     cache is required for usable first-frame behaviour.
+   - **Teardown ordering defect:** destroying a descriptor pool before the
+     buffers it referenced, then freeing them, hangs NVK. Destroy resources
+     before the pool.
+4. **HIL:** NXLink launch works (`nxlink -s` through Sphaira's receiver) — no
+   controller navigation needed. `sssvnx-rt64-vk` is an allowed write path and
+   `/rt64-vk.log` an allowed read.
+5. Three probe defects were found and fixed (immutable-sampler indexing, one
+   image-info for 8192 descriptors, an SPIR-V opcode decode). Both hangs were
+   probe bugs, not driver bugs; the third hang is the teardown ordering above.
 
 ## What is not done
 
-- **V03/V04** — not started; not authorized by this session.
-- **ADR 0003** — still proposed, **not accepted**.
-- **GDB** — disabled in B01; B02 (stub only) not attempted.
-- **SysDVR / streaming** — still deferred.
-- **C05 nxlink** — netloader was not used; deployment works through `/files` instead.
-- Token rotation happened during the FTP install; the old install-era token is dead.
+- **ADR 0003** — proposed, not accepted.
+- **Descriptor-array dynamic indexing at draw time** — NOT TESTED; the all-zero
+  spec-constant raster state never samples the 8,192-entry array.
+- **Runtime raster specialisation** — the pinned blobs carry no `SpecId`.
+- **Full F3DEX/S2D/S2DEX rendering** — not inferred from these fixtures.
+- **T06** (full stub link) and **M04** — not started.
 
 ## Immediate next action
 
-Owner decision on the renderer gate: V01/V02 are cleared, so choose whether to authorise **V03/V04**
-(static fixtures already exist at `docs/m03/t05/v03/`) or accept/defer proposed **ADR 0003**. Do not
-start production RT64 integration or approve Mesa Option A from this session.
+Owner reviews `docs/m03/t05/v03-v04-hardware-results.md` and decides whether to
+accept ADR 0003 with Option P as the experimental production candidate, or to
+require a driver provenance/licensing review first.
 
 ## Non-negotiables
 
-- Option P is a probe, not a production dependency. **Option A is not verified.**
-- Do not update CFW, firmware or bootloader.
-- Do not install another boot-affecting sysmodule without the serialized process: one change,
-  resource assessment, backup, manifest, physical boot.
-- Public **source** only (D-14). Never commit console addresses, serials, tokens, backups, builds
-  or crash dumps. `out/` is gitignored.
-- Do not push.
+- Do not publish NROs, driver binaries, ROM data, console addresses or tokens.
+- Do not update CFW, firmware or bootloader. Do not add boot-affecting
+  sysmodules without the serialized process.
+- Do not push. Local commits only.
+- Option P is a probe until ADR 0003 is accepted.
+- Public **source** only (D-14); `out/` is gitignored.
 
-## Recovery if a future boot fails
+## Recovery if a probe hangs
 
-Card reader: restore `exefs.nsp` from the B01 backup, delete
-`atmosphere/contents/4200000000004150/flags/boot2.flag`, restore `config.ini` from the backup if the
-token must return to the previous value. `tools/hil/Rollback-SwitchSd.ps1` can consume the B01
-manifest.
+`HOME` → `X` (Software beenden) → `A` (Beenden). That closes the stuck applet
+without rebooting; Sphaira stays installed and the console stays healthy. Do not
+power-cycle.

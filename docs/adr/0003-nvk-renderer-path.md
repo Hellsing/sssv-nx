@@ -125,3 +125,49 @@ it. This is a hard gate, not a weighted penalty.
 
 **Not accepted.** The owner accepts or rejects this proposal after the V01–V05 hardware gate. Until
 then M03-T05 remains `BLOCKED` and the deko3d patch set remains unfrozen.
+
+---
+
+## Evidence update — 2026-12-11 (V01–V05 executed; proposal still not accepted)
+
+The hardware gate this ADR was waiting for has now been run on the physical
+console with Option P (NVK 25.0.7, `nvk-switch-mesa-25.0.7-r1`), FW 22.5.0 /
+Atmosphère 1.12.2. Evidence:
+[`../m03/t05/v03-v04-hardware-results.md`](../m03/t05/v03-v04-hardware-results.md).
+
+| Gate | Result |
+|---|---|
+| V01 driver initialization | **PASS** |
+| V02 native presentation | **PASS** |
+| V03 RT64 descriptor/resource feasibility | **PASS** — 66-range common set, 21-range RSP set, 8,192-entry variable texture set all create, allocate, update and execute |
+| V04 genuine RT64 shader execution | **PASS** — `HistogramClearCS`, `FbWriteColorCS`, `RSPProcessCS`, `VideoInterfacePSRegular`, `RasterVSSpecConstant`/`RasterPSSpecConstant` |
+| V05 bounded performance/memory | measured — see the results file |
+
+What this changes in the analysis above:
+
+- **G1 and G3 are resolved for the Vulkan path** by execution, not by reading.
+  G2 does not apply to the Vulkan backend, which consumes SPIR-V.
+- The pre-Turing descriptor concern that motivated "Revisit trigger 2" did not
+  materialise for these fixtures.
+- Two new facts matter for production selection and are **not** in the original
+  text:
+  1. **Pipeline creation dominates cost.** The largest raster pipeline
+     (4 sets, 2×8,192 sampled images, 282 KB SPIR-V) takes ~570 ms to create;
+     a submit+fence round-trip is 60 µs and a dispatch 5.6 µs. A pipeline cache
+     or ubershader budget is required.
+  2. **Teardown ordering defect.** Destroying a descriptor pool before the
+     buffers it referenced, then freeing those buffers, hangs the driver. Both
+     orders are legal Vulkan; destroying resources before the pool completes.
+     The backend must adopt that rule or the defect must be fixed.
+- Still unverified: dynamic indexing into the 8,192-entry sampled-image array at
+  draw time, runtime specialization of raster state, pipeline caching, and full
+  F3DEX/S2D/S2DEX rendering.
+
+**Recommendation to the owner (not a decision):** accept this ADR with Option P
+as the *experimental* production candidate, retaining deko3d as fallback,
+subject to (a) a reproducibility/provenance/licensing review of the prebuilt
+driver or a reproducible build of the same revision, (b) the teardown-ordering
+rule or a driver fix, and (c) one fixture that exercises descriptor-array
+dynamic indexing. Option A's source-build prerequisites are no longer on the
+critical path for feasibility, but remain the fallback if the prebuilt driver's
+provenance is rejected.

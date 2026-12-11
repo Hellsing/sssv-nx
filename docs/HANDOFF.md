@@ -38,9 +38,7 @@ Panel-observed artifact `2C2A4CA243AE39722E34DD307C3C1F213C632F71056EC8EC9B2B966
 - the owner observed native game rendering on the physical panel in
   `t06-panel-observe-20261212-2212` (artifact `2C2A4CA2...`): game output
   starts after ~25 s, a persistent "Controller not connected" overlay is at
-  the top, rendering is slow/stuttering, **no artifacts**. The owner did
-  **not** watch the later `F14EEB73...` run; the rendering path is unchanged
-  between the two artifacts (only diagnostic readback teardown, parser and
+  the top, rendering is slow/stuttering, **no artifacts**. The owner confirmed the **same behavior** on the final fixed-source artifact `F14EEB73...` in run `t06-final2-panel2-20261212`. The rendering path is unchanged between the two artifacts (only diagnostic readback teardown, parser and
   trace caps changed). This is an observation, not a GPU readback or a
   pixel-perfect claim.
 

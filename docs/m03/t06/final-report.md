@@ -16,9 +16,7 @@
   final fixed-source artifact `F14EEB73…` completed **two same-artifact 120 s
   runs** with the same markers. The owner observed native game rendering on
   the physical panel in run `t06-panel-observe-20261212-2212` (artifact
-  `2C2A4CA2…`); the owner did **not** watch the later `F14EEB73…` run, so the
-  panel evidence is associated with `2C2A4CA2…` and the rendering path is
-  unchanged between the two artifacts (only diagnostic readback teardown,
+  `2C2A4CA2…`); the owner confirmed the **same behavior** on the final fixed-source artifact `F14EEB73...` in run `t06-final2-panel2-20261212`. The rendering path is unchanged between the two artifacts (only diagnostic readback teardown,
   parser and trace caps changed). The save-write failure remains a separate
   open persistence issue (`failures=1`, `RESULT: FAIL`) and is **not** claimed
   fixed. Readback is not used as evidence: the 3.52 MiB buffer hung
@@ -579,7 +577,11 @@ The reference Switch port leaves the dummy workload empty:
 `d55ef4b9691529d694fe7357a4e8508e1b4e204e`,
 `src/rt64_renderer.cpp`, `RT64Context::send_dummy_workload`. The correction
 adopts that empty implementation. The Runtime's dummy VI still presents the
-RDRAM snapshot; the game's genuine VI and framebuffer path is untouched.
+RDRAM snapshot; the game's genuine VI and framebuffer path is untouched. The
+accepted `F14EEB73...` ELF disassembles
+`sssvnx::SwitchRT64Context::send_dummy_workload` as a single `ret` at
+`0x17bb0` (`aarch64-none-elf-objdump -d`), confirming the correction is in the
+artifact, not only in the source.
 
 **Root-cause status:** the failing *trigger* is confirmed (the dummy fill); the
 exact GPU fault address is not available (`VK_EXT_device_fault` is not exposed
@@ -636,8 +638,7 @@ matched. Owner report (verbatim, 2026-12-12):
 > stutters a bit.
 
 This is an owner observation of native game rendering on the physical panel. It
-is associated with artifact `2C2A4CA2...`. The owner did **not** watch the
-later fixed-source `F14EEB73...` run; the rendering path is unchanged between
+is associated with artifact `2C2A4CA2...`. The owner also watched the final fixed-source `F14EEB73...` in run `t06-final2-panel2-20261212` and reported: **"Same behavior as before reported by me."** The detailed description above therefore applies to both; the rendering path is unchanged between
 the two artifacts (empty dummy and no readback in both; only diagnostic
 readback teardown, parser and trace caps changed). It does **not** establish
 pixel-perfect equivalence, frame rate, or GPU readback.
@@ -681,8 +682,8 @@ remains **NOT PERFORMED**; the 64 MiB RDRAM layout is unchanged.
 | E | Real game entrypoint executes | **PASS** | `STAGE: entrypoint`; game continues |
 | F | Genuine game graphics task reaches RT64 | **PASS** | 428-1297 real `send_dl`, F3DEX `detected_id=6`, no fallback, after the fix no device loss |
 | G-VI | Genuine game VI presentation | **PASS** | game framebuffers `0x400`/`0x25C00` in the present paths, 569/569 and 1181/1181 presents, owner panel |
-| G-render | Genuine game-frame rendering | **PASS (panel-observed only)** | display lists processed and presented; the owner panel shows game rendering; no GPU readback, frame capture or image (buffer unsafe) |
-| G-present | Genuine game-frame presentation | **PASS** | actual `vkQueuePresentKHR` success; game-frame association; owner panel on `2C2A4CA2...` |
+| G-render | Genuine game-frame rendering | **PASS (panel-observed only)** | display lists processed and presented; the owner panel shows game rendering on `2C2A4CA2...` and confirms the same behavior on `F14EEB73...`; no GPU readback, frame capture or image (buffer unsafe) |
+| G-present | Genuine game-frame presentation | **PASS** | actual `vkQueuePresentKHR` success; game-frame association; owner panel on `2C2A4CA2...` and `F14EEB73...` |
 | H | Controlled shutdown + repeatability | **PASS** | five runs (three `2C2A4CA2...`, two `F14EEB73...`), `SHUTDOWN: clean`, `APP_EXIT: clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit and the app returned naturally; save failure remains separate |
 
 **T06 is COMPLETE for the official A-H matrix.** The save-file write failure

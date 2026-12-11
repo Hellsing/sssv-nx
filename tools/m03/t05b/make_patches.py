@@ -40,6 +40,8 @@ def main() -> int:
         "hle/rt64_present_queue.h",
         "hle/rt64_rsp.cpp",
         "hle/rt64_state.cpp",
+        "render/rt64_framebuffer_renderer.cpp",
+        "render/rt64_raster_shader.cpp",
     ]
 
     chunks: list[str] = []

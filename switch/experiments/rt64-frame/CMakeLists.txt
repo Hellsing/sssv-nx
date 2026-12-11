@@ -6,6 +6,11 @@ project(sssvnx-rt64-frame LANGUAGES C CXX)
 # plume Vulkan backend on Horizon, with the loaderless Option P ICD, a synthetic
 # F3DEX display list, VI presentation and a GPU readback oracle.
 #
+# The shared `sssvnx_t05b_rt64` library is the pinned RT64 core plus the plume
+# Vulkan backend. `rt64-frame` drives RT64 directly (T05b presentation/pipeline
+# evidence). `rt64-runtime` (optional) drives RT64 through the genuine
+# N64ModernRuntime `RendererContext` adapter.
+#
 # Requires:
 #   DEVKITPRO                   devkitPro root
 #   SSSVNX_RT64_STAGED_DIR      out/rt64-frame/src produced by
@@ -14,6 +19,7 @@ project(sssvnx-rt64-frame LANGUAGES C CXX)
 #   SSSVNX_NVK_SDK              prefix with include/vulkan and lib/libvulkan.a
 #   SSSVNX_NVK_COMPAT_INCLUDE   include root that supplies vk_video/
 #   SSSVNX_DXC                  pinned RT64 dxc.exe
+#   SSSVNX_ULTRAMODERN_LIB      libsssvnx_ultramodern.a (runtime target only)
 
 if(NOT DEFINED DEVKITPRO)
     message(FATAL_ERROR "DEVKITPRO must point at the devkitPro root")
@@ -53,6 +59,10 @@ set(SSSVNX_DXC "" CACHE FILEPATH "Pinned RT64 dxc.exe")
 if(NOT EXISTS "${SSSVNX_DXC}")
     message(FATAL_ERROR "SSSVNX_DXC does not exist: '${SSSVNX_DXC}'")
 endif()
+
+set(SSSVNX_ULTRAMODERN_LIB "" CACHE FILEPATH "libsssvnx_ultramodern.a for the runtime target")
+set(SSSVNX_N64_RUNTIME "${CMAKE_CURRENT_SOURCE_DIR}/../../../../SSSV-upstream/lib/N64ModernRuntime" CACHE PATH "Pinned N64ModernRuntime checkout")
+option(SSSVNX_T05B_RUNTIME "Build the N64ModernRuntime RendererContext target" OFF)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -198,20 +208,21 @@ file(GLOB PINNED_SHADER_SOURCES "${SSSVNX_RT64_SHADER_DIR}/shaders/*.hlsl.spirv.
 list(FILTER PINNED_SHADER_SOURCES EXCLUDE REGEX "TextureDecodeCS")
 set_source_files_properties(${PINNED_SHADER_SOURCES} PROPERTIES LANGUAGE C)
 
-add_executable(rt64-frame
-    src/main.cpp
-    src/switch_window.cpp
-    src/frame_driver.cpp
-    src/plume_capture.cpp
+# --- Shared pinned RT64 core ------------------------------------------------
+add_library(sssvnx_t05b_rt64 STATIC
     "${BACKEND}/plume_vulkan.cpp"
     "${SHADER_GEN_DIR}/shaders/TextureDecodeCS.hlsl.spirv.c"
+    src/switch_window.cpp
+    src/plume_capture.cpp
+    src/synthetic_content.cpp
+    src/t05b_probe.cpp
     ${RT64_SOURCES}
     ${ZSTD_COMMON}
     ${ZSTD_DECOMPRESS}
     ${PINNED_SHADER_SOURCES}
 )
 
-target_compile_definitions(rt64-frame PRIVATE
+target_compile_definitions(sssvnx_t05b_rt64 PRIVATE
     __SWITCH__=1
     NDEBUG=1
     _GNU_SOURCE=1
@@ -219,17 +230,18 @@ target_compile_definitions(rt64-frame PRIVATE
     FFX_GCC=1
     IMGUI_IMPL_VULKAN_NO_PROTOTYPES=1
     VK_USE_PLATFORM_VI_NN=1
-    SSSVNX_PROBE_ID="${SSSVNX_PROBE_ID}"
+    SSSVNX_T05B_PROBE=1
 )
 
 if(SSSVNX_T05B_TRACE)
-    target_compile_definitions(rt64-frame PRIVATE SSSVNX_T05B_TRACE=1)
+    target_compile_definitions(sssvnx_t05b_rt64 PRIVATE SSSVNX_T05B_TRACE=1)
 endif()
 
-target_include_directories(rt64-frame PRIVATE
+target_include_directories(sssvnx_t05b_rt64 PRIVATE
     "${SHADER_GEN_DIR}"                 # corrected TextureDecodeCS header
     "${SSSVNX_RT64_SHADER_DIR}"         # pinned 56 shader headers
     "${BACKEND}"                        # backend + paired superset interface
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"   # T05b probe header
     "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty/plume"  # superset interface
     "${RT64}"
     "${RT64}/contrib"
@@ -249,10 +261,10 @@ target_include_directories(rt64-frame PRIVATE
     "${DEVKITPRO}/portlibs/switch/include"
 )
 if(SSSVNX_NVK_COMPAT_INCLUDE)
-    target_include_directories(rt64-frame PRIVATE "${SSSVNX_NVK_COMPAT_INCLUDE}")
+    target_include_directories(sssvnx_t05b_rt64 PRIVATE "${SSSVNX_NVK_COMPAT_INCLUDE}")
 endif()
 
-target_compile_options(rt64-frame PRIVATE
+target_compile_options(sssvnx_t05b_rt64 PRIVATE
     ${SSSVNX_ARCH_FLAGS}
     -fPIC
     -O2 -g -Wall -Wno-unused-parameter
@@ -260,33 +272,70 @@ target_compile_options(rt64-frame PRIVATE
     -pthread
 )
 
-target_link_directories(rt64-frame PRIVATE
-    "${SSSVNX_NVK_SDK}/lib"
-    "${DEVKITPRO}/libnx/lib"
-    "${DEVKITPRO}/portlibs/switch/lib"
-)
-
-target_link_options(rt64-frame PRIVATE
-    ${SSSVNX_ARCH_FLAGS}
-    -specs=${DEVKITPRO}/libnx/switch.specs
-    -Wl,-u,vk_icdGetInstanceProcAddr
-    -Wl,--gc-sections
-    -Wl,-Map=${CMAKE_BINARY_DIR}/rt64-frame.map
-    -pthread
-)
-
-# The driver is linked by absolute path so an older libvulkan.a cannot shadow
-# the verified SDK. Listed twice for archive rescanning (Mesa's own link line).
-target_link_libraries(rt64-frame PRIVATE
-    "${SSSVNX_NVK_SDK}/lib/libvulkan.a"
-    "${SSSVNX_NVK_SDK}/lib/libvulkan.a"
-    nx stdc++ m
-)
-
-find_library(SSSVNX_Z_LIB NAMES z PATHS "${DEVKITPRO}/portlibs/switch/lib" NO_DEFAULT_PATH)
-if(SSSVNX_Z_LIB)
-    target_link_libraries(rt64-frame PRIVATE "${SSSVNX_Z_LIB}")
-endif()
+# --- Shared executable setup ------------------------------------------------
+function(sssvnx_configure_t05b_target target probe_id)
+    target_compile_definitions(${target} PRIVATE
+        __SWITCH__=1
+        NDEBUG=1
+        _GNU_SOURCE=1
+        HLSL_CPU=1
+        FFX_GCC=1
+        IMGUI_IMPL_VULKAN_NO_PROTOTYPES=1
+        VK_USE_PLATFORM_VI_NN=1
+        SSSVNX_PROBE_ID="${probe_id}"
+        SSSVNX_T05B_PROBE=1
+    )
+    target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${SHADER_GEN_DIR}"
+        "${SSSVNX_RT64_SHADER_DIR}"
+        "${BACKEND}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty/plume"
+        "${RT64}"
+        "${RT64}/contrib"
+        "${RT64}/contrib/plume"
+        "${RT64}/contrib/hlslpp/include"
+        "${RT64}/contrib/imgui"
+        "${RT64}/contrib/re-spirv/external/SPIRV-Headers/include"
+        "${SSSVNX_NVK_SDK}/include"
+        "${DEVKITPRO}/libnx/include"
+        "${DEVKITPRO}/portlibs/switch/include"
+    )
+    if(SSSVNX_NVK_COMPAT_INCLUDE)
+        target_include_directories(${target} PRIVATE "${SSSVNX_NVK_COMPAT_INCLUDE}")
+    endif()
+    target_compile_options(${target} PRIVATE
+        ${SSSVNX_ARCH_FLAGS}
+        -O2 -g -Wall -Wno-unused-parameter
+        -ffunction-sections -fdata-sections
+        -pthread
+    )
+    target_link_directories(${target} PRIVATE
+        "${SSSVNX_NVK_SDK}/lib"
+        "${DEVKITPRO}/libnx/lib"
+        "${DEVKITPRO}/portlibs/switch/lib"
+    )
+    target_link_options(${target} PRIVATE
+        ${SSSVNX_ARCH_FLAGS}
+        -specs=${DEVKITPRO}/libnx/switch.specs
+        -Wl,-u,vk_icdGetInstanceProcAddr
+        -Wl,--gc-sections
+        -Wl,-Map=${CMAKE_BINARY_DIR}/${target}.map
+        -pthread
+    )
+    # The driver is linked by absolute path so an older libvulkan.a cannot
+    # shadow the verified SDK. Listed twice for archive rescanning.
+    target_link_libraries(${target} PRIVATE
+        sssvnx_t05b_rt64
+        "${SSSVNX_NVK_SDK}/lib/libvulkan.a"
+        "${SSSVNX_NVK_SDK}/lib/libvulkan.a"
+        nx stdc++ m
+    )
+    find_library(SSSVNX_Z_LIB NAMES z PATHS "${DEVKITPRO}/portlibs/switch/lib" NO_DEFAULT_PATH)
+    if(SSSVNX_Z_LIB)
+        target_link_libraries(${target} PRIVATE "${SSSVNX_Z_LIB}")
+    endif()
+endfunction()
 
 if(NOT NX_NACPTOOL_EXE)
     find_program(NX_NACPTOOL_EXE NAMES nacptool HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH)
@@ -298,11 +347,50 @@ if(NOT NX_NACPTOOL_EXE OR NOT NX_ELF2NRO_EXE)
     message(FATAL_ERROR "devkitPro NRO tools not found under ${DEVKITPRO}/tools/bin")
 endif()
 
-set(SSSVNX_NACP "${CMAKE_BINARY_DIR}/rt64-frame.nacp")
-add_custom_command(TARGET rt64-frame POST_BUILD
-    COMMAND "${NX_NACPTOOL_EXE}" --create "SSSVRecomp-NX T05b frame" "SSSVRecomp-NX" "0.1.0-rt64frame" "${SSSVNX_NACP}"
-    COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:rt64-frame>" "${CMAKE_BINARY_DIR}/rt64-frame.nro" "--nacp=${SSSVNX_NACP}"
-    BYPRODUCTS "${CMAKE_BINARY_DIR}/rt64-frame.nro" "${SSSVNX_NACP}"
-    COMMENT "Creating the T05b RT64 frame NRO"
-    VERBATIM
+function(sssvnx_add_nro target title version)
+    set(nacp "${CMAKE_BINARY_DIR}/${target}.nacp")
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND "${NX_NACPTOOL_EXE}" --create "${title}" "SSSVRecomp-NX" "${version}" "${nacp}"
+        COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:${target}>" "${CMAKE_BINARY_DIR}/${target}.nro" "--nacp=${nacp}"
+        BYPRODUCTS "${CMAKE_BINARY_DIR}/${target}.nro" "${nacp}"
+        COMMENT "Creating the T05b ${target} NRO"
+        VERBATIM
+    )
+endfunction()
+
+# --- Direct RT64 frame target ----------------------------------------------
+add_executable(rt64-frame
+    src/main.cpp
+    src/frame_driver.cpp
 )
+sssvnx_configure_t05b_target(rt64-frame "${SSSVNX_PROBE_ID}")
+sssvnx_add_nro(rt64-frame "SSSVRecomp-NX T05b frame" "0.1.0-rt64frame")
+
+# --- Runtime RendererContext target ----------------------------------------
+if(SSSVNX_T05B_RUNTIME)
+    if(NOT EXISTS "${SSSVNX_ULTRAMODERN_LIB}")
+        message(FATAL_ERROR "SSSVNX_ULTRAMODERN_LIB does not exist: '${SSSVNX_ULTRAMODERN_LIB}'")
+    endif()
+    if(NOT EXISTS "${SSSVNX_N64_RUNTIME}/ultramodern/include/ultramodern/renderer_context.hpp")
+        message(FATAL_ERROR "SSSVNX_N64_RUNTIME does not point at N64ModernRuntime: '${SSSVNX_N64_RUNTIME}'")
+    endif()
+
+    add_executable(rt64-runtime
+        src/runtime_main.cpp
+        src/runtime_driver.cpp
+        src/runtime_adapter.cpp
+        src/runtime_glue.cpp
+    )
+    sssvnx_configure_t05b_target(rt64-runtime "rt64-runtime-1")
+    set_target_properties(rt64-runtime PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    target_include_directories(rt64-runtime PRIVATE
+        "${SSSVNX_N64_RUNTIME}/ultramodern/include"
+        "${SSSVNX_N64_RUNTIME}/thirdparty"
+        "${SSSVNX_N64_RUNTIME}/thirdparty/concurrentqueue"
+        "${SSSVNX_N64_RUNTIME}/thirdparty/sse2neon"
+    )
+    target_link_libraries(rt64-runtime PRIVATE
+        "${SSSVNX_ULTRAMODERN_LIB}"
+    )
+    sssvnx_add_nro(rt64-runtime "SSSVRecomp-NX T05b runtime" "0.1.0-rt64runtime")
+endif()

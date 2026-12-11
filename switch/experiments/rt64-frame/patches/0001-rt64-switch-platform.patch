@@ -34,7 +34,7 @@ diff --git a/common/rt64_thread.cpp b/common/rt64_thread.cpp
 diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
 --- a/contrib/plume/plume_vulkan.cpp
 +++ b/contrib/plume/plume_vulkan.cpp
-@@ -12,12 +12,21 @@
+@@ -12,12 +12,25 @@
  
  #include <algorithm>
  #include <cmath>
@@ -52,11 +52,15 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
 +extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName);
 +// newlib provides setenv, but the C++ wrapper does not declare it here.
 +extern "C" int setenv(const char *name, const char *value, int overwrite);
++// SSSVRecomp-NX 2026-12-11 (T05b): project-owned presentation counters. The
++// calls below are at the actual acquire/present/resize sites; nothing here
++// changes queue behaviour.
++#include "t05b_probe.h"
  #endif
  
  #ifndef NDEBUG
  #   define VULKAN_VALIDATION_LAYER_ENABLED
-@@ -49,8 +58,10 @@
+@@ -49,8 +62,10 @@
          VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
  #   endif
  #   if defined(_WIN64)
@@ -67,7 +71,7 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,
  #   elif defined(__linux__)
  #   if !defined(PLUME_SDL_VULKAN_ENABLED)
-@@ -2094,8 +2105,22 @@
+@@ -2094,8 +2109,22 @@
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkCreateWin32SurfaceKHR failed with error code 0x%X.\n", res);
              return;
@@ -90,7 +94,7 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          VulkanInterface *renderInterface = commandQueue->device->renderInterface;
          SDL_bool sdlRes = SDL_Vulkan_CreateSurface(desc.renderWindow, renderInterface->instance, &surface);
          if (sdlRes == SDL_FALSE) {
-@@ -2204,8 +2229,23 @@
+@@ -2204,8 +2233,23 @@
              }
          }
  
@@ -114,22 +118,59 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
              return;
          }
  
-@@ -2219,8 +2259,14 @@
- 
+@@ -2220,8 +2264,14 @@
          if (pickedSurfaceFormat.format == VK_FORMAT_UNDEFINED) {
              pickedSurfaceFormat = compatibleSurfaceFormats[0];
          }
-+
+ 
 +        // SSSVRecomp-NX 2026-12-11 (T05b): record the negotiated VI surface.
 +        fprintf(stderr, "[plume] VI surface format=%d colorSpace=%d extent=%ux%u minImages=%u maxImages=%u\n",
 +            int(pickedSurfaceFormat.format), int(pickedSurfaceFormat.colorSpace),
 +            surfaceCapabilities.currentExtent.width, surfaceCapabilities.currentExtent.height,
 +            surfaceCapabilities.minImageCount, surfaceCapabilities.maxImageCount);
- 
++
          // Sets the required presentation mode.
          setVsyncEnabled(true);
  
-@@ -2331,9 +2377,18 @@
+         // Pick an alpha compositing mode, prefer opaque over inherit.
+@@ -2240,8 +2290,11 @@
+         commandQueue->swapChains.insert(this);
+     }
+ 
+     VulkanSwapChain::~VulkanSwapChain() {
++#if defined(__SWITCH__)
++        sssvnx_t05b_present_note_swapchain_destroy();
++#endif
+         releaseImageViews();
+         releaseSwapChain();
+ 
+         if (surface != VK_NULL_HANDLE) {
+@@ -2284,8 +2337,12 @@
+         {
+             const std::scoped_lock queueLock(*commandQueue->queue->mutex);
+             res = vkQueuePresentKHR(commandQueue->queue->vk, &presentInfo);
+         }
++
++#if defined(__SWITCH__)
++        sssvnx_t05b_present_note_present(textureIndex, int32_t(res));
++#endif
+ 
+ #if defined(__APPLE__)
+         // Under MoltenVK, VK_SUBOPTIMAL_KHR does not result in a valid state for rendering. We intentionally
+         // only check for this error during present to avoid having to synchronize manually against the semaphore
+@@ -2309,8 +2366,11 @@
+         }
+     }
+ 
+     bool VulkanSwapChain::resize() {
++#if defined(__SWITCH__)
++        const bool t05bRecreate = (vk != VK_NULL_HANDLE);
++#endif
+         getWindowSize(width, height);
+ 
+         // Don't recreate the swap chain at all if the window doesn't have a valid size.
+         if ((width == 0) || (height == 0)) {
+@@ -2331,9 +2391,18 @@
          createInfo.imageColorSpace = pickedSurfaceFormat.colorSpace;
          createInfo.imageExtent.width = width;
          createInfo.imageExtent.height = height;
@@ -148,7 +189,20 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          createInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
          createInfo.compositeAlpha = pickedAlphaFlag;
          createInfo.presentMode = requiredPresentMode;
-@@ -2456,8 +2511,20 @@
+@@ -2344,8 +2413,12 @@
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkCreateSwapchainKHR failed with error code 0x%X.\n", res);
+             return false;
+         }
++
++#if defined(__SWITCH__)
++        sssvnx_t05b_present_note_swapchain(t05bRecreate ? 1 : 0);
++#endif
+ 
+         // Store the chosen present mode to identify later whether the swapchain needs to be recreated.
+         createdPresentMode = requiredPresentMode;
+ 
+@@ -2456,8 +2529,20 @@
          RECT rect;
          GetClientRect(desc.renderWindow, &rect);
          dstWidth = rect.right - rect.left;
@@ -169,7 +223,19 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          SDL_GetWindowSizeInPixels(desc.renderWindow, (int *)(&dstWidth), (int *)(&dstHeight));
  #   elif defined(__ANDROID__)
          dstWidth = ANativeWindow_getWidth(desc.renderWindow);
-@@ -3733,9 +3800,10 @@
+@@ -2480,8 +2565,11 @@
+         assert(signalSemaphore != nullptr);
+ 
+         VulkanCommandSemaphore *interfaceSemaphore = static_cast<VulkanCommandSemaphore *>(signalSemaphore);
+         VkResult res = vkAcquireNextImageKHR(commandQueue->device->vk, vk, UINT64_MAX, interfaceSemaphore->vk, VK_NULL_HANDLE, textureIndex);
++#if defined(__SWITCH__)
++        sssvnx_t05b_present_note_acquire(*textureIndex, int32_t(res));
++#endif
+         if ((res != VK_SUCCESS) && (res != VK_SUBOPTIMAL_KHR)) {
+             return false;
+         }
+ 
+@@ -3733,9 +3821,10 @@
  
          this->renderInterface = renderInterface;
  
@@ -181,7 +247,7 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
              fprintf(stderr, "Unable to find devices that support Vulkan.\n");
              return;
          }
-@@ -4047,8 +4115,15 @@
+@@ -4047,8 +4136,15 @@
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkCreateDevice failed with error code 0x%X.\n", res);
              return;
@@ -197,7 +263,7 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          for (uint32_t i = 0; i < queueFamilyCount; i++) {
              for (uint32_t j = 0; j < queueFamilies[i].queues.size(); j++) {
                  vkGetDeviceQueue(vk, i, j, &queueFamilies[i].queues[j].vk);
-@@ -4125,8 +4200,18 @@
+@@ -4125,8 +4221,18 @@
          capabilities.bufferDeviceAddress = bufferDeviceAddressSupported;
          capabilities.samplerMirrorClampToEdge = supportedOptionalExtensions.find(VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME) != supportedOptionalExtensions.end();
          capabilities.presentWait = presentWaitSupported;
@@ -216,7 +282,7 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          capabilities.preferHDR = memoryHeapSize > (512 * 1024 * 1024);
          capabilities.dynamicDepthBias = true;
          capabilities.queryPools = true;
-@@ -4457,13 +4542,30 @@
+@@ -4457,13 +4563,30 @@
      VulkanInterface::VulkanInterface(RenderWindow sdlWindow) {
  #else
      VulkanInterface::VulkanInterface() {
@@ -247,7 +313,7 @@ diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
          appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
          appInfo.pApplicationName = "plume";
          appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-@@ -4574,8 +4676,24 @@
+@@ -4574,8 +4697,24 @@
          }
  
          volkLoadInstance(instance);
@@ -373,19 +439,36 @@ diff --git a/gbi/rt64_gbi_rdp.cpp b/gbi/rt64_gbi_rdp.cpp
 diff --git a/hle/rt64_application.cpp b/hle/rt64_application.cpp
 --- a/hle/rt64_application.cpp
 +++ b/hle/rt64_application.cpp
-@@ -64,9 +64,11 @@
+@@ -3,8 +3,15 @@
+ //
+ 
+ #include "rt64_application.h"
+ #include "rhi/rt64_render_hooks.h"
++
++#if defined(__SWITCH__)
++// SSSVRecomp-NX 2026-12-11 (T05b): count application-level screen updates so a
++// presented frame can be attributed to an updateScreen call, not a dropped or
++// skipped VI event.
++#include "t05b_probe.h"
++#endif
+ 
+ #include <cinttypes>
+ #include <filesystem>
+ 
+@@ -64,10 +71,11 @@
      // Application
  
      Application::Application(const Core &core, const ApplicationConfiguration &appConfig) {
          Timer::initialize();
 +#ifndef __SWITCH__
          FileDialog::initialize();
+-
 +#endif
- 
          this->core = core;
          this->appConfig = appConfig;
  
-@@ -315,9 +317,14 @@
+         frameCounter = 0;
+@@ -315,9 +323,14 @@
  
          // Create the swap chain with the texture count specified from the configuration.
          RenderSwapChainDesc swapChainDesc;
@@ -400,7 +483,19 @@ diff --git a/hle/rt64_application.cpp b/hle/rt64_application.cpp
  
          // Enable present wait if supported by the device. We specify a max latency of 1 as we use it to wait right before the next
          // presentation call is issued.
-@@ -587,8 +594,13 @@
+@@ -511,8 +524,11 @@
+ 
+     void Application::updateScreen() {
+         appWindow->sdlCheckFilterInstallation();
+         screenApiProfiler.logAndRestart();
++#if defined(__SWITCH__)
++        sssvnx_t05b_present_note_update_screen();
++#endif
+         state->updateScreen(core.decodeVI(), false);
+     }
+ 
+     void Application::destroyShaderCache() {
+@@ -587,8 +603,13 @@
      }
  #endif
  
@@ -414,7 +509,7 @@ diff --git a/hle/rt64_application.cpp b/hle/rt64_application.cpp
              const std::lock_guard lock(presentQueue->inspectorMutex);
              if ((presentQueue->inspector != nullptr) && presentQueue->inspector->handleSdlEvent(event)) {
                  return true;
-@@ -615,15 +627,20 @@
+@@ -615,15 +636,20 @@
              }
          }
  
@@ -435,7 +530,7 @@ diff --git a/hle/rt64_application.cpp b/hle/rt64_application.cpp
          case DeveloperShortcut::Inspector: {
              if (userConfig.developerMode) {
                  const std::lock_guard lock(presentQueue->inspectorMutex);
-@@ -659,8 +676,9 @@
+@@ -659,8 +685,9 @@
          }
          default:
              break;
@@ -445,7 +540,7 @@ diff --git a/hle/rt64_application.cpp b/hle/rt64_application.cpp
  
      void Application::end() {
  #   if SCRIPT_ENABLED
-@@ -701,9 +719,11 @@
+@@ -701,9 +728,11 @@
          shaderLibrary.reset();
          device.reset();
          renderInterface.reset();
@@ -563,17 +658,25 @@ diff --git a/hle/rt64_interpreter.cpp b/hle/rt64_interpreter.cpp
 diff --git a/hle/rt64_present_queue.cpp b/hle/rt64_present_queue.cpp
 --- a/hle/rt64_present_queue.cpp
 +++ b/hle/rt64_present_queue.cpp
-@@ -2,8 +2,9 @@
- // RT64
+@@ -3,10 +3,17 @@
  //
  
  #include "rt64_present_queue.h"
-+
  
++
  #include "common/rt64_thread.h"
  #include "rhi/rt64_render_hooks.h"
++
++#if defined(__SWITCH__)
++// SSSVRecomp-NX 2026-12-11 (T05b): a skipped present never reaches
++// vkQueuePresentKHR, so it is counted here at the RT64 decision site.
++#include "t05b_probe.h"
++#endif
  
-@@ -353,12 +354,14 @@
+ #include "rt64_workload_queue.h"
+ 
+ namespace RT64 {
+@@ -353,12 +360,14 @@
                      drawHook(commandList, swapChainFramebuffer);
                  }
  
@@ -588,6 +691,32 @@ diff --git a/hle/rt64_present_queue.cpp b/hle/rt64_present_queue.cpp
                      commandList->barriers(RenderBarrierStage::NONE, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::PRESENT));
                      commandList->end();
                      const RenderCommandList *commandList = ext.presentGraphicsWorker->commandList.get();
+@@ -421,8 +430,13 @@
+             std::scoped_lock<std::mutex> cursorLock(presentIdMutex);
+             presentId = present.presentId;
+         }
+ 
++#if defined(__SWITCH__)
++        // Progress signal, emitted before the backend present call. Kept as a
++        // separate counter so it is never used as presentation evidence.
++        sssvnx_t05b_present_note_present_id();
++#endif
+         presentIdCondition.notify_all();
+     }
+     
+     void PresentQueue::threadAdvanceBarrier() {
+@@ -510,8 +524,11 @@
+                     continue;
+                 }
+ 
+                 if (skipPresent) {
++#if defined(__SWITCH__)
++                    sssvnx_t05b_present_note_skip();
++#endif
+                     skipInterpolation();
+                     notifyPresentId(present);
+                 }
+                 else {
 diff --git a/hle/rt64_present_queue.h b/hle/rt64_present_queue.h
 --- a/hle/rt64_present_queue.h
 +++ b/hle/rt64_present_queue.h
@@ -822,3 +951,114 @@ diff --git a/hle/rt64_state.cpp b/hle/rt64_state.cpp
  
      void State::advanceWorkload(Workload &workload, bool paused) {
          workload.workloadId = ++workloadId;
+diff --git a/render/rt64_framebuffer_renderer.cpp b/render/rt64_framebuffer_renderer.cpp
+--- a/render/rt64_framebuffer_renderer.cpp
++++ b/render/rt64_framebuffer_renderer.cpp
+@@ -14,8 +14,14 @@
+ #include "shared/rt64_raster_params.h"
+ 
+ #include "rt64_descriptor_sets.h"
+ #include "rt64_render_worker.h"
++
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_PROBE)
++// SSSVRecomp-NX 2026-12-11 (T05b): execution is recorded where the renderer
++// actually issues the triangle draw, not where the pipeline is selected.
++#include "t05b_probe.h"
++#endif
+ 
+ // TODO: Move to shared.
+ 
+ namespace interop {
+@@ -576,8 +582,12 @@
+                 rasterParams.screenOffset = triangles.screenOffset;
+                 worker->commandList->setGraphicsPushConstants(0, &rasterParams);
+ 
+                 drawCallTriangles(drawCall);
++
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_PROBE)
++                sssvnx_t05b_pipeline_executed(triangles.pipeline);
++#endif
+ 
+                 // Simulate dither noise.
+                 if (triangles.postBlendDitherNoise) {
+                     if (triangles.postBlendDitherNoiseNegative) {
+diff --git a/render/rt64_raster_shader.cpp b/render/rt64_raster_shader.cpp
+--- a/render/rt64_raster_shader.cpp
++++ b/render/rt64_raster_shader.cpp
+@@ -4,8 +4,17 @@
+ 
+ #include "rt64_raster_shader.h"
+ 
+ #include "xxHash/xxh3.h"
++
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_PROBE)
++// SSSVRecomp-NX 2026-12-11 (T05b): record the eight application-created uber
++// states at their real creation sites. The probe only observes; the state
++// bits, thread assignment and pipeline creation order are unchanged.
++#include <chrono>
++#include <thread>
++#include "t05b_probe.h"
++#endif
+ 
+ #include "shaders/RenderParams.hlsli.rw.h"
+ #include "shaders/RasterPSDynamic.hlsl.spirv.h"
+ #include "shaders/RasterPSDynamicMS.hlsl.spirv.h"
+@@ -555,8 +564,13 @@
+     }
+ 
+     RasterShaderUber::~RasterShaderUber() {
+         waitForPipelineCreation();
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_PROBE)
++        // Teardown has entered; the pipeline members are released immediately
++        // after this body. Recorded so a run cannot claim creation forever.
++        sssvnx_t05b_pipeline_destroyed();
++#endif
+     }
+ 
+     void RasterShaderUber::threadCreatePipelines(uint32_t threadIndex) {
+         // Delay the creation of all other pipelines until the first pipeline is created. This can help the
+@@ -571,8 +585,11 @@
+ 
+         for (const PipelineCreation &creation : pipelineThreadCreations[threadIndex]) {
+             uint32_t pipelineIndex = pipelineStateIndex(creation.zCmp, creation.zUpd, creation.cvgAdd);
+ 
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_PROBE)
++            const auto t05bCreateBegin = std::chrono::steady_clock::now();
++#endif
+             if (pipelineIndex == 0) {
+                 firstPipelineMutex.lock();
+                 pipelines[pipelineIndex] = RasterShader::createPipeline(creation);
+                 firstPipelineMutex.unlock();
+@@ -580,8 +597,17 @@
+             }
+             else {
+                 pipelines[pipelineIndex] = RasterShader::createPipeline(creation);
+             }
++
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_PROBE)
++            const auto t05bCreateEnd = std::chrono::steady_clock::now();
++            const uint64_t t05bDurationUs = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t05bCreateEnd - t05bCreateBegin).count());
++            sssvnx_t05b_pipeline_created(pipelineIndex, creation.zCmp ? 1U : 0U, creation.zUpd ? 1U : 0U,
++                creation.cvgAdd ? 1U : 0U, threadIndex,
++                uint64_t(std::hash<std::thread::id>{}(std::this_thread::get_id())),
++                pipelines[pipelineIndex] != nullptr ? 1U : 0U, t05bDurationUs, pipelines[pipelineIndex].get());
++#endif
+         }
+     }
+ 
+     void RasterShaderUber::waitForPipelineCreation() {
+@@ -605,7 +631,13 @@
+             (uint32_t(cvgAdd)       << 2);
+     }
+ 
+     const RenderPipeline *RasterShaderUber::getPipeline(bool zCmp, bool zUpd, bool cvgAdd) const {
+-        return pipelines[pipelineStateIndex(zCmp, zUpd, cvgAdd)].get();
++        const uint32_t pipelineIndex = pipelineStateIndex(zCmp, zUpd, cvgAdd);
++#if defined(__SWITCH__) && defined(SSSVNX_T05B_PROBE)
++        // Selection, not execution: the draw is recorded separately at the
++        // actual command-list draw call.
++        sssvnx_t05b_pipeline_selected(pipelineIndex);
++#endif
++        return pipelines[pipelineIndex].get();
+     }
+ };

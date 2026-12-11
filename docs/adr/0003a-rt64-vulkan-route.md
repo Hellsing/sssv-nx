@@ -108,6 +108,20 @@ are 0003B production items. This is not a schedule promise.
 All five are met as of 2026-12-11. C3, C4, C5, C6, C7 and C8 are **not** part of this
 predicate; they are 0003B gates.
 
+## Subsequent evidence (not part of this predicate)
+
+After the predicate was met, the 0003B gates produced:
+
+| Gate | Result |
+|---|---|
+| C3 pipeline cache | **measured** — 5 fresh-process samples per A/B/D, 5 recreate rounds for C; D cuts the first pipeline from 6.718 s to 2.5–3.35 ms with 8/8 feedback hits; 614,552 B / 4 serialized objects; identical output in every scenario ([results](../m03/t05/pipeline-cache-results.md)) |
+| C5 descriptor churn | **order-B soak PASS** — 110/110 and 1000/1000; app-owned peak 46,144 B → 0; order-A control NOT PERFORMED; driver heap reports zero |
+| C6 specialisation/texture | **PASS (scoped)** — 3 non-default states raw vs respv-baked identical, pixel `(255,0,0,7)`; 6/6 optimized blobs match host SHA and `spirv-val`; 7 N64 formats match the derived oracle; CI/TLUT and production RGBA8 output NOT tested |
+| C8 corpus | **62/62** SPIR-V modules validate |
+| C7 RT64 frame | **NOT PERFORMED** — the route still depends on the T05b platform seam (SDL2 application window, no `__SWITCH__` swapchain arm, volk); see [`c7-boundary.md`](../m03/t05/c7-boundary.md). This is a route-execution qualification, not a predicate change |
+
+This evidence does **not** accept 0003A or 0003B; the owner decides.
+
 ## Acceptance
 
 **Not accepted.** The owner may accept this route when the gate predicate above is met

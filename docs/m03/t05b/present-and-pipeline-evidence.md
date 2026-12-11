@@ -179,11 +179,27 @@ Creation totals match the independent C3 measurement: the first pipeline costs
 reduces this to 2.5–3.35 ms for the first and ~0.045 ms for the rest; the
 production cache is still not implemented.
 
+The raster shader cache can compile a draw-specific `RasterShader` and select
+it after the early frames. The uber selected/executed masks are therefore a
+lower bound on what the application used, not a per-frame count. The textured
+run's 2 uber draws are the quad's two triangles; later/other draws may use a
+specialized pipeline. The C7 predicate is that the eight uber pipelines are
+created by the application, not that every draw selects one.
+
 ## 5. Instrumentation limits and residual risks
 
 - **Snapshot quiescence.** Cross-counter invariants are asserted after the
   present thread is idle (pre-teardown) or after `app->end()` (post-teardown).
   A live per-event snapshot is not a consistent multi-counter view.
+- **Destruction counter scope.** `swapchainDestructions` counts
+  `VulkanSwapChain` objects, not `VkSwapchainKHR` handles. These runs had zero
+  recreations, so the old-handle destruction inside `resize()` was not
+  exercised; a recreation run would need a handle-level counter.
+- **Direct teardown.** The direct frame driver clears the hooks and frees the
+  readback buffer after the last frame's `waitForPresentId` + `waitForIdle`;
+  no present can advance after that point. The runtime driver has an explicit
+  `waitForIdle` before deleting its buffer. The invariant is enforced by the
+  present-id wait, not by a separate swapchain lock.
 - **Failed present.** A failed `vkQueuePresentKHR` would leave the draw
   semaphore signalled; RT64 only grows `drawSemaphores`. This was not
   exercised (zero failures) and remains a production-hardening item.

@@ -332,6 +332,8 @@ T06/M04 and does not accept ADR 0003B.
 
 Frozen path: `out/frozen/m03-t05b-t05c-20261211/` (SHA-256SUMS, CMake cache,
 stage manifest, patch, both NRO/ELF/map pairs and the run directories).
+`SOURCE_COMMIT.txt` records the code commit `9ff3581b4e1c5bbab4e778fbd8b4f1e81f60d99c`;
+`BASE_HEAD.txt` records the starting HEAD `e4ee2325e9d86ba3edceeff77ba72c2593adaf22`.
 
 ### 17.3 Direct presentation and pipeline evidence
 

@@ -261,16 +261,35 @@ real-ucode hash match, which requires actual game content.
 2. **Microcode hash match not exercised.** The synthetic image is rejected by
    the real table; the fixture's symbolic F3DEX install is not production.
    Verifying SSSV's real ucode selection is a T06/M04 content-bringup step.
-3. **Dispatch present pacing.** The dispatch mode uses two different triangle
+3. **Validity semantics.** `valid()` is `app != nullptr` after `setup`; it does
+   not prove the VI surface succeeded, because the swapchain is legitimately
+   empty until the present thread's first resize. Display validity is
+   established by the first successful `vkQueuePresentKHR` (observed in every
+   successful run). A production adapter should add a bounded first-present
+   check and expose a display-valid state separately from construction.
+4. **Dispatch `init_events` failure branch is NOT PERFORMED.** The fail-init
+   run covers adapter construction failure (`InvalidGraphicsAPI`), not a
+   renderer failure discovered on the Runtime gfx thread. The `_Exit(1)` guard
+   in `runtime_driver.cpp` is a fixture safety path; a production Runtime needs
+   a real ordered failure/teardown contract.
+5. **Dispatch readback frame identity.** The capture may correspond to either
+   of the two dispatch frames (frame 1's present or frame 2's). It is a real
+   rendered frame and the pixel oracle applies, but no frame-2 identity is
+   claimed.
+6. **Dispatch present pacing.** The dispatch mode uses two different triangle
    frames; the VI thread's 60 Hz loop and screen hash produce the present. It
    is lifecycle evidence, not a deterministic present-count test. The direct
    frame target provides the exact present counts.
-4. **`checkInterrupts` is a poll.** It ran 4 times, but SP/DP completion is
+7. **`checkInterrupts` is a poll.** It ran 4 times, but SP/DP completion is
    proven by the message queues, not by this callback.
-5. **Video surface only.** The adapter has no audio, input, save or controller
+8. **Mixed C++ standards.** The pinned RT64 core is built at C++17; the
+   Runtime target is C++20 because `renderer_context.hpp` uses `<=>` and
+   `std::u8string`, and the `ultramodern` archive is C++20. No ABI issue was
+   observed; it is recorded as a build-configuration fact.
+9. **Video surface only.** The adapter has no audio, input, save or controller
    integration. Those are outside T05b.
-6. **Production driver/provenance.** Option P remains experimental; C4 and
-   ADR 0003B are unchanged.
+10. **Production driver/provenance.** Option P remains experimental; C4 and
+    ADR 0003B are unchanged.
 
 ## 9. Evidence paths
 

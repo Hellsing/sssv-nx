@@ -306,6 +306,7 @@ add_executable(sssvnx-game
     src/recompui_shim.cpp
     src/runtime_adapter.cpp
     src/runtime_glue.cpp
+    src/plume_capture.cpp
     src/mem_fixture/mem_probe_core.cpp
     "${SSSVNX_UPSTREAM}/src/main/register_overlays.cpp"
     "${SSSVNX_UPSTREAM}/src/main/register_patches.cpp"
@@ -346,6 +347,8 @@ target_include_directories(sssvnx-game PRIVATE
     "${RT64}"
     "${RT64}/contrib"
     "${RT64}/contrib/plume"
+    "${RT64}/contrib/plume/contrib/volk"
+    "${RT64}/contrib/plume/contrib/VulkanMemoryAllocator/include"
     "${RT64}/contrib/hlslpp/include"
     "${RT64}/contrib/imgui"
     "${RT64}/contrib/re-spirv/external/SPIRV-Headers/include"

@@ -45,7 +45,7 @@ checkout is the build source; the patches are the authoritative diff):
 | Patch | SHA-256 | Scope |
 |---|---|---|
 | `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` | `0D573EDB842E170AED99A13035240932B4CA53811DEF7AECF372D0AD155FEC72` | `WindowHandle`, POSIX semaphore branch, `_Exit` |
-| `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` | `24A10DEB1054DA1CF588C326D1422251D49F5E576B7FB6905288F331307E7A75` | Horizon RDRAM allocation, `mem_size` (64 MiB under `__SWITCH__`), thread hooks, renderer-failure join guards |
+| `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` | `AE5AD2FE88A9602988C3D82CCE94CE9D19AA9F4E3FA16FCF85EC984D845F2AFA` | Horizon RDRAM allocation, `mem_size` (64 MiB under `__SWITCH__`), thread hooks, renderer-failure join guards |
 | `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch` | `386F094D90B547D0CAC2DDD0F03EAFCE30FCA2B7F06B0ADABB2D14551D4C76E6` | `RECOMP_FUNC` weak on `__SWITCH__` so recompiled patch functions can interpose on the base functions (applies inside the nested `N64Recomp` tool copy; its headers are used, the tool is not built) |
 
 `0002` is required for T06; see

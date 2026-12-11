@@ -154,7 +154,7 @@ index 090cc42..351c171 100644
 +    }
  }
 diff --git a/ultramodern/src/threads.cpp b/ultramodern/src/threads.cpp
-index 812c556..137ef88 100644
+index 812c556..f034729 100644
 --- a/ultramodern/src/threads.cpp
 +++ b/ultramodern/src/threads.cpp
 @@ -133,6 +133,18 @@ void ultramodern::set_native_thread_priority(ThreadPriority pri) {
@@ -176,3 +176,32 @@ index 812c556..137ef88 100644
  #elif defined(__APPLE__)
  void ultramodern::set_native_thread_name(const std::string& name) {
      if (name.length() > 15) {
+@@ -363,5 +375,7 @@ void ultramodern::cleanup_thread(UltraThreadContext *cur_context) {
+ }
+ 
+ void ultramodern::join_thread_cleaner_thread() {
+-    thread_cleaner_thread.join();
++    if (thread_cleaner_thread.joinable()) {
++        thread_cleaner_thread.join();
++    }
+ }
+diff --git a/ultramodern/src/timer.cpp b/ultramodern/src/timer.cpp
+index 276301b..b9cdff0 100644
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -142,7 +142,15 @@ void timer_thread(RDRAM_ARG1) {
+ 
+ void ultramodern::init_timers(RDRAM_ARG1) {
+     timer_context.thread = std::thread{ timer_thread, PASS_RDRAM1 };
++#if defined(__SWITCH__)
++    // Horizon's newlib pthread_detach returns ENOSYS (the syscall hook is not
++    // installed). Detaching would throw std::system_error on the game-start
++    // thread. Leak one joinable thread handle instead; the timer thread runs
++    // until process exit and the OS reclaims it. See docs/m03/t06/rdram-allocation.md.
++    new std::thread(std::move(timer_context.thread));
++#else
+     timer_context.thread.detach();
++#endif
+ }
+ 
+ uint32_t ultramodern::get_speed_multiplier() {

@@ -21,6 +21,10 @@ namespace RT64 {
     struct Application;
 }
 
+namespace plume {
+    class RenderBuffer;
+}
+
 namespace sssvnx {
     class SwitchRT64Context final : public ultramodern::renderer::RendererContext {
         public:
@@ -48,6 +52,7 @@ namespace sssvnx {
 
         private:
             std::unique_ptr<RT64::Application> app;
+            std::unique_ptr<plume::RenderBuffer> captureBuffer;
             uint8_t *rdram = nullptr;
             uint32_t taskFailures = 0;
             uint32_t activeFallback = 0; // 0=None, 1=F3DEX, 2=S2D, 3=S2DEX

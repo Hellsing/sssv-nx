@@ -70,6 +70,7 @@ namespace {
     std::atomic<bool> g_entrypoint_seen{false};
     std::atomic<bool> g_runtime_returned{false};
     std::atomic<bool> g_first_vi{false};
+    std::atomic<uint64_t> g_first_task_ns{0};
 
     std::string ArgValue(int argc, char **argv, const char *prefix) {
         const size_t length = std::strlen(prefix);
@@ -333,8 +334,13 @@ namespace {
 
 extern "C" void sssvnx_stage(const char *name) {
     g_checks.fetch_add(1, std::memory_order_acq_rel);
-    if ((name != nullptr) && (std::strcmp(name, "entrypoint") == 0)) {
-        g_entrypoint_seen.store(true, std::memory_order_release);
+    if (name != nullptr) {
+        if (std::strcmp(name, "entrypoint") == 0) {
+            g_entrypoint_seen.store(true, std::memory_order_release);
+        }
+        else if (std::strcmp(name, "first-send-dl") == 0) {
+            g_first_task_ns.store(armTicksToNs(armGetSystemTick()), std::memory_order_release);
+        }
     }
     sssvnx_log("STAGE: %s", name != nullptr ? name : "(null)");
 }
@@ -351,6 +357,7 @@ int main(int argc, char **argv) {
 
     mkdir("sdmc:/switch", 0777);
     mkdir(kConfigPath, 0777);
+    mkdir("sdmc:/switch/sssvnx-game/saves", 0777);
     if (!sssvnx::log_open(kLogPath)) {
         sssvnx_log("[log] durable log unavailable; live nxlink only");
     }
@@ -586,10 +593,19 @@ int main(int argc, char **argv) {
     });
 
     std::thread watchdog([&]() {
+        constexpr uint64_t kFirstTaskGraceNs = 15'000'000'000ULL;
         const uint64_t ticks = run_seconds * 10;
         for (uint64_t i = 0; i < ticks; i++) {
             if (g_runtime_returned.load(std::memory_order_acquire)) {
                 return;
+            }
+            const uint64_t task_ns = g_first_task_ns.load(std::memory_order_acquire);
+            if (task_ns != 0) {
+                const uint64_t now_ns = armTicksToNs(armGetSystemTick());
+                if (now_ns >= task_ns && (now_ns - task_ns) >= kFirstTaskGraceNs) {
+                    sssvnx_log("[watchdog] first graphics task grace reached; requesting quit");
+                    break;
+                }
             }
             SleepMilliseconds(100);
         }

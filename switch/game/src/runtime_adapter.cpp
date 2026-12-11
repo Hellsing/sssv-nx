@@ -18,8 +18,9 @@
 #include "hle/rt64_application.h"
 #include "hle/rt64_interpreter.h"
 #include "render/rt64_raster_shader_cache.h"
+#include "rhi/rt64_render_hooks.h"
 #include "shared/rt64_f3d_defines.h"
-
+#include "rt64_platform.h"
 // After the RT64 headers: switch.h pulls sys/select.h, which would shadow
 // hlslpp's select in shared/rt64_hlsl.h.
 #include <switch.h>
@@ -163,6 +164,30 @@ namespace sssvnx {
                 case UnknownGBIFallback::None:
                 default:
                     break;
+            }
+        }
+
+        // T06e frame-attempt evidence: the same swapchain readback the T05b
+        // frame fixture used, but armed only after the first real game task and
+        // mapped exactly once. This is local diagnostic instrumentation at the
+        // RT64 draw site, not a renderer feature.
+        std::atomic<bool> g_captureArmed{false};
+        std::atomic<bool> g_captureRecorded{false};
+        std::atomic<bool> g_captureCopied{false};
+        plume::RenderBuffer *g_captureBuffer = nullptr;
+        uint32_t g_captureWidth = 1280;
+        uint32_t g_captureHeight = 720;
+
+        void CaptureHook(plume::RenderCommandList *commandList, plume::RenderFramebuffer *framebuffer) {
+            if (!g_captureArmed.load(std::memory_order_acquire)) {
+                return;
+            }
+            if (g_captureRecorded.exchange(true, std::memory_order_acq_rel)) {
+                return;
+            }
+            if (plume::CaptureFramebufferColor(commandList, framebuffer, g_captureBuffer,
+                                               g_captureWidth, g_captureHeight)) {
+                // Recorded, not yet executed; update_screen maps after idle.
             }
         }
 
@@ -350,6 +375,20 @@ namespace sssvnx {
 
         sssvnx_stage("renderer-ready");
         app->setFullScreen(true);
+
+        g_captureWidth = 1280;
+        g_captureHeight = 720;
+        captureBuffer = app->device->createBuffer(
+            plume::RenderBufferDesc::ReadbackBuffer(uint64_t(g_captureWidth) * g_captureHeight * 4));
+        if (captureBuffer != nullptr) {
+            g_captureBuffer = captureBuffer.get();
+            RT64::SetRenderHooks(nullptr, CaptureHook, nullptr);
+            sssvnx_log("[renderer] frame-attempt readback buffer ready (%ux%u)",
+                g_captureWidth, g_captureHeight);
+        }
+        else {
+            sssvnx_log("[renderer] frame-attempt readback buffer unavailable");
+        }
     }
 
     SwitchRT64Context::~SwitchRT64Context() {
@@ -408,6 +447,9 @@ namespace sssvnx {
         static std::atomic<bool> first_task{true};
         if (first_task.exchange(false)) {
             sssvnx_stage("first-send-dl");
+            g_captureRecorded.store(false, std::memory_order_release);
+            g_captureCopied.store(false, std::memory_order_release);
+            g_captureArmed.store((g_captureBuffer != nullptr), std::memory_order_release);
         }
 
         const uint32_t ucode = uint32_t(task->t.ucode & 0x3FFFFFF);
@@ -416,6 +458,22 @@ namespace sssvnx {
         sssvnx_log("[renderer] send_dl type=%u ucode=%08X ucode_data=%08X data=%08X size=%u cached=%08X/%08X gbi=%p",
             uint32_t(task->t.type), ucode, ucodeData, dataPointer, uint32_t(task->t.data_size),
             app->interpreter->UCode.textAddress, app->interpreter->UCode.dataAddress, (void *)app->interpreter->hleGBI);
+
+        if ((dataPointer >= 0x800000U) ||
+            (uint32_t(task->t.data_size) > 0x800000U) ||
+            (dataPointer + uint32_t(task->t.data_size) > 0x800000U)) {
+            taskFailures++;
+            sssvnx_stage_failure("display-list-outside-rdram");
+            sssvnx_log("[renderer] FAIL: display list outside 8 MiB RDRAM data=%08X size=%u",
+                dataPointer, uint32_t(task->t.data_size));
+            return;
+        }
+
+        RT64::GBI *detected = app->interpreter->gbiManager.getGBIForUCode(
+            app->core.RDRAM, ucode, ucodeData);
+        sssvnx_log("[renderer] ucode detection=%s detected_id=%d",
+            detected != nullptr ? "hit" : "miss",
+            detected != nullptr ? int(detected->ucode) : -1);
 
         if (task->t.type == M_GFXTASK) {
             UnknownGBIFallback fallback = GetUnknownGbiFallback(rdram, task);
@@ -459,12 +517,58 @@ namespace sssvnx {
         if (app == nullptr) {
             return;
         }
+        static int screenLogs = 0;
+        if (screenLogs < 5) {
+            ultramodern::renderer::ViRegs *vi = ultramodern::renderer::get_vi_regs();
+            sssvnx_log("[renderer] update_screen #%d origin=%08X width=%u status=%08X hstart=%08X vstart=%08X",
+                screenLogs++, vi->VI_ORIGIN_REG, vi->VI_WIDTH_REG, vi->VI_STATUS_REG,
+                vi->VI_H_START_REG, vi->VI_V_START_REG);
+        }
         app->updateScreen();
+
+        if ((g_captureBuffer != nullptr) &&
+            g_captureArmed.load(std::memory_order_acquire) &&
+            g_captureRecorded.load(std::memory_order_acquire) &&
+            !g_captureCopied.load(std::memory_order_acquire)) {
+            // The capture copy is recorded in the draw command list. Wait for
+            // the present queue to finish it before mapping.
+            app->presentQueue->waitForIdle();
+            void *mapped = g_captureBuffer->map();
+            if (mapped != nullptr) {
+                const uint8_t *pixels = static_cast<const uint8_t *>(mapped);
+                const size_t pixel_count = size_t(g_captureWidth) * g_captureHeight;
+                uint32_t nonBlack = 0;
+                uint64_t channel_sum = 0;
+                for (size_t i = 0; i < pixel_count; i++) {
+                    const uint8_t r = pixels[i * 4 + 0];
+                    const uint8_t g = pixels[i * 4 + 1];
+                    const uint8_t b = pixels[i * 4 + 2];
+                    if ((r | g | b) > 8) {
+                        nonBlack++;
+                    }
+                    channel_sum += r + g + b;
+                }
+                g_captureBuffer->unmap();
+                g_captureCopied.store(true, std::memory_order_release);
+                g_captureArmed.store(false, std::memory_order_release);
+                sssvnx_stage("first-frame-readback");
+                sssvnx_log("FRAME: attempt=1 readback=1 nonblack=%u total=%u channel_sum=%llu",
+                    nonBlack, uint32_t(pixel_count), static_cast<unsigned long long>(channel_sum));
+            }
+            else {
+                g_captureArmed.store(false, std::memory_order_release);
+                sssvnx_stage_failure("first-frame-readback-map");
+                sssvnx_log("FRAME: attempt=1 readback=0 map=failed");
+            }
+        }
     }
 
     void SwitchRT64Context::shutdown() {
         if (app != nullptr) {
             sssvnx_log("[renderer] shutdown begin app=%p", (void *)app.get());
+            RT64::SetRenderHooks(nullptr, nullptr, nullptr);
+            g_captureBuffer = nullptr;
+            captureBuffer.reset();
             app->end();
             app.reset();
             sssvnx_log("[renderer] shutdown end");

@@ -57,7 +57,6 @@ namespace sssvnx {
         private:
             std::unique_ptr<RT64::Application> app;
             uint8_t *rdram = nullptr;
-            bool requestedUnsupportedApi = false;
             uint32_t fixtureTaskFailures = 0;
             uint64_t creationThreadId = 0;
     };

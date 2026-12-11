@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 
 #include "ultramodern/ultramodern.hpp"
 
@@ -30,13 +31,17 @@ extern "C" void sssvnx_runtime_set_game_started(int value) {
 }
 
 // Declared by ultramodern/src/threads.cpp. Never called for a graphics-only
-// fixture; defined so the archive links and a future non-gfx task fails loudly.
+// fixture; a non-gfx task is a fixture failure, so abort instead of logging and
+// letting the run report PASS.
 void run_thread_function(uint8_t *rdram, uint64_t addr, uint64_t sp, uint64_t arg) {
     (void)rdram;
     (void)sp;
     (void)arg;
     sssvnx_log("FAIL: run_thread_function reached (addr=%llu); fixture submits graphics tasks only",
         static_cast<unsigned long long>(addr));
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::abort();
 }
 
 namespace ultramodern {

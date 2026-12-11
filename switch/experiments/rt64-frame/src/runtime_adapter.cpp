@@ -160,7 +160,7 @@ namespace sssvnx {
 
     SwitchRT64Context::SwitchRT64Context(uint8_t *rdram_, ultramodern::renderer::WindowHandle windowHandle,
                                          bool developerMode, const RuntimeAdapterOptions &options)
-        : rdram(rdram_), requestedUnsupportedApi(options.forceUnsupportedApi) {
+        : rdram(rdram_) {
         static uint8_t dummyRomHeader[0x40] = {};
         creationThreadId = uint64_t(std::hash<std::thread::id>{}(std::this_thread::get_id()));
 

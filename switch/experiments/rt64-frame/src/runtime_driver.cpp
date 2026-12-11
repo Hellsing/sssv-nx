@@ -71,6 +71,7 @@ namespace sssvnx {
         std::atomic<SwitchRT64Context *> g_dispatchContext{nullptr};
         std::atomic<bool> g_dispatchCaptureReady{false};
         std::atomic<bool> g_dispatchUcodeRejected{false};
+        std::atomic<bool> g_dispatchPipelinesReady{false};
         RuntimeAdapterOptions g_options;
 
         // Fixture-only microcode priming. The adapter itself never selects a
@@ -319,9 +320,9 @@ namespace sssvnx {
 
             T05bPipelineStats pipeline = {};
             sssvnx_t05b_pipeline_snapshot(&pipeline);
-            sssvnx_log("[i] %s pipelines: created=0x%02X selected=0x%02X executed=0x%02X draws=%u entries=%u teardown=%u",
+            sssvnx_log("[runtime] %s pipelines: created=0x%02X selected=0x%02X executed=0x%02X draws=%u entries=%u teardown=%u epoch=%u",
                 label, pipeline.createdMask, pipeline.selectedMask, pipeline.executedMask,
-                pipeline.drawCalls, pipeline.entryCount, pipeline.destroyed);
+                pipeline.drawCalls, pipeline.entryCount, pipeline.destroyed, pipeline.epoch);
             for (uint32_t i = 0; i < 8; i++) {
                 const T05bPipelineState &entry = pipeline.entries[i];
                 sssvnx_log("[i] %s pipeline[%u] state=%u zCmp=%u zUpd=%u cvgAdd=%u thread=%u success=%u dur_us=%llu selected=%u executed=%u",
@@ -413,8 +414,20 @@ namespace sssvnx {
         LogCheck(result, QueryWindowExtent(windowWidth, windowHeight),
             "default NWindow extent %ux%u", windowWidth, windowHeight);
         app->sharedQueueResources->setSwapChainSize(windowWidth, windowHeight);
-        LogCheck(result, WaitForUberPipelines(45000), "eight RasterShaderUber pipelines created through Application::setup");
+        const bool pipelinesReady = WaitForUberPipelines(45000);
+        LogCheck(result, pipelinesReady, "eight RasterShaderUber pipelines created through Application::setup");
         LogSnapshot("after-setup");
+        if (!pipelinesReady) {
+            // Do not enter send_dl: processDisplayLists would block in
+            // State::fullSync waiting for pipelines that never appeared.
+            LogCheck(result, false, "adapter stopped before draw: pipeline creation incomplete");
+            TeardownCapture(app);
+            context.reset();
+            std::free(g_rdram);
+            g_rdram = nullptr;
+            sssvnx_log("RESULT: FAIL checks=%u failures=%u", result.checks, result.failures);
+            return result;
+        }
 
         if (!SetupCapture(app, windowWidth, windowHeight)) {
             LogCheck(result, false, "readback capture setup");
@@ -484,15 +497,22 @@ namespace sssvnx {
 
         T05bPresentationStats present = {};
         sssvnx_t05b_present_snapshot(&present);
-        LogCheck(result, present.presentCalls >= expectedPresents,
-            "adapter present calls=%u expected>=%u", present.presentCalls, expectedPresents);
+        LogCheck(result, present.presentCalls == expectedPresents,
+            "adapter present calls=%u expected=%u", present.presentCalls, expectedPresents);
         LogCheck(result, present.presentFailed == 0, "adapter present failures=%u", present.presentFailed);
-        LogCheck(result, present.readbackCopies >= expectedPresents, "adapter readback copies=%u", present.readbackCopies);
+        LogCheck(result, present.presentSkipped == 0, "adapter present skips=%u", present.presentSkipped);
+        LogCheck(result, present.acquireFailed == 0, "adapter acquire failures=%u", present.acquireFailed);
+        LogCheck(result, (present.presentSuccess + present.presentSuboptimal) == present.presentCalls,
+            "adapter present classification ok=%u sub=%u calls=%u",
+            present.presentSuccess, present.presentSuboptimal, present.presentCalls);
+        LogCheck(result, present.readbackCopies == expectedPresents,
+            "adapter readback copies=%u expected=%u", present.readbackCopies, expectedPresents);
         T05bPipelineStats pipeline = {};
         sssvnx_t05b_pipeline_snapshot(&pipeline);
         LogCheck(result, pipeline.createdMask == 0xFF, "adapter uber created mask=0x%02X", pipeline.createdMask);
         LogCheck(result, pipeline.selectedMask != 0, "adapter uber selected mask=0x%02X", pipeline.selectedMask);
         LogCheck(result, pipeline.executedMask != 0, "adapter uber executed mask=0x%02X", pipeline.executedMask);
+        const uint32_t taskFailures = adapter->FixtureTaskFailures();
         LogSnapshot("pre-teardown");
 
         result.red = lastStats.red;
@@ -511,6 +531,14 @@ namespace sssvnx {
             "no present after adapter workload (calls=%u before=%u)", afterTeardown.presentCalls, present.presentCalls);
         LogCheck(result, afterTeardown.swapchainDestructions >= 1,
             "adapter swapchain destroyed at teardown (count=%u)", afterTeardown.swapchainDestructions);
+        T05bPipelineStats pipelinesAfter = {};
+        sssvnx_t05b_pipeline_snapshot(&pipelinesAfter);
+        LogCheck(result, pipelinesAfter.destroyed >= 1,
+            "adapter uber teardown reached (count=%u)", pipelinesAfter.destroyed);
+        LogCheck(result, !g_capture.armed.load(std::memory_order_acquire),
+            "adapter capture disarmed at teardown");
+        LogCheck(result, taskFailures == 0,
+            "adapter send_dl task failures=%u", taskFailures);
         LogSnapshot("post-teardown");
 
         std::free(g_rdram);
@@ -569,8 +597,9 @@ namespace sssvnx {
             // pipelines finish; wait here so SP/DP completion is not mistaken
             // for a stalled task.
             sssvnx_log("[runtime] gfx init pipeline wait begin");
-            const bool pipelinesReady = WaitForUberPipelines(45000);
-            sssvnx_log("[runtime] gfx init pipeline wait end ready=%d", pipelinesReady ? 1 : 0);
+            const bool dispatchPipelinesReady = WaitForUberPipelines(45000);
+            g_dispatchPipelinesReady.store(dispatchPipelinesReady, std::memory_order_release);
+            sssvnx_log("[runtime] gfx init pipeline wait end ready=%d", dispatchPipelinesReady ? 1 : 0);
             g_dispatchCaptureReady.store(SetupCapture(app, windowWidth, windowHeight), std::memory_order_release);
         };
         ultramodern::events::set_callbacks(events);
@@ -605,8 +634,30 @@ namespace sssvnx {
             "runtime microcode hash boundary rejected the synthetic image");
         LogCheck(result, g_dispatchCaptureReady.load(std::memory_order_acquire),
             "dispatch readback capture setup on the gfx thread");
+        const bool dispatchPipelinesReady = g_dispatchPipelinesReady.load(std::memory_order_acquire);
+        LogCheck(result, dispatchPipelinesReady, "dispatch pipeline creation complete before task submission");
         result.width = g_capture.width;
         result.height = g_capture.height;
+
+        if (!dispatchPipelinesReady) {
+            // Do not submit a task that would block in State::fullSync waiting
+            // for pipelines that never appeared.
+            LogCheck(result, false, "dispatch stopped before task submission");
+            g_capture.armed.store(false, std::memory_order_release);
+            if ((adapter != nullptr) && (adapter->FixtureApplication() != nullptr)) {
+                TeardownCapture(adapter->FixtureApplication());
+            }
+            ultramodern::quit();
+            ultramodern::join_event_threads();
+            sssvnx_runtime_set_game_started(0);
+            g_dispatchContext.store(nullptr, std::memory_order_release);
+            std::free(g_rdram);
+            g_rdram = nullptr;
+            result.frame_ok = false;
+            result.dispatch_ok = false;
+            sssvnx_log("RESULT: FAIL checks=%u failures=%u", result.checks, result.failures);
+            return result;
+        }
 
         OSTask *task = reinterpret_cast<OSTask *>(g_rdram + kTaskAddress);
         auto submitAndWait = [&](const char *label) {
@@ -638,19 +689,15 @@ namespace sssvnx {
             return spDone && dpDone;
         };
 
-        // Frame 1 establishes content; frame 2 changes it so the VI thread's
-        // screen hash detects a difference and emits the present we capture.
-        if (textured) {
-            synthetic::BuildTexturedDisplayList(g_rdram);
-        }
-        else {
-            synthetic::BuildDisplayList(g_rdram, 80, true);
-        }
+        // Frame 1 is a red fill only; frame 2 changes the content and is the
+        // frame the oracle checks. A captured frame 1 (red fill) would fail the
+        // textured-region / white-triangle predicates, so a PASS proves the
+        // captured present belongs to frame 2.
+        synthetic::BuildDisplayList(g_rdram, 0, false);
         LogCheck(result, submitAndWait("frame1"), "frame 1 SP/DP completion messages received");
 
         if (textured) {
             synthetic::BuildTexturedDisplayList(g_rdram);
-            reinterpret_cast<uint16_t *>(g_rdram + kTextureAddress)[0] ^= 0xFFFF;
         }
         else {
             synthetic::BuildDisplayList(g_rdram, 40, true);
@@ -719,7 +766,29 @@ namespace sssvnx {
         ultramodern::join_event_threads();
         sssvnx_log("[runtime] join_event_threads end");
         sssvnx_runtime_set_game_started(0);
-        result.dispatch_ok = true;
+
+        T05bPresentationStats afterTeardown = {};
+        sssvnx_t05b_present_snapshot(&afterTeardown);
+        T05bPipelineStats pipelinesAfter = {};
+        sssvnx_t05b_pipeline_snapshot(&pipelinesAfter);
+        LogCheck(result, afterTeardown.presentCalls > 0,
+            "dispatch present calls=%u", afterTeardown.presentCalls);
+        LogCheck(result, afterTeardown.presentFailed == 0,
+            "dispatch present failures=%u", afterTeardown.presentFailed);
+        LogCheck(result, afterTeardown.presentSkipped == 0,
+            "dispatch present skips=%u", afterTeardown.presentSkipped);
+        LogCheck(result, afterTeardown.acquireFailed == 0,
+            "dispatch acquire failures=%u", afterTeardown.acquireFailed);
+        LogCheck(result, (afterTeardown.presentSuccess + afterTeardown.presentSuboptimal) == afterTeardown.presentCalls,
+            "dispatch present classification ok=%u sub=%u calls=%u",
+            afterTeardown.presentSuccess, afterTeardown.presentSuboptimal, afterTeardown.presentCalls);
+        LogCheck(result, afterTeardown.swapchainDestructions >= 1,
+            "dispatch swapchain destroyed at teardown (count=%u)", afterTeardown.swapchainDestructions);
+        LogCheck(result, pipelinesAfter.destroyed >= 1,
+            "dispatch uber teardown reached (count=%u)", pipelinesAfter.destroyed);
+        LogCheck(result, !g_capture.armed.load(std::memory_order_acquire),
+            "dispatch capture disarmed at teardown");
+        result.dispatch_ok = (result.failures == 0);
 
         g_dispatchContext.store(nullptr, std::memory_order_release);
         std::free(g_rdram);

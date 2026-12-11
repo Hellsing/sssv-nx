@@ -33,8 +33,9 @@ Option P is a probe, not a production dependency.
    twice. Raw logs in `out/hil/evidence/20261211-rt64-vk/`.
 3. **Two driver-relevant findings:**
    - Pipeline creation dominates: **569.68 ms** for the largest raster pipeline,
-     against **0.060 ms** submit+fence and **5.6 µs** per dispatch. A pipeline
-     cache is required for usable first-frame behaviour.
+     against **0.060 ms** submit+fence and **5.6 µs** per dispatch. There is no
+     `VkPipelineCache` in the backend, so every process run recompiles every
+     pipeline. A pipeline cache is required for usable first-frame behaviour.
    - **Teardown ordering defect:** destroying a descriptor pool before the
      buffers it referenced, then freeing them, hangs NVK. Destroy resources
      before the pool.
@@ -50,7 +51,8 @@ Option P is a probe, not a production dependency.
 - **ADR 0003** — proposed, not accepted.
 - **Descriptor-array dynamic indexing at draw time** — NOT TESTED; the all-zero
   spec-constant raster state never samples the 8,192-entry array.
-- **Runtime raster specialisation** — the pinned blobs carry no `SpecId`.
+- **Runtime raster specialisation** — the blobs carry `SpecId` 0–4 and are
+  specializable; only the compiled default state was executed.
 - **Full F3DEX/S2D/S2DEX rendering** — not inferred from these fixtures.
 - **T06** (full stub link) and **M04** — not started.
 

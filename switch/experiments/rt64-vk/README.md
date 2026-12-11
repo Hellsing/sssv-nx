@@ -30,9 +30,10 @@ presentation path.
 | V04-4 | `FullScreenVS` + `VideoInterfacePSRegular` | sampled image + sampler + push constants | output = input RGB, alpha forced to 1.0, gamma 1.0 |
 | V04-5 | `RasterVSSpecConstant` + `RasterPSSpecConstant` | 4 sets: 66-range common (19 SSBO, 4 storage texel, 22 storage image, 18 immutable samplers), 2x8192 sampled images, 3-range framebuffer | every pixel `(0,0,0,7)`; second attachment stays at its clear value |
 
-The raster state is fixed by the blob: every `RenderParams` spec constant
-defaults to zero and carries no `SpecId`, so otherMode/colorCombiner/flags are
-zero. The derivation of `(0,0,0,7)` from the zero state is in the comment above
+The raster state is fixed by the blob's compiled defaults: `RenderParams` spec
+constants (`SpecId` 0–4 in the PS, 0/1/4 in the VS) all default to zero, so
+otherMode/colorCombiner/flags are zero. The probe does not override them. The
+derivation of `(0,0,0,7)` from the zero state is in the comment above
 `v04_raster()`.
 
 ## Build

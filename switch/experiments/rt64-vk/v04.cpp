@@ -1065,8 +1065,9 @@ v04_video_interface(const V03Layouts *L)
 /* ----------------------------------------------------------------------- */
 
 /*
- * State: every RenderParams spec constant in the pinned blob defaults to zero
- * and carries no SpecId decoration, so the state is fixed at
+ * State: the pinned blob's RenderParams spec constants carry SpecId 0..4 in the
+ * PS (0/1/4 in the VS) and default to zero. The probe creates the pipeline with
+ * those defaults and does not override them, so the state under test is
  *   otherMode = 0 (1-cycle, no alpha compare, coverage-destination clamp)
  *   colorCombiner = 0 (every mux selects COMBINED, initialised to 0)
  *   flags = 0 (no texture, no culling, no dithering)

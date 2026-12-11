@@ -153,8 +153,10 @@ What this changes in the analysis above:
   text:
   1. **Pipeline creation dominates cost.** The largest raster pipeline
      (4 sets, 2×8,192 sampled images, 282 KB SPIR-V) takes ~570 ms to create;
-     a submit+fence round-trip is 60 µs and a dispatch 5.6 µs. A pipeline cache
-     or ubershader budget is required.
+     a submit+fence round-trip is 60 µs and a dispatch 5.6 µs. There is no
+     `VkPipelineCache` in `plume_vulkan.cpp` or RT64's render layer, so a fresh
+     process recompiles every pipeline. A pipeline cache or ubershader budget is
+     required.
   2. **Teardown ordering defect.** Destroying a descriptor pool before the
      buffers it referenced, then freeing those buffers, hangs the driver. Both
      orders are legal Vulkan; destroying resources before the pool completes.

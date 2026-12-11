@@ -86,13 +86,15 @@ is a capacity, not 8,192 textures.
 | V04-4 | `FullScreenVS` + `VideoInterfacePSRegular` | **PASS** | 4×4 output equals the source RGB with alpha forced to 1.0, gamma 1.0 |
 | V04-5 | `RasterVSSpecConstant` + `RasterPSSpecConstant` | **PASS** | pipeline created with 66 + 8192 + 8192 + 3 ranges; all 1024 pixels `(0,0,0,7)`; second attachment all `(255,255,255,255)` |
 
-V04-5's expected colour is derived, not recorded: the pinned spec-constant blob
-carries no `SpecId` decorations and every `RenderParams` spec constant defaults
-to zero, so otherMode and the colour combiner are zero. The combiner's
+V04-5's expected colour is derived, not recorded: the `RenderParams` spec
+constants in the pinned blob carry `SpecId` 0–4 (PS) and 0/1/4 (VS) and default
+to zero. The probe creates the pipeline with those defaults and does not
+override them, so otherMode and the colour combiner are zero. The combiner's
 `(combined - combined) * combined + combined` with an initial zero gives
 `(0,0,0,0)`; the blender with a zero otherMode returns RGB 0 and alpha 1; and
 coverage-destination CLAMP writes `min(8/255, 7/255) = 7/255`. The observed
-`(0,0,0,7)` is exactly that.
+`(0,0,0,7)` is exactly that. **Runtime specialization was not varied**: the
+blobs are specializable, but this fixture only proves the default state.
 
 **Oracle corrected by observation (V04-5j).** The PS declares its two outputs as
 `Location 0 Index 0/1`. The first expectation was that index 1 is dual-source
@@ -156,7 +158,9 @@ Actionable finding: **the cost is in pipeline creation, not in submission.**
 The largest RT64 raster pipeline costs ~570 ms to create, while a submit+fence
 round-trip is 60 µs and a dispatch is 5.6 µs. RT64's ubershader strategy limits
 how many pipelines are created, but any per-state specialization strategy must
-budget ~0.5 s per raster variant at first use. A shader/pipeline cache would be
+budget ~0.5 s per raster variant at first use. **There is no `VkPipelineCache`
+in `plume_vulkan.cpp` or in RT64's render layer** (`git grep PipelineCache` →
+no match), so a fresh process recompiles every pipeline. A pipeline cache is
 required for acceptable first-frame behaviour.
 
 ## 7. Defects found and corrected during the work
@@ -200,12 +204,26 @@ must be fixed) before production integration.
 
 ## 9. Artifacts
 
+Source revision of the probe: **`fe5dc98`** (`switch/experiments/rt64-vk/`).
+
 | Artifact | Size | SHA-256 |
 |---|---|---|
-| `out/rt64-vk/rt64-vk.nro` (second run) | 12,337,208 | `0C95B58A…18C57C9E` |
-| `out/rt64-vk/rt64-vk.nro` (first full PASS) | 12,337,208 | `D97F9838…65C35C7` |
+| Tested NRO, second run (on the console's SD card) | 12,337,208 | `0C95B58A…18C57C9E` |
+| Tested NRO, first full PASS | 12,337,208 | `D97F9838…65C35C7` |
 | Raw log, first PASS | 9,211 B | `88C537DD…8ECD70` |
 | Raw log, second PASS | 9,555 B | `FED17041…D5CA2B33` |
+
+The two NRO hashes differ because the second build added V05 instrumentation, not
+because behaviour changed. A later comment-only edit and rebuild produced a third
+hash (`97EEB9F4…`): the probe is compiled with `-g`, so shifting line numbers
+changes the debug line table and the binary. Identify a tested artifact by its
+recorded hash and keep that exact file, not "the newest build in `out/`".
+
+The tested NRO remains on the console's SD card. The host `out/rt64-vk/rt64-vk.elf`
+and `.map` were overwritten by the later rebuild, so they match the current
+sources rather than the tested binary; the tested ELF is reproducible from
+`fe5dc98` with the recorded build command. No evidence is lost, but a future run
+should archive the ELF and map next to the NRO hash.
 
 Pinned shader blob SHA-256 (from `<upstream>/build-m02/src/shaders/`):
 
@@ -246,8 +264,11 @@ Remaining unverified:
 
 1. Dynamic indexing into the 8,192-entry sampled-image array **at draw time**
    (the all-zero spec-constant state never samples).
-2. Runtime specialization of raster state (the pinned blobs carry no `SpecId`).
-3. Pipeline caching and first-frame cost budget (570 ms per raster variant).
+2. Runtime specialization of raster state: the blobs are specializable
+   (`SpecId` 0–4) but only the compiled default state was executed, so the
+   per-state pipeline path is untested.
+3. Pipeline caching and first-frame cost budget (570 ms per raster variant;
+   no `VkPipelineCache` exists in the backend).
 4. The destruction-order driver defect above.
 5. Full game rendering: F3DEX, S2D and S2DEX coverage is **not inferred** from
    these fixtures.

@@ -1,5 +1,11 @@
 # M03-T05 recovery — comparative renderer feasibility, NVK-first
 
+> **Gate result, 2026-12-11:** V01–V04 **PASS** and V05 **measured** on the
+> physical console with Option P. Results:
+> [`v03-v04-hardware-results.md`](v03-v04-hardware-results.md). ADR 0003 is
+> still **proposed, not accepted**; the text below is the pre-hardware analysis
+> and is left as written (including its `BLOCKED` status).
+
 - **Status:** investigation complete on the host; **hardware gate not started**.
 - **Date:** 2026-12-10.
 - **Starting checkpoint:** `37e6c97`.

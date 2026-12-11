@@ -81,3 +81,30 @@ Key definitions for the executable: `__SWITCH__`, `NDEBUG`, `_GNU_SOURCE`,
   prefix.
 - `tools/hil/upload_game_data.py` uploads only a `rom/*.z64` file to the fixed
   `/switch/sssvnx-game/rom.z64` destination and prints hashes, not contents.
+
+## 6. Final artifact (2026-12-11)
+
+| Item | Value |
+|---|---|
+| Build ID | `t06-native-1` |
+| ELF | 134,266,960 B, SHA-256 `64647DFDE60840D9E5D5AC00C052B348781CA56F1F2F46068BA3BFE83AA28CDC` |
+| NRO | 18,948,152 B, SHA-256 `3D613325CF82047A5B8B4AF96E7CE6AC2F8D0873AEC0A6B009787BC2188D7D6F` |
+| Map | 11,320,104 B, SHA-256 `F581E2CB85296F0DEAC6B056666C5BE27FFA0DBBEDB669A914EDE5B8743C5E81` |
+| NACP | SHA-256 `A06EFB7D3F4BC8CD1C7492BDC02E783BFE48D18149B6D2297F5BD8EB59D337E6` |
+| Frozen evidence | `out/frozen/m03-t06-20261211/` |
+| Real symbols | `recomp_entrypoint` (W), `func_80125950`, `get_entrypoint_address`, `recomp::start`, `sssvnx::SwitchRT64Context`, `sssvnx_rdram_allocate/release` |
+| Patch selection | `func_80127ED4` and `clear_depth_buffer` resolve from `libsssvnx_game_patches.a(patches.c.obj)`; the base weak definitions are discarded |
+| Libraries in map | `libsssvnx_game_funcs.a`, `libsssvnx_game_patches.a`, `libsssvnx_game_rt64.a`, `libsssvnx_librecomp.a`, `libsssvnx_ultramodern.a`, `libvulkan.a`, `libnx.a` |
+
+The artifact includes the local diagnostic frame-readback hook
+(`plume_capture.cpp`) used to prove the rendered frame content. It is not a
+renderer feature and is compiled only into this experimental target.
+
+## 7. Known build/evidence gaps
+
+- Inputs are existence-checked, not hash-checked. The RT64 pin and stage
+  manifest are verified; the generated funcs/patches, NVK archive, DXC and
+  shader set are not hash-gated by CMake.
+- Source-to-binary reproducibility for the full game target has not been
+  re-run.
+- `switch/game/src/runtime_adapter.*` remains the local-only publication gate.

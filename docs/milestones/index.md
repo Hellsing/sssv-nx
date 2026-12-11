@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile + native game integration | `ACTIVE` | **T06** (native RDRAM allocation, full link, bootstrap, real entrypoint) | Stub NRO ok · runtime libs ok · interface decision ok (ADR 0002) · full RT64 matrix ok · V01–V06 hardware PASS · C3 measured · C5 order-B soak PASS · C6 scoped PASS · C8 62/62 · **C7 PASS — owner observed frozen textured artifact `AC0742F5…` for ~2-3 s** · **T05 CLOSED 2026-12-11** · exit criterion amended (Vulkan route) · T06 active |
+| M03 | ARM64 compile + native game integration | `ACTIVE` | **T06e presentation** — first game frame rendered/read back; `VK_ERROR_DEVICE_LOST` blocks present | Stub NRO ok · runtime libs ok · interface decision ok (ADR 0002) · full RT64 matrix ok · V01–V06 hardware PASS · T05 CLOSED · T06: real link, memory 78/78, real entrypoint, F3DEX hash hit, first display list, frame readback 643,734/921,600 non-black · **presentation blocked** · M04 PENDING |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |

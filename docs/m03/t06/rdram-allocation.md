@@ -160,6 +160,18 @@ but was reported with `checks=0` because the sink matched the line prefix
 without the scanner's leading spaces; that reporting bug is fixed and the
 second run is authoritative.
 
+## 6.2 Real `recomp::start` allocation and timer-thread root cause
+
+Run `t06-game6-20261211-2220` allocated `base=0x1278db000`, 64 MiB, zeroed,
+then printed `Initializing recomp heap at offset 0x01000000 with size
+0x03000000` (48 MiB arena). The first timer-fixed run had failed on the
+game-start thread with `Function not implemented`: newlib's `pthread_detach` on
+Horizon calls an unset `__syscall_thread_detach` and returns `ENOSYS` (0x58),
+so `init_timers`'s `std::thread::detach()` threw. Patch `0002` now leaks one
+joinable timer-thread handle on `__SWITCH__` (the OS reclaims it at process
+exit) and guards the cleaner/event joins with `joinable()`. Desktop behaviour
+is unchanged.
+
 ## 7. Companion runtime patches in the same recorded diff
 
 1. **Thread hooks (`ultramodern/src/threads.cpp`).** `set_native_thread_name`
@@ -172,6 +184,12 @@ second run is authoritative.
    `joinable()` before each join, so a renderer setup failure that never created
    the VI thread still reaches the normal RDRAM release path. Desktop threads
    are always joinable, so Windows/Linux behaviour is unchanged.
+4. **Timer thread (`ultramodern/src/timer.cpp`).** `pthread_detach` is ENOSYS
+   on Horizon; the timer thread is kept joinable but its `std::thread` handle is
+   intentionally leaked (one handle per process) instead of throwing.
+5. **Thread cleaner (`ultramodern/src/threads.cpp`).** `join_thread_cleaner_thread`
+   checks `joinable()` so a failure before `init_thread_cleanup` does not throw
+   in the shutdown path.
 
 ## 8. What is not done here
 

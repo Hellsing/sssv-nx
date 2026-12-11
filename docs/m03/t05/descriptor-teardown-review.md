@@ -2,10 +2,11 @@
 
 - **Date:** 2026-12-11
 - **Finding:** both tested teardown orders are **valid Vulkan**; the observed hang
-  in order A is a **driver-defect candidate**, not an application lifetime
-  violation.
-- **Workaround in force:** destroy resources before the descriptor pool
-  (order B). The normal fixtures use order B.
+  in order A is a **driver-defect candidate with an application-usage confound**,
+  not a clean order comparison.
+- **Workaround in force:** V04-5 uses order B (resources before the pool). V04-1
+  and V04-3 still use pool-before-buffer sequences and completed, so the order
+  alone is not the trigger.
 - **Controlled repro:** **NOT PERFORMED** — intentionally freezing the console is
   not acceptable without a reviewed repro and recovery boundary.
 
@@ -81,6 +82,19 @@ the Vulkan route. It is a workaroundable driver bug:
 - do not destroy a descriptor pool while buffers it referenced are still live if
   the driver is Option P;
 - record the rule in the backend integration notes.
+
+### 4.1 Confound found in review
+
+V04-5 allocated an **update-after-bind descriptor layout from a pool without
+`VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT`**
+(now fixed in `v04.cpp`; V06 always used the correct pool flag). That is invalid
+Vulkan usage (VUID-VkDescriptorSetAllocateInfo-pSetLayouts-03044). The order-A
+hang therefore occurred in a program that also contained an invalid pool/layout
+combination. The order-dependent driver bug is **not proven**; the correct
+classification is "unexplained hang, order-dependent, with an application-usage
+confound". Re-run a minimal order-A repro with a UAB pool under a reviewed
+watchdog before calling it a confirmed driver defect. V04-1/V04-3 completed with
+pool-before-buffer orders, which further weakens "the order alone triggers it".
 
 ## 5. What would confirm the defect
 

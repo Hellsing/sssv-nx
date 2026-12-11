@@ -74,6 +74,15 @@ Separate the numbers:
 - cold process time from warm process time;
 - cache read/write time and cache file size from compile time.
 
+The architecture review added two required dimensions (2026-12-11):
+
+- measure the **eight uber raster pipelines' total** creation time, not only one;
+- measure `respv::Optimizer::run` separately from
+  `vkCreateGraphicsPipelines`, and verify the rewritten SPIR-V is identical
+  across two runs (otherwise the cache key misses);
+- run at `rasterShaderThreads = 1` (the recommended Switch value) and at the
+  default thread count, because V05 timed only a single-threaded call.
+
 ## 3. Experiment design (prepared, not run)
 
 1. Build a probe variant with a graphics pipeline identical in state to V04-5/V06

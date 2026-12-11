@@ -66,7 +66,7 @@ Prepared but **not hardware-tested** as of 2026-12-11:
 | Artifact | Path | SHA-256 | Purpose |
 |---|---|---|---|
 | nxlink self-hash acceptance | `out/nxlink-accept/nxlink-accept.nro` | `33A3E26C…792260EF` | self-SHA-256 + hold |
-| V06 dynamic/dual-source | `out/rt64-vk-v06/rt64-vk.nro` | `2E906661…E5E53023` | genuine DYNAMIC_RENDER_PARAMS |
+| V06 dynamic/dual-source | `out/rt64-vk-v06/rt64-vk.nro` | `0F8891D8…8B8F12AF` | genuine DYNAMIC_RENDER_PARAMS |
 | recovery reboot | `out/reboot/reboot.nro` | `F38B14D0…F0C49F` | `spsmShutdown(true)` |
 
 ## Native deployment and launch — nxlink first

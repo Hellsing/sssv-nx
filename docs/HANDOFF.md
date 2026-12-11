@@ -39,7 +39,7 @@ production dependency. deko3d remains the fallback.
    fallback, restart+launch Sphaira), CLI `nxlink-run`/`netloader`/`reboot`/
    `recover`/`relaunch-sphaira`, MCP tools `switch_nxlink_run`,
    `switch_netloader_status`, `switch_netloader_restore`, `switch_recover`,
-   `switch_reboot`. `self-check` is **25/25**.
+   `switch_reboot`. `self-check` is **26/26**.
 3. **Autonomous restart:** `python tools/hil/switch_hil.py reboot --confirm`
    executed successfully on hardware (service returned at uptime 8 s). The
    nxlink recovery NRO (`out/reboot/reboot.nro`) is built and hashed.
@@ -54,7 +54,7 @@ production dependency. deko3d remains the fallback.
 6. **V06 prepared:** genuine `RasterVSDynamic`/`RasterPSDynamic` fixture drives
    `GPUTile.textureIndex` into `gTextures[8192]` (sparse 0–3 and 8191) and a
    one-attachment dual-source control. Artifact:
-   `out/rt64-vk-v06/rt64-vk.nro`, 12,464,184 B, SHA-256 `9F3438BA…`. **Not run.**
+   `out/rt64-vk-v06/rt64-vk.nro`, 12,476,472 B, SHA-256 `0F8891D8…`. **Not run.**
 7. **Driver provenance:** `docs/m03/t05/driver-provenance.md`. Published hashes
    match; lineage is `nxvk` `switch-mesa-25.0.7` (branch head `96e6e7b`), Mesa
    25.0.7, packaged by `jhuz0/nvk-switch`. Deterministic rebuild is **not**
@@ -66,6 +66,11 @@ production dependency. deko3d remains the fallback.
 9. **Teardown review:** `docs/m03/t05/descriptor-teardown-review.md`. Both orders
    are legal Vulkan; order A's hang is a driver-defect candidate. Workaround:
    resources before the pool.
+10. **Architect review:** `docs/m03/t05/adr-0003-architect-review.md` returns
+    **REVISE**. The route is supported, but ADR 0003 has inconsistent gate
+    predicates and names an untested driver lineage. Recommended split:
+    0003A route (after C1) and 0003B driver/production (withhold until V06,
+    cache measurement, provenance choice, lifetime work).
 
 ## What is not done
 
@@ -75,16 +80,17 @@ production dependency. deko3d remains the fallback.
 - **Pipeline-cache cold/warm numbers** — design only.
 - **Sphaira NXLink freeze / hbmenu fallback** — Sphaira shows "NXLink | Verbunden"
   and stops processing the launch event; hbmenu was investigated but not installed.
-- **ADR 0003** — proposed, not accepted.
+- **ADR 0003** — proposed, not accepted; revise per the architect's C1 before
+  any acceptance. Do not record "V01–V05 passed".
 - **T06** (full stub link) and **M04** — not started.
 - Full F3DEX/S2D/S2DEX rendering is not inferred from synthetic fixtures.
 
 ## Immediate next action
 
-Restore a stable netloader (reboot plus a fresh Sphaira, or hbmenu fallback) and
-run the V06 artifact on hardware. Then hand the corrected evidence to the
-architect/owner for ADR 0003. Do not start T06, production RT64 integration, or
-M04 first.
+Revise ADR 0003 per C1 in the architect review (document-only): align the gate
+with V01/V02/V03 + surviving V04 + V06, move the driver to an open decision,
+qualify G1/G3 and the patch/effort count. Then run V06 when the netloader is
+stable. Do not start T06, production RT64 integration, or M04 first.
 
 ## Control-plane rules
 

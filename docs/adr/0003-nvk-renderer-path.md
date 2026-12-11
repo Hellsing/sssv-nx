@@ -212,3 +212,43 @@ right *shape*, but condition (c) is **not yet satisfied** (V06 unrun) and the
 provenance condition is **traceable but not reproducible**. The owner should
 decide after V06 runs; if V06 exposes the same attachment-1 mapping, the driver
 defect and its workaround must be named explicitly in the acceptance conditions.
+
+---
+
+## Architecture review — 2026-12-11: **REVISE**
+
+An independent ECC `architect` review read the evidence and returned **REVISE**
+(not ACCEPT / ACCEPT WITH CONDITIONS / REJECT / BLOCKED). Full review:
+[`../m03/t05/adr-0003-architect-review.md`](../m03/t05/adr-0003-architect-review.md).
+
+The core finding: this ADR contains three different acceptance predicates
+(§Decision says V01–V05; §Acceptance says V01–V05; the evidence update says after
+V06), and the driver row names a different lineage (`mesa-switch @ 4a04094`) than
+the one actually tested (`nxvk switch-mesa-25.0.7`). The route is supported; the
+document is not acceptable as written.
+
+Recommended split:
+
+- **ADR-0003A — renderer route (RT64 + Vulkan + plume):** can be accepted on the
+  existing evidence, after the document corrections in C1.
+- **ADR-0003B — driver selection and production enablement:** withhold until
+  V06, pipeline-cache measurement, provenance choice and lifetime/churn work.
+
+Conditions, ordered:
+
+| ID | Condition | Status |
+|---|---|---|
+| C1 | Correct the gate, driver row, V04 qualification, G1/G3 scope, patch/effort count and deko3d framing | **open** |
+| C2 | Run V06 (runtime indices, production variable count, one-attachment dual-source) | **blocked by netloader** |
+| C3 | Measure 8 uber pipelines cold/warm, respv separately, thread counts | **NOT PERFORMED** |
+| C4 | Owner chooses Option P (non-reproducible binary) or a reproducible source build | **open** |
+| C5 | Characterize the lifetime defect under production churn; adopt order-B | **workaround only** |
+| C6 | Runtime specialization + texture-decode fixture | **open** |
+| C7 | Minimal RT64 frame (context → uber pipelines → textured draw → present) | **open** |
+| C8 | Archive ELF+map+NRO; record applet type/timestamps/clocks; keep F3DEX/S2D/S2DEX unverified | **open** |
+
+The review also corrected the epistemic status of the old attachment-1 write:
+the withdrawn fixture had two attachments and no dual-source blend state, so the
+observation is **unclassified**, not a confirmed driver defect. V06 decides.
+
+**No acceptance is recorded here.** The owner decides; this ADR remains proposed.

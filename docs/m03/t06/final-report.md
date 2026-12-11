@@ -13,8 +13,7 @@
   lists per run**, presented **569/569** and **1181/1181** VIs with
   `VK_SUCCESS`. The panel-observed artifact `2C2A4CA2…` completed **three
   same-artifact 120 s runs** with `SHUTDOWN: clean` / `APP_EXIT=clean`; the
-  final fixed-source artifact `F14EEB73…` completed **two same-artifact 120 s
-  runs** with the same markers. The owner observed native game rendering on
+  final fixed-source artifact `F14EEB73...` completed **four same-artifact 120 s runs** with the same markers. The owner observed native game rendering on
   the physical panel in run `t06-panel-observe-20261212-2212` (artifact
   `2C2A4CA2…`); the owner confirmed the **same behavior** on the final fixed-source artifact `F14EEB73...` in run `t06-final2-panel2-20261212`. The rendering path is unchanged between the two artifacts (only diagnostic readback teardown,
   parser and trace caps changed). The save-write failure remains a separate
@@ -624,6 +623,7 @@ necessary experiment.
 | `t06-panel-observe-20261212-2212` | `2C2A4CA2...` | same, owner observation | 1262 `send_dl`; 0 Vulkan errors; clean; **owner observed the game** |
 | `t06-final2-r1-20261212` | `F14EEB73...` | final fixed source, no readback, 120 s | 1297 `send_dl`; 0 Vulkan errors; clean |
 | `t06-final2-r2-20261212` | `F14EEB73...` | same | 1254 `send_dl`; 0 Vulkan errors; clean |
+| `t06-final2-panel2-20261212` | `F14EEB73...` | same, owner confirmation | 1278 `send_dl`; 0 Vulkan errors; clean; **owner confirmed same behavior** |
 | `t06-final2-panel-20261212` | `F14EEB73...` | same, not watched | 1295 `send_dl`; 0 Vulkan errors; clean; owner did not watch this run |
 
 ### 21.5 Owner physical-panel observation
@@ -666,7 +666,7 @@ clean application exit.
 
 The Horizon `pthread_detach` `ENOSYS` workaround is unchanged: one joinable
 timer-thread handle is intentionally leaked and RDRAM is retained until process
-exit. The five final 120 s runs (three `2C2A4CA2...`, two `F14EEB73...`)
+exit. The seven final 120 s runs (three `2C2A4CA2...`, four `F14EEB73...`)
 returned through `recomp::start` and logged `SHUTDOWN: clean`; no use-after-free
 was observed. KSEG1/KSEG2 alias analysis
 remains **NOT PERFORMED**; the 64 MiB RDRAM layout is unchanged.
@@ -684,7 +684,7 @@ remains **NOT PERFORMED**; the 64 MiB RDRAM layout is unchanged.
 | G-VI | Genuine game VI presentation | **PASS** | game framebuffers `0x400`/`0x25C00` in the present paths, 569/569 and 1181/1181 presents, owner panel |
 | G-render | Genuine game-frame rendering | **PASS (panel-observed only)** | display lists processed and presented; the owner panel shows game rendering on `2C2A4CA2...` and confirms the same behavior on `F14EEB73...`; no GPU readback, frame capture or image (buffer unsafe) |
 | G-present | Genuine game-frame presentation | **PASS** | actual `vkQueuePresentKHR` success; game-frame association; owner panel on `2C2A4CA2...` and `F14EEB73...` |
-| H | Controlled shutdown + repeatability | **PASS** | five runs (three `2C2A4CA2...`, two `F14EEB73...`), `SHUTDOWN: clean`, `APP_EXIT: clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit and the app returned naturally; save failure remains separate |
+| H | Controlled shutdown + repeatability | **PASS** | seven runs (three `2C2A4CA2...`, four `F14EEB73...`), `SHUTDOWN: clean`, `APP_EXIT: clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit and the app returned naturally; save failure remains separate |
 
 **T06 is COMPLETE for the official A-H matrix.** The save-file write failure
 is an open persistence issue outside the rendering/shutdown predicates and is

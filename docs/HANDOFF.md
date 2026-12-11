@@ -29,8 +29,9 @@ Panel-observed artifact `2C2A4CA243AE39722E34DD307C3C1F213C632F71056EC8EC9B2B966
   `t06-panel-observe-20261212-2212`) with **1250 / 1092 / 1262 real F3DEX
   `send_dl` tasks**, **0 `vkQueueSubmit`/`vkWaitForFences` failures**, and
   **`SHUTDOWN: clean` / `APP_EXIT=clean`** (`forced=0`, `grace=0`);
-- `F14EEB73...`: two same-artifact 120 s runs (`t06-final2-r1`,
-  `t06-final2-r2`) with **1297 / 1254 real tasks**, 0 Vulkan errors and the
+- `F14EEB73...`: four same-artifact 120 s runs (`t06-final2-r1`,
+  `t06-final2-r2`, `t06-final2-panel`, `t06-final2-panel2`) with **1297 / 1254 /
+  1295 / 1278 real tasks**, 0 Vulkan errors and the
   same clean markers. This is the source-matched artifact after the
   diagnostic readback lifetime fix and the `--task-grace=0` parser fix;
 - counter runs: **569/569** and **1181/1181** acquire/present successes,
@@ -106,8 +107,9 @@ Frozen paths:
    then processed 428-1297 real F3DEX tasks per run and presented all VIs.
 4. Added the gated T06 submit/present trace diagnostics and the
    `--task-grace` run-bound override; the production build remains trace-off.
-5. Obtained three same-artifact clean shutdown runs and the owner's physical
-   panel observation of native game rendering.
+5. Obtained seven same-artifact clean shutdown runs (three panel artifact,
+   four final artifact) and the owner's physical-panel observation of native
+   game rendering on both the panel artifact and the final artifact.
 6. Confirmed the readback buffer is unsafe at this memory budget; readback is
    not used as evidence.
 7. Ran the mandated ECC specialist reviews (architect, cpp-reviewer,

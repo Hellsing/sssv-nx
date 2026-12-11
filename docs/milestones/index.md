@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile + native game integration | `ACTIVE` | T07 docs/review/user acceptance; T06 A-H complete | Stub NRO ok; runtime libs ok; interface decision ok (ADR 0002); RT64 matrix ok; V01-V06 hardware PASS; T05 CLOSED; **T06 COMPLETE 2026-12-12**: real link, memory 78/78, real entrypoint, 428-1297 real F3DEX tasks, 569/569 and 1181/1181 VI presents, owner panel observation, five clean shutdowns; readback default-off/unsafe; save writes open; M04 PENDING |
+| M03 | ARM64 compile + native game integration | `ACTIVE` | T07 docs/review/user acceptance; T06 A-H complete | Stub NRO ok; runtime libs ok; interface decision ok (ADR 0002); RT64 matrix ok; V01-V06 hardware PASS; T05 CLOSED; **T06 COMPLETE 2026-12-12**: real link, memory 78/78, real entrypoint, 428-1297 real F3DEX tasks, 569/569 and 1181/1181 VI presents, owner panel observation, seven clean shutdowns; readback default-off/unsafe; save writes open; M04 PENDING |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |

@@ -563,7 +563,7 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] Real F3DEX task GPU execution - **PASS**; 428-1297 real `send_dl` tasks per run, F3DEX `detected_id=6`, no fallback, no device loss after the empty-dummy correction
 - [x] First game-generated frame rendered - **PASS (panel-observed)**; game framebuffers `0x400`/`0x25C00`, 569/569 and 1181/1181 VI presents; GPU readback not used (3.52 MiB buffer hangs teardown)
 - [x] First game-generated frame **presented** - **PASS**; owner observed native game rendering in `t06-panel-observe-20261212-2212`
-- [x] Clean shutdown after a frame (stage H) - **PASS**; five runs (`2C2A4CA2...` three, `F14EEB73...` two), `SHUTDOWN: clean`/`APP_EXIT=clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit; save failure remains separate
+- [x] Clean shutdown after a frame (stage H) - **PASS**; seven runs (`2C2A4CA2...` three, `F14EEB73...` four), `SHUTDOWN: clean`/`APP_EXIT=clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit; save failure remains separate
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03; **superseded at T06** by patch `0003`, which makes `RECOMP_FUNC` weak on `__SWITCH__` so the recompiled patch functions interpose)
 - [ ] Docs updated; governance tree clean (T07)
 - [ ] User accepts M03
@@ -578,9 +578,9 @@ under `out/frozen/m03-t06-20261211/`.
 reproducible device loss was the pre-game **dummy workload fill**, not the
 game's 16-bit VI. The empty reference-port implementation removed it. Final
 panel artifact `2C2A4CA2...`: 1250/1092/1262 real F3DEX tasks, 0 Vulkan errors,
-three clean shutdowns and the owner physical-panel observation (not watched
-on the later artifact). Final fixed-source artifact `F14EEB73...`: 1297/1254
-real tasks, 0 Vulkan errors, two clean shutdowns. Readback is not used (diagnostic
+three clean shutdowns and the owner physical-panel observation. Final
+fixed-source artifact `F14EEB73...`: 1297/1254/1295/1278 real tasks, 0 Vulkan
+errors, four clean shutdowns, and the owner confirmed the same behavior. Readback is not used (diagnostic
 only, default off; 3.52 MiB buffer unsafe); save writes remain failing. M04
 remains `PENDING`.
 

@@ -6,8 +6,9 @@
   GPU execution and presentation are **NOT proven**. There is no verified
   game-generated frame and no T06 panel observation. M04 remains `PENDING`.
 - **Starting HEAD:** `fea53682a4fcf6a6b252c5576a17489c1f9e13a8`.
-- **Final code HEAD for the hardware artifact:** `11c4e5a` (the docs commit
-  that adds this report follows it).
+- **Final code HEAD for the hardware artifact:** `ff94a90` (the control build
+  with the C++ lifetime fixes); the earlier diagnostic frame/device-loss build
+  is `11c4e5a`. The docs commit that adds this report follows.
 - **Frozen evidence:** `out/frozen/m03-t06-20261211/`.
 - **Related:** [T05 closure](../t05/closure-20261211.md) ·
   [memory design](rdram-allocation.md) · [build configuration](build-configuration.md) ·
@@ -126,7 +127,7 @@ Applied corrections from the reviews:
 
 Full record: [`rdram-allocation.md`](rdram-allocation.md). Recorded patch:
 `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch`
-SHA-256 `AE5AD2FE88A9602988C3D82CCE94CE9D19AA9F4E3FA16FCF85EC984D845F2AFA`.
+SHA-256 `39EBEB1CE84FFFF31A10352C68BA30B3FC0BE53C1F1159FE4BA56FAEC032A825`.
 
 - `mem_size` is **64 MiB** under `__SWITCH__`; the desktop 512 MiB KSEG0 commit
   and 4 GiB `PROT_NONE` reservation are not reproduced.
@@ -221,9 +222,12 @@ hang and allowed the real entrypoint to execute.
 
 | Item | Value |
 |---|---|
-| ELF | `64647DFDE60840D9E5D5AC00C052B348781CA56F1F2F46068BA3BFE83AA28CDC` (134,266,960 B) |
-| NRO | `3D613325CF82047A5B8B4AF96E7CE6AC2F8D0873AEC0A6B009787BC2188D7D6F` (18,948,152 B) |
-| Map | `F581E2CB85296F0DEAC6B056666C5BE27FFA0DBBEDB669A914EDE5B8743C5E81` |
+| Diagnostic build (readback) ELF | `64647DFDE60840D9E5D5AC00C052B348781CA56F1F2F46068BA3BFE83AA28CDC` (134,266,960 B) |
+| Diagnostic build NRO | `3D613325CF82047A5B8B4AF96E7CE6AC2F8D0873AEC0A6B009787BC2188D7D6F` (18,948,152 B) |
+| Control build (no readback) ELF | `0C41958FA282E3898B50F6C930143124BF2A935323B40F423AAFB845A5B907C4` |
+| Control build NRO | `3823021CE2BFD25261A2B15E0DFE2354D6280C984535E99654F3FD2A923E357F` |
+| Diagnostic map | `F581E2CB85296F0DEAC6B056666C5BE27FFA0DBBEDB669A914EDE5B8743C5E81` |
+| Control map | `B73B22337D04CA72B82395A1ABBD0EAD61B46171890E300C0575A0E3C5AE1323` |
 | NACP | `A06EFB7D3F4BC8CD1C7492BDC02E783BFE48D18149B6D2297F5BD8EB59D337E6` |
 | Build ID | `t06-native-1` |
 | Launch mode | Application (`AppletType_Application`), title override |
@@ -428,6 +432,7 @@ correctness comparison is M05. No visual-equivalence claim is made.
 - `0003-n64recomp-switch-weak-functions.patch`
 - `runs/t06-game6-20261211-2220/` (device-loss diagnostic; the mapped buffer is not frame proof)
 - `runs/t06-game5-20261211-2200/` (same VI/task, no readback buffer, zero VK errors; grace exit)
+- `runs/t06-norb-20261211-2250/` (no-readback control; same device loss at the first VI presentation)
 - `runs/t06-mem2-20261211-2105/` (78/78 memory fixture)
 - `SOURCE_COMMIT.txt` and `SHA256SUMS.txt`
 

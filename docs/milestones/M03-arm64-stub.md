@@ -1,6 +1,6 @@
 # M03 — ARM64 compile with a stub entrypoint
 
-- **State:** `ACTIVE` — T05 **CLOSED 2026-12-11**; **T06 ACTIVE** (scope amended for the native game integration smoke test)
+- **State:** `ACTIVE` - T05 **CLOSED 2026-12-11**; **T06 COMPLETE 2026-12-12** (official A-H matrix; rendering, VI presentation, panel observation, clean shutdown and repeatability). M03 remains ACTIVE for T07 docs/user acceptance.
 - **Gate type:** cross-compile + link map + symbol audit for T02–T05. **T06 adds an owner-authorized integration smoke test** (T06-D1..D4): the real generated entrypoint executes on hardware, bounded to the startup path. This is not full execution/M04 acceptance.
 - **Owner:** agent for T01–T06; user for T04 decision and T07 acceptance
 
@@ -93,7 +93,7 @@ SSSVRecompiled.nro / .elf
 | T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
 | T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **done** — ADR 0002 accepted (D-16) |
 | T05 | Renderer feasibility gate (Vulkan route) | T04 | **DONE / CLOSED 2026-12-11** — [closure record](../m03/t05/closure-20261211.md) |
-| T06 | Integration smoke test: link, bootstrap, real entrypoint, first graphics-task/frame attempt | T03/T05 | **ACTIVE 2026-12-11** — scope amended by owner; T06a-T06e below |
+| T06 | Integration smoke test: link, bootstrap, real entrypoint, first graphics-task/frame attempt | T03/T05 | **DONE 2026-12-12** - A-H complete; owner panel observation; save writes open separately |
 | T07 | Docs, corrections, closure | all | user accepts |
 
 ---
@@ -560,21 +560,29 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] Horizon RDRAM allocation integrated and executed through `recomp::start` (T06a/C) — 78/78 fixture, base `0x1278db000`
 - [x] Native bootstrap and real game entrypoint execution (T06c/T06d)
 - [x] First real game graphics task **submitted** (T06e) — F3DEX hash hit, display list `0x162B38`, 2,440 B
-- [ ] Real F3DEX task GPU execution — **NOT PROVEN**; device lost at `update_screen #3/#4` before `send_dl`
-- [ ] First game-generated frame rendered/read back — **NOT PROVEN**; the mapped readback buffer's capture submit failed
-- [ ] First game-generated frame **presented** — `VK_ERROR_DEVICE_LOST` (0xFFFFFFFC); the no-readback control also loses the device; no panel observation
-- [ ] Clean shutdown after a frame (stage H) — game5 returned under the first-task grace, not a natural clean shutdown
+- [x] Real F3DEX task GPU execution - **PASS**; 428-1297 real `send_dl` tasks per run, F3DEX `detected_id=6`, no fallback, no device loss after the empty-dummy correction
+- [x] First game-generated frame rendered - **PASS (panel-observed)**; game framebuffers `0x400`/`0x25C00`, 569/569 and 1181/1181 VI presents; GPU readback not used (3.52 MiB buffer hangs teardown)
+- [x] First game-generated frame **presented** - **PASS**; owner observed native game rendering in `t06-panel-observe-20261212-2212`
+- [x] Clean shutdown after a frame (stage H) - **PASS**; five runs (`2C2A4CA2...` three, `F14EEB73...` two), `SHUTDOWN: clean`/`APP_EXIT=clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit; save failure remains separate
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03; **superseded at T06** by patch `0003`, which makes `RECOMP_FUNC` weak on `__SWITCH__` so the recompiled patch functions interpose)
 - [ ] Docs updated; governance tree clean (T07)
 - [ ] User accepts M03
 
-**T06 evidence (2026-12-11).** Full report:
-[`../m03/t06/final-report.md`](../m03/t06/final-report.md). Artifact
-`3D613325…`; frozen under `out/frozen/m03-t06-20261211/`. T06 is **not
-closed**; the real entrypoint, F3DEX hash hit and first display-list submission
-are proven, but the first VI presentation loses the device before the task
-reaches the GPU and the readback buffer is not frame proof. M04 remains
-`PENDING`.
+**T06 evidence (2026-12-11, historical).** The first native integration proved
+the real entrypoint, F3DEX hash hit and first display-list submission, but the
+first VI presentation lost the device before the task reached the GPU; frozen
+under `out/frozen/m03-t06-20261211/`.
+
+**T06 continuation (2026-12-12).** Full record:
+[`../m03/t06/final-report.md`](../m03/t06/final-report.md) ?21. The
+reproducible device loss was the pre-game **dummy workload fill**, not the
+game's 16-bit VI. The empty reference-port implementation removed it. Final
+panel artifact `2C2A4CA2...`: 1250/1092/1262 real F3DEX tasks, 0 Vulkan errors,
+three clean shutdowns and the owner physical-panel observation (not watched
+on the later artifact). Final fixed-source artifact `F14EEB73...`: 1297/1254
+real tasks, 0 Vulkan errors, two clean shutdowns. Readback is not used (diagnostic
+only, default off; 3.52 MiB buffer unsafe); save writes remain failing. M04
+remains `PENDING`.
 
 ---
 

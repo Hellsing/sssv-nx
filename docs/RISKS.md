@@ -25,6 +25,7 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 | R18 | **Vendored `plume_deko3d` drifts from its origin** — carries another project's inline workarounds (`port 166`, `sasrt-nx`, `banjo-nx`, `checkGuards`, `collectRetired`) | M | M | Accepted by necessity: no alternative backend. Re-vendor deliberately, never cherry-pick silently; record the pin in `deps.lock.md` | A re-vendor is executed and diffed |
 | R19 | ~~Patch files and `core.autocrlf=true`~~ — **closed 2026-12-10:** `*.patch` was not pinned to LF, so a Windows checkout rewrote patches to CRLF (`git diff` warned on both). `*.patch eol=lf` added to `.gitattributes` | — | — | **Resolved by pinning**, not by procedure | `git check-attr eol -- docs/m03/patches/*.patch` → `eol: lf` |
 | R20 | **uam is not reentrant** — parallel shader compiles corrupt state | M | **H** | Serialise every uam invocation; never raise the shader build to `--parallel` | Build log showing single-threaded uam |
+| R21 | **Debug readback exhausts console memory** - a 1280x720x4 readback buffer (3.52 MiB) against ~4 MiB free hangs `Application::end()`; the mapped bytes were zero. T06 rendering evidence uses the owner panel observation and present counters instead | M | **H** | Do not put readback in the production path; keep `--no-readback` as the default for game runs; a smaller/scaled capture needs its own budget, lifetime and synchronization design | No readback buffer in accepted T06 runs; readback attempts frozen as invalid |
 
 ---
 

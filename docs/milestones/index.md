@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile + native game integration | `ACTIVE` | **T06 first 16-bit VI presentation** — device lost before the first display list reaches the GPU; no-readback control also loses, so the capture buffer is ruled out | Stub NRO ok · runtime libs ok · interface decision ok (ADR 0002) · full RT64 matrix ok · V01–V06 hardware PASS · T05 CLOSED · T06: real link, memory 78/78, real entrypoint, F3DEX hash hit, first display list **submitted** · `VK_ERROR_DEVICE_LOST` at `update_screen #3/#4` · G not achieved · M04 PENDING |
+| M03 | ARM64 compile + native game integration | `ACTIVE` | T07 docs/review/user acceptance; T06 A-H complete | Stub NRO ok; runtime libs ok; interface decision ok (ADR 0002); RT64 matrix ok; V01-V06 hardware PASS; T05 CLOSED; **T06 COMPLETE 2026-12-12**: real link, memory 78/78, real entrypoint, 428-1297 real F3DEX tasks, 569/569 and 1181/1181 VI presents, owner panel observation, five clean shutdowns; readback default-off/unsafe; save writes open; M04 PENDING |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |
@@ -39,7 +39,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
 | **None for T05** — C7 closed by owner observation 2026-12-11; C4 production driver decision deferred by owner for the experimental integration | — | — |
-| **T06 native integration** — allocation branch, full link, bootstrap and real entrypoint; no external blocker known at session start | M03 | agent |
+| **M03 T07** - docs/review/user acceptance; T06 A-H complete, save writes separate | M03 | agent/user |
 | **C4 production driver** — Option P is experimental; production provenance/source build remains open. Deferred to a later gate, does not block T06 | M03 → release | user |
 | **Option A prerequisites** — MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd; exact request recorded | M03 production candidate | **user** |
 

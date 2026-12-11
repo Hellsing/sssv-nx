@@ -130,6 +130,7 @@ Switch package versions above were recorded 2026-12-10 from `pacman -Q` inside `
 | `Trinalord777/DK64Recomp-NX` | `c8d12fe2` (`nx`) | GPL-3.0 | ⚠️ Patterns yes, code is copyleft |
 | `adumah/MegaMan64Recomp-NX` | `3970135e` | GPL-3.0 | ⚠️ Same |
 | `DomazinUS/RaceWave46-Switch` | `81ff926f` | none | ❌ **README only, no source** |
+| `1weell/RaceWave46-Switch` | `d55ef4b9691529d694fe7357a4e8508e1b4e204e` (branch `switch-port`) | repo `LICENSE`/`COPYING` present; not copied | ✅ **Behavior reference only.** The empty `send_dummy_workload` behavior was adopted with a source pointer; no RaceWave code or binary is copied or linked |
 | `devkitPro/pacman-packages` | — | MIT / zlib | ✅ Package source of truth |
 | `ChanseyIsTheBest/sa2-nx` | `56ecc20d` | GPL-3.0 repo, **MIT** for `plume_deko3d*` | ✅ The deko3d enabler |
 | `masterspike52/reNut` | `fd58b995` | **no license file** | ❌ Do not reuse |

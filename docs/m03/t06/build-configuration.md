@@ -111,3 +111,48 @@ renderer feature and is compiled only into this experimental target.
 - Source-to-binary reproducibility for the full game target has not been
   re-run.
 - `switch/game/src/runtime_adapter.*` remains the local-only publication gate.
+
+## 8. Continuation build (2026-12-12)
+
+The accepted final artifact is built from the same pinned inputs with the
+empty-dummy correction in `switch/game/src/runtime_adapter.cpp`:
+
+```powershell
+$env:DEVKITPRO = 'C:/devkitPro'
+cmake -S switch -B out/t06-final-build -G Ninja `
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/switch/toolchain.cmake" `
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+  -DCMAKE_MAKE_PROGRAM="<VS18>/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe" `
+  -DSSSVNX_BUILD_GAME=ON `
+  -DSSSVNX_RT64_STAGED_DIR="$PWD/out/rt64-frame-final/src" `
+  -DSSSVNX_RT64_SHADER_DIR="C:/Users/laris/OneDrive/Dokumente/SSSV-upstream/build-m02/src" `
+  -DSSSVNX_NVK_SDK="C:/tools/sssv-m03/nvk-sdk/25.0.7-r1" `
+  -DSSSVNX_NVK_COMPAT_INCLUDE="C:/tools/sssv-m03/nvk-sdk/25.0.7-r1-compat/include" `
+  -DSSSVNX_DXC="C:/Users/laris/OneDrive/Dokumente/SSSV-upstream/lib/rt64/src/contrib/dxc/bin/x64/dxc.exe" `
+  -DSSSVNX_T06_TRACE=OFF
+cmake --build out/t06-final-build --target sssvnx-game --parallel 6
+```
+
+| Item | Value |
+|---|---|
+| Final fixed-source NRO | `F14EEB734942FA5D5B4A0EF831D5CA6A545C30B24E3EF8EB63D4ECA3BAC92650` |
+| Final fixed-source ELF | `25978CC0AAB06C235AF5BE5CFBB2A44EDA3547CE6F99E35DF7D07789955B5A92` |
+| Panel-observed precursor NRO | `2C2A4CA243AE39722E34DD307C3C1F213C632F71056EC8EC9B2B966042C554F7` |
+| Panel-observed precursor ELF | `B7963E33D8449D343952F9109A2ABB3B2CC97D4A0CF8499724795900A4802528` |
+| Launch | `--no-readback --seconds=120 --task-grace=0`, Application mode, native nxlink |
+| Frozen evidence | `out/frozen/m03-t06-20261212/` |
+
+`SSSVNX_T06_TRACE` is a **diagnostic-only** option (default `OFF`) that compiles
+`switch/game/src/t06_trace.cpp` and the staged `out/rt64-frame-t06` trace hooks.
+It is not part of the accepted final artifact. `--task-grace=0` disables the
+15 s first-task grace; the 120 s run bound still applies and the application
+returns through `ultramodern::quit()`.
+
+The final artifact was built with the **original** pinned staged RT64
+(`out/rt64-frame-final`, no trace patch) and the empty `send_dummy_workload`.
+The trace staged tree (`out/rt64-frame-t06`) and its `t06_trace` hooks are local
+diagnostic copies only; they are not production dependencies.
+
+The final artifact's `RESULT` is `FAIL` because the save-write failure is
+counted (`failures=1`). The shutdown markers are `SHUTDOWN: clean` and
+`APP_EXIT=clean`; the save failure is a separate persistence issue.

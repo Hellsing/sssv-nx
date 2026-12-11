@@ -1,15 +1,36 @@
 # T06 - native SSSV integration: final report (2026-12-11)
 
-- **Status:** T06 is **not closed**. Stages B-E are proven on hardware. The
+- **Status:** T06 is **not closed** in this historical record. Stages B-E are proven on hardware. The
   first real game graphics task was **submitted**, but the Vulkan device was
   lost during the first VI presentation **before** the task reached the GPU;
   GPU execution and presentation are **NOT proven**. There is no verified
   game-generated frame and no T06 panel observation. M04 remains `PENDING`.
+- **Continuation status (2026-12-12): T06 COMPLETE for the official A-H matrix.**
+  The first-frame blocker was the pre-game dummy workload fill, not the game's
+  16-bit VI. Replacing the desktop frontend's dummy fill with the reference
+  Switch port's empty implementation removed the reproducible
+  `VK_ERROR_DEVICE_LOST`. The game then processed **428-1297 real F3DEX display
+  lists per run**, presented **569/569** and **1181/1181** VIs with
+  `VK_SUCCESS`. The panel-observed artifact `2C2A4CA2…` completed **three
+  same-artifact 120 s runs** with `SHUTDOWN: clean` / `APP_EXIT=clean`; the
+  final fixed-source artifact `F14EEB73…` completed **two same-artifact 120 s
+  runs** with the same markers. The owner observed native game rendering on
+  the physical panel in run `t06-panel-observe-20261212-2212` (artifact
+  `2C2A4CA2…`); the owner did **not** watch the later `F14EEB73…` run, so the
+  panel evidence is associated with `2C2A4CA2…` and the rendering path is
+  unchanged between the two artifacts (only diagnostic readback teardown,
+  parser and trace caps changed). The save-write failure remains a separate
+  open persistence issue (`failures=1`, `RESULT: FAIL`) and is **not** claimed
+  fixed. Readback is not used as evidence: the 3.52 MiB buffer hung
+  `Application::end()` and mapped zero bytes. M04 remains `PENDING`. Full
+  continuation record: §21.
 - **Starting HEAD:** `fea53682a4fcf6a6b252c5576a17489c1f9e13a8`.
+- **Continuation starting HEAD:** `2b9ef5096bef6074febc6f9fab48aba7ff1ea6fb`.
 - **Final code HEAD for the hardware artifact:** `ff94a90` (the control build
   with the C++ lifetime fixes); the earlier diagnostic frame/device-loss build
   is `11c4e5a`. The docs commit that adds this report follows.
-- **Frozen evidence:** `out/frozen/m03-t06-20261211/`.
+- **Frozen evidence:** `out/frozen/m03-t06-20261211/` (historical) and
+  `out/frozen/m03-t06-20261212/` (continuation).
 - **Related:** [T05 closure](../t05/closure-20261211.md) ·
   [memory design](rdram-allocation.md) · [build configuration](build-configuration.md) ·
   [run protocol](run-protocol.md) · [PROGRESS](../../PROGRESS.md)
@@ -73,7 +94,8 @@ T05 was closed on 2026-12-11. Full record:
 
 For T06, the owner additionally reported that the **earlier game runs** left
 the panel black. No T06 frame has a named human panel observation, so no T06
-panel claim is made. The mapped readback buffer in section 11 is **not**
+panel claim is made in this historical section. The 2026-12-12 owner panel
+observation is in §21.5. The mapped readback buffer in section 11 is **not**
 frame evidence because its submit failed with the device.
 
 ## 4. ECC specialist invocations and actionable findings
@@ -127,7 +149,10 @@ Applied corrections from the reviews:
    Horizon while the leaked timer thread exists; `ucode`/`ucode_data` are
    bounds-checked before hashing; the capture buffer is destroyed after
    `Application::end()`; the readback `VkBuffer` handle is validated; partial
-   initialization calls `Application::end()`; `FindRom` uses `error_code`;
+   initialization calls `Application::end()`; **historical:** the capture
+   buffer is now diagnostic-only and leaked rather than destroyed after
+   `Application::end()` because the device allocator is already gone (see
+   §21.6); `FindRom` uses `error_code`;
    the quit/current-game race is gated on Switch.
 
 ## 5. Native RDRAM implementation and invariants
@@ -459,6 +484,10 @@ report. All commits are local.
 
 ## 19. T06 acceptance matrix
 
+> **Historical matrix (2026-12-11).** Superseded by §21.8, which records the
+> 2026-12-12 continuation and the completed A-H result. This section is kept
+> as the failure record.
+
 | Stage | Predicate | Result | Evidence |
 |---|---|---|---|
 | A | T05 formally closed | **PASS** | closure record; owner observation |
@@ -477,6 +506,9 @@ presentation exists, and a clean post-frame shutdown is not proven. M04 is
 still `PENDING`; M05 is the place for the desktop-baseline renderer comparison.
 
 ## 20. Exact next executable task
+
+> **Historical next action (2026-12-11).** Superseded by §21.9; the 16-bit vs
+> 32-bit control was not needed after the dummy-fill root cause was found.
 
 **One action:** isolate the game's **first 16-bit VI presentation** with a
 known-good 32-bit VI control using the same real entrypoint, and add a
@@ -499,3 +531,189 @@ Decision rule:
 Only after a presented frame is recorded should T06e be marked PASS and a
 post-frame clean shutdown (stage H) be attempted. No production driver,
 ADR 0003B, M04 or M05 claim follows from this task.
+
+---
+
+## 21. Continuation 2026-12-12 - root-cause correction and first verified game frame
+
+### 21.1 Starting state and controls
+
+| Item | Value |
+|---|---|
+| Starting HEAD | `2b9ef5096bef6074febc6f9fab48aba7ff1ea6fb`; tree clean |
+| Frozen no-readback control | `3823021CE2BFD25261A2B15E0DFE2354D6280C984535E99654F3FD2A923E357F` |
+| Control reproduction | 3/3 failures: original `t06-norb-20261211-2250`, `t06-repro-norb-a-20261212`, `t06-repro-norb-b-20261212`; `vkQueueSubmit` `VK_ERROR_DEVICE_LOST` at `update_screen #3/#4` before `send_dl` |
+| Rebuilt trace-off control | `B1427B68...` (`t06-notrace-a-20261212`) failed identically |
+| Full trace build | `716BFD3D...` (`t06-trace-a-20261212`) passed to the first task |
+| Counters-only trace | `8BDDC9C9...` (`t06-mask-none-a-20261212`) passed to grace |
+
+The failure is reproducible for the frozen artifact. The trace build passing
+with counters only (no log output) shows the failure is sensitive to timing or
+code layout; the trace is a diagnostic, not the production fix. A
+`workloadMutex` lock around the `updateScreen` framebuffer access was tested
+(`1521F780...`, `t06-lock-a-20261212`) and did **not** fix the failure; it was
+discarded.
+
+### 21.2 Reference-first finding and correction
+
+The dummy VI at `update_screen #1-#4` is the Runtime's own pre-game mode, not
+the game's VI: status `0x311E`, origin `0x700280`/`0x725A80`, width 320,
+`fbAddress` `0x700000`/`0x725800`, `fbSize` 320x240, 16-bit. The Runtime's
+`DummyWorkloadAction` is queued before each `ScreenUpdateAction`
+(`ultramodern/src/events.cpp`).
+
+The pinned desktop frontend implements `send_dummy_workload` by filling a
+320x240 RGBA16 framebuffer (`RecompFrontend/recompui/src/renderer/rt64_render_context.cpp`).
+On Switch/NVK that fill creates overlapping 241-row framebuffers at
+`0x700000`/`0x725800` and drives the framebuffer upload/present path before the
+game owns the VI. The row count follows RT64's inclusive fill semantics:
+`RDP::fillRect` forces `lry |= 3` for `G_CYC_FILL`/`G_CYC_COPY`
+(`lib/rt64/src/hle/rt64_rdp.cpp`), so `240 << 2` becomes 241 rows; the two dummy
+buffers are 0x25800 (153,600) bytes apart while the fill covers
+320x241x2 = 154,240 bytes. The frozen control then loses the device at the
+first pre-game dummy VI updates.
+
+The reference Switch port leaves the dummy workload empty:
+`1weell/RaceWave46-Switch`, branch `switch-port`, revision
+`d55ef4b9691529d694fe7357a4e8508e1b4e204e`,
+`src/rt64_renderer.cpp`, `RT64Context::send_dummy_workload`. The correction
+adopts that empty implementation. The Runtime's dummy VI still presents the
+RDRAM snapshot; the game's genuine VI and framebuffer path is untouched.
+
+**Root-cause status:** the failing *trigger* is confirmed (the dummy fill); the
+exact GPU fault address is not available (`VK_EXT_device_fault` is not exposed
+by this NVK build), so the precise engine-level mechanism remains **partially
+understood**. The correction is the smallest compatible reference behavior, not
+a speculative workaround: without it the pre-game dummy VI updates are a
+device-loss-contaminated path; with it the real game path runs and presents.
+
+### 21.3 Game VI and framebuffer evidence
+
+With the empty dummy, the game's own VI and framebuffers appear:
+
+| Item | Observed |
+|---|---|
+| Game framebuffer addresses | `0x00000400`, `0x00025C00` in the present paths |
+| Present path | `framebuffer`, 320x240, `siz=2` (16-bit), RGBA8 target |
+| Real tasks | `send_dl type=1`, `ucode=0014F1D0`, `ucode_data=0015D710`, `data=00162B38`/`0019E728`, F3DEX `detected_id=6`, no fallback |
+| Real task count | 428-1297 per run |
+
+The VI trace shows a transition to `0x00013006` at the 96-update logging cap,
+but that line still carries the dummy origin `0x00725A80`/`0x00725800`; it is
+**not** cited as the final game VI state. The genuine game output evidence is
+the `present-path=framebuffer` stream at `0x00000400`/`0x00025C00` with nonzero
+workload IDs, plus the owner panel observation.
+
+The 16-bit vs 32-bit controlled experiment from §20 was **not performed**: the
+failure was established as the pre-game dummy fill, not the 16-bit format, and
+the genuine 16-bit game path presented successfully. Constructing a synthetic
+32-bit control would not strengthen the T06 result and was outside the smallest
+necessary experiment.
+
+### 21.4 Hardware results
+
+| Run | Artifact | Configuration | Result |
+|---|---|---|---|
+| `t06-gamecounts-a-20261212` | `FFA1B1B3...` | trace build, counters only, no readback | 428 `send_dl`; **569/569 acquire/present success**; 0 device lost; clean |
+| `t06-gamevi-a-20261212` | `C300E76C...` | trace build, full VI logging, no readback | 971 `send_dl`; **1181/1181 present success**; 0 device lost; clean |
+| `t06-final-r1-20261212` | `2C2A4CA2...` | production, no readback, 120 s | 1250 `send_dl`; 0 Vulkan errors; `SHUTDOWN: clean`; `APP_EXIT=clean` |
+| `t06-final-r2-20261212` | `2C2A4CA2...` | same | 1092 `send_dl`; 0 Vulkan errors; clean |
+| `t06-panel-observe-20261212-2212` | `2C2A4CA2...` | same, owner observation | 1262 `send_dl`; 0 Vulkan errors; clean; **owner observed the game** |
+| `t06-final2-r1-20261212` | `F14EEB73...` | final fixed source, no readback, 120 s | 1297 `send_dl`; 0 Vulkan errors; clean |
+| `t06-final2-r2-20261212` | `F14EEB73...` | same | 1254 `send_dl`; 0 Vulkan errors; clean |
+| `t06-final2-panel-20261212` | `F14EEB73...` | same, not watched | 1295 `send_dl`; 0 Vulkan errors; clean; owner did not watch this run |
+
+### 21.5 Owner physical-panel observation
+
+Run `t06-panel-observe-20261212-2212`, artifact `2C2A4CA2...`, on-card hash
+matched. Owner report (verbatim, 2026-12-12):
+
+> It takes 25 seconds for the game rendering to start. There is "Controller not
+> connected" info present after that at all times at the top of the video output.
+> The rendering is slow, but I see no artefacts so far. If feels like an old PC
+> running a game which it is not powerful enough to run it so it slows down and
+> stutters a bit.
+
+This is an owner observation of native game rendering on the physical panel. It
+is associated with artifact `2C2A4CA2...`. The owner did **not** watch the
+later fixed-source `F14EEB73...` run; the rendering path is unchanged between
+the two artifacts (empty dummy and no readback in both; only diagnostic
+readback teardown, parser and trace caps changed). It does **not** establish
+pixel-perfect equivalence, frame rate, or GPU readback.
+The "Controller not connected" text is the Runtime's input status, not a render
+artifact. The slow/stuttering output is a performance observation, not a
+correctness failure.
+
+### 21.6 Readback and save-file limitations
+
+Readback is **not** used as frame evidence. The 3.52 MiB readback buffer
+(`1280x720x4`) exhausted the remaining system memory; the readback runs stopped
+at `shutdown begin` with no `shutdown end` (a/b timed out, c produced no
+`FRAME` line). Two maps returned all zeros (`nonblack=0`). A map moved after
+`Application::end()` was never exercised and would dereference the destroyed
+device; the final source removes that block and leaks the diagnostic buffer
+instead of destroying it after the device. The no-readback path is the accepted
+path; the owner panel observation is the rendering evidence.
+
+The save-write failure remains: `saves/sssv.n64.us.1.0.bin` fails to write,
+`failures=1`, and the app prints `RESULT: FAIL`. This is a separate persistence
+issue. It is counted and not claimed fixed; it does not affect rendering or the
+clean application exit.
+
+### 21.7 Threading and memory
+
+The Horizon `pthread_detach` `ENOSYS` workaround is unchanged: one joinable
+timer-thread handle is intentionally leaked and RDRAM is retained until process
+exit. The five final 120 s runs (three `2C2A4CA2...`, two `F14EEB73...`)
+returned through `recomp::start` and logged `SHUTDOWN: clean`; no use-after-free
+was observed. KSEG1/KSEG2 alias analysis
+remains **NOT PERFORMED**; the 64 MiB RDRAM layout is unchanged.
+
+### 21.8 Continuation acceptance matrix
+
+| Stage | Predicate | Result | Evidence |
+|---|---|---|---|
+| A | T05 formally closed | **PASS** | T05 closure record; owner observation |
+| B | Native Runtime allocation integrated/executed | **PASS** | 78/78 fixture; real `recomp::start`; final artifact runs |
+| C | Full link with real generated SSSV functions | **PASS** | ELF/map; 34 generated units; patches; NVK/libnx |
+| D | NRO starts, reaches Runtime init | **PASS** | final runs; renderer setup/VI |
+| E | Real game entrypoint executes | **PASS** | `STAGE: entrypoint`; game continues |
+| F | Genuine game graphics task reaches RT64 | **PASS** | 428-1297 real `send_dl`, F3DEX `detected_id=6`, no fallback, after the fix no device loss |
+| G-VI | Genuine game VI presentation | **PASS** | game framebuffers `0x400`/`0x25C00` in the present paths, 569/569 and 1181/1181 presents, owner panel |
+| G-render | Genuine game-frame rendering | **PASS (panel-observed only)** | display lists processed and presented; the owner panel shows game rendering; no GPU readback, frame capture or image (buffer unsafe) |
+| G-present | Genuine game-frame presentation | **PASS** | actual `vkQueuePresentKHR` success; game-frame association; owner panel on `2C2A4CA2...` |
+| H | Controlled shutdown + repeatability | **PASS** | five runs (three `2C2A4CA2...`, two `F14EEB73...`), `SHUTDOWN: clean`, `APP_EXIT: clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit and the app returned naturally; save failure remains separate |
+
+**T06 is COMPLETE for the official A-H matrix.** The save-file write failure
+is an open persistence issue outside the rendering/shutdown predicates and is
+**not** claimed fixed. G-render's evidence is the owner panel observation plus
+the successful game VI presents, not a GPU readback. Readback remains
+unavailable under the current memory budget. M04 remains `PENDING`; no
+production driver, ADR 0003B, M05 or gameplay claim follows.
+
+### 21.9 ECC specialist reviews
+
+The mandated specialists were run against the continuation changes and
+evidence. Their actionable findings were applied:
+
+| Specialist | Key findings | Disposition |
+|---|---|---|
+| `architect` | The empty dummy is consistent with the Runtime VI contract and the reference port; it does not bypass the game's real 16-bit path. Residual risks: RT64's 241-row fill/overlap class remains for any adjacent fill, narrow 16-bit/120 s coverage, the 8 MiB display-list bound, and readback default-on. | Correction **accepted**. The 241-row RT64 behavior is not fixed generally; it is avoided for the pre-game dummy. The 8 MiB display-list bound is retained as a known check. |
+| `cpp-reviewer` | **CRITICAL:** readback buffer destructor ran after `Application::end()` destroyed the device/allocator; the moved map was dead code and would be a UAF if activated; readback was default-on. **MEDIUM:** `presentQueue->presentId` cross-thread read; unbounded present/swapchain logging; `apply_trace_patch.py` default/arbitrary root. | Fixed: readback defaults **off**; the buffer is **leaked** rather than destroyed after the device; the dead map block is removed; the `presentId` read is removed; present/swapchain logs are capped; the patch script is removed. |
+| `code-reviewer` | The tested artifact `2C2A4CA2...` was not the current source; the `--task-grace=0` parser had regressed to 15 s; stale ?3/?19/?20 and the `0x00013006` status association; `1294` came from an unfrozen run; readback wording and the owner-run association needed correction. | Fixed: `--task-grace=0` returns 0 again; final artifact `F14EEB73...` was rebuilt from the fixed source and run twice (1297/1254 tasks, 0 Vulkan errors, clean); docs now use the `present-path` game framebuffers, not `0x13006`; the task range is 428-1297 and the old 1294 count is withdrawn; ?3/?19/?20 are marked historical; the panel evidence is tied to `2C2A4CA2...` and the owner's non-observation of `F14EEB73...` is recorded. |
+| `security-reviewer` | Readback/dead block (fixed); `apply_trace_patch.py` could write an arbitrary tree (removed); unbounded trace (fixed); frozen evidence contains the console LAN address and host paths; trace/stdout interleaving. | Boundary checks passed: no secrets, ROM, generated code, NRO/ELF/map or save data tracked; `out/` ignored; adapter remains local-only. The frozen evidence is local-only and will be redacted/warned before any publication. Trace interleaving is a diagnostic limitation only. |
+
+The architect's residual risks and the code-reviewer's provenance findings are
+recorded as open limitations below; they do not invalidate the tested A-H
+result. The final `F14EEB73...` artifact was rebuilt after the fixes and run
+twice; it was not re-reviewed by every specialist, but the changes are the
+reviewers' requested minimal fixes.
+
+### 21.10 Exact next executable task
+
+**One action:** investigate the save-write failure in the isolated
+`sdmc:/switch/sssvnx-game/saves/` path (open/`copy_file` semantics on Horizon)
+and, if it is a newlib filesystem limitation, add the smallest verified
+Switch-specific finalize path. Do not claim persistence until a save writes and
+a reload reads back. This is a separate persistence task; T06's rendering and
+shutdown evidence is complete.

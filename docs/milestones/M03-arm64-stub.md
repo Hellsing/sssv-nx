@@ -559,10 +559,11 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] Full native application with real generated game code + symbol audit (T06b)
 - [x] Horizon RDRAM allocation integrated and executed through `recomp::start` (T06a/C) — 78/78 fixture, base `0x1278db000`
 - [x] Native bootstrap and real game entrypoint execution (T06c/T06d)
-- [x] First real game graphics task (T06e) — F3DEX hash hit, display list `0x162B38`, 2,440 B
-- [x] First game-generated frame rendered and read back — 643,734/921,600 non-black
-- [ ] First game-generated frame **presented** — `VK_ERROR_DEVICE_LOST` (0xFFFFFFFC); no panel observation
-- [ ] Clean shutdown after a frame (stage H)
+- [x] First real game graphics task **submitted** (T06e) — F3DEX hash hit, display list `0x162B38`, 2,440 B
+- [ ] Real F3DEX task GPU execution — **NOT PROVEN**; device lost at `update_screen #3/#4` before `send_dl`
+- [ ] First game-generated frame rendered/read back — **NOT PROVEN**; the mapped readback buffer's capture submit failed
+- [ ] First game-generated frame **presented** — `VK_ERROR_DEVICE_LOST` (0xFFFFFFFC); the no-readback control also loses the device; no panel observation
+- [ ] Clean shutdown after a frame (stage H) — game5 returned under the first-task grace, not a natural clean shutdown
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03; **superseded at T06** by patch `0003`, which makes `RECOMP_FUNC` weak on `__SWITCH__` so the recompiled patch functions interpose)
 - [ ] Docs updated; governance tree clean (T07)
 - [ ] User accepts M03
@@ -570,7 +571,10 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 **T06 evidence (2026-12-11).** Full report:
 [`../m03/t06/final-report.md`](../m03/t06/final-report.md). Artifact
 `3D613325…`; frozen under `out/frozen/m03-t06-20261211/`. T06 is **not
-closed**; M04 remains `PENDING`.
+closed**; the real entrypoint, F3DEX hash hit and first display-list submission
+are proven, but the first VI presentation loses the device before the task
+reaches the GPU and the readback buffer is not frame proof. M04 remains
+`PENDING`.
 
 ---
 

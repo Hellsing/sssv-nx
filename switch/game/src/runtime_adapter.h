@@ -26,6 +26,10 @@ namespace plume {
 }
 
 namespace sssvnx {
+    // Diagnostic switch for the next control run: disable the frame-readback
+    // buffer and hook entirely so memory pressure from that buffer is removed.
+    void SetFrameReadbackEnabled(bool enabled);
+
     class SwitchRT64Context final : public ultramodern::renderer::RendererContext {
         public:
             SwitchRT64Context(uint8_t *rdram, ultramodern::renderer::WindowHandle windowHandle,

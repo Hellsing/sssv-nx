@@ -21,7 +21,9 @@
 #include "recompiler/context.h"
 #include "recompiler/live_recompiler.h"
 
-extern "C" uint32_t builtin_base_event_index = 0;
+extern "C" {
+    uint32_t builtin_base_event_index = 0;
+}
 
 // Mods are never loaded, so no DynamicLibrary is ever constructed. The pinned
 // ModHandle owns a vector<unique_ptr<DynamicLibrary>> whose element destructor

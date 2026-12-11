@@ -71,6 +71,7 @@ namespace {
     std::atomic<bool> g_runtime_returned{false};
     std::atomic<bool> g_first_vi{false};
     std::atomic<uint64_t> g_first_task_ns{0};
+    std::atomic<bool> g_grace_triggered{false};
 
     std::string ArgValue(int argc, char **argv, const char *prefix) {
         const size_t length = std::strlen(prefix);
@@ -113,12 +114,13 @@ namespace {
         const uint32_t checks = g_checks.load(std::memory_order_acquire);
         const uint32_t failures = g_failures.load(std::memory_order_acquire);
         const bool reached_entrypoint = g_entrypoint_seen.load(std::memory_order_acquire);
-        // A forced watchdog exit is never a pass: it means the game thread did
-        // not return and the process had to be ended. Stage H is separate.
-        const bool pass = !forced && (failures == 0) && reached_entrypoint;
-        sssvnx_log("RESULT: %s entrypoint=%d checks=%u failures=%u forced=%d how=%s",
+        const bool grace = g_grace_triggered.load(std::memory_order_acquire);
+        // A forced or first-task-grace exit is never a pass: the game thread
+        // did not return naturally and stage H is separate.
+        const bool pass = !forced && !grace && (failures == 0) && reached_entrypoint;
+        sssvnx_log("RESULT: %s entrypoint=%d checks=%u failures=%u forced=%d grace=%d how=%s",
             pass ? "PASS" : "FAIL", reached_entrypoint ? 1 : 0, checks, failures,
-            forced ? 1 : 0, how);
+            forced ? 1 : 0, grace ? 1 : 0, how);
     }
 
     bool IsValidRunId(const std::string &text) {
@@ -235,8 +237,13 @@ namespace {
 
     void ShowError(const char *msg) {
         // A message box is a notification, not a controllable shutdown. Log it
-        // and let the caller decide; never claim success on its behalf.
-        sssvnx_log("[error] message_box: %s", msg != nullptr ? msg : "(null)");
+        // and count the known failures that affect the evidence; never claim
+        // success on its behalf.
+        const char *text = msg != nullptr ? msg : "(null)";
+        sssvnx_log("[error] message_box: %s", text);
+        if (std::strstr(text, "save file") != nullptr) {
+            sssvnx_stage_failure("save-write-failed");
+        }
     }
 
     void EntrypointWithStage(uint8_t *rdram, recomp_context *ctx) {
@@ -266,7 +273,7 @@ namespace {
             if (ec) {
                 break;
             }
-            if (!entry.is_regular_file()) {
+            if (!entry.is_regular_file(ec) || ec) {
                 continue;
             }
             std::string extension = entry.path().extension().string();
@@ -376,6 +383,11 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    const bool no_readback = HasFlag(argc, argv, "--no-readback");
+    if (no_readback) {
+        sssvnx::SetFrameReadbackEnabled(false);
+    }
+
     sssvnx_stage("native-entry");
     sssvnx_log("=== SSSVRecomp-NX T06 native SSSV bootstrap ===");
     sssvnx_log("[i] build: %s", SSSVNX_GAME_BUILD_ID);
@@ -403,6 +415,7 @@ int main(int argc, char **argv) {
     sssvnx_log("[i] build: %s applet=%d watchdog=%llu",
         SSSVNX_GAME_BUILD_ID, int(appletGetAppletType()),
         static_cast<unsigned long long>(run_seconds));
+    sssvnx_log("[i] frame readback: %s", no_readback ? "disabled" : "enabled");
 
     if (HasFlag(argc, argv, "--mem-probe")) {
         sssvnx_log("STAGE: memfixture-mode");
@@ -595,6 +608,7 @@ int main(int argc, char **argv) {
     std::thread watchdog([&]() {
         constexpr uint64_t kFirstTaskGraceNs = 15'000'000'000ULL;
         const uint64_t ticks = run_seconds * 10;
+        bool grace_triggered = false;
         for (uint64_t i = 0; i < ticks; i++) {
             if (g_runtime_returned.load(std::memory_order_acquire)) {
                 return;
@@ -603,6 +617,8 @@ int main(int argc, char **argv) {
             if (task_ns != 0) {
                 const uint64_t now_ns = armTicksToNs(armGetSystemTick());
                 if (now_ns >= task_ns && (now_ns - task_ns) >= kFirstTaskGraceNs) {
+                    grace_triggered = true;
+                    g_grace_triggered.store(true, std::memory_order_release);
                     sssvnx_log("[watchdog] first graphics task grace reached; requesting quit");
                     break;
                 }
@@ -613,8 +629,10 @@ int main(int argc, char **argv) {
             return;
         }
 
-        sssvnx_log("[watchdog] run time reached (%llu s); requesting quit",
-            static_cast<unsigned long long>(run_seconds));
+        if (!grace_triggered) {
+            sssvnx_log("[watchdog] run time reached (%llu s); requesting quit",
+                static_cast<unsigned long long>(run_seconds));
+        }
         ultramodern::quit();
 
         const uint64_t grace_ticks = kForcedShutdownGraceMs / 100;
@@ -657,7 +675,12 @@ int main(int argc, char **argv) {
     lifecycle.join();
     watchdog.join();
 
-    if (!g_entrypoint_seen.load(std::memory_order_acquire)) {
+    if (g_grace_triggered.load(std::memory_order_acquire)) {
+        sssvnx_log("SHUTDOWN: grace");
+        sssvnx_log("APP_EXIT=grace");
+        FinalResult("grace", false);
+    }
+    else if (!g_entrypoint_seen.load(std::memory_order_acquire)) {
         sssvnx_stage_failure("entrypoint-not-reached");
         sssvnx_log("SHUTDOWN: start-failed");
         sssvnx_log("APP_EXIT=start-failed");

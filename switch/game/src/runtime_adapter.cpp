@@ -177,17 +177,23 @@ namespace sssvnx {
         plume::RenderBuffer *g_captureBuffer = nullptr;
         uint32_t g_captureWidth = 1280;
         uint32_t g_captureHeight = 720;
+        bool g_readbackEnabled = true;
 
         void CaptureHook(plume::RenderCommandList *commandList, plume::RenderFramebuffer *framebuffer) {
             if (!g_captureArmed.load(std::memory_order_acquire)) {
                 return;
             }
-            if (g_captureRecorded.exchange(true, std::memory_order_acq_rel)) {
+            if (g_captureRecorded.load(std::memory_order_acquire)) {
                 return;
             }
             if (plume::CaptureFramebufferColor(commandList, framebuffer, g_captureBuffer,
                                                g_captureWidth, g_captureHeight)) {
-                // Recorded, not yet executed; update_screen maps after idle.
+                g_captureRecorded.store(true, std::memory_order_release);
+            }
+            else {
+                g_captureArmed.store(false, std::memory_order_release);
+                sssvnx_stage_failure("frame-readback-copy");
+                sssvnx_log("FRAME: buffer-map=0 copy=failed");
             }
         }
 
@@ -290,10 +296,13 @@ namespace sssvnx {
         }
     }
 
+    void SetFrameReadbackEnabled(bool enabled) {
+        g_readbackEnabled = enabled;
+    }
+
     SwitchRT64Context::SwitchRT64Context(uint8_t *rdram_, ultramodern::renderer::WindowHandle windowHandle,
                                          bool developerMode)
-        : rdram(rdram_) {
-        static uint8_t dummyRomHeader[0x40] = {};
+        : rdram(rdram_) {        static uint8_t dummyRomHeader[0x40] = {};
 
         RT64::Application::Core appCore = {};
         appCore.window = (windowHandle.window != nullptr) ? static_cast<NWindow *>(windowHandle.window) : nwindowGetDefault();
@@ -338,56 +347,71 @@ namespace sssvnx {
         app = std::make_unique<RT64::Application>(appCore, appConfig);
         sssvnx_log("[renderer] RT64::Application constructed; setup begin");
 
-        const ultramodern::renderer::GraphicsConfig &config = ultramodern::renderer::get_graphics_config();
-        setApplicationUserConfig(app.get(), config);
-        app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Vulkan;
-        app->userConfig.developerMode = developerMode;
-        app->userConfig.filtering = RT64::UserConfiguration::Filtering::Nearest;
-        // Deterministic baseline: Original scale, Standard colour, no MSAA.
-        // Inheriting the runtime config's enum zero values would select
-        // Automatic colour instead.
-        app->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
-        app->userConfig.resolutionMultiplier = 1;
-        app->userConfig.downsampleMultiplier = 1;
-        app->userConfig.antialiasing = RT64::UserConfiguration::Antialiasing::None;
-        app->userConfig.internalColorFormat = RT64::UserConfiguration::InternalColorFormat::Standard;
-        app->userConfig.displayBuffering = RT64::UserConfiguration::DisplayBuffering::Triple;
-        // Same two RT64 HLE baseline switches the pinned frontend sets for every
-        // launch (not user-facing enhancements).
-        app->enhancementConfig.f3dex.forceBranch = true;
-        app->enhancementConfig.textureLOD.scale = true;
+        try {
+            const ultramodern::renderer::GraphicsConfig &config = ultramodern::renderer::get_graphics_config();
+            setApplicationUserConfig(app.get(), config);
+            app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Vulkan;
+            app->userConfig.developerMode = developerMode;
+            app->userConfig.filtering = RT64::UserConfiguration::Filtering::Nearest;
+            // Deterministic baseline: Original scale, Standard colour, no MSAA.
+            // Inheriting the runtime config's enum zero values would select
+            // Automatic colour instead.
+            app->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
+            app->userConfig.resolutionMultiplier = 1;
+            app->userConfig.downsampleMultiplier = 1;
+            app->userConfig.antialiasing = RT64::UserConfiguration::Antialiasing::None;
+            app->userConfig.internalColorFormat = RT64::UserConfiguration::InternalColorFormat::Standard;
+            app->userConfig.displayBuffering = RT64::UserConfiguration::DisplayBuffering::Triple;
+            // Same two RT64 HLE baseline switches the pinned frontend sets for
+            // every launch (not user-facing enhancements).
+            app->enhancementConfig.f3dex.forceBranch = true;
+            app->enhancementConfig.textureLOD.scale = true;
 
-        sssvnx_log("[renderer] create RendererContext window=%p developer=%d api=%d",
-            (void *)windowHandle.window, developerMode ? 1 : 0, int(app->userConfig.graphicsAPI));
+            sssvnx_log("[renderer] create RendererContext window=%p developer=%d api=%d",
+                (void *)windowHandle.window, developerMode ? 1 : 0, int(app->userConfig.graphicsAPI));
 
-        sssvnx_log("[renderer] Application::setup begin");
-        setup_result = mapSetupResult(app->setup(0));
-        chosen_api = mapGraphicsApi(app->chosenGraphicsAPI);
-        sssvnx_log("[renderer] Application::setup result=%d api=%d app=%p device=%p swapchain=%p",
-            int(setup_result), int(chosen_api), (void *)app.get(), (void *)app->device.get(), (void *)app->swapChain.get());
+            sssvnx_log("[renderer] Application::setup begin");
+            setup_result = mapSetupResult(app->setup(0));
+            chosen_api = mapGraphicsApi(app->chosenGraphicsAPI);
+            sssvnx_log("[renderer] Application::setup result=%d api=%d app=%p device=%p swapchain=%p",
+                int(setup_result), int(chosen_api), (void *)app.get(), (void *)app->device.get(), (void *)app->swapChain.get());
 
-        if (setup_result != ultramodern::renderer::SetupResult::Success) {
-            sssvnx_stage_failure("renderer-setup");
-            app->end();
-            app.reset();
-            return;
+            if (setup_result != ultramodern::renderer::SetupResult::Success) {
+                sssvnx_stage_failure("renderer-setup");
+                app->end();
+                app.reset();
+                return;
+            }
+
+            app->setFullScreen(true);
+
+            g_captureWidth = 1280;
+            g_captureHeight = 720;
+            if (g_readbackEnabled) {
+                captureBuffer = app->device->createBuffer(
+                    plume::RenderBufferDesc::ReadbackBuffer(uint64_t(g_captureWidth) * g_captureHeight * 4));
+            }
+            if (captureBuffer != nullptr) {
+                g_captureBuffer = captureBuffer.get();
+                RT64::SetRenderHooks(nullptr, CaptureHook, nullptr);
+                sssvnx_log("[renderer] frame-attempt readback buffer ready (%ux%u)",
+                    g_captureWidth, g_captureHeight);
+            }
+            else {
+                sssvnx_log("[renderer] frame-attempt readback buffer unavailable/disabled");
+            }
+
+            sssvnx_stage("renderer-ready");
         }
-
-        sssvnx_stage("renderer-ready");
-        app->setFullScreen(true);
-
-        g_captureWidth = 1280;
-        g_captureHeight = 720;
-        captureBuffer = app->device->createBuffer(
-            plume::RenderBufferDesc::ReadbackBuffer(uint64_t(g_captureWidth) * g_captureHeight * 4));
-        if (captureBuffer != nullptr) {
-            g_captureBuffer = captureBuffer.get();
-            RT64::SetRenderHooks(nullptr, CaptureHook, nullptr);
-            sssvnx_log("[renderer] frame-attempt readback buffer ready (%ux%u)",
-                g_captureWidth, g_captureHeight);
-        }
-        else {
-            sssvnx_log("[renderer] frame-attempt readback buffer unavailable");
+        catch (...) {
+            // Application::~Application is empty; the documented teardown order
+            // is Application::end(). Keep the partially initialized renderer
+            // from being destroyed in reverse member order.
+            if (app != nullptr) {
+                app->end();
+                app.reset();
+            }
+            throw;
         }
     }
 
@@ -469,6 +493,14 @@ namespace sssvnx {
             return;
         }
 
+        if ((ucode >= 0x800000U) || (ucodeData >= 0x800000U)) {
+            taskFailures++;
+            sssvnx_stage_failure("ucode-outside-rdram");
+            sssvnx_log("[renderer] FAIL: ucode outside 8 MiB RDRAM text=%08X data=%08X",
+                ucode, ucodeData);
+            return;
+        }
+
         RT64::GBI *detected = app->interpreter->gbiManager.getGBIForUCode(
             app->core.RDRAM, ucode, ucodeData);
         sssvnx_log("[renderer] ucode detection=%s detected_id=%d",
@@ -476,16 +508,23 @@ namespace sssvnx {
             detected != nullptr ? int(detected->ucode) : -1);
 
         if (task->t.type == M_GFXTASK) {
-            UnknownGBIFallback fallback = GetUnknownGbiFallback(rdram, task);
-            if (fallback == UnknownGBIFallback::None) {
-                // SSSV's desktop frontend defaults the Unknown ucode path to
-                // F3DEX; preserve that game-specific policy.
-                fallback = UnknownGBIFallback::F3DEX;
+            if (detected == nullptr) {
+                UnknownGBIFallback fallback = GetUnknownGbiFallback(rdram, task);
+                if (fallback == UnknownGBIFallback::None) {
+                    // SSSV's desktop frontend defaults the Unknown ucode path
+                    // to F3DEX; preserve that game-specific policy.
+                    fallback = UnknownGBIFallback::F3DEX;
+                }
+                if (static_cast<uint32_t>(fallback) != activeFallback) {
+                    ApplyUnknownGbiFallback(app.get(), fallback);
+                    activeFallback = static_cast<uint32_t>(fallback);
+                    sssvnx_log("[ucode] unknown-ucode fallback prepared -> %s (miss path)",
+                        FallbackName(fallback));
+                }
             }
-            if (static_cast<uint32_t>(fallback) != activeFallback) {
-                ApplyUnknownGbiFallback(app.get(), fallback);
-                activeFallback = static_cast<uint32_t>(fallback);
-                sssvnx_log("[ucode] unknown-ucode compatibility fallback -> %s", FallbackName(fallback));
+            else {
+                sssvnx_log("[ucode] hash hit id=%d; unknown fallback slot not used",
+                    int(detected->ucode));
             }
         }
 
@@ -551,8 +590,11 @@ namespace sssvnx {
                 g_captureBuffer->unmap();
                 g_captureCopied.store(true, std::memory_order_release);
                 g_captureArmed.store(false, std::memory_order_release);
-                sssvnx_stage("first-frame-readback");
-                sssvnx_log("FRAME: attempt=1 readback=1 nonblack=%u total=%u channel_sum=%llu",
+                sssvnx_stage("frame-buffer-mapped");
+                // The copy execution is NOT proven here. The first game run
+                // lost the device before the capture submit; these bytes are a
+                // mapped buffer, not a verified presented frame.
+                sssvnx_log("FRAME: buffer-map=1 copy=unproven nonblack=%u total=%u channel_sum=%llu",
                     nonBlack, uint32_t(pixel_count), static_cast<unsigned long long>(channel_sum));
             }
             else {
@@ -568,8 +610,10 @@ namespace sssvnx {
             sssvnx_log("[renderer] shutdown begin app=%p", (void *)app.get());
             RT64::SetRenderHooks(nullptr, nullptr, nullptr);
             g_captureBuffer = nullptr;
-            captureBuffer.reset();
             app->end();
+            // The present thread is joined by end(); only now is it safe to
+            // destroy the readback buffer the hook referenced.
+            captureBuffer.reset();
             app.reset();
             sssvnx_log("[renderer] shutdown end");
         }

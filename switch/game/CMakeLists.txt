@@ -363,6 +363,7 @@ endif()
 target_compile_options(sssvnx-game PRIVATE
     ${SSSVNX_ARCH_FLAGS}
     -O2 -g -Wall -Wno-unused-parameter
+    -fno-strict-aliasing
     -ffunction-sections -fdata-sections
     -pthread
 )

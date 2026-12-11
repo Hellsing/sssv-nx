@@ -1,8 +1,10 @@
 # T06 - native SSSV integration: final report (2026-12-11)
 
-- **Status:** T06 is **not closed**. Stages B-E and the first game-generated
-  frame's **render/readback** are proven on hardware. The first **presented**
-  frame is blocked by `VK_ERROR_DEVICE_LOST`. M04 remains `PENDING`.
+- **Status:** T06 is **not closed**. Stages B-E are proven on hardware. The
+  first real game graphics task was **submitted**, but the Vulkan device was
+  lost during the first VI presentation **before** the task reached the GPU;
+  GPU execution and presentation are **NOT proven**. There is no verified
+  game-generated frame and no T06 panel observation. M04 remains `PENDING`.
 - **Starting HEAD:** `fea53682a4fcf6a6b252c5576a17489c1f9e13a8`.
 - **Final code HEAD for the hardware artifact:** `11c4e5a` (the docs commit
   that adds this report follows it).
@@ -70,8 +72,8 @@ T05 was closed on 2026-12-11. Full record:
 
 For T06, the owner additionally reported that the **earlier game runs** left
 the panel black. No T06 frame has a named human panel observation, so no T06
-panel claim is made. The readback in section 11 is GPU content evidence, not a
-panel observation.
+panel claim is made. The mapped readback buffer in section 11 is **not**
+frame evidence because its submit failed with the device.
 
 ## 4. ECC specialist invocations and actionable findings
 
@@ -80,7 +82,7 @@ panel observation.
 | `architect` | T05 closure consistency, memory architecture, T06 boundaries | C7 status propagation (ADR/milestone/PROGRESS), T06/M04 wording, KSEG1 claim not evidenced, patch reproducibility, weak-symbol/T03 contradiction, missing unknown-ucode fallback, ROM fail-closed, forced-PASS semantics, experiments dependency, build provenance |
 | `security-reviewer` | secrets, ROM path, memory safety, diagnostics, publication | HIL game folder was readable (ROM/saves); fixed to write-only with exact log/NRO reads. Adapter publication gate. Upload XXH3 identity. Run-ID injection. Forced-exit PASS. ROM size/stored-copy fail-closed. Patch notices. Pointer logging (accepted low-risk, local log). |
 | `cpp-reviewer` | C++ memory/lifetime/threading | Launched on the final T06 code; findings are recorded in the commit if returned before closure. |
-| `code-reviewer` | evidence integrity/failure handling | Launched on the final T06 code and evidence; findings are recorded in the commit if returned before closure. |
+| `code-reviewer` | evidence integrity/failure handling | **Returned.** Found that the G-render/readback claim was unsupported: the device was lost at `update_screen #4` **before** the first `send_dl`, and the mapped buffer was an undefined copy. Also identified the 3.52 MiB capture buffer against 3.95 MiB free memory as the leading confound and the misleading `RESULT: PASS`/watchdog wording. All applied in this revision. |
 
 Build-resolution work was performed directly in the main session (the
 `cpp-build-resolver` workstream): the link-order/weak-symbol interposition,
@@ -112,6 +114,13 @@ Applied corrections from the reviews:
    `git apply --reverse --check` against the applied trees.
 9. `switch/game` no longer depends on `switch/experiments` for the window,
    shader or memory fixture; those are re-homed under `switch/game/`.
+10. The code-reviewer's evidence audit is applied: the G-render claim and the
+   "rendered and read back" ordering are withdrawn; the device was lost at
+   `update_screen #4` **before** the first `send_dl`; the mapped buffer is not
+   a frame proof; the 3.52 MiB capture buffer against 3.95 MiB free memory is
+   the leading confound; game5's `RESULT: PASS` was a grace-triggered return,
+   now `RESULT: FAIL grace=1`; the save-write failure now counts as a failure;
+   the unknown-ucode fallback is prepared only on a hash miss.
 
 ## 5. Native RDRAM implementation and invariants
 
@@ -151,8 +160,14 @@ Run `t06-mem2-20261211-2105`, artifact
 [rdram] released
 MEMFIXTURE: PASS checks=78 failures=0
 RESULT: PASS stage=memfixture checks=78 failures=0
-APP_EXIT=clean
 ```
+
+The app-level 78/78 result is real. The cited nxlink log ends at `exiting ...`
+and does **not** contain an `APP_EXIT` marker; the HIL record therefore says
+`app_exit_clean: false` and `verdict: FAIL`. `APP_EXIT` was added to the
+mem-probe mode after this run, but no later mem-probe run was performed, so the
+clean-exit marker for the fixture is **NOT CAPTURED**. The 78/78 result is not
+affected.
 
 This is the exact T05a fixture (T0-T7, 383/23 capacity counts, 1000
 alloc/free cycles) against the exact allocator the Runtime uses.
@@ -253,15 +268,17 @@ them. This is real recompiled SSSV code, not a stub or a synthetic callback.
 | Recomp heap | 16 MiB offset, 48 MiB |
 | Entrypoint | `STAGE: entrypoint` / `entrypoint-return` |
 | VI updates | 5 logged: origin `0x700280`/`0x725A80`, width 320, status `0x311E` |
-| First graphics task | `STAGE: first-send-dl`, `send_dl type=1` |
+| First graphics task | `STAGE: first-send-dl`, `send_dl type=1` (submitted **after** the device was already lost) |
 | Microcode | hash hit, `detected_id=6` (F3DEX) |
-| First frame readback | `STAGE: first-frame-readback`, `FRAME: attempt=1 readback=1` |
+| First failure | `vkQueueSubmit` `VK_ERROR_DEVICE_LOST` at `update_screen #4`, before the first `send_dl` |
+| Readback buffer | mapped but its copy submit failed; **not frame proof** |
 
 ## 11. Game-generated graphics task, microcode and frame
 
-### 11.1 Task
+### 11.1 Task submission (after the device was already lost)
 
 ```text
+[renderer] update_screen #4 ...        <- first vkQueueSubmit DEVICE_LOST here
 [renderer] send_dl type=1 ucode=0014F1D0 ucode_data=0015D710
            data=00162B38 size=2440
 [renderer] ucode detection=hit detected_id=6
@@ -271,29 +288,32 @@ them. This is real recompiled SSSV code, not a stub or a synthetic callback.
 - `type=1` is `M_GFXTASK`; the display list is 2,440 bytes at physical
   `0x162B38` (inside the 8 MiB RDRAM).
 - The real ucode image matched RT64's hash table: `GBIUCode` value 6 =
-  **F3DEX**. The SSSV compatibility fallback is also F3DEX, so it is not
-  masking a mismatch.
-- The task passed the display-list bounds check and `processDisplayLists`
-  completed without a `microcode-not-found` or task-failure log.
+  **F3DEX**. The fallback log is the old build's unconditional Unknown-slot
+  preparation; the hit path used the detected F3DEX GBI. The corrected build
+  only prepares the fallback on a miss and says so.
+- The task passed the CPU-side bounds check. `processDisplayLists` is a
+  CPU-side parse/queue call; its return does **not** prove GPU submission or
+  execution. The queue submits in this run were already failing.
 
-### 11.2 First game-generated frame (render/readback)
+### 11.2 The mapped readback buffer is not a frame proof
 
-The local readback hook copies the RT64 swapchain framebuffer after the VI
-draw, exactly as the T05b frame fixture did, but it is armed only after the
-first real game task and mapped once:
+The run armed the local readback hook after the first task and later mapped the
+buffer. The historical log line is:
 
 ```text
-STAGE: first-frame-readback
 FRAME: attempt=1 readback=1 nonblack=643734 total=921600 channel_sum=176992765
 ```
 
-- 643,734 of 921,600 pixels (69.9%) are non-black; channel sum 176,992,765.
-- This is **game-generated content** from the real F3DEX display list, not the
-  four-colour fixture.
-- It proves GPU render + swapchain readback. It does **not** prove
-  `vkQueuePresentKHR` success or photons on the panel.
+This line is **withdrawn as frame evidence**. The device was lost before the
+first `send_dl`; the capture copy was recorded into a command list whose
+submit failed. `presentQueue->waitForIdle()` returned and the buffer mapped,
+but the bytes are an undefined/unwritten buffer, not a completed GPU readback.
+The non-black count cannot be used to claim rendered content. The corrected
+build only sets `recorded` on a successful `CaptureFramebufferColor`, logs
+`FRAME: buffer-map=0 copy=failed` otherwise, and labels a map
+`copy=unproven` rather than `readback=1`.
 
-### 11.3 Presentation failure (earliest blocker)
+### 11.3 Earliest blocker
 
 The same run repeatedly logs:
 
@@ -303,36 +323,48 @@ vkWaitForFences failed with error code 0xFFFFFFFC.
 vkGetQueryPoolResults failed with error code 0xFFFFFFFC.
 ```
 
-`0xFFFFFFFC` is `VK_ERROR_DEVICE_LOST` (-4). The run produced no
-`RESULT:` line and no panel observation; the post-exit capture is HOME. The
-earliest reproducible blocker is therefore:
+`0xFFFFFFFC` is `VK_ERROR_DEVICE_LOST` (-4). The **last successful milestone**
+is `STAGE: entrypoint-return` plus VI register snapshots `update_screen #1-#4`;
+the **first failure** is `vkQueueSubmit` at `update_screen #4`, during the
+first game VI presentation, **before** the first `send_dl`. The run produced no
+`RESULT:` line and no panel observation; the post-exit capture is HOME.
 
-> **The first game-generated presentation path loses the Vulkan device after
-> the frame is rendered and read back.**
+At allocation, `svcGetInfo` reported only **4,145,152 B (3.95 MiB) free**; the
+readback buffer was **3,686,400 B (3.52 MiB)**, so memory pressure was a
+leading hypothesis. The control below rules it out.
 
-The exact trigger is not yet isolated. The two leading candidates are:
+> **The first game VI presentation path loses the Vulkan device before the
+> first real display list reaches the GPU.**
 
-1. **The game's 16-bit VI presentation path** (`VI_STATUS_REG=0x311E`,
-   `VI_ORIGIN=0x700280`/`0x725A80`, width 320). T05b's synthetic VI used a
-   32-bit status; the real game uses 16-bit. The readback content is already
-   rendered, so a VI/present-format bug is plausible.
-2. **The real F3DEX workload/GBI state** producing a GPU command that NVK
-   cannot execute. The task is recognized as F3DEX and processed, but the
-   rendered content could include an invalid draw that hangs the GPU.
+### 11.4 No-readback control (capture-buffer confound ruled out)
 
-The next check must distinguish these before any code change.
+A follow-up control run removed the capture buffer and hook entirely:
+`t06-norb-20261211-2250`, artifact
+`3823021CE2BFD25261A2B15E0DFE2354D6280C984535E99654F3FD2A923E357F`,
+`--no-readback`. It logs `frame-attempt readback buffer unavailable/disabled`
+and then the **same** `vkQueueSubmit`/`vkWaitForFences`
+`VK_ERROR_DEVICE_LOST` at `update_screen #3/#4`, again **before**
+`STAGE: first-send-dl`.
+
+This rules out the 3.52 MiB capture buffer as the necessary cause. The
+remaining common path is the game's **first 16-bit VI presentation**
+(`VI_STATUS_REG=0x311E`, origin `0x700280`/`0x725A80`, width 320). The earlier
+game5 run had the same VI registers and no Vulkan errors, so the device loss is
+not deterministic across all runs; the control shows it is not the readback
+buffer. The next check must isolate the VI path (e.g., a known-good 32-bit VI
+control with the same game entrypoint) and add a present-result counter.
 
 ## 12. First game-frame result
 
 | Predicate | Result |
 |---|---|
-| Real game graphics-task submission | **PASS** (`type=1`, data `0x162B38`, 2,440 B) |
+| Real game graphics-task submission to RT64 | **PARTIAL** — the `M_GFXTASK` reached `send_dl` (`type=1`, data `0x162B38`, 2,440 B) **after** the first VI submit had already lost the device |
 | Real microcode identification | **PASS** (hash hit, F3DEX / id 6) |
-| Display-list processing | **PASS** (`processDisplayLists` returned, no task failure) |
-| RT64 workload submission | **PASS (implied by readback)** |
-| GPU execution | **PASS (readback content)** |
-| Swapchain readback | **PASS** 643,734/921,600 non-black |
-| `vkQueuePresentKHR` success | **NOT PROVEN / FAILING** (`VK_ERROR_DEVICE_LOST`) |
+| Display-list CPU-side processing | **PARTIAL** — `processDisplayLists` was called and no task-failure was logged; GPU submission is not proven |
+| RT64 workload submission | **NOT PROVEN** — queue submits were failing with `VK_ERROR_DEVICE_LOST` |
+| GPU execution | **NOT PROVEN** |
+| Swapchain readback | **NOT PROVEN** — buffer mapped but the capture submit failed; bytes undefined |
+| `vkQueuePresentKHR` success | **FAILING** (`VK_ERROR_DEVICE_LOST`) |
 | Physical panel observation | **NOT PERFORMED** for T06; earlier runs reported black |
 | Desktop-baseline visual comparison | **NOT PERFORMED** (M05) |
 
@@ -363,14 +395,15 @@ correctness comparison is M05. No visual-equivalence claim is made.
 |---|---|
 | `--mem-probe` mode | Diagnostic-only fixture mode; does not execute the game |
 | Watchdog + first-task grace | Bounded run control; a forced exit is FAIL and not stage H |
-| Swapchain readback hook | Local diagnostic at the real draw site; not a renderer feature, not a present proof |
-| Unknown-ucode F3DEX/S2D/S2DEX fallback | Game-specific compatibility policy from the pinned desktop frontend; not used when the hash hits |
+| Swapchain readback hook | Local diagnostic at the real draw site; not a renderer feature; the game6 copy submit failed, so the mapped bytes are **not** frame proof |
+| Readback buffer memory | 3.52 MiB buffer against 3.95 MiB free; the no-readback control also lost the device, so this is **ruled out** as the necessary cause |
+| Unknown-ucode F3DEX/S2D/S2DEX fallback | Game-specific compatibility policy from the pinned desktop frontend; the corrected build prepares it only on a hash miss |
 | No audio | All audio callbacks null; audio output absent, not reported as success |
 | No input | `get_connected_device_info` reports no controller; no fabricated buttons |
 | Mods disabled | `ModContext` stubs fail closed; no `dlopen`/JIT; live recompiler no-op |
 | Save write failure | Isolated `sdmc:/switch/sssvnx-game/saves/`; write currently fails and logs a message; desktop saves are untouched |
 | Timer thread leak | `pthread_detach` is ENOSYS on Horizon; one joinable thread handle is intentionally leaked |
-| Readback on the gfx thread | `presentQueue->waitForIdle()` after `updateScreen`; bounded by the watchdog |
+| Readback on the gfx thread | `presentQueue->waitForIdle()` after `updateScreen` returned, but the submit had already failed; the bounded-return claim is **NOT PROVEN** for a lost device |
 
 ## 16. Licensing and publication boundaries
 
@@ -393,8 +426,8 @@ correctness comparison is M05. No visual-equivalence claim is made.
 - `sssvnx-game.elf` / `.nro` / `.map` / `.nacp`
 - `0002-n64modernruntime-switch-rdram.patch`
 - `0003-n64recomp-switch-weak-functions.patch`
-- `runs/t06-game6-20261211-2220/` (frame readback + device-lost evidence)
-- `runs/t06-game5-20261211-2200/` (clean entrypoint/first-task run)
+- `runs/t06-game6-20261211-2220/` (device-loss diagnostic; the mapped buffer is not frame proof)
+- `runs/t06-game5-20261211-2200/` (same VI/task, no readback buffer, zero VK errors; grace exit)
 - `runs/t06-mem2-20261211-2105/` (78/78 memory fixture)
 - `SOURCE_COMMIT.txt` and `SHA256SUMS.txt`
 
@@ -421,32 +454,35 @@ report. All commits are local.
 | C | Full link with real generated SSSV functions | **PASS** | ELF symbols; patch/base map selection; NVK/libnx in map |
 | D | NRO starts, reaches Runtime init | **PASS** | renderer setup, gfx-init, first VI |
 | E | Real game entrypoint executes | **PASS** | `STAGE: entrypoint`; generated functions run |
-| F | Real game graphics task reaches RT64 | **PASS** | `type=1`, data `0x162B38`, F3DEX hash hit |
-| G-render | First game frame rendered/read back | **PASS** | 643,734/921,600 non-black |
-| G-present | First game frame presented on the panel | **FAIL / blocker** | `VK_ERROR_DEVICE_LOST`; no panel observation |
-| H | Controlled shutdown + repeatability | **PARTIAL** | game5 clean under grace; game6 no result after device loss; forced exits are FAIL |
+| F | Real game graphics task reaches RT64 | **PARTIAL** — `type=1`, data `0x162B38`, F3DEX hash hit; submitted **after** the first VI submit had lost the device; GPU execution not proven |
+| G-render | First game frame rendered/read back | **FAIL / NOT PROVEN** — buffer mapped but capture submit failed; bytes undefined |
+| G-present | First game frame presented on the panel | **FAIL / blocker** — `VK_ERROR_DEVICE_LOST`; no panel observation |
+| H | Controlled shutdown + repeatability | **PARTIAL** — game5 returned under the first-task grace (not a natural clean shutdown); game6 produced no result after the device loss; forced exits are FAIL |
 
 **T06 is not closed.** It is an integration smoke test that reached real game
-code and a rendered game frame; presentation and a clean post-frame shutdown
-remain open. M04 is still `PENDING`; M05 is the place for the desktop-baseline
-renderer comparison.
+code and submitted the first real graphics task; no verified frame or
+presentation exists, and a clean post-frame shutdown is not proven. M04 is
+still `PENDING`; M05 is the place for the desktop-baseline renderer comparison.
 
 ## 20. Exact next executable task
 
-**One action:** isolate the `VK_ERROR_DEVICE_LOST` trigger with a bounded
-diagnostic build that can skip the first display list while still exercising
-the game's VI path, and add a present-result counter at the actual
-`vkQueuePresentKHR` call site (the T05b probe pattern, gated off by default).
+**One action:** isolate the game's **first 16-bit VI presentation** with a
+known-good 32-bit VI control using the same real entrypoint, and add a
+present-result counter at the actual `vkQueuePresentKHR` call site (the T05b
+probe pattern, gated off by default). The no-readback control already ruled out
+the capture buffer; the first `vkQueueSubmit` failure is at `update_screen #4`,
+before the first `send_dl`.
 
 Decision rule:
 
-- If VI-only (first task skipped) is stable and presents, the trigger is the
-  real F3DEX workload/GBI state; inspect the first display list's RDP/RSP state
-  and compare with the desktop baseline.
-- If VI-only also loses the device, the trigger is the game's 16-bit VI
-  presentation path; test the VI format/status (32-bit control) against the
-  verified T05b 32-bit path and use the readback to separate render from
-  present.
+- If the 32-bit VI control is stable and presents while the 16-bit game VI
+  path loses the device, fix the 16-bit VI path (format/status, VI renderer
+  pipeline, or the NVK format support) and re-test the real game.
+- If both VI controls lose the device, tag the failing queue and caller; then
+  test a minimal VI-only workload with the same framebuffer format against the
+  verified T05b VI path.
+- The FRAME/readback line must not be used as a frame proof until the capture
+  submit and present result are both successful.
 
 Only after a presented frame is recorded should T06e be marked PASS and a
 post-frame clean shutdown (stage H) be attempted. No production driver,

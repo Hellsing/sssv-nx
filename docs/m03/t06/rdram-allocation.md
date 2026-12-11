@@ -149,13 +149,17 @@ Run `t06-mem2-20261211-2105`, artifact
 [rdram] released
 MEMFIXTURE: PASS checks=78 failures=0
 RESULT: PASS stage=memfixture checks=78 failures=0
-APP_EXIT=clean
 ```
+
+The app-level 78/78 result is real. The cited nxlink log ends at `exiting ...`
+and does not contain an `APP_EXIT` marker; the HIL record therefore says
+`app_exit_clean: false` and `verdict: FAIL`. `APP_EXIT` was added to the
+mem-probe mode after this run, but no later mem-probe run was performed, so the
+clean-exit marker is **NOT CAPTURED**. The 78/78 result is unaffected.
 
 This exercises **the exact allocator** (`aligned_alloc` + `memset` + release)
 and the exact T05a fixture (T0-T7, 383/23 capacity counts, 1000 alloc/free
-cycles). It does **not** yet prove the `recomp::start` integration; that is the
-next run. The first fixture attempt (`t06-mem-20261211-2100`) also passed 78/78
+cycles). The first fixture attempt (`t06-mem-20261211-2100`) also passed 78/78
 but was reported with `checks=0` because the sink matched the line prefix
 without the scanner's leading spaces; that reporting bug is fixed and the
 second run is authoritative.
@@ -169,8 +173,21 @@ game-start thread with `Function not implemented`: newlib's `pthread_detach` on
 Horizon calls an unset `__syscall_thread_detach` and returns `ENOSYS` (0x58),
 so `init_timers`'s `std::thread::detach()` threw. Patch `0002` now leaks one
 joinable timer-thread handle on `__SWITCH__` (the OS reclaims it at process
-exit) and guards the cleaner/event joins with `joinable()`. Desktop behaviour
-is unchanged.
+exit) and guards the cleaner/event joins with `joinable()`. Because that timer
+thread can still dereference RDRAM after the event/scheduler joins, the
+Switch branch does **not** release RDRAM in `recomp::start`; the process is
+exiting and the OS reclaims it. The `--mem-probe` mode still tests release
+directly. Desktop behaviour is unchanged.
+
+**Memory-pressure finding (control result).** At the game run's allocation,
+`svcGetInfo` reported only **4,145,152 B (3.95 MiB) free**, and the 1280x720x4
+readback buffer is **3,686,400 B (3.52 MiB)**, so memory pressure was a leading
+hypothesis. The **no-readback control** (`t06-norb-20261211-2250`, artifact
+`3823021C…`) loses the device identically at `update_screen #3/#4`, before the
+first `send_dl`. The capture buffer is therefore **ruled out** as the necessary
+cause; the game's first 16-bit VI presentation remains the common path. The
+next check is a known-good 32-bit VI control with the same entrypoint and a
+present-result counter.
 
 ## 7. Companion runtime patches in the same recorded diff
 

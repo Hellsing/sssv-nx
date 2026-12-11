@@ -9,20 +9,25 @@ Overwritten each handoff. Not a log.
 **M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE` — T05 `CLOSED`, T06
 `ACTIVE` and NOT closed.** **HIL is OPERATIONAL.** **M04 is `PENDING`.**
 
-**T06 reached real SSSV execution and a rendered game frame.** Hardware run
-`t06-game6-20261211-2220` (artifact
+**T06 reached real SSSV execution and submitted the first real graphics task.**
+Hardware run `t06-game6-20261211-2220` (artifact
 `3D613325CF82047A5B8B4AF96E7CE6AC2F8D0873AEC0A6B009787BC2188D7D6F`):
 
 - renderer setup on NVK, first VI, `start_game`;
 - real generated entrypoint executes (`STAGE: entrypoint`);
 - the real F3DEX ucode hash **hits** RT64 (`detected_id=6`);
 - the first real display list (`type=1`, data `0x162B38`, 2,440 bytes) is
-  processed;
-- a game-generated 1280×720 frame is **read back**: 643,734 / 921,600
-  non-black pixels, channel sum 176,992,765;
-- **presentation fails with `VK_ERROR_DEVICE_LOST` (0xFFFFFFFC).** There is no
-  `vkQueuePresentKHR` success claim, no panel observation for T06, and no
-  desktop-baseline comparison. **T06e is PARTIAL.** T06 is not closed.
+  submitted **after** the first VI submit had already lost the device;
+- **`VK_ERROR_DEVICE_LOST` (0xFFFFFFFC) first occurs at `update_screen #4`**,
+  during the first game VI presentation and **before** `send_dl`;
+- the mapped readback buffer is **not** frame proof (its capture submit
+  failed; the bytes are undefined). There is no verified game-generated frame,
+  no `vkQueuePresentKHR` success and no T06 panel observation.
+- The **no-readback control** (`t06-norb-20261211-2250`, artifact `3823021C…`)
+  loses the device identically at `update_screen #3/#4`, before `send_dl`.
+  The capture buffer is **ruled out**; the remaining common path is the game's
+  **16-bit VI presentation** (`status=0x311E`). **T06e is PARTIAL; T06 is not
+  closed.**
 
 Full record: [`m03/t06/final-report.md`](m03/t06/final-report.md). The
 T05 closure/owner amendments are in
@@ -46,12 +51,14 @@ Run `git log -1` for the exact final HEAD.
 
 ## The one thing to know
 
-**The first frame is rendered and read back, but not presented.** The device
-loss is the current blocker; do not report a presented frame or a closed T06
-until a present result and/or a panel observation exists. The 16-bit VI path
-(`VI_STATUS_REG=0x311E`, origin `0x700280`/`0x725A80`, width 320) and the real
-F3DEX workload are the two candidates; the next task is to isolate them with a
-bounded skip-first-task build and a present-result counter.
+**The first frame is not proven.** The device is lost at the first game
+**16-bit VI presentation** (`update_screen #3/#4`), before the first display
+list reaches the GPU. The mapped readback buffer is not frame evidence. The
+**no-readback control also loses the device**, so the capture buffer is ruled
+out; the next check is a known-good 32-bit VI control with the same real
+entrypoint and a present-result counter. Do not report a presented frame, a
+rendered frame or a closed T06 until a present result and/or a panel
+observation exists.
 
 **Never open a raw TCP connection to 28280 as a readiness probe.** Sphaira
 emits `Connected` immediately after `accept()` and then blocks in `recvall()`;
@@ -89,20 +96,26 @@ Frozen paths:
    78/78 fixture through the exact allocator.
 3. Built the native SSSV app: generated funcs + patches + runtime + RT64 +
    NVK; verified real symbols and weak patch interposition in the ELF/map.
-4. Reached the real entrypoint, F3DEX hash hit, first display list and a
-   rendered/read-back game frame.
+4. Reached the real entrypoint and F3DEX hash hit; submitted the first real
+   display list. The first game VI presentation lost the device; no verified
+   frame.
 5. Root-caused and fixed `pthread_detach` ENOSYS; hardened joins, ROM
-   fail-closed, renderer exception containment, forced-exit FAIL semantics and
+   fail-closed, renderer exception containment, forced/grace FAIL semantics and
    the HIL read boundary.
-6. Ran `architect` and `security-reviewer` reviews; `cpp-reviewer` and
-   `code-reviewer` were launched on the final code/evidence.
+6. Ran `architect`, `security-reviewer` and `code-reviewer`; the code review
+   withdrew the G-render/readback claim and identified the capture-buffer
+   memory pressure as the leading confound. `cpp-reviewer` was launched on the
+   final code.
 
 ## What is not done
 
-- **G-present / T06e** — `VK_ERROR_DEVICE_LOST` after render/readback; no
-  presented frame, no T06 panel observation.
+- **G-render / G-present / T06e** — the device is lost at the first game
+  **16-bit VI presentation** (`update_screen #3/#4`), before the first display
+  list reaches the GPU; the mapped readback buffer is not frame proof and the
+  no-readback control also loses the device. No verified frame, no presented
+  frame, no T06 panel observation.
 - **Stage H** — clean shutdown after a frame is not proven; game6 produced no
-  final result after the device loss. Forced exits are FAIL by design.
+  final result after the device loss. Grace/forced exits are FAIL by design.
 - **Save-file writes** — the isolated `saves/` path still fails to write; the
   runtime logs the failure. Desktop saves are untouched.
 - **KSEG1/KSEG2 alias analysis** — NOT PERFORMED; the 64 MiB ceiling remains a
@@ -116,13 +129,12 @@ Frozen paths:
 
 ## Immediate next action
 
-**One action:** isolate the `VK_ERROR_DEVICE_LOST` trigger with a bounded
-diagnostic build that can skip the first display list while still exercising the
-game's VI path, and add a present-result counter at the actual
-`vkQueuePresentKHR` call site (gated off by default). If VI-only is stable, the
-real F3DEX workload is the trigger; if VI-only also loses the device, fix the
-game's 16-bit VI presentation path. No production driver, ADR 0003B acceptance,
-M04 or M05 closure.
+**One action:** isolate the game's **first 16-bit VI presentation** with a
+known-good 32-bit VI control using the same real entrypoint, and add a
+present-result counter at the actual `vkQueuePresentKHR` call site. The
+no-readback control already ruled out the capture buffer. Do not treat the
+mapped readback buffer as a frame proof. No production driver, ADR 0003B
+acceptance, M04 or M05 closure.
 
 ## Control-plane rules
 

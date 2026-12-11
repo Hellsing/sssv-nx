@@ -29,6 +29,9 @@ namespace plume {
         if ((source == nullptr) || (source->vk == VK_NULL_HANDLE)) {
             return false;
         }
+        if (vulkanBuffer->vk == VK_NULL_HANDLE) {
+            return false;
+        }
 
         // Derive the copy extent from the actual framebuffer, not from the
         // caller's expectation. A recycled or recreated swapchain with a

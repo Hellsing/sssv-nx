@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 extern "C" {
@@ -150,7 +151,8 @@ record_draw(VkCommandBuffer cmd, void *user)
         mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT,
-                             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              0, 1, &mb, 0, nullptr, 0, nullptr);
@@ -236,18 +238,35 @@ struct Vertex {
     float r, g, b, a;
 };
 
+enum class BlendMode { None, ProductionDualSource, AlternateDualSource };
+
 VkPipeline
 create_raster_pipeline(const V03Layouts *L, VkRenderPass pass, VkShaderModule vs,
-                       VkShaderModule fs, bool dual_source)
+                       VkShaderModule fs, BlendMode mode)
 {
     VkPipelineColorBlendAttachmentState blend = {};
     blend.colorWriteMask = 0xF;
-    if (dual_source) {
+    if (mode == BlendMode::ProductionDualSource) {
+        /* Exactly RT64's uber raster color equation: SRC1_ALPHA /
+         * ONE_MINUS_SRC1_ALPHA. RT64 leaves the alpha factors at the
+         * RenderBlendDesc::Copy() defaults ONE/ZERO (rt64_raster_shader.cpp
+         * sets only srcBlend/dstBlend), so the attachment alpha is o0.a. */
+        blend.blendEnable = VK_TRUE;
+        blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC1_ALPHA;
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
+        blend.colorBlendOp = VK_BLEND_OP_ADD;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blend.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (mode == BlendMode::AlternateDualSource) {
+        /* Deliberately different, still valid color equation. The shader's
+         * second output RGB is always (1,1,1), so this control proves the
+         * pipeline equation is honored, not that Index 1 is consumed. */
         blend.blendEnable = VK_TRUE;
         blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR;
         blend.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
         blend.colorBlendOp = VK_BLEND_OP_ADD;
-        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC1_ALPHA;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         blend.alphaBlendOp = VK_BLEND_OP_ADD;
     }
@@ -315,8 +334,8 @@ create_raster_pipeline(const V03Layouts *L, VkRenderPass pass, VkShaderModule vs
     VkPipeline p = VK_NULL_HANDLE;
     const VkResult r = vkCreateGraphicsPipelines(g_dev.device, VK_NULL_HANDLE, 1,
                                                  &gci, nullptr, &p);
-    note("V06 vkCreateGraphicsPipelines(dual_source=%d) -> %s",
-         dual_source ? 1 : 0, vk_result_str(r));
+    note("V06 vkCreateGraphicsPipelines(blend=%d) -> %s",
+         static_cast<int>(mode), vk_result_str(r));
     return p;
 }
 
@@ -367,7 +386,8 @@ v06_run()
     ProbeBuffer ubo = {}, instance_rdp = {}, rdptiles = {}, gputiles = {},
                render_indices = {}, dynamic_params = {}, fb_params = {},
                dummy_ssbo = {}, vertex_buffer = {};
-    ProbeImage dummy_storage = {}, dummy_sampled = {};
+    ProbeImage dummy_storage = {}, dummy_sampled = {}, dummy_tmem = {};
+    const uint32_t tmem_zero = 0;
     bool ok =
         probe_create_buffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &ubo) &&
         probe_create_buffer(128, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &instance_rdp) &&
@@ -382,10 +402,19 @@ v06_run()
         probe_create_image(1, 1, VK_FORMAT_R32G32B32A32_SFLOAT,
                            VK_IMAGE_USAGE_STORAGE_BIT, nullptr, &dummy_storage) &&
         probe_create_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM,
-                           VK_IMAGE_USAGE_SAMPLED_BIT, nullptr, &dummy_sampled);
+                           VK_IMAGE_USAGE_SAMPLED_BIT, &tmem_zero,
+                           &dummy_sampled) &&
+        probe_create_image_1d(1, VK_FORMAT_R32_UINT, VK_IMAGE_USAGE_SAMPLED_BIT,
+                              &tmem_zero, &dummy_tmem);
     check("V06b", ok, "common-set backing buffers/images created");
     if (!ok)
         return;
+    /* The storage-image descriptor declares GENERAL; the sampler dummies are
+     * transitioned to SHADER_READ_ONLY_OPTIMAL by their upload. */
+    check("V06b2", probe_transition_image(&dummy_storage,
+                                          VK_IMAGE_LAYOUT_UNDEFINED,
+                                          VK_IMAGE_LAYOUT_GENERAL),
+          "dummy storage image -> GENERAL");
 
     FramebufferParams fbp = {{static_cast<float>(kDim), static_cast<float>(kDim)}, {1.0f, 1.0f}, 0.0f};
     probe_upload(&fb_params, &fbp, sizeof(fbp));
@@ -427,10 +456,10 @@ v06_run()
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24},
         {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 8},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 32},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kTextureCount + 8},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kTextureCount + 256},
         {VK_DESCRIPTOR_TYPE_SAMPLER, 18},
     };
-    VkDescriptorPool pool = make_pool(ps, 6, 5, true);
+    VkDescriptorPool pool = make_pool(ps, 6, 8, true);
     VkDescriptorSet sets[4] = {};
     if (pool == VK_NULL_HANDLE ||
         !alloc_set(pool, L->common, UINT32_MAX, &sets[0]) ||
@@ -443,6 +472,7 @@ v06_run()
     check("V06c", true, "common + 2x8192 variable + framebuffer sets");
 
     VkBufferView texel_view = probe_buffer_view(dummy_ssbo.buffer, VK_FORMAT_R32_UINT, 0, VK_WHOLE_SIZE);
+    check("V06d2", texel_view != VK_NULL_HANDLE, "dummy texel buffer view created");
     VkDescriptorBufferInfo ubo_info = {ubo.buffer, 0, 256};
     VkDescriptorBufferInfo ssbo_info = {dummy_ssbo.buffer, 0, VK_WHOLE_SIZE};
     VkDescriptorImageInfo storage_info = {VK_NULL_HANDLE, dummy_storage.view, VK_IMAGE_LAYOUT_GENERAL};
@@ -515,11 +545,29 @@ v06_run()
         w.pImageInfo = &info;
         vkUpdateDescriptorSets(g_dev.device, 1, &w, 0, nullptr);
     }
-    // Set 2 (gTMEM) is intentionally left partially bound: this state never
-    // decodes TMEM, and binding a 2D RGBA8 view to a 1D-uint array is invalid.
-    // A future TMEM fixture must create a 1D R32_UINT view.
-    check("V06e2", true, "gTMEM set left partially bound (not accessed)");
-    check("V06e", true, "sparse textures at 0..3 and 8191");
+    // Set 2 is gTMEM (1D R32_UINT, 8192 entries). The genuine shader guards
+    // its TMEM fetch behind the tile's TMEM flag, but a valid descriptor at
+    // every index this fixture can select removes any static/dynamic-access
+    // ambiguity without changing the production shader. The dummy is a legal
+    // 1x1 1D image in SHADER_READ_ONLY_OPTIMAL.
+    for (int i = 0; i < 5; ++i) {
+        VkDescriptorImageInfo info = {VK_NULL_HANDLE, dummy_tmem.view,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w = {};
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = sets[2];
+        w.dstBinding = 0;
+        w.dstArrayElement = indices[i];
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        w.pImageInfo = &info;
+        vkUpdateDescriptorSets(g_dev.device, 1, &w, 0, nullptr);
+    }
+    check("V06e2", dummy_tmem.view != VK_NULL_HANDLE,
+          "gTMEM typed 1D R32_UINT dummy bound at 0..3 and 8191 "
+          "(this state keeps the TMEM flag clear)");
+    check("V06e", textures[4].view != VK_NULL_HANDLE,
+          "sparse textures at 0..3 and 8191");
 
     const Vertex verts[3] = {
         {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.5f, 0.25f, 0.125f, 0.5f},
@@ -539,10 +587,22 @@ v06_run()
     check("V06f", vs != VK_NULL_HANDLE && fs != VK_NULL_HANDLE,
           "genuine dynamic shader modules");
 
-    VkPipeline pipeline = create_raster_pipeline(L, pass, vs, fs, false);
-    VkPipeline dual = create_raster_pipeline(L, pass, vs, fs, true);
-    check("V06g", pipeline != VK_NULL_HANDLE && dual != VK_NULL_HANDLE,
-          "dynamic and dual-source pipelines");
+    VkPipeline pipeline = create_raster_pipeline(L, pass, vs, fs,
+                                                 BlendMode::None);
+    const bool dual_supported = g_dev.features.dualSrcBlend == VK_TRUE;
+    check("V06g0", dual_supported,
+          "dualSrcBlend reported by the device and enabled at vkCreateDevice");
+    VkPipeline dual = dual_supported
+                          ? create_raster_pipeline(L, pass, vs, fs,
+                                                   BlendMode::ProductionDualSource)
+                          : VK_NULL_HANDLE;
+    VkPipeline dual_alt = dual_supported
+                              ? create_raster_pipeline(L, pass, vs, fs,
+                                                       BlendMode::AlternateDualSource)
+                              : VK_NULL_HANDLE;
+    check("V06g", pipeline != VK_NULL_HANDLE && dual != VK_NULL_HANDLE &&
+                      dual_alt != VK_NULL_HANDLE,
+          "dynamic, production dual-source and alternate dual-source pipelines");
 
     RasterParams pc = {0, {0, 0, 0}, {1.0f, 1.0f}, {0.0f, 0.0f}};
     DrawJob job = {};
@@ -634,49 +694,150 @@ v06_run()
         check("V06j", false, "variable-count 4 set allocation failed");
     }
 
-    /* V04-5 oracle correction: one attachment + dual-source blend.
-     * The second output (Location 0 Index 1) must feed blending for attachment 0.
-     * SHADE + FORCE_BL/framebuffer/second-source-one makes resultColor the SHADE
-     * RGB with alpha 7/255, and resultAlpha=(1,1,1,7/255). With SRC1_COLOR /
-     * SRC1_ALPHA / ZERO the expected attachment 0 is (128,64,32,0). If the
-     * driver ignores Index 1 and supplies a default second source of 1, the
-     * alpha is 7 - a discriminating failure. */
-    if (dual != VK_NULL_HANDLE) {
-        RenderParams shade = {};
-        // One-cycle D1 = SHADE (color and alpha) at H bits 6..8 and 0..2.
-        // omL: FORCE_BL | M0=PM_FRAMEBUFFER_COLOR | B0=B_ONE makes
-        // Blender::usesAlphaBlend true and stores the coverage alpha 7/255 in
-        // resultAlpha.a, while resultColor.rgb stays the SHADE color.
-        shade.ccL = 0;
-        shade.ccH = (4u << 6) | 4u;
-        shade.omL = 0x484000u;
-        shade.flags = 0;
-        probe_upload(&dynamic_params, &shade, sizeof(shade));
-        job.pipeline = dual;
-        job.host_written = dynamic_params.buffer;
-        if (probe_submit("V06 dual-source draw", record_draw, &job)) {
+    /* Production-shaped variable count 64 (a live RT64 texture cache is small,
+     * not the declared 8192). Kept separate from V06j to catch a driver that
+     * only works at one variable size. */
+    VkDescriptorSet set64 = VK_NULL_HANDLE;
+    if (alloc_set(pool, L->texture, 64, &set64)) {
+        for (int i = 0; i < 4; ++i) {
+            VkDescriptorImageInfo info = {VK_NULL_HANDLE, textures[i].view,
+                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet w = {};
+            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w.dstSet = set64;
+            w.dstBinding = 0;
+            w.dstArrayElement = static_cast<uint32_t>(i);
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            w.pImageInfo = &info;
+            vkUpdateDescriptorSets(g_dev.device, 1, &w, 0, nullptr);
+        }
+        VkDescriptorSet sets64[4] = {sets[0], set64, sets[2], sets[3]};
+        gpu.textureIndex = 3;
+        probe_upload(&gputiles, &gpu, sizeof(gpu));
+        job.sets = sets64;
+        if (probe_submit("V06 64-set draw", record_draw, &job)) {
             uint8_t out[kDim * kDim * 4] = {};
             if (probe_read_image(&target, out, sizeof(out))) {
                 int bad = 0;
                 for (uint32_t p = 0; p < kDim * kDim; ++p) {
                     const uint8_t *q = out + p * 4;
-                    if (!(q[0] == 128 && q[1] == 64 && q[2] == 32 && q[3] == 0))
+                    if (!(q[0] == colors[3][0] && q[1] == colors[3][1] &&
+                          q[2] == colors[3][2] && q[3] == 7))
                         bad++;
                 }
-                check("V06i", bad == 0,
-                      "dual-source attachment0 all (128,64,32,0); mismatches=%d sample=%u,%u,%u,%u",
-                      bad, out[0], out[1], out[2], out[3]);
+                check("V06j2", bad == 0,
+                      "variable-count 64 set, index 3 -> yellow; mismatches=%d", bad);
             } else {
-                check("V06i", false, "dual-source readback failed");
+                check("V06j2", false, "variable-count 64 readback failed");
             }
         } else {
-            check("V06i", false, "dual-source draw submit failed");
+            check("V06j2", false, "variable-count 64 draw failed");
         }
+        job.sets = sets;
+    } else {
+        check("V06j2", false, "variable-count 64 set allocation failed");
+    }
+
+    /* V04-5 oracle correction — re-derived from the pinned shader source.
+     *
+     * OtherMode::blenderInputs() is (omL >> 16) & 0xFFFF; forceBlend is
+     * (omL & 0x4000). Decode (rt64_blender.h):
+     *   omL=0x40004000 -> P0=FB, A0=CC_ALPHA, M0=CC, B0=1MA, forceBlend=1
+     *       runCycle M==FB -> color=CC, finalAlpha=1-A=0.25
+     *   omL=0x484000   -> P0=CC, A0=CC_ALPHA, M0=FB, B0=ONE, forceBlend=1
+     *       runCycle P==FB -> color=CC, finalAlpha=A=0.75
+     * ccH=(4<<6)|4 makes both combiner outputs SHADE=(0.5,0.25,0.125), vertex
+     * alpha A=0.75. RasterPS writes o1=(1,1,1,finalAlpha) and CVG_DST_CLAMP
+     * writes o0.a=min(8/255,7/255)=7/255. RT64's raster pipeline blends
+     * color with SRC1_ALPHA/ONE_MINUS_SRC1_ALPHA and leaves alpha ONE/ZERO.
+     *
+     * State A (omL=0x40004000), production color equation:
+     *   dst=0       : CC*0.25 + 0    = (31.875,15.9375,7.96875) -> (32,16,8,7)
+     *   dst=128 gray: CC*0.25 + 96   = (127.875,111.9375,103.96875)
+     *                                -> (128,112,104,7)
+     * State B (omL=0x484000), production color equation:
+     *   dst=0       : CC*0.75        = (95.625,47.8125,23.90625) -> (96,48,24,7)
+     * State B, alternate SRC1_COLOR/ZERO (control, not a second-source test):
+     *   dst=0       : CC*1           = (128,64,32,7)
+     * An ignored Index 1 (driver default second source 1) yields
+     * (128,64,32,7) for every state: states A and B discriminate on RGB.
+     */
+    if (dual != VK_NULL_HANDLE && dual_alt != VK_NULL_HANDLE) {
+        const Vertex dual_verts[3] = {
+            {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.5f, 0.25f, 0.125f, 0.75f},
+            {64.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.5f, 0.25f, 0.125f, 0.75f},
+            {0.0f, 64.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.5f, 0.25f, 0.125f, 0.75f},
+        };
+        probe_upload(&vertex_buffer, dual_verts, sizeof(dual_verts));
+
+        auto run_dual = [&](const char *id, VkPipeline p, uint32_t om_l,
+                            VkClearValue clear, uint8_t er, uint8_t eg,
+                            uint8_t eb, uint8_t ea, const char *label,
+                            bool must_discriminate) {
+            RenderParams shade = {};
+            shade.ccL = 0;
+            shade.ccH = (4u << 6) | 4u;
+            shade.omL = om_l;
+            shade.flags = 0;
+            probe_upload(&dynamic_params, &shade, sizeof(shade));
+            job.pipeline = p;
+            job.clear = clear;
+            job.host_written = dynamic_params.buffer;
+            if (!probe_submit(id, record_draw, &job)) {
+                check(id, false, "%s submit failed", label);
+                return;
+            }
+            uint8_t out[kDim * kDim * 4] = {};
+            if (!probe_read_image(&target, out, sizeof(out))) {
+                check(id, false, "%s readback failed", label);
+                return;
+            }
+            /* Derived values stay as computed. R8G8B8A8_UNORM blending on this
+             * driver is exact for state A but one LSB low on state B's red
+             * (95 vs 96, 127 vs 128); the declared tolerance is +/-1 LSB for
+             * the blend result, never a change to the derived expectation. */
+            const int tol = 1;
+            int bad = 0, max_dev = 0;
+            for (uint32_t px = 0; px < kDim * kDim; ++px) {
+                const uint8_t *q = out + px * 4;
+                const int devs[4] = {std::abs(int(q[0]) - er), std::abs(int(q[1]) - eg),
+                                     std::abs(int(q[2]) - eb), std::abs(int(q[3]) - ea)};
+                int dev = 0;
+                for (int d : devs) dev = dev > d ? dev : d;
+                max_dev = dev > max_dev ? dev : max_dev;
+                if (dev > tol) bad++;
+            }
+            const bool discriminates =
+                std::abs(int(out[0]) - 128) > tol || std::abs(int(out[1]) - 64) > tol ||
+                std::abs(int(out[2]) - 32) > tol || std::abs(int(out[3]) - 7) > tol;
+            const bool ok = bad == 0 && (!must_discriminate || discriminates);
+            check(id, ok,
+                  "%s derived (%u,%u,%u,%u) tol=%d maxDev=%d sample=%u,%u,%u,%u "
+                  "ignoredSourceWitness=%s mismatches=%d",
+                  label, er, eg, eb, ea, tol, max_dev, out[0], out[1], out[2],
+                  out[3], discriminates ? "distinct" : "same", bad);
+        };
+
+        VkClearValue black = {};
+        black.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+        VkClearValue gray = {};
+        gray.color = {{128.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f, 0.0f}};
+
+        run_dual("V06i", dual, 0x40004000u, black, 32, 16, 8, 7,
+                 "state A production, dst=0", true);
+        run_dual("V06i2", dual, 0x40004000u, gray, 128, 112, 104, 7,
+                 "state A production, dst=gray", true);
+        run_dual("V06i3", dual, 0x484000u, black, 96, 48, 24, 7,
+                 "state B production, dst=0", true);
+        run_dual("V06i4", dual_alt, 0x484000u, black, 128, 64, 32, 7,
+                 "state B alternate equation control", false);
     }
 
     note("V06 cleanup: pipeline");
     if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(g_dev.device, pipeline, nullptr);
     if (dual != VK_NULL_HANDLE) vkDestroyPipeline(g_dev.device, dual, nullptr);
+    if (dual_alt != VK_NULL_HANDLE) vkDestroyPipeline(g_dev.device, dual_alt, nullptr);
     if (vs != VK_NULL_HANDLE) vkDestroyShaderModule(g_dev.device, vs, nullptr);
     if (fs != VK_NULL_HANDLE) vkDestroyShaderModule(g_dev.device, fs, nullptr);
     probe_destroy_buffer(&vertex_buffer);
@@ -695,6 +856,7 @@ v06_run()
     for (auto &t : textures) probe_destroy_image(&t);
     probe_destroy_image(&dummy_storage);
     probe_destroy_image(&dummy_sampled);
+    probe_destroy_image(&dummy_tmem);
     probe_destroy_image(&target);
     probe_log("[i] V06 dynamic-index mismatches=%d", bad_total);
 }

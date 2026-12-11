@@ -208,9 +208,18 @@ probe_init_vulkan()
     VkPhysicalDeviceFeatures2 f2 = {};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     f2.pNext = &g_dev.indexing;
-    g_dev.indexing.pNext = &g_dev.indexing_props;
+    g_dev.indexing.pNext = &g_dev.scalar;
+    g_dev.scalar.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES;
+    g_dev.scalar.pNext = nullptr;
     vkGetPhysicalDeviceFeatures2(g_dev.physical, &f2);
     g_dev.features = f2.features;
+    /* Properties structs must be queried through Properties2, never chained
+     * into a Features2 query (VUID-VkPhysicalDeviceFeatures2-pNext-pNext). */
+    VkPhysicalDeviceProperties2 p2 = {};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &g_dev.indexing_props;
+    vkGetPhysicalDeviceProperties2(g_dev.physical, &p2);
 
     note("device vendor=0x%04x (%s) name=%s api=%u.%u.%u",
          g_dev.props.vendorID, probe_vendor_name(g_dev.props.vendorID),
@@ -299,7 +308,14 @@ probe_init_vulkan()
 
     VkDeviceCreateInfo dci = {};
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    dci.pNext = &enabled;
+    /* plume enables VK_EXT_scalar_block_layout for RT64's -fvk-use-dx-layout
+     * buffers; the SSBO/RDPParams layout requires it (vec3 at offset 92). */
+    VkPhysicalDeviceScalarBlockLayoutFeatures scalar_enabled = {};
+    scalar_enabled.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES;
+    scalar_enabled.scalarBlockLayout = g_dev.scalar.scalarBlockLayout;
+    scalar_enabled.pNext = &enabled;
+    dci.pNext = &scalar_enabled;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
 
@@ -523,6 +539,15 @@ record_upload(VkCommandBuffer cmd, void *user)
 {
     ImageUpload *u = static_cast<ImageUpload *>(user);
 
+    /* Order the host writes to the staging buffer before the transfer. */
+    VkMemoryBarrier host = {};
+    host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+    host.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &host, 0,
+                         nullptr, 0, nullptr);
+
     VkImageMemoryBarrier to_dst = {};
     to_dst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     to_dst.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -566,10 +591,11 @@ record_upload(VkCommandBuffer cmd, void *user)
 }
 } // namespace
 
-bool
-probe_create_image(uint32_t width, uint32_t height, VkFormat format,
-                   VkImageUsageFlags usage, const void *initial,
-                   ProbeImage *out)
+static bool
+probe_create_image_impl(VkImageType image_type, VkImageViewType view_type,
+                        uint32_t width, uint32_t height, VkFormat format,
+                        VkImageUsageFlags usage, const void *initial,
+                        ProbeImage *out)
 {
     std::memset(out, 0, sizeof(*out));
     out->format = format;
@@ -585,7 +611,7 @@ probe_create_image(uint32_t width, uint32_t height, VkFormat format,
 
     VkImageCreateInfo ici = {};
     ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.imageType = image_type;
     ici.format = format;
     ici.extent.width = width;
     ici.extent.height = height;
@@ -654,7 +680,7 @@ probe_create_image(uint32_t width, uint32_t height, VkFormat format,
     VkImageViewCreateInfo vci = {};
     vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     vci.image = out->image;
-    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.viewType = view_type;
     vci.format = format;
     vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     vci.subresourceRange.levelCount = 1;
@@ -685,6 +711,61 @@ probe_create_image(uint32_t width, uint32_t height, VkFormat format,
     const bool ok = probe_submit("image upload", record_upload, &up);
     probe_destroy_buffer(&staging);
     return ok;
+}
+
+bool
+probe_create_image(uint32_t width, uint32_t height, VkFormat format,
+                   VkImageUsageFlags usage, const void *initial,
+                   ProbeImage *out)
+{
+    return probe_create_image_impl(VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D,
+                                   width, height, format, usage, initial, out);
+}
+
+bool
+probe_create_image_1d(uint32_t width, VkFormat format, VkImageUsageFlags usage,
+                      const void *initial, ProbeImage *out)
+{
+    return probe_create_image_impl(VK_IMAGE_TYPE_1D, VK_IMAGE_VIEW_TYPE_1D,
+                                   width, 1, format, usage, initial, out);
+}
+
+namespace {
+struct ImageTransition {
+    VkImage image;
+    VkImageLayout from;
+    VkImageLayout to;
+};
+
+void
+record_transition(VkCommandBuffer cmd, void *user)
+{
+    ImageTransition *t = static_cast<ImageTransition *>(user);
+    VkImageMemoryBarrier b = {};
+    b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    b.oldLayout = t->from;
+    b.newLayout = t->to;
+    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = t->image;
+    b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    b.subresourceRange.levelCount = 1;
+    b.subresourceRange.layerCount = 1;
+    b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                         0, nullptr, 1, &b);
+}
+} // namespace
+
+bool
+probe_transition_image(ProbeImage *img, VkImageLayout from, VkImageLayout to)
+{
+    if (img == nullptr || img->image == VK_NULL_HANDLE)
+        return false;
+    ImageTransition t = {img->image, from, to};
+    return probe_submit("image transition", record_transition, &t);
 }
 
 void

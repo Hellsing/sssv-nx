@@ -82,6 +82,8 @@ READ_FILES = (
     "/nxlink-accept.log",
     "/set-sleep.log",
     "/config/sys-autopilot/log.txt",
+    "/config/sphaira/log.txt",
+    "/config/sphaira/config.ini",
 )
 
 # Never readable: the sysmodule config contains the bearer token.
@@ -254,6 +256,70 @@ def valid_host(host: str) -> str:
     return host
 
 
+# --------------------------------------------------------------------------- netloader readiness
+
+NETLOADER_PORT = 28280
+NXLINK_CLIENT_PORT = 28771
+NXLINK_DISCOVERY = b"nxboot"
+NXLINK_DISCOVERY_REPLY = b"bootnx"
+
+
+def probe_netloader_udp(host: str, timeout: float = 2.0) -> dict:
+    """Best-effort NXLink readiness probe using the official UDP discovery.
+
+    Do NOT replace this with a TCP connect to 28280. Sphaira's receiver emits
+    its `Connected` callback immediately after `accept()` and then blocks in
+    `recvall()` reading the filename length; the installed `recvall()` treats a
+    zero-length read (peer closed) as progress, so a connect+close probe spins
+    that thread forever and produces the observed "NXLink | Verbunden" freeze.
+    A TCP connect can also succeed from the listen backlog while the receiver
+    thread is wedged, which makes it a false-positive readiness signal.
+
+    `switch-tools` nxlink discovers the console by sending the 6-byte UDP
+    payload "nxboot" to 28280 and waiting for "bootnx" on UDP 28771.
+
+    The result is tri-state and deliberately not a hard gate:
+      * status "ready": Sphaira's thread was in poll() and answered. It then
+        blocks in acceptall() until a TCP transaction, so a second probe is
+        silent even though the receiver is healthy. A positive reply means
+        Sphaira is foreground, which is why the screenshot guard refuses then.
+      * status "silent": no reply. This is NOT evidence that the receiver is
+        absent; it may be idle in acceptall(). It is safe to capture because
+        no TCP session exists to wedge the receiver.
+      * status "local_port_busy": another probe owns UDP 28771. Treat as
+        unknown, never as readiness.
+    The bounded native nxlink transaction is the authoritative readiness test.
+    """
+    host = valid_host(host)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.bind(("", NXLINK_CLIENT_PORT))
+    except OSError as exc:
+        s.close()
+        return {"ready": False, "status": "local_port_busy",
+                "transport": "udp-discovery", "port": NETLOADER_PORT,
+                "detail": str(exc)}
+    try:
+        s.settimeout(timeout)
+        s.sendto(NXLINK_DISCOVERY, (host, NETLOADER_PORT))
+        data, peer = s.recvfrom(256)
+    except (TimeoutError, OSError) as exc:
+        return {"ready": False, "status": "silent",
+                "transport": "udp-discovery", "port": NETLOADER_PORT,
+                "detail": str(exc) or "no reply"}
+    finally:
+        s.close()
+    source_ok = True
+    try:
+        source_ok = peer[0] == socket.gethostbyname(host)
+    except OSError:
+        pass
+    ok = data == NXLINK_DISCOVERY_REPLY and source_ok
+    return {"ready": ok, "status": "ready" if ok else "unexpected_reply",
+            "transport": "udp-discovery", "port": NETLOADER_PORT,
+            "reply": data[:8].hex(), "sourceOk": source_ok}
+
+
 def load_config() -> HilConfig:
     cfg = HilConfig()
     legacy_cfg = LEGACY_SECRETS_DIR / "hil-config.json"
@@ -422,24 +488,22 @@ class SwitchClient:
     def save_screenshot(self, run_dir: Path | None = None, label: str = "screen",
                         force: bool = False) -> dict:
         if not force:
-            # A capture while Sphaira's NXLink receiver is active has wedged the
-            # sys-autopilot HTTP thread and Sphaira's nxlink handler on this
-            # console. Use the TCP netloader probe for Sphaira state instead;
-            # `force` is only for a deliberate, reviewed Sphaira UI capture.
+            # Advisory guard only. It refuses when the receiver positively
+            # answers discovery (Sphaira is foreground; a capture returns
+            # 0xe0ce). A silent probe is not proof of absence: Sphaira may be
+            # idle in acceptall(). That is safe to capture because no TCP
+            # session exists, and the old wedge came from a TCP connect+close.
             try:
                 host = valid_host(self.config.host or self.config.mdns)
-                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                s.settimeout(1.5)
-                try:
-                    if s.connect_ex((host, 28280)) == 0:
-                        raise HilError(
-                            "refusing screenshot while Sphaira's netloader is active "
-                            "(known capture hazard); probe TCP 28280 instead, or pass force"
-                        )
-                finally:
-                    s.close()
-            except (OSError, HilError) as exc:
-                if isinstance(exc, HilError) and "refusing" in str(exc):
+                probe = probe_netloader_udp(host, timeout=1.5)
+                if probe.get("status") == "ready":
+                    raise HilError(
+                        "refusing screenshot while Sphaira's netloader is active "
+                        "(known capture hazard); use the discovery probe for state, "
+                        "or pass force"
+                    )
+            except HilError as exc:
+                if "refusing" in str(exc):
                     raise
                 # A probe failure is not evidence that Sphaira is absent; let the
                 # capture path report its own error.

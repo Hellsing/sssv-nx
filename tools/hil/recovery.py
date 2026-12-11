@@ -29,7 +29,7 @@ import nxlink_runner as nxr  # noqa: E402
 REBOOT_NRO = hil.REPO_ROOT / "out" / "reboot" / "reboot.nro"
 REBOOT_REMOTE = "/switch/sssvnx-hil/reboot.nro"
 REBOOT_SHA256 = "F38B14D08056E1E4B64D7488147456BD3CC32256891E4E61EE13278979F0C49F"
-WAKE_BUTTONS = ("B", "HOME")
+WAKE_BUTTONS = ("B",)
 LAST_WAKE_PATH = hil.OUT_ROOT / "state" / "last-wake.json"
 
 
@@ -85,11 +85,153 @@ def restart_http(client, timeout_s: int = 180) -> dict:
                     "ack": ack, "error": f"service did not return in {timeout_s}s: {last}"})
 
 
+def unlock_console(client, capture_timeout_s: int = 20) -> dict:
+    """Press A on the pre-HOME screen, then poll for a capturable HOME frame.
+
+    Up to three presses, each followed by ~3 s of capture polling, so a press
+    that lands before the pre-HOME screen is ready does not get lost. A
+    successful capture is the evidence that the console reached HOME.
+    """
+    deadline = time.time() + capture_timeout_s
+    presses = 0
+    last = ""
+    while time.time() < deadline:
+        try:
+            st = client.status()
+        except hil.HilError as exc:
+            last = str(exc)
+            time.sleep(0.25)
+            continue
+        if presses < 3:
+            try:
+                client.tap(["A"], 80)
+                presses += 1
+            except hil.HilError as exc:
+                last = str(exc)
+        for _ in range(8):
+            try:
+                shot = client.save_screenshot(label="unlock", force=True)
+                return _record({"ok": True, "method": "unlock",
+                                "uptimeSeconds": st.get("uptimeSeconds"),
+                                "unlockPresses": presses, "screenshot": shot})
+            except hil.HilError as exc:
+                last = str(exc)
+            time.sleep(0.4)
+    return _record({"ok": False, "method": "unlock", "unlockPresses": presses,
+                    "error": last, "physicalActionRequired": True})
+
+
+def keep_alive(client, interval_s: int = 20, duration_s: int = 1800) -> dict:
+    """Keep a HOME-idle console awake with capture-checked B taps.
+
+    Only taps B when a capture succeeds (HOME is capturable). If the capture
+    fails (foreground app or panel off), it stops instead of injecting into an
+    app. Each iteration takes the device lock briefly so a concurrent run is
+    not disturbed. This does not change any system sleep setting.
+    """
+    end = time.time() + duration_s
+    taps = 0
+    last = ""
+    while time.time() < end:
+        try:
+            with hil.device_lock("keep-alive", wait_seconds=5):
+                try:
+                    client.screenshot_bytes()
+                except hil.HilError as exc:
+                    last = str(exc)
+                    return _record({"ok": False, "state": "not-home",
+                                    "taps": taps, "error": last})
+                client.tap(["B"], 60)
+                taps += 1
+        except hil.HilError as exc:
+            last = str(exc)
+        time.sleep(max(5, interval_s))
+    return _record({"ok": True, "state": "completed", "taps": taps})
+
+
+def close_foreground_app(client) -> dict:
+    """Close the foreground app via HOME -> X -> confirm, with evidence.
+
+    Deliberately invoked (CLI `close-app`) for a hung/black foreground app.
+    Captures before/after and refuses to confirm if the X action did not
+    produce a non-black dialog frame. Never runs automatically on a generic
+    failure: a blind X/A could close a legitimate app.
+    """
+    steps = []
+    try:
+        client.clear_input()
+        client.tap(["HOME"], 80)
+        time.sleep(1.2)
+        steps.append("home")
+        before = client.save_screenshot(label="close-before", force=True)
+        steps.append("capture-before")
+        client.tap(["X"], 80)
+        time.sleep(1.2)
+        dialog = client.save_screenshot(label="close-dialog", force=True)
+        stats = hil.image_stats(Path(dialog["path"]))
+        steps.append("x")
+        if stats.get("distinctColors", 0) <= 1 or stats.get("darkFraction", 1.0) >= 0.995:
+            return _record({"ok": False, "state": "no-close-dialog",
+                            "steps": steps, "dialog": dialog, "stats": stats})
+        client.tap(["A"], 80)
+        time.sleep(1.8)
+        after = client.save_screenshot(label="close-after", force=True)
+        steps.append("confirm")
+        return _record({"ok": True, "state": "closed", "steps": steps,
+                        "before": before, "dialog": dialog, "after": after,
+                        "stats": stats})
+    except hil.HilError as exc:
+        return _record({"ok": False, "state": "close-failed", "steps": steps,
+                        "error": str(exc)})
+
+
+def reboot_unlock(client, timeout_s: int = 120, capture_timeout_s: int = 20) -> dict:
+    """Reboot, wait for a genuinely fresh service, then unlock with tight polls.
+
+    `restart_http` polls every 3 s and can return after the panel has already
+    dropped back to sleep. This path ignores the old service instance and only
+    unlocks once the post-reboot uptime is lower than the pre-reboot uptime.
+    """
+    before = None
+    try:
+        before = client.status().get("uptimeSeconds")
+    except hil.HilError:
+        pass
+    try:
+        ack = client.restart()
+    except hil.HilError as exc:
+        return _record({"ok": False, "method": "reboot-unlock",
+                        "error": str(exc), "physicalActionRequired": False})
+    deadline = time.time() + timeout_s
+    last = str(ack)
+    while time.time() < deadline:
+        try:
+            st = client.status()
+        except hil.HilError as exc:
+            last = str(exc)
+            time.sleep(0.25)
+            continue
+        uptime = st.get("uptimeSeconds")
+        fresh = (uptime is not None and uptime < 120
+                 and (before is None or uptime < before))
+        if not fresh:
+            last = f"stale service uptime={uptime} before={before}"
+            time.sleep(0.25)
+            continue
+        unlocked = unlock_console(client, capture_timeout_s)
+        unlocked.update({"method": "reboot-unlock", "ack": ack,
+                         "uptimeSeconds": uptime})
+        return _record(unlocked)
+    return _record({"ok": False, "method": "reboot-unlock", "ack": ack,
+                    "error": f"fresh service did not appear in {timeout_s}s: {last}"})
+
+
 def restart_via_nxlink(client, host: str, timeout_s: int = 180) -> dict:
-    """Launch the recovery NRO through Sphaira's netloader, then wait for boot."""
-    if not nxr.probe_netloader(host)["ready"]:
-        return _record({"ok": False, "method": "nxlink-reboot-nro",
-                        "error": "netloader is not accepting on TCP 28280"})
+    """Launch the recovery NRO through Sphaira's netloader, then wait for boot.
+
+    No pre-probe: the bounded nxlink transaction is the readiness test. A
+    silent UDP discovery is not proof of absence (one-shot poll semantics).
+    """
     if not REBOOT_NRO.is_file():
         return _record({"ok": False, "method": "nxlink-reboot-nro",
                         "error": f"recovery NRO missing: {REBOOT_NRO}"})
@@ -216,12 +358,12 @@ def recover(client, host: str, allow_reboot: bool = True) -> dict:
                             "uptimeSeconds": st.get("uptimeSeconds")})
         except hil.HilError as exc:
             if "refusing screenshot while" in str(exc):
-                if nxr.probe_netloader(host)["ready"]:
-                    return _record({"ok": True, "state": "netloader-ready",
-                                    "detail": "screenshot refused because the netloader is active",
-                                    "uptimeSeconds": st.get("uptimeSeconds")})
-                return _record({"ok": False, "state": "capture-refused",
-                                "error": str(exc)})
+                # The refusal is itself positive evidence: the discovery probe
+                # answered, so Sphaira's receiver is armed. Never re-probe; the
+                # second UDP probe is guaranteed silent.
+                return _record({"ok": True, "state": "netloader-ready",
+                                "detail": "screenshot refused because the netloader is active",
+                                "uptimeSeconds": st.get("uptimeSeconds")})
             if "0xe0ce" in str(exc):
                 woke = wake_display(client)
                 if woke.get("ok"):

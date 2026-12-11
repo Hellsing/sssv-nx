@@ -1,5 +1,9 @@
 # Native nxlink acceptance — hardware record
 
+> **Superseding record — 2026-12-11.** A later session completed **two consecutive
+> full acceptance cycles** after removing a self-induced Sphaira wedge. See
+> §7 below. The original 9-check partial record in §1–§6 is retained as history.
+
 - **Date:** 2026-12-11
 - **Console:** FW 22.5.0 / Atmosphère 1.12.2, application mode
 - **Artifact:** `out/nxlink-accept/nxlink-accept.nro`, 258,104 B,
@@ -111,3 +115,81 @@ together before the next build overwrites them.
 **Native nxlink deployment and launch: PASS.** The full owner-defined 11-check
 operational acceptance is **INCOMPLETE** due to the Sphaira netloader freeze and
 the console's HOME sleep. Do not describe it as 11/11.
+
+---
+
+## 7. Superseding record � two complete cycles (2026-12-11)
+
+### 7.1 Root cause of the "NXLink | Verbunden" freeze
+
+Source-supported, not a driver defect. Sphaira's receiver (`sphaira/source/nxlink.cpp`)
+emits `NxlinkCallbackType_Connected` immediately after `accept()`, then blocks in
+`recvall()` reading the filename length. The installed `recvall()` treats a zero-length
+read (peer closed) as progress (`got += 0; left -= 0`) and spins forever. A raw TCP
+connect+close readiness probe therefore wedges the receiver and produces the observed
+modal freeze. A TCP connect can also succeed from the listen backlog while the thread is
+wedged, so it was a false-positive readiness signal.
+
+All raw TCP probes to 28280 were removed from `tools/hil/`. Readiness is now the bounded
+native nxlink transaction itself. A UDP discovery helper (`nxboot` ? `bootnx` on 28771)
+exists as an **advisory** signal only: Sphaira answers it once per poll cycle, then blocks
+in `acceptall()`, so a silent second probe is not evidence of absence. The screenshot
+guard refuses only on a positive discovery reply; it no longer treats silence as safe or
+absent.
+
+### 7.2 Artifact and commands
+
+- **Acceptance NRO:** `out/nxlink-accept/nxlink-accept.nro`, 282,680 B,
+  SHA-256 `C0CD7EDC3744D9014D300E85EC4A0B6BA98B1F0EE43A3C558F4ABE615E86F603`
+  (adds `appletSetAutoSleepDisabled(true)` and logs `AUTO_SLEEP_DISABLED=1`).
+- ELF/map/CMake cache archived under
+  `out/frozen/m03-t05/20261211-134614-nxlink-accept/`.
+- Both cycles used the same artifact, distinct run IDs, and:
+
+```
+nxlink -a <host> -s -p /switch/sssvnx-hil/nxlink-accept.nro <nro> \
+  --args "--test=NX-002 --mode=accept --run-id=<id> --hold-ms=5000 \
+          --expect-sha256=C0CD7E�F603"
+```
+
+### 7.3 Results
+
+| Check | Cycle 1 (`accept-20261211-140241`) | Cycle 2 (`accept-20261211-140538`) |
+|---|---|---|
+| Native build/packaging + hash | PASS | PASS |
+| Explicit `-p` destination | PASS | PASS |
+| Unique run ID over live `nxlink -s` | PASS | PASS |
+| `--args` delivery | PASS | PASS |
+| Application mode (`APPLET_TYPE=0`) | PASS | PASS |
+| Live nxlink log fresh | PASS | PASS |
+| App result | `RESULT: PASS checks=7 failures=0` | same |
+| Self-hash / on-card identity | PASS (`C0CD7EDC�`) | PASS |
+| Clean app exit | `APP_EXIT=clean` | `APP_EXIT=clean` |
+| Post-exit fresh screenshot | PASS (HOME, panel on) | PASS (HOME, panel on) |
+| Input cleanup | PASS | PASS |
+| Host process cleanup | PASS (no leak) | PASS (no leak) |
+| Verdict (machine) | **PASS** | **PASS** |
+
+Evidence: `out/hil/runs/accept-20261211-140241/` and
+`out/hil/runs/accept-20261211-140538/` (`result.json`, live stdout/stderr, JPEGs).
+
+### 7.4 Capture limitation
+
+The acceptance app is a console-framebuffer app. The console's capture service returns
+`0xe0ce` for it while it runs (`in_run_screenshot` = FAIL, recorded). This is a platform
+capture limitation, not an app failure; the **post-exit** HOME frame is the required
+fresh-screenshot evidence and is captured after the app closes. `0xe0ce` also occurs for
+a hung/foreground Sphaira; it is not by itself proof that the panel is asleep.
+
+### 7.5 Operational recovery learned in this session
+
+- A single A press launches Sphaira at HOME; a **double** A can launch the selected
+  Sphaira homebrew (observed CyberFoil) and is avoided except for the pre-HOME screen.
+- After an Application exits, Sphaira may be suspended; a resumed instance may not
+  restart its receiver. A fresh close (`HOME` ? `X` ? `A` confirm) then launch works.
+- The console sleeps at HOME after ~1 min; injected input cannot wake a sleeping panel.
+  `reboot-unlock` polls status every 0.25 s, presses A on the first response, then polls
+  captures; `keep-alive` taps B only while a capture proves HOME. A physical POWER press
+  is still required once the panel is off.
+- Repeated HOME presses can trigger the system's "press the same button three times"
+  guard; the wake path now uses B only.

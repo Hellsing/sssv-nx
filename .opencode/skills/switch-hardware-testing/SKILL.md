@@ -77,16 +77,21 @@ file browser and not the HIL upload API.
 ### Prerequisites and netloader
 
 1. Sphaira must be running with its **NXLink** receiver enabled
-   (`Optionen → Konnektivität → NXlink = An`). The receiver binds TCP **28280**;
-   verify from the host before launching:
-   `python -c "import socket;s=socket.socket();s.settimeout(3);print(s.connect_ex(('<host>',28280)))"`
-   → `0`.
+   (`Optionen → Konnektivität → NXlink = An`). The receiver binds **TCP 28280**
+   and answers the official UDP discovery (`nxboot` to 28280, `bootnx` on 28771).
+   **Never probe 28280 with a raw TCP connect**: Sphaira fires its `Connected`
+   callback on `accept()` and then spins in `recvall()` on the EOF, which is the
+   "NXLink | Verbunden" freeze. The UDP probe is **advisory and one-shot** (after
+   a reply the thread blocks in `acceptall()`); the bounded native nxlink
+   transaction is the authoritative readiness test. `switch_nxlink_run` does not
+   pre-probe.
 2. The approved console-side root must exist, e.g.
    `/switch/sssvnx-rt64-vk/`. The on-card SHA-256 is the post-hoc artifact
    identity; a directory precheck is recorded NOT PERFORMED while the netloader
    is armed.
-3. Take the screen capture **before** arming the netloader. While TCP 28280 is
-   active, capture is refused (see the hazard below).
+3. Capture at HOME before launching; a console-framebuffer app or a hung Sphaira
+   returns `0xe0ce`. That is not by itself proof of sleep. Capture after exit with
+   a short retry loop.
 
 ### Command form
 
@@ -146,11 +151,11 @@ Do not infer application mode from the UI. The instrumented test app reports
 python tools/hil/switch_hil.py screenshot --label home --stats
 ```
 
-**Capture hazard:** do not request a screenshot while Sphaira's NXLink receiver
-is active (TCP 28280). On this console that state has hung the HTTP thread and
-Sphaira's nxlink handler. Use the TCP netloader probe for Sphaira state; the
-client refuses captures by default while 28280 is open. `--force-sphaira` is
-only for a deliberate, reviewed Sphaira UI capture. Sphaira also exposes FTP on
+**Capture hazard:** a capture while a console-framebuffer app or a hung Sphaira
+is foreground returns `0xe0ce`; it is not proof that the panel is asleep. The
+client's guard refuses only on a positive UDP discovery reply and is otherwise
+advisory. Capture at HOME with a short retry loop; the old "TCP 28280 is open"
+probe is retired because it wedges the receiver. Sphaira also exposes FTP on
 TCP 5000; hbmenu's netloader does not.
 
 Each capture returns size, SHA-256, mean colour, dark fraction, distinct colour
@@ -232,15 +237,22 @@ Owner-authorized (2026-12-11). Use the narrow paths, never ad-hoc:
 
 ```sh
 python tools/hil/switch_hil.py reboot --confirm   # POST /power/restart, then wait
+python tools/hil/switch_hil.py reboot-unlock      # tight 0.25 s poll + A on first response
+python tools/hil/switch_hil.py unlock             # pre-HOME A + capture polling
+python tools/hil/switch_hil.py keep-alive         # B only while a capture proves HOME
+python tools/hil/switch_hil.py close-app          # hung/black foreground: HOME -> X -> confirm
 python tools/hil/switch_hil.py recover            # health -> wake -> reboot
-python tools/hil/switch_hil.py relaunch-sphaira   # restart, then A in the boot window
-python tools/hil/switch_hil.py netloader          # TCP 28280 probe
+python tools/hil/switch_hil.py relaunch-sphaira   # restart, then launch Sphaira
+python tools/hil/switch_hil.py netloader          # UDP discovery (advisory, one-shot)
 ```
 
 `reboot --confirm` has been executed on hardware. `set-sys` sleep plans read back
-`Never`, but the console can still sleep at HOME; injected input cannot wake the
-OS. If both HTTP and netloader are down, collect diagnostics and request the
-minimum physical wake. The nxlink reboot-NRO fallback is
+`Never`, but the console still sleeps at HOME after ~1 min; injected input
+**cannot** wake a sleeping panel. `reboot-unlock` catches the short pre-HOME
+window; `keep-alive` taps B only while a capture proves HOME. Repeated HOME
+presses can trigger the "press the same button three times" guard; wake with B
+only. If both HTTP and netloader are down, collect diagnostics and request the
+minimum physical POWER press. The nxlink reboot-NRO fallback is
 `out/reboot/reboot.nro`; it calls `spsmShutdown(true)` and needs netloader up.
 
 ## Evaluate
@@ -256,8 +268,8 @@ evidence.
 ## Cleanup and recovery
 
 Order: clear input → capture a final screenshot → stop timers → release the lock
-→ **restore and verify netloader-ready state** (Sphaira running, TCP 28280
-accepting) → persist the run directory.
+→ **restore and verify netloader-ready state** (Sphaira running; UDP discovery
+answering or the next bounded transaction ready) → persist the run directory.
 
 Bounded recovery only: release inputs, re-read the screen, detect app exit,
 return to a known menu. No reboot loops, no RCM, no boot changes. If the console

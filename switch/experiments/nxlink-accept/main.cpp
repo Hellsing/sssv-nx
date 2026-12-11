@@ -134,6 +134,10 @@ int connect_nxlink_with_retry() {
 int main(int argc, char **argv) {
     consoleInit(nullptr);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    /* Keep the panel on for the duration of the run: the console sleeps at
+     * HOME within ~1 minute, and a sleeping panel makes the required capture
+     * fail. This is an app-scoped request, not a system sleep-setting change. */
+    const Result auto_sleep_rc = appletSetAutoSleepDisabled(true);
 
     const int sock_rc = socketInitializeDefault();
     g_nxlink_socket = sock_rc == 0 ? connect_nxlink_with_retry() : -1;
@@ -151,6 +155,7 @@ int main(int argc, char **argv) {
     emit("RUN_ID=%s", run_id.c_str());
     emit("TEST_ID=%s", test_id.c_str());
     emit("MODE=%s", mode.c_str());
+    emit("AUTO_SLEEP_DISABLED=%d", R_SUCCEEDED(auto_sleep_rc) ? 1 : 0);
     emit("NXLINK_SOCKET=%d", g_nxlink_socket);
     emit("NXLINK_HOST_SET=%d", __nxlink_host.s_addr != 0 ? 1 : 0);
     emit("SD_LOG=%s", g_log ? "open" : "unavailable");
@@ -203,6 +208,7 @@ int main(int argc, char **argv) {
         g_nxlink_socket = -1;
     }
     if (sock_rc == 0) socketExit();
+    appletSetAutoSleepDisabled(false);
     consoleExit(nullptr);
     return g_failures == 0 ? 0 : 1;
 }

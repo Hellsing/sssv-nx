@@ -54,6 +54,7 @@ struct ProbeDevice {
     VkPhysicalDeviceMemoryProperties mem;
     VkPhysicalDeviceFeatures features;
     VkPhysicalDeviceDescriptorIndexingFeatures indexing;
+    VkPhysicalDeviceScalarBlockLayoutFeatures scalar;
     VkPhysicalDeviceDescriptorIndexingProperties indexing_props;
 };
 
@@ -108,6 +109,11 @@ struct ProbeImage {
 bool probe_create_image(uint32_t width, uint32_t height, VkFormat format,
                         VkImageUsageFlags usage, const void *initial,
                         ProbeImage *out);
+bool probe_create_image_1d(uint32_t width, VkFormat format,
+                           VkImageUsageFlags usage, const void *initial,
+                           ProbeImage *out);
+bool probe_transition_image(ProbeImage *img, VkImageLayout from,
+                            VkImageLayout to);
 void probe_destroy_image(ProbeImage *img);
 
 /** Same as probe_destroy_image with one log line per step. */

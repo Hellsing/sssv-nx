@@ -129,12 +129,12 @@ TOOLS = [
     },
     {
         "name": "switch_nxlink_run",
-        "description": "DEFAULT NRO workflow. Verify the local SHA-256, require Sphaira's "
-                       "netloader on TCP 28280, upload and launch over devkitPro nxlink with "
-                       "--args, capture live stdout/stderr, require a unique RUN_ID marker and "
-                       "RESULT:PASS, re-hash the on-card artifact, capture a post-exit "
-                       "screenshot, clear input, and record deployment_method=nxlink. The "
-                       "caller must restore the netloader afterwards.",
+        "description": "DEFAULT NRO workflow. Verify the local SHA-256, upload and launch over "
+                       "devkitPro nxlink with --args (the bounded transaction is the readiness "
+                       "test; no TCP/UDP pre-probe), capture live stdout/stderr, require a unique "
+                       "RUN_ID marker and RESULT:PASS, capture an in-run and post-exit screenshot, "
+                       "re-hash the on-card artifact, clear input, and record "
+                       "deployment_method=nxlink. The caller must restore the netloader afterwards.",
         "inputSchema": schema({
             "local_path": {"type": "string"},
             "remote_path": {"type": "string",
@@ -147,18 +147,24 @@ TOOLS = [
             "expected_sha256": {"type": "string"},
             "foreground": {"type": "string", "enum": ["normal", "sphaira"], "default": "normal",
                             "description": "sphaira skips the pre-launch capture (known hazard)"},
+            "require_capture": {"type": "boolean", "default": False,
+                                 "description": "include in-run and post-exit screenshots in the verdict"},
+            "wait_ready_s": {"type": "integer", "minimum": 0, "maximum": 60, "default": 0,
+                              "description": "bounded UDP discovery wait before the transaction (not a gate)"},
         }, ["local_path", "remote_path"]),
     },
     {
         "name": "switch_netloader_status",
-        "description": "Probe Sphaira's NXLink receiver on TCP 28280 (read-only).",
+        "description": "Probe Sphaira's NXLink receiver with the official UDP discovery "
+                       "handshake (read-only; never a TCP connect, which wedges the receiver).",
         "inputSchema": schema({}),
     },
     {
         "name": "switch_netloader_restore",
         "description": "Best-effort return to a verified netloader-ready state (HOME, launch "
-                       "the active Sphaira tile, then probe TCP 28280). Takes the device lock and "
-                       "captures before input; the result is verified, never assumed.",
+                       "the active Sphaira tile, then verify the UDP discovery handshake). Takes "
+                       "the device lock and captures before input; the result is verified, never "
+                       "assumed.",
         "inputSchema": schema({}),
     },
     {
@@ -428,6 +434,8 @@ def tool_nxlink_run(args):
                 log_path=args.get("log_path") or None, run_id=run_id,
                 expected_sha256=args.get("expected_sha256") or None,
                 foreground=args.get("foreground", "normal"),
+                require_capture=bool(args.get("require_capture")),
+                wait_ready_s=int(args.get("wait_ready_s", 0)),
             )
     except nxr.NxlinkError as exc:
         return err_text(f"{exc.category}: {exc}")

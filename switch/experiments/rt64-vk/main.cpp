@@ -69,6 +69,9 @@ main(int argc, char *argv[])
 {
     consoleInit(nullptr);
     g_console = true;
+    /* A sleeping panel makes the readback screenshots fail; hold the app awake
+     * for the bounded run. App-scoped, not a system sleep-setting change. */
+    const Result auto_sleep_rc = appletSetAutoSleepDisabled(true);
     socketInitializeDefault();
     const int nxlink_socket = connect_nxlink_with_retry();
     const std::string run_id = arg_value(argc, argv, "--run-id=");
@@ -83,6 +86,7 @@ main(int argc, char *argv[])
 
     probe_log("=== SSSVRecomp-NX V03/V04/V06 RT64 Vulkan feasibility ===");
     probe_log("[i] probe id: %s", SSSVNX_PROBE_ID);
+    probe_log("[i] auto-sleep disabled: %d", R_SUCCEEDED(auto_sleep_rc) ? 1 : 0);
     probe_log("[i] driver: NVK 25.0.7 (Option P prebuilt ICD archive)");
     probe_log("[i] nxlink socket: %d", nxlink_socket);
     if (!run_id.empty()) {
@@ -154,6 +158,7 @@ main(int argc, char *argv[])
         close(nxlink_socket);
     }
     socketExit();
+    appletSetAutoSleepDisabled(false);
     if (g_console) {
         consoleExit(nullptr);
         g_console = false;

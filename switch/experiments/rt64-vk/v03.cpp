@@ -241,6 +241,8 @@ run_v03a()
         VkBool32 present;
     };
     const FeatureReq feats[] = {
+        {"dualSrcBlend", g_dev.features.dualSrcBlend},
+        {"scalarBlockLayout", g_dev.scalar.scalarBlockLayout},
         {"runtimeDescriptorArray", g_dev.indexing.runtimeDescriptorArray},
         {"descriptorBindingPartiallyBound",
          g_dev.indexing.descriptorBindingPartiallyBound},

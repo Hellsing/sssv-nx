@@ -29,6 +29,7 @@
     X(vkEnumeratePhysicalDevices)                  \
     X(vkEnumerateDeviceExtensionProperties)        \
     X(vkGetPhysicalDeviceProperties)               \
+    X(vkGetPhysicalDeviceProperties2)              \
     X(vkGetPhysicalDeviceFeatures2)                \
     X(vkGetPhysicalDeviceMemoryProperties)         \
     X(vkGetPhysicalDeviceQueueFamilyProperties)    \
@@ -128,6 +129,7 @@ SSSV_VK_DEVICE_FUNCS(SSSV_VK_DECL)
 #define vkEnumeratePhysicalDevices ssvv_vkEnumeratePhysicalDevices
 #define vkEnumerateDeviceExtensionProperties ssvv_vkEnumerateDeviceExtensionProperties
 #define vkGetPhysicalDeviceProperties ssvv_vkGetPhysicalDeviceProperties
+#define vkGetPhysicalDeviceProperties2 ssvv_vkGetPhysicalDeviceProperties2
 #define vkGetPhysicalDeviceFeatures2 ssvv_vkGetPhysicalDeviceFeatures2
 #define vkGetPhysicalDeviceMemoryProperties ssvv_vkGetPhysicalDeviceMemoryProperties
 #define vkGetPhysicalDeviceQueueFamilyProperties ssvv_vkGetPhysicalDeviceQueueFamilyProperties

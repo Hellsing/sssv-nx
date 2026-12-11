@@ -1,5 +1,11 @@
 # ADR 0003 — NVK renderer path (proposed, conditional)
 
+> **Superseded in part — 2026-12-11.** The architect review (C1) required a split. The
+> live decision records are [ADR 0003A](0003a-rt64-vulkan-route.md) (renderer route) and
+> [ADR 0003B](0003b-nvk-driver-production.md) (driver selection/production enablement).
+> This file is retained unchanged for traceability; its evidence updates remain history,
+> not the current decision text. Both successors remain **PROPOSED**.
+
 - **Status:** **Proposed — NOT ACCEPTED.** Written 2026-12-10 during the M03-T05 recovery.
   Acceptance requires the owner and the V01–V05 hardware gate.
 - **Date:** 2026-12-10.

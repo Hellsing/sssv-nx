@@ -600,23 +600,41 @@ wakes only the sysmodule, not the panel.
 
 ### 11.3 Control-plane hazards (must be respected)
 
-1. **Do not request a screenshot while Sphaira's NXLink receiver is active.**
-   On this console a `caps:sc` capture in that state hung the HTTP thread and
-   Sphaira's nxlink handler; the console needed Sphaira closed or a reboot.
-   The client now refuses captures when TCP 28280 is open (`--force-sphaira`
-   bypasses it for a deliberate, reviewed UI capture). Sphaira also exposes FTP
-   on TCP 5000; hbmenu's netloader does not.
-2. **Sphaira 1.6.0 NXLink "Verbunden" freeze.** Sphaira shows its connected
-   notification and stops processing the launch event; `nxlink` then hangs before
-   upload or at "Connected". A fresh Sphaira launch sometimes clears it; a clean
-   reboot is reliable. This is why the operational nxlink proof above was run
-   before the freeze and why later self-hash runs are **NOT PERFORMED**.
-3. **Sleep.** `setsysGetSleepSettings` reports handheld and console plans **5
-   (Never)** on this console; a one-shot setter (`/switch/sssvnx-hil/set-sleep.nro`)
-   verified and re-applied them (`RESULT: PASS`). The console still sleeps at HOME
-   after idle; `spsm` sleep plans do not cover that path. Physical wake is the
-   only reliable recovery once asleep.
-4. **Do not infer application mode from the UI.** Use `appletGetAppletType()`; the
+1. **Never open a raw TCP connection to 28280 as a readiness probe.** Sphaira's
+   receiver emits its `Connected` callback immediately after `accept()` and then
+   blocks in `recvall()`; the installed `recvall()` treats a zero-length read
+   (peer closed) as progress and spins forever. That is the root cause of the
+   observed "NXLink | Verbunden" freeze, and a TCP connect can still succeed from
+   the listen backlog while the thread is wedged. Use the official UDP discovery
+   (`nxboot` to 28280, `bootnx` on 28771) only as an **advisory** signal: it is
+   answered once per poll cycle, then the thread blocks in `acceptall()`. The
+   bounded native nxlink transaction is the authoritative readiness test. The
+   `switch_nxlink_run` path does not pre-probe. Older guidance in this document
+   that said "probe TCP 28280" is retired.
+2. **Screenshots and `0xe0ce`.** `0xe0ce` means the capture service cannot
+   capture the current foreground (a console-framebuffer app or a hung Sphaira);
+   it is **not** by itself proof that the panel is asleep. At HOME the capture
+   works. The guard refuses only when UDP discovery positively answers; silence
+   is not treated as "safe" or "absent". Capture after an app exits with a short
+   retry loop (and one HOME nudge); the acceptance runner does this.
+3. **Sphaira version label.** The sys-autopilot version is 1.6.0; the Sphaira
+   build is from the HATS 2026-11-17 pack. Earlier text calling the freeze
+   "Sphaira 1.6.0" conflated the two. The freeze is the TCP-probe defect above,
+   not a Sphaira release property.
+4. **Sleep.** `setsysGetSleepSettings` reports handheld and console plans **5
+   (Never)** on this console; the console still sleeps at HOME after roughly a
+   minute. Injected input **cannot** wake a sleeping panel. `reboot-unlock` polls
+   status every 0.25 s, presses A on the first response, then polls captures; it
+   catches the short pre-HOME window that the old 3 s `restart_http` missed.
+   `keep-alive` taps B only while a capture proves HOME. A physical POWER press
+   is still required once the panel is off. The test apps call
+   `appletSetAutoSleepDisabled(true)` while they run.
+5. **Repeated HOME presses trigger a system guard.** The "Drücke denselben Knopf
+   dreimal hintereinander" dialog can appear after repeated HOME wake taps and
+   blocks input until dismissed with B. The wake path now uses **B only**; do
+   not use HOME as a wake button. `close-app` performs HOME → X → capture the
+   close dialog → A, and refuses to confirm if no dialog is captured.
+6. **Do not infer application mode from the UI.** Use `appletGetAppletType()`; the
    proved value is `0` (`Application`).
 
 ### 11.4 HIL tooling regression

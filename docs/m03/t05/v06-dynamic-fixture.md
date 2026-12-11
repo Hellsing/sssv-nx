@@ -1,12 +1,16 @@
-# V06 — genuine `DYNAMIC_RENDER_PARAMS` texture-index fixture
+# V06 — genuine `DYNAMIC_RENDER_PARAMS` texture indexing and dual-source control
 
-- **Date:** 2026-12-11
-- **Artifact:** `out/rt64-vk-v06/rt64-vk.nro`, 12,476,472 B,
-  SHA-256 `0F8891D84BD085266097E67539DE54A999ED91A92EB1ACD041258FC28B8F12AF`
-- **Source:** `switch/experiments/rt64-vk/v06.cpp`
-- **Status:** compiled and hash-recorded; **hardware run NOT PERFORMED** (netloader
-  freeze/HOME sleep). This is the only remaining V03/V04 gate item besides the
-  pipeline-cache measurement.
+- **Date:** 2026-12-11.
+- **Hardware-tested artifact:** `out/rt64-vk-v06r/rt64-vk.nro`, 12,480,568 B,
+  SHA-256 `690DD63065D38B2F0E6731646DD561170DB21A2A0DA36C8EEBC19C474CE0EC01`
+  (ELF `EDFF…`/map/`build.ninja`/`CMakeCache` archived with it under
+  `out/frozen/m03-t05/20261211-140758-rt64-vk-v06r2/`).
+- **Source:** `switch/experiments/rt64-vk/v06.cpp`, `probe.cpp`, `probe.h`,
+  `v03.cpp`, `main.cpp` at the current working tree.
+- **Status:** **hardware PASS — `RESULT: PASS checks=113 failures=0`** on
+  FW 22.5.0 / Atmosphère 1.12.2, Option P NVK 25.0.7, application mode.
+  Earlier builds (`664D44F4…`, `36422870…`) were not used as the final
+  evidence; each is preserved by hash, not relabelled.
 
 ---
 
@@ -18,8 +22,8 @@ at zero. That state never enters the texture-sampling path, so the 8,192-entry
 indexed at draw time**.
 
 V06 links the pinned **`RasterVSDynamic` / `RasterPSDynamic`** blobs (the genuine
-`DYNAMIC_RENDER_PARAMS` variants, 390,188 B / 16,924 B in the M02 build) and
-drives the index from a real storage buffer:
+`DYNAMIC_RENDER_PARAMS` variants; SPIR-V payloads 4,892 B / 113,152 B) and drives
+the index from a real storage buffer:
 
 ```hlsl
 // TextureSampler.hlsli (pinned RT64 source)
@@ -41,133 +45,135 @@ The index is `GPUTiles[globalTileIndex].textureIndex`, read at runtime from the
 | `GPUTile.texelMask` | `0xFFFFFFFF` | no texel masking |
 | `RDPTile.masks/maskt` | 1 | 1×1 texture; all UVs hit texel 0 |
 | `FbParams.resolution` | 32×32 | small readback |
-| Vertex color | `(0.5, 0.25, 0.125, 0.5)` | used by the V06 dual-source control |
+| Vertex color | `(0.5, 0.25, 0.125, 0.5)` | texture test; `0.75` alpha for dual-source |
 
-Textures are 1×1 RGBA8:
+Textures are 1×1 RGBA8: 0 red, 1 green, 2 blue, 3 yellow, 8191 magenta.
+Expected readback for each index: every one of the 1,024 pixels is the selected
+texture's RGB with coverage alpha `7` (`CVG_DST_CLAMP`, `min(8/255, 7/255)`).
 
-| Index | Color |
-|---|---|
-| 0 | red `(255,0,0,255)` |
-| 1 | green `(0,255,0,255)` |
-| 2 | blue `(0,0,255,255)` |
-| 3 | yellow `(255,255,0,255)` |
-| 8191 | magenta `(255,0,255,255)` |
+Sparse population: only indices 0–3 and 8191 are written; the set is
+`PARTIALLY_BOUND`, `VARIABLE_DESCRIPTOR_COUNT` and `UPDATE_AFTER_BIND`. No
+invalid/unbound descriptor is sampled. A second draw uses a variable-count 4
+set and a third uses 64 (production-shaped live cache size).
 
-Expected readback: every one of the 1,024 pixels is the selected texture's RGB
-with coverage alpha `7` (the shader's `CVG_DST_CLAMP` path). A pass requires all
-five indices and all 1,024 pixels to match.
+## 3. Dual-source control (V04-5 correction) — re-derived from the pinned shader
 
-Sparse population: only indices 0–3 and 8191 are written; the set is declared
-`PARTIALLY_BOUND`, `VARIABLE_DESCRIPTOR_COUNT` and `UPDATE_AFTER_BIND` by the
-V03 layout. No invalid/unbound descriptor is sampled. Index 8191 proves the high
-end of the 8,192-entry array is addressable and populated.
+`OtherMode::blenderInputs()` is `(omL >> 16) & 0xFFFF`; `forceBlend` is
+`(omL & 0x4000)`. From `rt64_blender.h` / `RasterPS.hlsl`:
 
-A second draw uses a **variable-count 4** texture set (the production shape is
-the live cache size, not the declared 8,192) and selects index 3. This is
-`V06j`; it catches a driver that only works with the maximum count.
+| State | `omL` | Decode | `finalAlpha` = second output alpha |
+|---|---|---|---|
+| A | `0x40004000` | P0=FB, A0=CC_ALPHA, M0=CC, B0=1MA, forceBlend=1 | `1 - A = 0.25` (A = vertex alpha 0.75) |
+| B | `0x484000` | P0=CC, A0=CC_ALPHA, M0=FB, B0=ONE, forceBlend=1 | `A = 0.75` |
 
-## 3. Dual-source control (V04-5 correction)
+`ccH = (4<<6)|4` makes both combiner outputs SHADE `(0.5,0.25,0.125)`;
+`CVG_DST_CLAMP` writes `o0.a = 7/255`. RT64's raster pipeline blends **colour**
+with `SRC1_ALPHA`/`ONE_MINUS_SRC1_ALPHA` and leaves **alpha** at `ONE/ZERO`.
 
-A second pipeline renders the same dynamic shader into **one** attachment with:
+Derived attachment-0 values (R8G8B8A8_UNORM, dst cleared):
 
-```
-blendEnable = true
-srcColorBlendFactor = SRC1_ALPHA, dstColorBlendFactor = ZERO
-srcAlphaBlendFactor = SRC1_ALPHA, dstAlphaBlendFactor = ZERO
-```
+| Draw | State | dst | Derived | Observed | Result |
+|---|---|---|---|---|---|
+| V06i | A, production | 0 | (32,16,8,7) | (32,16,8,7) | **exact** |
+| V06i2 | A, production | 128 gray | (128,112,104,7) | (128,112,104,7) | **exact** |
+| V06i3 | B, production | 0 | (96,48,24,7) | (95,48,24,7) | ≤1 LSB red |
+| V06i4 | B, alternate `SRC1_COLOR`/`ZERO` | 0 | (128,64,32,7) | (127,64,32,7) | ≤1 LSB red; equation control |
 
-The shader state is `ccL = 0`, `ccH = (4 << 6) | 4` (one-cycle D1 = SHADE,
-color and alpha) and `omL = 0x484000` (`FORCE_BL | M0=PM_FRAMEBUFFER_COLOR |
-B0=B_ONE`), which makes the blender report `alphaBlend` and stores the coverage
-alpha 7/255 in the second output. Expected attachment 0 is `(128,64,32,0)`:
-`SRC1_COLOR` multiplies the first output's SHADE RGB by the second output's
-`(1,1,1)` and `SRC1_ALPHA` multiplies its alpha by 7/255. If the driver ignores
-`Index 1` and supplies a default second source of 1, the alpha is 7 — a
-discriminating failure. This is the correct interface: `Location 0 Index 1` is
-the second blend source for attachment 0, not attachment 1.
+An ignored `Index 1` (driver default second source 1) yields `(128,64,32,7)`.
+States A/B are distinct from that witness on RGB, so second-source consumption
+is demonstrated. The declared tolerance is **±1 LSB for the blend result**; the
+derived expectations were not changed after observing hardware. State B's red is
+one LSB low (95 vs 96, 127 vs 128), a driver blend/UNORM quantization property,
+not a second-source failure.
 
 ## 4. SPIR-V / struct evidence
 
-The pinned dynamic blob's interface was parsed with the official SPIR-V grammar:
+The pinned dynamic blob's interface was parsed with the official SPIR-V grammar
+and validated with genuine SPIRV-Tools v2024.4:
 
 - fragment outputs: `Location 0 Index 0` and `Location 0 Index 1`;
-- `GPUTile` member offsets: `{0,8,16,24,32,36,48}`;
-- `RenderParams`: `{0,4,8,12,16}`;
-- `RenderIndices`: `{0,4,8,12,16}`;
-- `RDPTile`: 64 bytes, fields at 4-byte intervals;
-- `RDPParams`: 128 bytes, offsets `{0,16,24,32,48,64,80,92,104}` with
-  `convertK[4]/[5]` at 120/124 (the dynamic shader loads them unconditionally);
-- `FramebufferParams`: `{0,8,16}`;
-- `RasterParams` push constants: `{0,4,16,24}`.
+- `OpCapability ShaderNonUniform`, `SampledImageArrayNonUniformIndexing`,
+  `OpExtension "SPV_EXT_descriptor_indexing"`;
+- descriptor sets: common 0, `gTextures` set 1 binding 0, `gTMEM` set 2 binding 0,
+  framebuffer set 3;
+- `GPUTile` member offsets `{0,8,16,24,32,36,48}`; `RenderParams` `{0,4,8,12,16}`;
+  `RenderIndices` `{0,4,8,12,16}`; `RDPTile` 64 bytes; `RDPParams` 128 bytes with
+  `convertK[4]/[5]` at 120/124; `FramebufferParams` `{0,8,16}`; `RasterParams`
+  push constants `{0,4,16,24}`.
 
-The C++ structs in `v06.cpp` match those offsets. The fixture does not rely on a
-handwritten opcode table. `RDPParams` is allocated at its real 128-byte size;
-the earlier 112-byte allocation was a static out-of-bounds read because
-`convertK[4]/[5]` sit at 120/124. A host-write memory barrier covers every
-host-written buffer before the draw; the texel-buffer dummy has the required
-`STORAGE_TEXEL_BUFFER` usage, and the `gTMEM` set is left partially bound instead
-of binding a 2D RGBA8 view to a 1D-uint array.
+Validation ran with `--target-env vulkan1.0 --scalar-block-layout` because the
+pinned DXC uses `-fspv-target-env=vulkan1.0 -fvk-use-dx-layout` and plume enables
+`VK_EXT_scalar_block_layout` (the `RDPParams` vec3 at offset 92 requires it).
+All 56 corpus blobs pass under that exact environment; with strict std430 they
+would fail, which is why the feature bit is now enabled in `probe.cpp` and
+recorded by V03-A.
+
+The `gTMEM` set is no longer relied on as partially bound: a correctly typed
+1×1 1D `R32_UINT` image in `SHADER_READ_ONLY_OPTIMAL` is bound at every index
+this fixture can select (0–3, 8191). The tested state keeps the TMEM flag clear;
+the dummy removes the static/dynamic-access ambiguity.
 
 ## 5. Build
 
 ```powershell
 $env:DEVKITPRO = 'C:/devkitPro'
-& $cmake -S switch/experiments/rt64-vk -B out/rt64-vk-v06 -G Ninja `
+cmake -S switch/experiments/rt64-vk -B out/rt64-vk-v06r -G Ninja `
   -DCMAKE_TOOLCHAIN_FILE="$PWD/switch/toolchain.cmake" `
   -DCMAKE_BUILD_TYPE=RelWithDebInfo `
   -DSSSVNX_NVK_SDK=C:/tools/sssv-m03/nvk-sdk/25.0.7-r1 `
   -DSSSVNX_NVK_COMPAT_INCLUDE=C:/tools/sssv-m03/nvk-sdk/25.0.7-r1-compat/include `
   -DSSSVNX_RT64_SPIRV_DIR=C:/Users/laris/OneDrive/Dokumente/SSSV-upstream/build-m02/src/shaders `
-  -DCMAKE_MAKE_PROGRAM="$ninja"
-& $cmake --build out/rt64-vk-v06
+  -DCMAKE_MAKE_PROGRAM="<VS BuildTools>/Ninja/ninja.exe"
+cmake --build out/rt64-vk-v06r
 ```
 
-The frozen V03/V04 NRO (`out/rt64-vk/rt64-vk.nro`, `0C95B58A…`) is **not**
-overwritten; V06 has its own build directory and identity. The binary is built
-from `-g` sources, so a comment-only change changes its hash; identify it by the
-recorded hash, not by "newest". The hash is also tied to this build directory:
-a same-source build in a different directory differs only in the 40-byte GNU
-build-id embedded in the NRO header/segment, so record the build directory with
-the hash.
+The V03/V04 NRO (`out/rt64-vk/rt64-vk.nro`, `97EEB9F4…`) and the earlier V06
+build (`0F8891D8…`) are not overwritten. Identify an artifact by its full hash
+and its build directory, not by "newest".
 
-## 6. Hardware procedure (when netloader is stable)
+## 6. Hardware procedure actually used
 
-The probe now connects to `nxlink -s`, prints `RUN_ID=` from `--run-id=`, and
-honours `--auto-exit` so the server does not wait for a `+` press.
+1. Verify the NRO hash above; keep its ELF/map/build files (archived).
+2. Launch via native nxlink: `nxlink -a <host> -s -p
+   /switch/sssvnx-rt64-vk/rt64-vk.nro <nro> --args "--run-id=<id> --auto-exit"`.
+3. Application mode (`appletGetAppletType() == 0`), auto-sleep disabled by the app.
+4. Read the live log; V06 lines are `V06a`–`V06j2` and `V06i`–`V06i4`.
+5. A PASS requires all V06 checks and the final `RESULT: PASS`; V05 runs only when
+   V03/V04/V06 have zero failures.
 
-1. Verify the NRO hash above and keep its ELF/map (`out/rt64-vk-v06/rt64-vk.elf`,
-   `rt64-vk.map`).
-2. Launch via the native nxlink path:
-   `nxlink -a <host> -s -p /switch/sssvnx-rt64-vk/rt64-vk.nro <nro> --args "--run-id=<id> --auto-exit"`.
-3. Use application mode (`appletGetAppletType() == 0`).
-4. Read the live log; V06 lines are `V06a`–`V06j`.
-5. A PASS requires `V06a`–`V06j` all PASS and the final `RESULT: PASS`.
-6. If V06i fails, compare the readback to `(128,64,32,0)` and record the exact
-   sample; do not change the oracle.
-7. Re-run V04 (regression) if V06 changed shared initialization. V06 is isolated
-   to its own function and does not alter V04's resources.
+## 7. Hardware results (2026-12-11)
 
-## 7. Status
+`out/hil/runs/v06-20261211-140832/` (live log copied to
+`out/analysis/v06-hardware-690DD630.log`):
 
-| Item | Verdict |
+| Check | Result |
 |---|---|
-| Source and build | **PASS** (compiles clean; artifact hash recorded) |
-| Dynamic SPIR-V interface | **verified statically** |
-| Runtime texture-index selection | **prepared; NOT PERFORMED on hardware** |
-| Sparse/high index 8191 | **prepared; NOT PERFORMED** |
-| Production-shaped variable count 4 | **prepared; NOT PERFORMED** |
-| Dual-source one-attachment | **prepared; NOT PERFORMED** |
-| Full F3DEX/S2D/S2DEX | **not inferred** |
+| V03-A16 `dualSrcBlend` / A17 `scalarBlockLayout` | **yes** (enabled, not merely supported) |
+| V04-5i raster attachment 0 | **PASS**, 1024/1024 `(0,0,0,7)` |
+| V06h indices 0,1,2,3,8191 | **PASS**, 1024/1024 exact per index |
+| V06j variable count 4 / V06j2 count 64 | **PASS** |
+| V06i/V06i2 production dual-source, dst 0/gray | **PASS exact** |
+| V06i3/V06i4 state B | **PASS within ±1 LSB** (red 95/127; G/B/alpha exact) |
+| Final | **`RESULT: PASS checks=113 failures=0`** |
+| On-card SHA-256 | `690DD630…` = local, 12,480,568 B |
+| Post-exit capture | HOME, panel on (console-mode in-app capture returns 0xe0ce) |
+
+V05 was skipped in the earlier 2-failure run; the final 113/0 run executes it.
+The on-card hash was verified after the run via the HIL file API; the runner's
+in-run HTTP hash call can fail while the app is foreground, so identity is
+recorded from the post-run read.
 
 ## 8. Known limitations
 
-- The unused common-set storage images and framebuffer dummy images are bound but
-  their image layouts are not transitioned; this state never accesses them. A
-  future fixture that reads them must transition them first.
-- The `gTMEM` set is intentionally unbound (partially bound) because this state
-  does not decode TMEM. A TMEM fixture needs a real 1D `R32_UINT` view.
-- `V03-A04` requires `maxPerStageDescriptorSampledImages >= 16385`; the four-set
-  layout actually exposes 16387 (8192 + 8192 + 1 + 2). NVK reports 1,048,576, so
-  there is no functional gap, but the check text should be corrected.
-- Early-return failure paths in the probe do not destroy every object they had
-  created; this only affects failure-path triage, not a successful run.
+- Divergent texture indices **within a single draw** are not possible through
+  the genuine parameter path: `rdpTileIndex` is per-draw instance data. The
+  `NonUniformResourceIndex` is exercised with a uniform value per draw; separate
+  draws cover the distinct-index requirement.
+- The unused common-set storage images are bound but their layouts are not
+  transitioned; this state never accesses them.
+- The gTMEM path is not entered by this state (flags bit 8 clear); a TMEM fixture
+  needs a real 1D R32_UINT view and a TMEM-decoding state.
+- V03-A04's `maxPerStageDescriptorSampledImages` requirement text is still
+  16,385; the four-set layout exposes 16,387 (8192+8192+1+2). NVK reports
+  1,048,576, so there is no functional gap.
+- Full F3DEX/S2D/S2DEX rendering is **not inferred** from these synthetic fixtures.

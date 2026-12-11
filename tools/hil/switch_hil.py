@@ -14,6 +14,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -55,9 +56,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--log-path", default=""); s.add_argument("--timeout", type=int, default=120)
     s.add_argument("--run-id", default="")
     s.add_argument("--sha256", default=""); s.add_argument("--foreground", choices=["normal", "sphaira"], default="normal")
+    s.add_argument("--require-capture", action="store_true")
+    s.add_argument("--wait-ready", type=int, default=0)
     s = sub.add_parser("netloader"); s.add_argument("--restore", action="store_true")
     s = sub.add_parser("reboot"); s.add_argument("--confirm", action="store_true")
     s.add_argument("--timeout", type=int, default=180)
+    s = sub.add_parser("reboot-unlock"); s.add_argument("--timeout", type=int, default=120)
+    s = sub.add_parser("unlock")
+    s = sub.add_parser("keep-alive"); s.add_argument("--interval", type=int, default=20)
+    s.add_argument("--duration", type=int, default=1800)
+    s = sub.add_parser("close-app")
     s = sub.add_parser("recover"); s.add_argument("--no-reboot", action="store_true")
     sub.add_parser("relaunch-sphaira")
     sub.add_parser("auth-check")
@@ -238,6 +246,8 @@ def main(argv=None) -> int:
                         log_path=args.log_path or None, run_id=run_id,
                         expected_sha256=args.sha256 or None,
                         foreground=args.foreground,
+                        require_capture=args.require_capture,
+                        wait_ready_s=args.wait_ready,
                     )
             except nxr.NxlinkError as exc:
                 emit({"ok": False, "runId": run_id, "deploymentMethod": "nxlink",
@@ -266,6 +276,25 @@ def main(argv=None) -> int:
                 return 2
             with hil.device_lock("reboot", wait_seconds=30):
                 res = rec.restart_http(client, args.timeout)
+            emit(res)
+            return 0 if res.get("ok") else 1
+        elif args.cmd == "reboot-unlock":
+            with hil.device_lock("reboot-unlock", wait_seconds=30):
+                res = rec.reboot_unlock(client, args.timeout)
+            emit(res)
+            return 0 if res.get("ok") else 1
+        elif args.cmd == "unlock":
+            with hil.device_lock("unlock", wait_seconds=30):
+                res = rec.unlock_console(client)
+            emit(res)
+            return 0 if res.get("ok") else 1
+        elif args.cmd == "close-app":
+            with hil.device_lock("close-app", wait_seconds=30):
+                res = rec.close_foreground_app(client)
+            emit(res)
+            return 0 if res.get("ok") else 1
+        elif args.cmd == "keep-alive":
+            res = rec.keep_alive(client, args.interval, args.duration)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "recover":
@@ -481,22 +510,106 @@ def hil_self_check() -> dict:
             raise AssertionError("lock not released")
     c("device_lock_owner_record", device_lock_owner_record)
 
-    def screenshot_guard():
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    def netloader_udp_discovery():
+        srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            s.bind(("127.0.0.1", 28280))
-            s.listen(1)
+            srv.bind(("127.0.0.1", hil.NETLOADER_PORT))
         except OSError:
-            s.close()
-            return  # port already in use; cannot prove the guard here
+            srv.close()
+            return  # port already in use; cannot prove the responder here
+        stop = threading.Event()
+
+        def responder():
+            srv.settimeout(0.2)
+            while not stop.is_set():
+                try:
+                    data, addr = srv.recvfrom(64)
+                except (TimeoutError, OSError):
+                    continue
+                if data.startswith(hil.NXLINK_DISCOVERY):
+                    srv.sendto(hil.NXLINK_DISCOVERY_REPLY, addr)
+
+        t = threading.Thread(target=responder, daemon=True)
+        t.start()
+        try:
+            probe = hil.probe_netloader_udp("127.0.0.1", timeout=2.0)
+            if not probe.get("ready") or probe.get("transport") != "udp-discovery":
+                raise AssertionError(f"discovery probe did not see the reply: {probe}")
+        finally:
+            stop.set()
+            srv.close()
+            t.join(timeout=2)
+        if hil.probe_netloader_udp("127.0.0.1", timeout=0.2)["ready"]:
+            raise AssertionError("discovery probe reported ready with no responder")
+    c("netloader_udp_discovery", netloader_udp_discovery)
+
+    def screenshot_guard():
+        orig = hil.probe_netloader_udp
+        hil.probe_netloader_udp = lambda host, timeout=1.5: {
+            "ready": True, "status": "ready", "transport": "udp-discovery",
+            "port": hil.NETLOADER_PORT}
         try:
             cfg = hil.HilConfig(host="127.0.0.1", token="offline")
             client = hil.SwitchClient(cfg)
             rejects(lambda: client.save_screenshot(force=False))
         finally:
-            s.close()
+            hil.probe_netloader_udp = orig
     c("screenshot_guard", screenshot_guard)
+
+    def screenshot_guard_silent_is_advisory():
+        orig = hil.probe_netloader_udp
+        hil.probe_netloader_udp = lambda host, timeout=1.5: {
+            "ready": False, "status": "silent", "transport": "udp-discovery",
+            "port": hil.NETLOADER_PORT}
+        try:
+            cfg = hil.HilConfig(host="127.0.0.1", token="offline")
+            client = hil.SwitchClient(cfg)
+            try:
+                client.save_screenshot(force=False)
+            except hil.HilError as exc:
+                if "refusing screenshot" in str(exc):
+                    raise AssertionError("silent probe must not be treated as armed")
+        finally:
+            hil.probe_netloader_udp = orig
+    c("screenshot_guard_silent_advisory", screenshot_guard_silent_is_advisory)
+
+    def netloader_udp_one_shot():
+        srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            srv.bind(("127.0.0.1", hil.NETLOADER_PORT))
+        except OSError:
+            srv.close()
+            return
+        srv.settimeout(0.2)
+        stop = threading.Event()
+
+        def responder():
+            answered = False
+            while not stop.is_set():
+                try:
+                    data, addr = srv.recvfrom(64)
+                except (TimeoutError, OSError):
+                    continue
+                if data.startswith(hil.NXLINK_DISCOVERY) and not answered:
+                    srv.sendto(hil.NXLINK_DISCOVERY_REPLY, addr)
+                    answered = True
+
+        t = threading.Thread(target=responder, daemon=True)
+        t.start()
+        try:
+            first = hil.probe_netloader_udp("127.0.0.1", timeout=2.0)
+            second = hil.probe_netloader_udp("127.0.0.1", timeout=0.4)
+        finally:
+            stop.set()
+            srv.close()
+            t.join(timeout=2)
+        if first.get("status") != "ready":
+            raise AssertionError(f"first discovery not ready: {first}")
+        if second.get("status") != "silent":
+            raise AssertionError(f"second discovery should be silent: {second}")
+    c("netloader_udp_one_shot", netloader_udp_one_shot)
 
     def image_oracle():
         png = hil.OUT_ROOT / "vision-test" / "vision-target.png"

@@ -9,30 +9,30 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL` (with control-plane caveats)** · **V01–V04 `PASS`** · **V05 measured** · **native nxlink cycle proven** · **V06 prepared, not run** |
-| **Last task** | 2026-12-11: native nxlink workflow enforced and proven (`-p`, `--args`, live RUN_ID, Application mode, clean exit, on-card hash); autonomous `/power/restart` added and executed; V04-5 dual-source oracle corrected; V06 dynamic-indexing fixture compiled; driver provenance reviewed; **architect review returned REVISE** (`docs/m03/t05/adr-0003-architect-review.md`) |
-| **Blocked by** | **Sphaira 1.6.0 NXLink freeze + HOME sleep** block new hardware runs; **ADR 0003 needs revision (C1)** before the owner decides. V06 and the cache measurement have not run |
+| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** · **V01–V04 `PASS` (V04 corrected regression PASS)** · **V05 measured** · **V06 `PASS` (113/0)** · **dual-source `PASS`** · **SPIR-V 56/56 valid** · **native nxlink acceptance `PASS ×2`** |
+| **Last task** | 2026-12-11: NXLink freeze root-caused (raw TCP probe fires `Connected`, `recvall` spins on EOF) and all TCP probes removed; official SPIRV-Tools v2024.4 built and 56/56 blobs validated; corrected V06/V04 hardware `RESULT: PASS checks=113 failures=0` (runtime indices 0–3/8191, counts 4/64, dual-source exact); two full acceptance cycles PASS; ADR split into 0003A/0003B (both still proposed) |
+| **Blocked by** | C3 pipeline-cache measurement and C5 descriptor-churn fixture are **NOT PERFORMED**; C4 driver decision (Option P vs source build) is the owner's; C6/C7 remain open. T05 stays open |
 
 ## Next action
 
-> **One action only:** revise ADR 0003 per the architect's C1 (align the gate
-> with V01/V02/V03 + surviving V04 + V06, move the driver to an open decision,
-> qualify G1/G3 and the patch/effort count). V06 follows once the netloader is
-> stable. Do not accept the ADR or start T06/M04.
+> **One action only:** implement and run the C3 pipeline-cache measurement
+> (cold/empty/warm/persisted, 8 RT64-shaped pipelines, header validation,
+> samples/medians) on the physical console. The C5 churn fixture follows. Do not
+> accept ADR 0003A/0003B or start T06/M04.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| ADR 0003 revision (C1) | M03 | agent | Architect verdict **REVISE**: three different gate predicates, untested/source-mismatched driver row, understated integration. See `adr-0003-architect-review.md` |
-| Sphaira NXLink freeze + HOME sleep | HIL | agent/owner | Sphaira 1.6.0 stops processing the launch event after "Verbunden"; a sleeping console needs a physical wake. Autonomous `/power/restart` works, but netloader recovery does not. See HIL §11 |
-| V06 dynamic indexing not run | M03 | agent | Fixture compiled (`out/rt64-vk-v06/rt64-vk.nro`, `0F8891D8…`); hardware run blocked by the HIL blocker |
-| Dual-source oracle | M03 | agent | V04-5j withdrawn; the observed attachment-1 write is a potential NVK defect. V06 one-attachment test is prepared, not run |
-| ADR 0003 acceptance | M03 | user | V01–V05 evidence is complete; V06/driver provenance are inputs. The decision is not made |
-| Driver provenance review | M03 | user | Reviewed in `driver-provenance.md`: integrity and lineage verified, deterministic rebuild not established. Production selection still requires a decision |
-| Pipeline-cache benefit | M03 | agent | Source path exists (NVK shader serialize/deserialize); cold/warm hardware measurement **NOT PERFORMED** |
-| Descriptor-array dynamic indexing | M03 | agent | V04-5 never sampled; V06 is the corrected fixture, prepared not run |
-| Teardown ordering defect | M03 | agent | Both orders legal; order A hang is a driver-defect candidate. Workaround: resources before pool |
+| ADR 0003A/0003B proposed | M03 | user | Split per C1; both **PROPOSED**, not accepted. See `docs/adr/0003a-*.md` / `0003b-*.md` |
+| Pipeline-cache benefit | M03 | agent | Source path exists; cold/warm/persisted hardware measurement **NOT PERFORMED**. Next task |
+| Descriptor churn | M03 | agent | Order-B workaround recorded; bounded create/use/destroy fixture and hardware count **NOT PERFORMED** |
+| Driver selection (C4) | M03 | user | Option P tested/non-reproducible vs Option A source build. Decision not made |
+| C6 runtime specialization / texture decode | M03 | agent | Not exercised; V04 used zero spec constants |
+| C7 minimal RT64 frame | M03 | agent | No integration seam yet; needs T06/M04 authorization |
+| V06 dynamic indexing | M03 | agent | **PASS** 113/0 on `690DD630…`; within-draw divergence not possible through the real path (documented) |
+| Dual-source oracle | M03 | agent | **PASS**; state A exact, state B ≤1 LSB red (declared ±1 LSB blend tolerance, oracle unchanged) |
+| Teardown ordering defect | M03 | agent | Both orders legal; order-A hang is a driver-defect candidate; resources-before-pool workaround |
 | RDRAM allocation | M04 | agent | 64 MiB hypothesis; host reference passes 78/78; hardware probe built. The gameplay pointer trace is still required per reassessment §9 |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
@@ -70,6 +70,12 @@
 | D-28 | **Autonomous recovery authorized.** Owner permits the agent to restart broken services and reboot the console on its own. Implemented as authenticated `POST /power/restart` (`reboot --confirm`), tested on hardware, plus an nxlink `spsmShutdown(true)` recovery NRO fallback. A sleeping OS still needs a physical wake. Sleep plans read back `Never` for handheld and console, but HOME idle sleep remains | 2026-12-11 |
 | D-29 | **V04-5j dual-source oracle withdrawn.** SPIR-V declares `Location 0 Index 0/1`; Vulkan says Index is the second blend input for Location 0, not attachment 1. The observed attachment-1 write is **unclassified** until V06, which is prepared. Driver provenance reviewed: published hashes match, lineage `nxvk switch-mesa-25.0.7` (branch head `96e6e7b`), deterministic rebuild not established; MIT/permissive for this lineage | 2026-12-11 |
 | D-30 | **ADR 0003 architect verdict: REVISE.** The route is supported but the ADR has three inconsistent gate predicates and a driver row that names an untested lineage. Recommended split: 0003A route (accept after C1) and 0003B driver/production (withhold until V06, cache measurement, provenance choice and lifetime/churn work). No acceptance recorded | 2026-12-11 |
+| D-31 | **NXLink "Verbunden" freeze root-caused and removed.** Sphaira emits `Connected` immediately after `accept()` and then blocks in `recvall()`; the installed `recvall()` treats a zero-length read (peer close) as progress and spins. A raw TCP readiness probe therefore wedges the receiver. All TCP probes to 28280 were removed; readiness is the bounded nxlink transaction. The UDP discovery (`nxboot`/`bootnx`) is advisory and **one-shot** (then the thread blocks in `acceptall`). The screenshot guard refuses only on a positive reply. **Not a driver defect** | 2026-12-11 |
+| D-32 | **Genuine SPIRV-Tools v2024.4 built project-local.** Full commit `4d2f0b40bfe290dea6c6904dafdf7fd8328ba346`, SPIRV-Headers `3f17b2a…`, MSVC x64, hashed binaries. Corpus validation **56/56 PASS** with `--target-env vulkan1.0 --scalar-block-layout`, matching DXC `-fspv-target-env=vulkan1.0 -fvk-use-dx-layout` and plume's `VK_EXT_scalar_block_layout`. Strict std430 fails 13 blobs; the probe now enables and records `scalarBlockLayout` | 2026-12-11 |
+| D-33 | **V06 `PASS` on hardware: 113 checks / 0 failures.** Artifact `690DD630…`. Genuine `RasterVSDynamic`/`RasterPSDynamic`: indices 0,1,2,3,8191 exact on all 1,024 pixels; variable counts 4 and 64 exact; `gTMEM` typed 1D dummy bound. Dual-source production equation state A exact `(32,16,8,7)`/`(128,112,104,7)`; state B `(95,48,24,7)`/`(127,64,32,7)` is ≤1 LSB red, declared **±1 LSB blend tolerance**; derived oracle unchanged. Ignored-source witness `(128,64,32,7)` is distinct | 2026-12-11 |
+| D-34 | **Two complete native nxlink acceptance cycles PASS** (`accept-20261211-140241`, `accept-20261211-140538`) with artifact `C0CD7EDC…`, distinct run IDs, live logs, Application mode, `RESULT: PASS checks=7 failures=0`, self-hash identity, clean exit, post-exit HOME screenshot, input/process cleanup. A console-framebuffer app is not capturable in-run (`0xe0ce`); the post-exit HOME frame is the required fresh screenshot. An in-app screenshot failure is not an app failure | 2026-12-11 |
+| D-35 | **ADR split per C1.** [ADR 0003A](../adr/0003a-rt64-vulkan-route.md) (RT64+Vulkan+plume route) and [ADR 0003B](../adr/0003b-nvk-driver-production.md) (NVK driver selection/production) are **both PROPOSED, not accepted**. 0003 retained as historical record. C2 PASS; C3/C5 NOT PERFORMED; C4 owner; C6/C7 open; C8 partial | 2026-12-11 |
+| D-36 | **HIL recovery hardened.** Raw TCP probes forbidden; B-only wake (repeated HOME triggers the same-button-three-times guard); `reboot-unlock` polls at 0.25 s and unlocks the pre-HOME window; `keep-alive` taps B only while a capture proves HOME; `close-app` does HOME→X→dialog capture→A; `0xe0ce` classified as foreground/console-app capture unavailable, not proof of sleep; test apps call `appletSetAutoSleepDisabled(true)` while running. Injected input still cannot wake a sleeping panel | 2026-12-11 |
 
 ## Session log
 
@@ -118,3 +124,8 @@
 - Keep exactly **one** next action. If there are two, the second belongs in the milestone file.
 - Move finished work into the milestone file, not into this list.
 - Append one row to the session log per session that changes tree state.
+| 2026-12-11 | HIL | **NXLink freeze root-caused:** Sphaira `recvall()` spins on a zero-length read after `Connected`; all raw TCP 28280 probes removed. UDP discovery is advisory/one-shot; the transaction is readiness. Self-check 29/29 |
+| 2026-12-11 | M03 | **SPIRV-Tools v2024.4** built project-local (`4d2f0b4�`, MSVC x64); 56/56 corpus blobs valid with `vulkan1.0 + scalar-block-layout`; probe enables/records `scalarBlockLayout` and `dualSrcBlend` |
+| 2026-12-11 | M03 | **V06/V04 PASS on hardware:** `690DD630�`, 113 checks/0 failures. Runtime indices 0�3/8191 exact, counts 4/64, dual-source state A exact, state B =1 LSB red. On-card hash verified post-run |
+| 2026-12-11 | HIL | **Native nxlink acceptance PASS �2** (`140241`, `140538`): distinct run IDs, live logs, Application mode, self-hash, clean exit, post-exit HOME capture, input/process cleanup. In-app `0xe0ce` documented as a capture limitation |
+| 2026-12-11 | gov | **ADR 0003A/0003B split** (both proposed); V06 doc corrected and hardware results recorded; HIL hazards/skill updated (B-only wake, reboot-unlock, keep-alive, close-app, 0xe0ce). C3/C5 remain open |

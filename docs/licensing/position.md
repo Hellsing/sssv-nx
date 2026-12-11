@@ -25,7 +25,7 @@ Two findings determine everything else:
 |---|---|---|
 | `SSSV_Recomp` | **none** | **No permission to copy, modify, or distribute.** Blocks public release entirely |
 | `SSSVRecompSyms` | unknown — verify | Symbol names; redistribution terms unconfirmed |
-| `RecompFrontend` | unknown — no root licence found | Not linked for MVP, so not yet binding |
+| `RecompFrontend` | unknown - no root licence found | **Binding for the T05b adapter** (`switch/experiments/rt64-frame/src/runtime_adapter.cpp` is adapted from its `rt64_render_context.cpp`). Local experimental use only; public push/release requires an owner/licence decision or a clean-room rewrite |
 | `N64ModernRuntime` / `librecomp` / `ultramodern` | **GPL-3.0** (`COPYING`) | Copyleft: derivative must be GPL-3.0, with source offer |
 | `N64Recomp` (tool) | MIT | ✅ |
 | `RT64` — `Cellenseres` fork `9166076` | MIT (`LICENSE`) | ✅ |
@@ -87,7 +87,14 @@ with `origin` configured and upstream tracking set. The owner chose to keep it p
 scope the policy rather than remove it. Content audit of `42e8913`:
 
 - No `.z64` in any commit; top level is `docs/`, `rom/README.md`, `switch/`, `tools/`.
-- `switch/` and `tools/` are original code written for this project; nothing is copied from `SSSV_Recomp`.
+- `switch/` and `tools/` are original code written for this project, with one
+  recorded exception: the T05b Runtime adapter
+  (`switch/experiments/rt64-frame/src/runtime_adapter.cpp`) is adapted from
+  `RecompFrontend`'s `recompui/src/renderer/rt64_render_context.cpp`, whose root
+  licence is unrecorded. It is local experimental code; **do not push it
+  publicly** until the owner records a licence decision or the adapter is
+  rewritten clean-room against the GPL-3.0 Runtime interface and the MIT RT64
+  API.
 - Two upstream-derived artifacts, both recorded patches:
   `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` (3,170 B) against
   **`N64ModernRuntime`, GPL-3.0**; and `docs/m02/0001-sdl-m-prefetch-clang22.patch` (1,246 B)
@@ -183,7 +190,7 @@ Conditions:
 |---|---|---|
 | 1 | Will `Cellenseres` grant redistribution of modified source **and** binaries? | M8 |
 | 2 | Which licence, if any, will `SSSV_Recomp` adopt? | M8 |
-| 3 | `RecompFrontend` licence — no root licence file found | Only if the frontend is ever linked |
+| 3 | `RecompFrontend` licence - no root licence file found | **Binding for the T05b Runtime adapter**; local only, public push blocked until resolved |
 | 4 | `SSSVRecompSyms` redistribution terms | Any distribution |
 
 ---

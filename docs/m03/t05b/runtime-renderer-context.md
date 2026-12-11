@@ -4,7 +4,7 @@
   hardware with the final artifact. This is a **T05b-scoped** integration, not
   T06/M04, not game initialization, and not production renderer selection.
 - **Artifact:** `rt64-runtime.nro`
-  `44BB1227986542BD441AEB90B9102640DA446477CAF6162748EAEC87D8A8F92C`.
+  `8998809B08947A54EE80DB72268F7E1057A2100931CF918E9CFDDF604775CF8E`.
 - **Frozen evidence:** `out/frozen/m03-t05b-t05c-20261211/`.
 - **Related:** [present/pipeline evidence](present-and-pipeline-evidence.md) ·
   [final T05b report](final-report.md) ·
@@ -39,13 +39,20 @@ the existing T05b experiment target
 (`switch/experiments/rt64-frame/src/runtime_*`), not in `switch/source/` or the
 game runtime.
 
+> **Licensing gate (local only).** `runtime_adapter.cpp` is adapted from the
+> pinned `RecompFrontend` `recompui/src/renderer/rt64_render_context.cpp`,
+> whose repository has no root licence file. The commits are local; **do not
+> push this file publicly** until the owner records a licence decision or the
+> adapter is rewritten clean-room against the GPL-3.0 Runtime interface and the
+> MIT RT64 API. See [`../../licensing/position.md`](../../licensing/position.md).
+
 ## 2. Implementation
 
 | File | Role |
 |---|---|
 | `src/runtime_adapter.{h,cpp}` | `SwitchRT64Context : ultramodern::renderer::RendererContext`, adapted from the pinned frontend `RT64Context` (`lib/RecompFrontend/recompui/src/renderer/rt64_render_context.cpp`), with RecompUI/CellenseresSDK removed |
 | `src/runtime_driver.{h,cpp}` | adapter-mode and dispatch-mode synthetic fixtures; readback oracle; pipeline/present snapshots |
-| `src/runtime_glue.cpp` | the three librecomp symbols (`is_game_started`, `exited`, `graphics_shutdown_ready`), the two missing Switch thread hooks, and `run_thread_function` (logs a failure if a non-gfx task is ever submitted; the fixture submits graphics tasks only) |
+| `src/runtime_glue.cpp` | the three librecomp symbols (`is_game_started`, `exited`, `graphics_shutdown_ready`), the two missing Switch thread hooks, and `run_thread_function` (aborts if a non-gfx task is ever submitted; the fixture submits graphics tasks only) |
 | `src/synthetic_content.{h,cpp}` | the same verified synthetic F3DEX display lists, matrices, vertices and RGBA16 texture used by the direct frame target |
 | `src/runtime_main.cpp` | native entry point, nxlink logging, run-ID and mode arguments |
 
@@ -113,8 +120,8 @@ ultramodern::init_events(rdram, {nullptr})
 
 ### 4.1 Adapter mode, textured (primary C7 path)
 
-Run `t05c-runtime-adapter-texb-20261211-2059`, **PASS 21 / 0**, artifact
-`44BB…`:
+Run `t05c-runtime-adapter-texc-20261211-2128`, **PASS 27 / 0**, artifact
+`8998809B…`:
 
 ```text
 [runtime] create RendererContext window=0x0 developer=0 api=1
@@ -131,17 +138,23 @@ PASS: textured red=10502/230400
 PASS: textured green=10502/230400
 PASS: textured blue=10384/230400
 PASS: textured white=10384/230400
-PASS: adapter present calls=1 expected>=1
+PASS: adapter present calls=1 expected=1
 PASS: adapter present failures=0
-PASS: adapter readback copies=1
+PASS: adapter present skips=0
+PASS: adapter acquire failures=0
+PASS: adapter present classification ok=1 sub=0 calls=1
+PASS: adapter readback copies=1 expected=1
 PASS: adapter uber created mask=0xFF
 PASS: adapter uber selected mask=0x01
 PASS: adapter uber executed mask=0x01
 [runtime] shutdown begin … / shutdown end
 PASS: no present after adapter workload (calls=1 before=1)
 PASS: adapter swapchain destroyed at teardown (count=1)
-RESULT: PASS checks=21 failures=0
-SUMMARY: context=1 setup=1 task=1 frames=1 checks=21 failures=0 size=1280x720
+PASS: adapter uber teardown reached (count=1)
+PASS: adapter capture disarmed at teardown
+PASS: adapter send_dl task failures=0
+RESULT: PASS checks=27 failures=0
+SUMMARY: context=1 setup=1 task=1 frames=1 checks=27 failures=0 size=1280x720
   red=10502 green=10502 blue=10384 white=10384 black=188628
 ```
 
@@ -151,8 +164,8 @@ draw/present/readback is produced from a genuine `OSTask`.
 
 ### 4.2 Full Runtime dispatch
 
-Run `t05c-runtime-dispatchc-20261211-2102`, **PASS 11 / 0**, artifact
-`44BB…`:
+Run `t05c-runtime-dispatchd-20261211-2131`, **PASS 20 / 0**, artifact
+`8998809B…`:
 
 ```text
 [runtime] create RendererContext window=0x0 developer=0 api=1  (gfx thread)
@@ -165,6 +178,7 @@ PASS: gfx-thread-created renderer context is valid
 PASS: gfx-thread creation tid=4BC5F4FC163B2521
 PASS: runtime microcode hash boundary rejected the synthetic image
 PASS: dispatch readback capture setup on the gfx thread
+PASS: dispatch pipeline creation complete before task submission
 [runtime] frame1 completion sp=1 dp=1
 PASS: frame 1 SP/DP completion messages received
 [runtime] frame2 completion sp=1 dp=1
@@ -174,24 +188,35 @@ PASS: dispatch triangle white=21137/230400
 PASS: checkInterrupts callback invoked 4 time(s)
 PASS: send_dl task failures=0
 [i] dispatch-pre-teardown present: acquire=3 ok=3 sub=0 fail=0 present=3 ok=3 sub=0 fail=0 skip=0
-[i] dispatch-pre-teardown pipelines: created=0xFF selected=0x01 executed=0x01 draws=2
+[i] dispatch-pre-teardown pipelines: created=0xFF selected=0x01 executed=0x01 draws=2 epoch=0
 [runtime] quit + join_event_threads begin
 [runtime] shutdown begin … / shutdown end
 [runtime] join_event_threads end
-RESULT: PASS checks=11 failures=0
-SUMMARY: context=1 setup=1 task=1 frames=1 dispatch=1
+PASS: dispatch present calls=3
+PASS: dispatch present failures=0
+PASS: dispatch present skips=0
+PASS: dispatch acquire failures=0
+PASS: dispatch present classification ok=3 sub=0 calls=3
+PASS: dispatch swapchain destroyed at teardown (count=1)
+PASS: dispatch uber teardown reached (count=1)
+PASS: dispatch capture disarmed at teardown
+RESULT: PASS checks=20 failures=0
+SUMMARY: context=1 setup=1 task=1 frames=1 dispatch=1 checks=20 failures=0
+  red=145951 white=21137 black=63312
 ```
 
-The VI thread produced `vkQueuePresentKHR` successes and the readback captured
-a triangle. Three presents occurred (initial VI update plus the content
-changes); the capture is a real rendered frame. The renderer was constructed
-and destroyed on the Runtime gfx thread, and both SP and DP messages arrived
-for each submitted task. `checkInterrupts` was invoked 4 times; that is a poll
-diagnostic, not completion evidence.
+Frame 1 is a red fill only; frame 2 is the triangle at `left=40`. The capture is
+armed only for frame 2, and a captured frame-1 fill would fail the white-pixel
+predicate, so the PASS proves the captured present belongs to frame 2. The RT64
+present thread (not the VI thread) calls `vkQueuePresentKHR`; the VI update
+drives it. Three presents occurred (initial VI update plus the content
+changes). The renderer was constructed and destroyed on the Runtime gfx thread,
+and both SP and DP messages arrived for each submitted task. `checkInterrupts`
+was invoked 4 times; that is a poll diagnostic, not completion evidence.
 
 ### 4.3 Partial-initialization failure
 
-Run `t05c-runtime-failinitb-20261211-2056`, **PASS 3 / 0**, artifact `44BB…`:
+Run `t05c-runtime-failinitc-20261211-2134`, **PASS 3 / 0**, artifact `8998809B…`:
 
 ```text
 [runtime] create RendererContext window=0x0 developer=0 api=0
@@ -288,17 +313,26 @@ real-ucode hash match, which requires actual game content.
    observed; it is recorded as a build-configuration fact.
 9. **Video surface only.** The adapter has no audio, input, save or controller
    integration. Those are outside T05b.
-10. **Production driver/provenance.** Option P remains experimental; C4 and
+10. **Pipeline-wait failure path.** The runtime target stops before `send_dl` and
+    reports FAIL if the eight uber pipelines do not appear; the success path is
+    the exercised one. The direct frame target logs the failure but does not
+    abort (its harness watchdog is the bound); that path was not exercised.
+11. **Production driver/provenance.** Option P remains experimental; C4 and
     ADR 0003B are unchanged.
+12. **Adapter provenance/licensing.** The adapter is adapted from
+    `RecompFrontend` (no root licence). It is a local experimental artifact;
+    a public push or release requires a licence decision or a clean-room
+    rewrite. This does not affect the hardware evidence, but it is a
+    publication gate.
 
 ## 9. Evidence paths
 
 | Item | Path |
 |---|---|
 | Frozen runtime NRO + ELF + map | `out/frozen/m03-t05b-t05c-20261211/` |
-| Adapter textured | `out/hil/runs/t05c-runtime-adapter-texb-20261211-2059/` |
-| Full dispatch | `out/hil/runs/t05c-runtime-dispatchc-20261211-2102/` |
-| Fail-init | `out/hil/runs/t05c-runtime-failinitb-20261211-2056/` |
+| Adapter textured | `out/hil/runs/t05c-runtime-adapter-texc-20261211-2128/` |
+| Full dispatch | `out/hil/runs/t05c-runtime-dispatchd-20261211-2131/` |
+| Fail-init | `out/hil/runs/t05c-runtime-failinitc-20261211-2134/` |
 | Frozen copies | `out/frozen/m03-t05b-t05c-20261211/runs/` |
 
 ## 10. T05b → T06 hand-off (ownership note, not a new ADR)

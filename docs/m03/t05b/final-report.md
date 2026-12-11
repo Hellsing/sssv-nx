@@ -206,7 +206,11 @@ runs do not log the Vulkan result; they prove present-ID progress and readback,
 not display. The `RenderHookDraw` capture is taken before the PRESENT barrier.
 A physical panel assertion remains **NOT PERFORMED**.
 
-## 11. Final artifact identities and frozen evidence
+## 11. Pre-continuation T05b artifact identities and frozen evidence (superseded by §17.2)
+
+> The hashes below are the pre-T05c artifacts from the earlier T05b session.
+> The current frozen artifacts are in §17.2 (`AC0742F5…` frame and
+> `8998809B…` runtime). This table is retained as history.
 
 | Artifact | SHA-256 |
 |---|---|
@@ -241,7 +245,7 @@ ADR 0003A: **ACCEPTED route-only (2026-12-11)**. ADR 0003B: **PROPOSED**.
 | Configure | CMake 4.3.1 (VS BuildTools) + `switch/toolchain.cmake`, Ninja | final build configured |
 | Compile | devkitA64 GCC 16.1.0, `-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -ftls-model=local-exec` | 164/164 steps, link OK |
 | Shader | pinned DXC `1.7.0.4147 (0dc8d9060)`, `-spirv -fspv-target-env=vulkan1.0 -fvk-use-dx-layout` | SPIR-V `8D153E66…` |
-| Package | `nacptool`, `elf2nro` | frame NRO 15,204,408 B; perf NRO |
+| Package | `nacptool`, `elf2nro` | pre-continuation frame NRO 15,204,408 B (historical; final frame is 15,216,696 B, §17.2); perf NRO |
 | Deploy | `nxlink -a … -s -p /switch/sssvnx-…` | upload + live log, exit 0 |
 | Observe | restricted HIL CLI (`status`, `screenshot --stats`, `close-app`, `nxlink-run --ensure`) | screenshots, hashes, input cleanup |
 | Hash | SHA-256 host/on-card | all identities matched |
@@ -253,46 +257,54 @@ bootloader changes, no public pushes. The Option P driver remains unmodified.
 
 ## 14. Remaining blockers and untested paths
 
-1. **C7 completion:** runtime `RendererContext` glue, 8-uber-pipeline proof
-   through the application, physical panel assertion.
-2. **C4:** production driver provenance, reproducible source build, licence
+1. **C7 completion:** physical panel observation (owner observation or a
+   written waiver naming the residual risk). The Runtime `RendererContext` glue
+   and the 8-uber-pipeline proof are now measured; see §17.
+2. **T06/M04:** real game microcode hash match, game initialization, full game
+   dispatch and gameplay. Not authorized and not started. The first T06 task is
+   the Horizon RDRAM allocation branch in `recomp::start`.
+3. **C4:** production driver provenance, reproducible source build, licence
    consequence.
-3. **C3:** production pipeline-cache decision and byte-stability; thread-count
+4. **C3:** production pipeline-cache decision and byte-stability; thread-count
    comparison.
-4. **C5:** order-A control and a reviewed regression fixture.
-5. **C6:** YUV and 32-bit non-RGBA. "CI8 palette selection" is withdrawn as a
+5. **C5:** order-A control and a reviewed regression fixture.
+6. **C6:** YUV and 32-bit non-RGBA. "CI8 palette selection" is withdrawn as a
    terminology error (CI8 indexes the 256-entry TLUT directly; CI4 selects a
    palette bank).
-6. **C8:** clocks, full F3DEX/S2D/S2DEX content, failing-artifact retention.
-7. **Build hardening:** staging should fail closed on dirty RT64 trees and
+7. **C8:** clocks, full F3DEX/S2D/S2DEX content, failing-artifact retention.
+8. **Build hardening:** staging should fail closed on dirty RT64 trees and
    unexpected files; external inputs (DXC, NVK archive, 55 pinned blobs) should
    be hash-pinned; `-ffile-prefix-map` for cross-directory reproducibility.
-8. **HIL `--ensure`:** still assumes the selected HOME tile is Sphaira; the
+9. **HIL `--ensure`:** still assumes the selected HOME tile is Sphaira; the
    capture-statistics gate is stronger than the old byte heuristic but is not
    tile identification.
-9. **Readback hardening:** derive the copy extent from the source texture, fail
+10. **Readback hardening:** derive the copy extent from the source texture, fail
    closed on a non-RGBA8 negotiated format, and handle noncoherent readback
    memory explicitly. The current run was RGBA8 and host-visible.
-10. **Plume interface surface:** three copies exist (pinned RT64 16 KB, the
+11. **Plume interface surface:** three copies exist (pinned RT64 16 KB, the
     vendored 21 KB superset in `switch/thirdparty/plume`, and the backend copy).
     The superset-only symbols are unused by this build, so consolidating to the
     pinned interface is required before production to remove an avoidable
     ABI/ODR surface. The current build is internally consistent.
-11. **NVK present-wait quirk:** `presentWait = false` is a driver-workaround, not
+12. **NVK present-wait quirk:** `presentWait = false` is a driver-workaround, not
     a permanent capability statement. Re-test if NVK fixes
     `vkWaitForPresentKHR`; the workaround must stay dated and visible.
 
 ## 15. Final HEAD, working-tree status and cleanup
 
 - Recovery checkpoint: `8eafb7bbb0a8daf1bf48f5aa72c37f0f948c4423`.
-- T05b code/docs commit: `7147e9479964ff10947b0b1488eee66c0442e019`.
-- Documentation tip when this report was finalised:
-  `3e3ee17d11678a9c38a08ce3057e4a6516b3c6fc`; the ADR status/heading correction
-  and this line are committed immediately after it. The final HEAD is the last
-  commit shown by `git log -1`.
+- Pre-continuation T05b code/docs commit: `7147e9479964ff10947b0b1488eee66c0442e019`.
+- T05c code commit: `9ff3581b4e1c5bbab4e778fbd8b4f1e81f60d99c`.
+- T05c hardening commit: `c5e67484c4d14ba3443e58b484923126c6330162`.
+- T05c style/encoding commit: `010c22c53c1775a6570f42e39b23198e3199cf31`
+  (both NROs byte-identical to the hardened build).
+- T05c documentation commits: `93626e32f947b7f2ace8f9d24ddc6e3a3d899f3e`,
+  `1184257e6ddb452957869accaeaf7fcfe601380a`, and the final
+  evidence/manifest correction commit immediately after this line. The final
+  HEAD is the last commit shown by `git log -1`.
 - No `nxlink` or `rt64-frame` process leaked; the device lock is free; input was
   cleared after every run; the console was left at HOME after the final run.
-- `git status --short` is clean after the commit.
+- `git status --short` is clean after the commits.
 
 ## 16. Exact next eligible executable task
 
@@ -325,15 +337,17 @@ T06/M04 and does not accept ADR 0003B.
 | Artifact | SHA-256 | Size (B) |
 |---|---|---|
 | frame NRO (`rt64-frame.nro`) | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` | 15,216,696 |
-| runtime NRO (`rt64-runtime.nro`) | `44BB1227986542BD441AEB90B9102640DA446477CAF6162748EAEC87D8A8F92C` | 15,294,520 |
-| platform patch | `4DA2F3161CA1EFFD56742091D0ECA4A9B72DAF7ECD3EF2B0576D288034D5226E` | 41,204 |
+| runtime NRO (`rt64-runtime.nro`) | `8998809B08947A54EE80DB72268F7E1057A2100931CF918E9CFDDF604775CF8E` | 15,294,520 || platform patch | `4DA2F3161CA1EFFD56742091D0ECA4A9B72DAF7ECD3EF2B0576D288034D5226E` | 41,204 |
 | frame ELF / map | `E2059801B5B61F89F8E77D7C26CFEF2FDCD1D175B23627D5A1A9DB8A01631F9E0` / `A6D78E4324730062A6FF440780DA3DC04046B23BBBB193F05F060BBB1054AB57` | — |
-| runtime ELF / map | `1504E46A41AAB3477F07A36D0CBFE248D08C8CE72FACE89821A6F76511C6032A` / `240484AE447DE88C24D94F8E715F310FE723CC013A784122F30C1751D0109285` | — |
+| runtime ELF / map | `0375ABC586D5505689E4DD5B463F59DAADB0053D42204960031325CDC4BC3016` / `EA61F53D8C67BE0A4B07A8E8D8E2AC70E298B99AA69769844F748EE7D7B212F4` | — |
 
 Frozen path: `out/frozen/m03-t05b-t05c-20261211/` (SHA-256SUMS, CMake cache,
 stage manifest, patch, both NRO/ELF/map pairs and the run directories).
-`SOURCE_COMMIT.txt` records the code commit `9ff3581b4e1c5bbab4e778fbd8b4f1e81f60d99c`;
-`BASE_HEAD.txt` records the starting HEAD `e4ee2325e9d86ba3edceeff77ba72c2593adaf22`.
+`SOURCE_COMMIT.txt` records the final code/style commit
+`010c22c53c1775a6570f42e39b23198e3199cf31`; the hardening commit is
+`c5e67484c4d14ba3443e58b484923126c6330162` (both NROs are byte-identical after
+the comment/encoding-only follow-up). `BASE_HEAD.txt` records the starting HEAD
+`e4ee2325e9d86ba3edceeff77ba72c2593adaf22`.
 
 ### 17.3 Direct presentation and pipeline evidence
 
@@ -353,23 +367,25 @@ present-ID progress, screen updates, GPU readback copies/maps, and the eight
 The 100-frame run acquired image indices 0/1/2 with counts 34/33/33, performed
 100 GPU readback copies and 100 host maps, created exactly one swapchain
 (app-thread resize race removed; present thread is the sole owner), recreated
-none, and destroyed one at teardown. No skipped and no failed presents. The
-post-teardown acquire count is 101: the 101st is RT64's deliberate tail acquire,
-which has no matching present. Full detail:
+none, and destroyed one at teardown. "Copy" is the recorded
+`vkCmdCopyImageToBuffer` call; "map" is the host mapping consumed by the pixel
+oracle. No skipped and no failed presents. The post-teardown acquire count is
+101: the 101st is RT64's deliberate tail acquire, which has no matching
+present. Full detail:
 [`present-and-pipeline-evidence.md`](present-and-pipeline-evidence.md).
 
 The eight uber states are `zCmp | (zUpd << 1) | (cvgAdd << 2)`; all eight were
 created through the application (mask `0xFF`, 8 records, one creation thread).
 Textured state 0 was selected and executed (2 draws). The first creation cost
-~7.41 s, each subsequent ~2.11 s, matching C3's uncached measurement.
+~7.41 s, each subsequent ~2.11 s, consistent with C3's 6.718 s first-pipeline median and ~2.11 s subsequent states.
 
 ### 17.4 Runtime RendererContext evidence
 
 | Run | Result | What it proves |
 |---|---|---|
-| `t05c-runtime-adapter-texb-20261211-2059` | PASS 21/0 | Runtime `create_render_context` + `RendererContext::send_dl` with a genuine `OSTask`; textured draw, present success, readback regions, 8/8 pipelines, clean shutdown |
-| `t05c-runtime-dispatchc-20261211-2102` | PASS 11/0 | real `init_events`, gfx-thread construction, `submit_rsp_task`, SP/DP completion messages, VI-driven present, `join_event_threads` |
-| `t05c-runtime-failinitb-20261211-2056` | PASS 3/0 | `InvalidGraphicsAPI` fail-closed partial initialization, no device/swapchain |
+| `t05c-runtime-adapter-texc-20261211-2128` | PASS 27/0 | Runtime `create_render_context` + `RendererContext::send_dl` with a genuine `OSTask`; textured draw, present success, readback regions, 8/8 pipelines, clean shutdown |
+| `t05c-runtime-dispatchd-20261211-2131` | PASS 20/0 | real `init_events`, gfx-thread construction, `submit_rsp_task`, SP/DP completion messages, VI-driven present, `join_event_threads` |
+| `t05c-runtime-failinitc-20261211-2134` | PASS 3/0 | `InvalidGraphicsAPI` fail-closed partial initialization, no device/swapchain |
 
 The adapter is adapted from the pinned frontend `RT64Context`, binds all VI
 registers to `get_vi_regs()`, owns stable MI_INTR/DPC storage, does not own
@@ -381,13 +397,16 @@ adapter and is not production. Full detail:
 
 ### 17.5 Physical panel
 
-An in-app screenshot during a live run returned `0xe0ce` (the documented
-foreground/console-app capture limitation). `vkQueuePresentKHR` success proves
-submission to the VI surface, not photons on the panel. **Physical panel
-observation remains NOT PERFORMED.** The bounded visual test is the textured
-**one-frame** run (`--textured --frames=1`): a black background with
-red/green/blue/white 8×8 regions at 1280×720, held during the ~10 s `+` exit
-window. One explicit owner observation (or a written waiver) is requested.
+A separate HIL screenshot attempt during the live panel run returned `0xe0ce`
+(the documented foreground/console-app capture limitation). That attempt is not
+part of the run's archived result, which correctly records the in-run foreground
+capture as `NOT_PERFORMED`; only the post-exit HOME frame is archived.
+`vkQueuePresentKHR` success proves submission to the VI surface, not photons on
+the panel. **Physical panel observation remains NOT PERFORMED.** The bounded
+visual test is the textured **one-frame** run (`--textured --frames=1`): a black
+background with red/green/blue/white 8×8 regions at 1280×720, held during the
+~10 s `+` exit window. One explicit owner observation (or a written waiver) is
+requested.
 
 ### 17.6 C7 disposition
 

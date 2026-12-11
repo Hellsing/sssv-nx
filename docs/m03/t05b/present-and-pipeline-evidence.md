@@ -41,9 +41,12 @@ the real event sites:
 | Uber teardown | `~RasterShaderUber` after `waitForPipelineCreation` | app thread | `sssvnx_t05b_pipeline_destroyed` |
 
 The probe is POD + atomics only; no RT64 or Vulkan type crosses its ABI. The
-RT64 patch is compiled only with `SSSVNX_T05B_PROBE`; the platform patch no
-longer claims to be enablement-only and now explicitly carries diagnostic
-hooks. The `presentWait = false` NVK workaround is unchanged.
+project build always defines `SSSVNX_T05B_PROBE`; the raster/framebuffer hooks
+are additionally gated by it, while the plume/application/present-queue hooks
+are gated by `__SWITCH__`. The platform patch therefore carries diagnostic
+hooks, not only platform enablement, and a bare patched RT64 build without the
+probe TU would fail to link. That is part of the T05b build contract. The
+`presentWait = false` NVK workaround is unchanged.
 
 ## 2. Does `presentWait = false` bypass required synchronization?
 
@@ -109,11 +112,14 @@ swapchain owner and the prior duplicate creation no longer occurs.
 ### 3.1 Present submission vs physical panel
 
 `vkQueuePresentKHR` returning `VK_SUCCESS` proves submission to the VI surface,
-not photons on the panel. A live in-app screenshot was attempted during
-`t05c-panel-20261211-2112`; the HIL capture returned `0xe0ce`
-(foreground/console-app capture unavailable), the documented limitation. The
-post-exit HOME frame is present. **Physical panel observation remains
-NOT PERFORMED** and is requested from the owner for the textured pattern below.
+not photons on the panel. The HIL platform cannot capture a foreground
+console/VI application in-run: the capture service returns `0xe0ce` (documented
+in [`../../HIL.md`](../../HIL.md) and the earlier acceptance runs). The
+panel-attempt run `t05c-panel-20261211-2112` archived the post-exit HOME frame;
+its `result.json` correctly records the in-run foreground capture as
+`NOT_PERFORMED`, and the separate live screenshot attempt is not part of that
+run directory. **Physical panel observation remains NOT PERFORMED** and is
+requested from the owner for the textured pattern below.
 
 The bounded visual test is the textured frame: a black background with a
 160×120 quad split into four 8×8 RGBA16 regions (red top-left, green top-right,
@@ -200,12 +206,19 @@ created by the application, not that every draw selects one.
   no present can advance after that point. The runtime driver has an explicit
   `waitForIdle` before deleting its buffer. The invariant is enforced by the
   present-id wait, not by a separate swapchain lock.
+- **Pipeline-wait failure (direct frame).** If the 45 s pipeline wait fails,
+  the direct frame target logs FAIL and would still enter the first
+  `processDisplayLists`, which can block in `State::fullSync`. This was not
+  exercised (creation passed); the watchdog and harness timeout are the bound.
+  The runtime target stops before `send_dl` on the same failure.
 - **Failed present.** A failed `vkQueuePresentKHR` would leave the draw
   semaphore signalled; RT64 only grows `drawSemaphores`. This was not
   exercised (zero failures) and remains a production-hardening item.
 - **Unbounded acquire.** `vkAcquireNextImageKHR(UINT64_MAX)` is now the only
-  unbounded wait in the present path. The fixture's 15 s present wait and the
-  harness timeout bound it; a production fix should use a finite timeout.
+  unbounded wait in the present path. The 15 s present-ID wait bounds the
+  frame's present progress, but `waitForIdle()` and RT64's tail acquire during
+  teardown are bounded only by the external harness timeout. A production fix
+  should use a finite acquire timeout.
 - **`checkInterrupts` / present IDs.** `notifyPresentId` is counted separately
   and is never used as presentation evidence. `checkInterrupts` is an RT64
   polling hook, not the Runtime completion contract.

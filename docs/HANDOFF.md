@@ -22,18 +22,19 @@ Overwritten each handoff. Not a log.
   `RasterShaderUber` states are created during `Application::setup` (mask
   `0xFF`, 8 records, one creation thread). State 0 is selected and executed by
   the textured quad. The first creation costs ~7.41 s and each of the next
-  seven ~2.11 s, matching C3's uncached measurement.
+  seven ~2.11 s, consistent with C3's 6.718 s first-pipeline median and ~2.11 s subsequent states.
 - **Runtime `RendererContext` integration (T05b scope amendment):** the final
-  runtime artifact `44BB1227…` passes adapter-mode textured **21/0**, full
-  `init_events` + `submit_rsp_task` + SP/DP dispatch **11/0**, and a
+  runtime artifact `8998809B…` passes adapter-mode textured **27/0**, full
+  `init_events` + `submit_rsp_task` + SP/DP dispatch **20/0**, and a
   fail-closed `InvalidGraphicsAPI` partial-init test **3/0**. This enters RT64
   through the real Runtime factory and `send_dl`, not
   `Application::processDisplayLists` directly.
-- **C7 is PARTIAL ? all code-path links measured; physical panel NOT PERFORMED.** Only the physical panel observation is not
-  performed; in-app capture returns `0xe0ce`. C4 remains the owner's, C3 the
-  production cache is not implemented, C5 order-A is not tested, C6 YUV/32-bit
-  non-RGBA is not tested, C8 clocks/full content is open. **ADR 0003A remains
-  accepted route-only; ADR 0003B remains PROPOSED.** T06/M04 is not started.
+- **C7 is PARTIAL — all code-path links measured; the only remaining C7
+  predicate is physical panel observation.** In-app capture returns `0xe0ce`.
+  C4 remains the owner's, C3 the production cache is not implemented, C5 order-A
+  is not tested, C6 YUV/32-bit non-RGBA is not tested, C8 clocks/full content is
+  open. **ADR 0003A remains accepted route-only; ADR 0003B remains PROPOSED.**
+  T06/M04 is not started.
 - **CI8 terminology corrected:** CI4 selects a 4-bit palette bank; CI8 directly
   indexes the 256-entry TMEM TLUT. There is no separate CI8 palette-bank
   feature.
@@ -59,7 +60,7 @@ Sphaira; it is not tile identification.
 | Item | SHA-256 |
 |---|---|
 | final frame NRO | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` |
-| final runtime NRO | `44BB1227986542BD441AEB90B9102640DA446477CAF6162748EAEC87D8A8F92C` |
+| final runtime NRO | `8998809B08947A54EE80DB72268F7E1057A2100931CF918E9CFDDF604775CF8E` |
 | platform patch | `4DA2F3161CA1EFFD56742091D0ECA4A9B72DAF7ECD3EF2B0576D288034D5226E` |
 | corrected decode SPIR-V | `8D153E665A868B57CB9FF0B927A22AEA56FBF2E69C354FFED9FDA1028CB68BED` |
 | historical two-frame NRO | `3AEFA93B869EB5C8DE7016B27AA161D6D88FD90CD8DBD5C7943376385B5FA4E9` |
@@ -110,6 +111,11 @@ The fill-only NRO `CC0E8248…` remains lost.
 - **Readback hardening** — noncoherent readback memory is still not handled
   explicitly; the readback extent now fails closed on a mismatch.
 - **HIL `--ensure`** — still assumes the selected HOME tile is Sphaira.
+- **Licensing (public-push gate)** — `runtime_adapter.cpp` is adapted from
+  `RecompFrontend` (`recompui/src/renderer/rt64_render_context.cpp`), whose
+  repository has no root licence file. The commits are local; **do not push
+  this file publicly** until the owner records a licence decision or the
+  adapter is rewritten clean-room. The platform hardware evidence is unaffected.
 - **T06/M04** — not started and not authorized. When authorized, the first
   task is the Horizon RDRAM allocation branch in `recomp::start` (the current
   `sys/mman.h` shim fails every mapping), then the production link, real ucode

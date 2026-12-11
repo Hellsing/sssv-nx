@@ -6,7 +6,7 @@
 > evidence: see
 > [`../t05b/present-and-pipeline-evidence.md`](../t05b/present-and-pipeline-evidence.md)
 > and [`../t05b/runtime-renderer-context.md`](../t05b/runtime-renderer-context.md).
-> C7 is now **PARTIAL ? all code-path links measured; physical panel NOT PERFORMED**: only the physical panel observation, the
+> C7 is now **PARTIAL — all code-path links measured; physical panel NOT PERFORMED**: only the physical panel observation, the
 > production cache/driver and real game microcode/full dispatch remain open.
 > The C7 acceptance criterion itself is unchanged.
 

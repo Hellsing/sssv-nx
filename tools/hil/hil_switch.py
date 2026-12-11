@@ -64,6 +64,7 @@ WRITE_PREFIXES = (
     "/switch/sssvnx-mem-probe/",
     "/switch/sssvnx-smoke/",
     "/switch/sssvnx-hil/",
+    "/switch/sssvnx-rt64-vk/",
 )
 
 READ_PREFIXES = WRITE_PREFIXES + (
@@ -76,6 +77,7 @@ READ_FILES = (
     "/SmokeTest-trace.log",
     "/nvk-v01-caps.log",
     "/mem_probe.log",
+    "/rt64-vk.log",
     "/config/sys-autopilot/log.txt",
 )
 

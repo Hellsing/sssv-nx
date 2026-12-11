@@ -11,6 +11,10 @@
 - **Fixtures:** `switch/experiments/rt64-perf/` (C3/C5/C6) on the V03/V04
   device bring-up and layout builders; `tools/m03/t05/respv_host.cpp` and
   `tools/m03/t05/c3_aggregate.py` for host-side verification/aggregation
+- **Reproducibility:** a clean rebuild in the recorded build directory
+  reproduces NRO `F12669AF…659C` and ELF `0CB50457…8DC4` exactly. A different
+  build directory changes the linker build-id (the T05 convention already
+  records this); that artifact was not hardware-tested.
 - **Clocks:** not read. All times are configuration-specific; no stock-clock
   claim is made.
 

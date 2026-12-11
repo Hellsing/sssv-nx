@@ -145,9 +145,12 @@ These are T05b evaluation stages, not full-game stability or performance claims.
   both match the oracle.
 - The TLUT values are nontrivial and distinct; failure output would expose
   ordering or palette-base errors.
-- **Not tested:** YUV; 32-bit non-RGBA; CI8 palette selection (the pinned
-  shader's 8-bit path addresses the base palette only, so palette selection was
-  not claimed for CI8).
+- **Not tested:** YUV; 32-bit non-RGBA. The former "CI8 palette
+  selection" item was a terminology error: CI8 directly indexes the 256-entry
+  TMEM TLUT and has no separate palette-bank feature. CI4 selects one of 16
+  four-bit palette banks (16-entry palettes) at `0x800 + palette*0x80`; CI4
+  palette 0/1 is verified, and CI8 RGBA16/IA16 TLUT decode is verified. See
+  [N64 Pro-Manual 13-4](https://ultra64.ca/files/documentation/online-manuals/man/pro-man/pro13/13-04.html).
 
 ## 9. Textured RT64 draw and GPU readback
 
@@ -225,8 +228,8 @@ Frozen paths: `out/frozen/m03-t05b-20261211-rt64frame/` (recovery/2-frame) and
 | C3 | **MEASURED / PARTIAL** | 5 samples A/B/D, 5 C rounds, 614,552 B / 4 objects, 8/8 hits; no production cache, blob not byte-stable, thread-count comparison not performed |
 | C4 | **OPEN (owner)** | Option P experimental only; production provenance/source-build/deterministic rebuild open |
 | C5 | **PARTIAL** | 110/110 and 1000/1000 order-B; order-A control NOT PERFORMED; no driver leak claim |
-| C6 | **PASS (RGBA8 scope)** | corrected shader 39/0 across 11 formats incl. CI4/CI8/TLUT; YUV and CI8 palette selection not tested |
-| C7 | **PARTIAL** | genuine RT64 Application + F3DEX + VI + textured draw + 3/10/100 frames; no runtime `RendererContext`, no 8-uber-pipeline proof through the app, no physical panel assertion |
+| C6 | **PASS (RGBA8 scope)** | corrected shader 39/0 across 11 formats incl. CI4/CI8/TLUT; YUV and 32-bit non-RGBA not tested. "CI8 palette selection" was a terminology error and is withdrawn (CI8 indexes the 256-entry TLUT directly) |
+| C7 | **PARTIAL — all code-path links measured; physical panel NOT PERFORMED** | genuine RT64 Application + F3DEX + VI + textured draw + 3/10/100 frames; direct 100/100 `vkQueuePresentKHR` successes, 8/8 application-created uber pipelines, and a Runtime `RendererContext` adapter (adapter-mode and full-dispatch PASS, fail-closed partial init PASS). The only remaining **C7 predicate** is physical panel observation (owner observation or written waiver). The fixture's symbolic F3DEX is a scope limitation, not a C7 link; real game ucode and full dispatch are T06/M04. C3/C4/C5/C6/C8 remain separate gates |
 | C8 | **PASS (corpus) / PARTIAL (hygiene)** | 62/62 pinned SPIR-V + corrected blob validates; ELF/map/NRO archived per run; clocks not read; F3DEX/S2D/S2DEX full content NOT VERIFIED |
 
 ADR 0003A: **ACCEPTED route-only (2026-12-11)**. ADR 0003B: **PROPOSED**.
@@ -257,7 +260,9 @@ bootloader changes, no public pushes. The Option P driver remains unmodified.
 3. **C3:** production pipeline-cache decision and byte-stability; thread-count
    comparison.
 4. **C5:** order-A control and a reviewed regression fixture.
-5. **C6:** YUV, 32-bit non-RGBA, CI8 palette selection (pinned limitation).
+5. **C6:** YUV and 32-bit non-RGBA. "CI8 palette selection" is withdrawn as a
+   terminology error (CI8 indexes the 256-entry TLUT directly; CI4 selects a
+   palette bank).
 6. **C8:** clocks, full F3DEX/S2D/S2DEX content, failing-artifact retention.
 7. **Build hardening:** staging should fail closed on dirty RT64 trees and
    unexpected files; external inputs (DXC, NVK archive, 55 pinned blobs) should
@@ -291,8 +296,123 @@ bootloader changes, no public pushes. The Option P driver remains unmodified.
 
 ## 16. Exact next eligible executable task
 
+**Completed by §17 (2026-12-11).** The path below was the pre-T05c next action.
+
 **One action:** add a present-result counter to the Switch present path (log
 `vkQueuePresentKHR` outcomes for the final artifact) and enumerate the eight
 uber pipelines created through `ShaderLibrary`/`RasterShaderCache` during the
 textured frame, so C7's present and pipeline predicates have direct evidence.
 No T06/M04, no driver change, no new sysmodule, no ADR 0003B acceptance.
+
+---
+
+## 17. T05c continuation — direct present/pipeline proof and Runtime RendererContext (2026-12-11)
+
+This section amends the report with the T05b continuation authorized by the
+owner. It does not rewrite the history above. The C7 row in §12 is updated.
+
+### 17.1 Explicit scope amendment
+
+The existing T05/T06 split placed runtime renderer glue in T06. The owner
+authorized the smallest ROM-independent N64ModernRuntime `RendererContext`
+integration so C7 could be measured rather than inferred. It is recorded as a
+**T05b scope amendment**, implemented only in the T05b experiment target. It
+does not initialize the game, does not run recompiled code, does not start
+T06/M04 and does not accept ADR 0003B.
+
+### 17.2 Final artifact identities
+
+| Artifact | SHA-256 | Size (B) |
+|---|---|---|
+| frame NRO (`rt64-frame.nro`) | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` | 15,216,696 |
+| runtime NRO (`rt64-runtime.nro`) | `44BB1227986542BD441AEB90B9102640DA446477CAF6162748EAEC87D8A8F92C` | 15,294,520 |
+| platform patch | `4DA2F3161CA1EFFD56742091D0ECA4A9B72DAF7ECD3EF2B0576D288034D5226E` | 41,204 |
+| frame ELF / map | `E2059801B5B61F89F8E77D7C26CFEF2FDCD1D175B23627D5A1A9DB8A01631F9E0` / `A6D78E4324730062A6FF440780DA3DC04046B23BBBB193F05F060BBB1054AB57` | — |
+| runtime ELF / map | `1504E46A41AAB3477F07A36D0CBFE248D08C8CE72FACE89821A6F76511C6032A` / `240484AE447DE88C24D94F8E715F310FE723CC013A784122F30C1751D0109285` | — |
+
+Frozen path: `out/frozen/m03-t05b-t05c-20261211/` (SHA-256SUMS, CMake cache,
+stage manifest, patch, both NRO/ELF/map pairs and the run directories).
+
+### 17.3 Direct presentation and pipeline evidence
+
+A project-owned probe now records the actual `vkQueuePresentKHR` and
+`vkAcquireNextImageKHR` sites, swapchain create/recreate/destroy, present skips,
+present-ID progress, screen updates, GPU readback copies/maps, and the eight
+`RasterShaderUber` creation/selection/execution events. Run results:
+
+| Workload | Run | Result | Presents |
+|---|---|---|---:|
+| 3 frames | `t05c-present3b-20261211-2020` | PASS 36/0 | 3/3 success |
+| 10 frames | `t05c-present10-20261211-2026` | PASS 58/0 | 10/10 success |
+| 100 frames | `t05c-present100-20261211-2029` | PASS 328/0 | 100/100 success |
+| textured | `t05c-textured-20261211-2023` | PASS 33/0 | 1/1 success |
+| panel attempt | `t05c-panel-20261211-2112` | PASS 58/0 | 10/10 success |
+
+The 100-frame run acquired image indices 0/1/2 with counts 34/33/33, performed
+100 GPU readback copies and 100 host maps, created exactly one swapchain
+(app-thread resize race removed; present thread is the sole owner), recreated
+none, and destroyed one at teardown. No skipped and no failed presents. The
+post-teardown acquire count is 101: the 101st is RT64's deliberate tail acquire,
+which has no matching present. Full detail:
+[`present-and-pipeline-evidence.md`](present-and-pipeline-evidence.md).
+
+The eight uber states are `zCmp | (zUpd << 1) | (cvgAdd << 2)`; all eight were
+created through the application (mask `0xFF`, 8 records, one creation thread).
+Textured state 0 was selected and executed (2 draws). The first creation cost
+~7.41 s, each subsequent ~2.11 s, matching C3's uncached measurement.
+
+### 17.4 Runtime RendererContext evidence
+
+| Run | Result | What it proves |
+|---|---|---|
+| `t05c-runtime-adapter-texb-20261211-2059` | PASS 21/0 | Runtime `create_render_context` + `RendererContext::send_dl` with a genuine `OSTask`; textured draw, present success, readback regions, 8/8 pipelines, clean shutdown |
+| `t05c-runtime-dispatchc-20261211-2102` | PASS 11/0 | real `init_events`, gfx-thread construction, `submit_rsp_task`, SP/DP completion messages, VI-driven present, `join_event_threads` |
+| `t05c-runtime-failinitb-20261211-2056` | PASS 3/0 | `InvalidGraphicsAPI` fail-closed partial initialization, no device/swapchain |
+
+The adapter is adapted from the pinned frontend `RT64Context`, binds all VI
+registers to `get_vi_regs()`, owns stable MI_INTR/DPC storage, does not own
+RDRAM, and destroys the application on the same thread that created it. The
+microcode hash boundary rejected the synthetic ucode image (`detected=0x0`)
+before the fixture-only symbolic F3DEX install; that fallback is not in the
+adapter and is not production. Full detail:
+[`runtime-renderer-context.md`](runtime-renderer-context.md).
+
+### 17.5 Physical panel
+
+An in-app screenshot during a live run returned `0xe0ce` (the documented
+foreground/console-app capture limitation). `vkQueuePresentKHR` success proves
+submission to the VI surface, not photons on the panel. **Physical panel
+observation remains NOT PERFORMED.** The bounded visual test is the textured
+**one-frame** run (`--textured --frames=1`): a black background with
+red/green/blue/white 8×8 regions at 1280×720, held during the ~10 s `+` exit
+window. One explicit owner observation (or a written waiver) is requested.
+
+### 17.6 C7 disposition
+
+C7 is now **PARTIAL — all code-path links measured; physical panel NOT
+PERFORMED**:
+
+- **Satisfied:** `RendererContext` construction through the Runtime factory and
+  `send_dl`; genuine RT64 Application; plume Vulkan; ShaderLibrary/
+  RasterShaderCache; 8/8 uber pipelines created by the application; textured
+  draw; 100/100 successful `vkQueuePresentKHR` calls; GPU readback with correct
+  regions; clean teardown; full Runtime dispatch lifecycle and SP/DP contract.
+- **Remaining C7 predicate:** physical panel observation (owner observation or
+  written waiver). In-app capture returns `0xe0ce`.
+- **Not C7 predicates:** production pipeline cache (C3); production driver
+  provenance/source build (C4); order-A control (C5); YUV/32-bit non-RGBA (C6);
+  clocks/full F3DEX content (C8); real game microcode hash match and full game
+  dispatch (T06/M04). The fixture-only symbolic F3DEX is an authorized
+  ROM-independent scope limitation, not a missing link in the C7 chain.
+
+**ADR 0003A remains accepted route-only. ADR 0003B remains PROPOSED. C4 is
+unchanged and is the owner's decision. T06/M04 is not started.**
+
+### 17.7 Next executable task
+
+After the owner either observes the panel or records a written waiver, the next
+task — **subject to an explicit owner T06/M04 authorization** — is native SSSV
+game initialization, starting with the Horizon RDRAM allocation branch
+(`recomp::start`; the current `sys/mman.h` shim fails every mapping), then the
+production link, real ucode path and first game display list. The production
+cache and driver decisions (C3/C4) remain independent.

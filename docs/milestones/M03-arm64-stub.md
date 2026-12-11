@@ -339,10 +339,13 @@ position, a one-element image-info array for an 8192-count write, and an SPIR-V 
 freeing those buffers, hangs NVK; destroying resources before the pool completes. Neither finding
 changes the V03/V04 verdict, which is about creation and execution.
 
-C7 is now **PARTIAL** (T05b): a genuine pinned RT64 Application, F3DEX fill/triangle, VI swapchain and GPU readback pass for 3/10/100 frames, and a real RGBA16 textured draw through TextureCache/TextureDecodeCS passes. Still open: the runtime `RendererContext` glue, 8-uber-pipeline proof through the application, physical panel assertion, and full F3DEX/S2D/S2DEX content.
-all-zero spec-constant raster state never samples), runtime raster specialisation, pipeline caching,
-and full F3DEX/S2D/S2DEX rendering. **ADR 0003 remains proposed; the deko3d T05 scope below is
-unchanged and still blocked on the owner.**
+C7 is now **PARTIAL ? all code-path links measured; physical panel NOT PERFORMED**: a genuine pinned RT64 Application, F3DEX fill/triangle, VI swapchain and GPU readback pass for 3/10/100 frames; a real RGBA16 textured draw through TextureCache/TextureDecodeCS passes; direct counters prove 100/100 successful `vkQueuePresentKHR` calls, 8/8 application-created uber pipelines, 100 GPU readbacks and clean teardown; and a narrow Runtime `RendererContext` adapter passes in adapter mode (21/0), full dispatch (11/0) and fail-closed partial init (3/0). Still open: physical panel observation (owner), production cache/driver, real game microcode hash match and full game dispatch. See [`../m03/t05b/present-and-pipeline-evidence.md`](../m03/t05b/present-and-pipeline-evidence.md) and [`../m03/t05b/runtime-renderer-context.md`](../m03/t05b/runtime-renderer-context.md).
+
+Remaining rendering coverage: the all-zero spec-constant raster state is never
+sampled, runtime raster specialisation is measured only in C6, pipeline caching
+is not in production, and full F3DEX/S2D/S2DEX content is still NOT VERIFIED.
+**ADR 0003B remains PROPOSED; the deko3d T05 scope below is unchanged and still
+blocked on the owner.**
 
 **C3/C5/C6/C8 evidence update — 2026-12-11 (Option P, owner-authorized).** New
 fixture `switch/experiments/rt64-perf/` on the frozen V03/V04 device/layout
@@ -352,14 +355,39 @@ builders. Full record: [`../m03/t05/pipeline-cache-results.md`](../m03/t05/pipel
 |---|---|
 | C3 pipeline cache | **MEASURED.** 8 genuine uber states; 5 fresh-process samples for A/B/D; C destroys/recreates 5×. A: state0 6.718 s, states1–7 ~2.11 s. B: state0 ~6.72 s, states1–7 0.043–0.051 ms. D: 614,552 B loaded in ~0.27 ms, state0 2.5–3.35 ms, 8/8 feedback hits. Cache 614,552 B / 4 object records; all scenario/state readbacks identical |
 | C5 churn | **ORDER-B SOAK PASS.** 110/110 and 1000/1000 iterations; app-owned peak 46,144 B → 0 B; order-A control **NOT PERFORMED**; driver heap reports zero |
-| C6 specialization/texture | **PASS (RGBA8 scope).** 3 non-default spec states raw vs respv-baked identical (`(255,0,0,7)`); all 6 optimized blobs match host SHA and validate with `spirv-val`; the corrected `TextureDecodeCS` (`8D153E66…`, Rgba8) matches a derived 8-bit oracle for 11 formats incl. CI4 palette 0/1 and CI8 RGBA16/IA16 — 39 checks / 0 failures. YUV and CI8 palette selection remain untested |
-| C7 RT64 frame | **PARTIAL (T05b).** Genuine RT64 Application (not `RendererContext`), F3DEX GBI, VI `VK_NN_vi_surface` swapchain and GPU readback; 3/10/100-frame runs PASS (307/0 at 100); RGBA16 textured quad PASS (13/0). The NVK present-wait capability quirk was required. C7 is not closed |
+| C6 specialization/texture | **PASS (RGBA8 scope).** 3 non-default spec states raw vs respv-baked identical (`(255,0,0,7)`); all 6 optimized blobs match host SHA and validate with `spirv-val`; the corrected `TextureDecodeCS` (`8D153E66…`, Rgba8) matches a derived 8-bit oracle for 11 formats incl. CI4 palette bank 0/1 and CI8 RGBA16/IA16 — 39 checks / 0 failures. YUV and 32-bit non-RGBA remain untested; the former “CI8 palette selection” item is withdrawn as a terminology error |
+| C7 RT64 frame | **PARTIAL ? all code-path links measured; physical panel NOT PERFORMED.** Genuine RT64 Application through the actual Runtime `RendererContext` factory + `send_dl`; F3DEX GBI, VI `VK_NN_vi_surface` swapchain and GPU readback; direct counters: 100/100 `vkQueuePresentKHR` success, 0 failures/skips, image ring 0/1/2 (34/33/33), 100 readbacks, one swapchain creation, clean teardown; 8/8 application-created uber pipelines; adapter-mode 21/0, full dispatch 11/0, fail-closed partial init 3/0. The NVK present-wait capability quirk remains required. Open: physical panel (owner), production cache/driver, real game microcode/full dispatch |
 | C8 corpus | **62/62 PASS** (56 RT64 + 6 frontend); clocks not read; F3DEX/S2D/S2DEX NOT VERIFIED |
 | Netloader | A later bounded nxlink transaction (`c3a-20261211-1500`) proved restoration after the final acceptance cycle; HOME screenshot alone is not proof |
 
+**T05b continuation — direct present/pipeline and Runtime adapter (2026-12-11).**
+Full records: [`../m03/t05b/present-and-pipeline-evidence.md`](../m03/t05b/present-and-pipeline-evidence.md),
+[`../m03/t05b/runtime-renderer-context.md`](../m03/t05b/runtime-renderer-context.md).
+
+| Gate | Result |
+|---|---|
+| Direct present | Frame NRO `AC0742F5…`: 100/100 `vkQueuePresentKHR` success, 0 fail, 0 skip; index ring 34/33/33; 100 readback copies/maps; 1 swapchain creation, 0 recreations, 1 destruction; 3/10/100 runs 36/58/328 checks 0 failures; textured 33/0 |
+| Uber pipelines | 8/8 application-created states (mask `0xFF`); state 0 selected/executed by the textured quad; ~7.41 s first + ~2.11 s × 7 |
+| Runtime adapter | Runtime NRO `44BB1227…`: adapter-mode textured 21/0; full dispatch 11/0; fail-closed partial init 3/0 |
+| Physical panel | **NOT PERFORMED** (`0xe0ce` in-app capture); owner observation or waiver required |
+| Frozen evidence | `out/frozen/m03-t05b-t05c-20261211/` (both NRO/ELF/map, patch, stage manifest, SHA256SUMS, eight runs) |
+
+**T05b scope amendment (explicit).** The existing T05/T06 split placed runtime
+renderer glue in T06. The owner authorized the smallest ROM-independent
+N64ModernRuntime `RendererContext` integration so C7 could be measured rather
+than inferred. It is recorded as a T05b scope amendment, implemented only in the
+T05b experiment target (`switch/experiments/rt64-frame/src/runtime_*`). It does
+not initialize the game, run recompiled code, start T06/M04 or select a
+production renderer. The T05b→T06 ownership note (adapter promotion, fixture
+glue removal, real `threads.cpp` arm, no fixture GBI, probe removal) is in
+[`../m03/t05b/runtime-renderer-context.md`](../m03/t05b/runtime-renderer-context.md)
+§10.
+
 The perf artifact is `rt64-perf.nro` SHA-256 `F12669AF…659C`; matching
-ELF/map are archived under `out/frozen/m03-t05/`. ADR 0003A/0003B remain
-ADR 0003A is **ACCEPTED route-only** (2026-12-11); ADR 0003B remains **PROPOSED**. C7 remains PARTIAL and C4 remains the owner's. T05b does not accept production driver provenance or authorise T06/M04.
+ELF/map are archived under `out/frozen/m03-t05/`. ADR 0003A is **ACCEPTED
+route-only** (2026-12-11); ADR 0003B remains **PROPOSED**. C7 remains PARTIAL
+(strong) and C4 remains the owner's. T05b does not accept production driver
+provenance or authorise T06/M04.
 
 **Hardware harness (2026-12-11).** The owner authorized direct SD-card provisioning and made the
 console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
@@ -379,10 +407,17 @@ console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
 | B01 candidate | installed over FTP; **boot PASS**; `.bss` 2,399,592 vs 6,528,360 stock |
 | Hardware results | **HIL-002 PASS (78/78)**, **HIL-003 PASS**, **V01/V02 PASS** (Option P, FW 22.5.0); V03/V04 not started |
 
-**Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work
-into T05a (driver V01–V05 feasibility) and T05b (RT64/plume Vulkan platform integration), and change
-the M03 exit criterion's link target from `plume_deko3d + deko3d` to `plume Vulkan + libvulkan.a`.
-Until that acceptance, the existing T05 scope and the existing exit criterion stand unchanged.
+**Proposed restructuring (not accepted as written).** If the owner accepts ADR
+0003, split the renderer work into T05a (driver V01–V05 feasibility) and T05b
+(RT64/plume Vulkan platform integration), and change the M03 exit criterion's
+link target from `plume_deko3d + deko3d` to `plume Vulkan + libvulkan.a`. Until
+that acceptance, the existing T05 scope and the existing exit criterion stand
+unchanged.
+
+> **Status 2026-12-11:** ADR 0003A (RT64 + Vulkan + plume Vulkan) was accepted
+> **route-only** and the T05b split is in effect. The M03 **exit-criterion**
+> amendment is still **PROPOSED, not accepted**; see *Exit criteria* below. The
+> C1–C8 matrix and T05 acceptance are unchanged by this note.
 
 **Scope** (corrected 2026-12-10, D-16). Measure before vendoring:
 
@@ -439,13 +474,25 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 
 > `switch/` CMake root links `ultramodern` + `rt64` + `plume_deko3d` + `deko3d` for aarch64 with a stub entrypoint; `RECOMP_FUNC_WEAK` override resolved or documented.
 
+> **T05 exit-criterion amendment (PROPOSED, not accepted).** ADR 0003A accepted
+> the RT64 `9166076` + Vulkan + plume Vulkan route (route-only) and superseded
+> ADR 0001's Graphics RHI/Presentation rows. The deko3d line above and the T05
+> steps 2–7 checkbox are therefore obsolete for the accepted route. Proposed
+> replacement wording: “`switch/` CMake root links `ultramodern` + `rt64` +
+> plume Vulkan for aarch64 with a stub entrypoint; the RT64/plume/VI platform
+> seam is evidenced by T05b; `RECOMP_FUNC_WEAK` override resolved or
+> documented; deko3d is retained only as the documented contingency.” The owner
+> must accept this amendment (or waive it) before M03 closes. It is not a
+> silent weakening of T05: the C1–C8 matrix is unchanged and C7 remains
+> PARTIAL until the physical panel predicate is observed or waived.
+
 - [x] Link graph and gap analysis recorded (T01)
 - [x] `switch/CMakeLists.txt` builds a libnx stub NRO (T02)
 - [x] `ultramodern` + `librecomp` compile for aarch64 (T03)
 - [x] RT64 × `plume_deko3d` interface decision recorded (T04) — **ADR 0002 accepted 2026-12-10 (D-16)**
 - [x] Full RT64 compile matrix recorded, every residual classified (T05 step 1) — [`../m03/t05/compile-matrix.md`](../m03/t05/compile-matrix.md)
 - [x] **V03/V04 PASS on hardware (Option P)** — RT64 layouts and genuine shaders execute; [`../m03/t05/v03-v04-hardware-results.md`](../m03/t05/v03-v04-hardware-results.md)
-- [ ] deko3d backend + uam shaders link (T05 steps 2–7) — **blocked at the renderer gate**, decision required
+- [ ] deko3d backend + uam shaders link (T05 steps 2–7) — **superseded for the accepted Vulkan route by ADR 0003A; the exit-criterion amendment above is PROPOSED, not accepted**
 - [ ] Full stub link + symbol audit (T06)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)
 - [ ] Docs updated; governance tree clean (T07)

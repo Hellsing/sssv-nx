@@ -1,9 +1,20 @@
 # C7 — narrow RT64 frame feasibility: exact boundary (2026-12-11)
 
-- **Status:** **NOT PERFORMED.** No RT64 frame exists. This note records the
-  owner-authorized feasibility scope, the source-verified seam, and the smallest
-  additional authorization required. It does **not** weaken or replace the C7
-  acceptance criterion in [ADR 0003B](../../adr/0003b-nvk-driver-production.md).
+> **Superseded status (2026-12-11, later same day):** this note records the
+> pre-T05b boundary and is kept for traceability. T05b subsequently implemented
+> the seam and produced direct present/pipeline and Runtime `RendererContext`
+> evidence: see
+> [`../t05b/present-and-pipeline-evidence.md`](../t05b/present-and-pipeline-evidence.md)
+> and [`../t05b/runtime-renderer-context.md`](../t05b/runtime-renderer-context.md).
+> C7 is now **PARTIAL ? all code-path links measured; physical panel NOT PERFORMED**: only the physical panel observation, the
+> production cache/driver and real game microcode/full dispatch remain open.
+> The C7 acceptance criterion itself is unchanged.
+
+- **Status:** **NOT PERFORMED at the time of this note.** No RT64 frame existed.
+  This note records the owner-authorized feasibility scope, the source-verified
+  seam, and the smallest additional authorization required. It does **not**
+  weaken or replace the C7 acceptance criterion in
+  [ADR 0003B](../../adr/0003b-nvk-driver-production.md).
 - **Related:** [ADR 0003A](../../adr/0003a-rt64-vulkan-route.md) ·
   [ADR 0003B](../../adr/0003b-nvk-driver-production.md) ·
   [pipeline-cache results](pipeline-cache-results.md) ·
@@ -63,11 +74,11 @@ The smallest deliverable is an **offscreen** RT64 frame with GPU readback plus
 clean teardown; visible presentation is a second step. If the owner prefers not
 to open T05b yet, C7 remains open and T05 cannot close on C7.
 
-## 5. Verdict
+## 5. Verdict (historical — pre-T05b)
 
-| Item | Result |
+| Item | Result at the time of this note |
 |---|---|
-| C7 RT64 frame | **NOT PERFORMED** |
+| C7 RT64 frame | **NOT PERFORMED** (superseded by the T05b evidence linked at the top) |
 | Exact dependency | T05b: Switch application-window + swapchain + volk/loaderless seam |
 | Evidence that the seam is real | source lines in §2; no execution claimed |
 | Production renderer selection | unchanged; Option P remains an experimental test dependency |

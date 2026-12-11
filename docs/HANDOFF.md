@@ -7,39 +7,39 @@ Overwritten each handoff. Not a log.
 ## Where we are
 
 **M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE`**, **T05b evidence complete
-(WIP)**. **HIL is OPERATIONAL.** The full evidence report is
-`docs/m03/t05b/final-report.md`.
+(amended)**. **HIL is OPERATIONAL.** The evidence is in
+`docs/m03/t05b/final-report.md` §17,
+`docs/m03/t05b/present-and-pipeline-evidence.md` and
+`docs/m03/t05b/runtime-renderer-context.md`.
 
-- **Genuine RT64 on hardware:** the pinned RT64 `9166076` Application renders,
-  presents and reads back. The final artifact `1F17C801…` passes **3 / 10 / 100
-  consecutive frames** (16/37/307 checks, 0 failures) with changing deterministic
-  content, ring reuse, expected readbacks and clean teardown.
-- **First real textured RT64 draw:** a synthetic 16×16 RGBA16 texture with four
-  8×8 colour regions goes through `G_SETTIMG`, `G_SETTILE`, `G_LOADBLOCK`,
-  `G_SETTILESIZE`, `G_TEXTURE`, TextureCache/TextureDecodeCS, textured raster and
-  VI present. The GPU readback shows red/green/blue/white with correct
-  orientation (13/0 checks).
-- **Third-present root cause:** NVK advertises `VK_KHR_present_wait` but
-  `vkWaitForPresentKHR` did not return for the third present even with the
-  100 ms timeout used by `VulkanSwapChain::wait()`. The present thread blocked
-  before `vkQueuePresentKHR`. Fixed by reporting `presentWait = false` on the
-  Switch capability; no RT64 queue logic, counter forcing, sleep or VI event
-  was changed.
-- **C6 RGBA8 decode:** the corrected `TextureDecodeCS`
-  `8D153E665A868B57CB9FF0B927A22AEA56FBF2E69C354FFED9FDA1028CB68BED`
-  (`[[vk::image_format("rgba8")]]`) passes **11 formats / 39 checks / 0
-  failures**: the seven direct-colour formats plus CI4 palette 0/1 and CI8
-  RGBA16/IA16 TLUT. YUV and CI8 palette selection are not tested.
-- **ADR 0003A is ACCEPTED route-only** (2026-12-11). **ADR 0003B remains
-  PROPOSED.**
-- **C7 is PARTIAL, not closed.** Missing: runtime `RendererContext` glue, the
-  eight uber pipelines proven through the application, and physical panel
-  assertion. The `RenderHookDraw` capture is pre-PRESENT image content.
+- **Direct presentation is measured, not inferred:** the final frame artifact
+  `AC0742F5…` records **100/100 successful `vkQueuePresentKHR`** calls, 0
+  failures, 0 skips, image ring 0/1/2 (34/33/33), **100 GPU readback copies and
+  100 host maps**, one swapchain creation, zero recreations and clean
+  destruction. The 3/10/100-frame runs pass 36/58/328 checks; the textured quad
+  passes 33/0.
+- **The eight uber pipelines are proven through the application:** all eight
+  `RasterShaderUber` states are created during `Application::setup` (mask
+  `0xFF`, 8 records, one creation thread). State 0 is selected and executed by
+  the textured quad. The first creation costs ~7.41 s and each of the next
+  seven ~2.11 s, matching C3's uncached measurement.
+- **Runtime `RendererContext` integration (T05b scope amendment):** the final
+  runtime artifact `44BB1227…` passes adapter-mode textured **21/0**, full
+  `init_events` + `submit_rsp_task` + SP/DP dispatch **11/0**, and a
+  fail-closed `InvalidGraphicsAPI` partial-init test **3/0**. This enters RT64
+  through the real Runtime factory and `send_dl`, not
+  `Application::processDisplayLists` directly.
+- **C7 is PARTIAL ? all code-path links measured; physical panel NOT PERFORMED.** Only the physical panel observation is not
+  performed; in-app capture returns `0xe0ce`. C4 remains the owner's, C3 the
+  production cache is not implemented, C5 order-A is not tested, C6 YUV/32-bit
+  non-RGBA is not tested, C8 clocks/full content is open. **ADR 0003A remains
+  accepted route-only; ADR 0003B remains PROPOSED.** T06/M04 is not started.
+- **CI8 terminology corrected:** CI4 selects a 4-bit palette bank; CI8 directly
+  indexes the 256-entry TMEM TLUT. There is no separate CI8 palette-bank
+  feature.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`.
-Recovery checkpoint: `8eafb7b`. T05b code/docs commit:
-`7147e94`. The documentation tip is the commit containing this line; run
-`git log -1` for the exact final HEAD.
+Run `git log -1` for the exact final HEAD.
 
 ## The one thing to know
 
@@ -50,69 +50,81 @@ spins forever. Readiness is the bounded native nxlink transaction. The UDP
 discovery (`nxboot` → `bootnx` on 28771) is **advisory and one-shot**.
 
 `tools/hil/switch_hil.py nxlink-run ... --ensure` is the routine bring-up. It is
-now bounded, clears input in `finally`, caps HOME at one press, and requires a
-non-black capture before X/A. It still **assumes the selected HOME tile is
-Sphaira**; it is not tile identification.
+bounded, clears input in `finally`, caps HOME at one press, and requires a
+non-black capture before X/A. It still assumes the selected HOME tile is
+Sphaira; it is not tile identification.
 
 ## Artifact identity
 
 | Item | SHA-256 |
 |---|---|
-| final frame NRO | `1F17C8018D1166A5C1E456890E265F8F814C9CF3B9D045946BADDB00055D176E` |
-| final C6 perf NRO | `3B66764705FCE0790B45178B0F8AFA454A2ECA5E76D21B240019D2E4521A9CE5` |
-| platform patch | `D42ED0A442D6C36F7FBEBE0E76EE7185F0FE791E45A823FA473591B6498463CB` |
+| final frame NRO | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` |
+| final runtime NRO | `44BB1227986542BD441AEB90B9102640DA446477CAF6162748EAEC87D8A8F92C` |
+| platform patch | `4DA2F3161CA1EFFD56742091D0ECA4A9B72DAF7ECD3EF2B0576D288034D5226E` |
 | corrected decode SPIR-V | `8D153E665A868B57CB9FF0B927A22AEA56FBF2E69C354FFED9FDA1028CB68BED` |
 | historical two-frame NRO | `3AEFA93B869EB5C8DE7016B27AA161D6D88FD90CD8DBD5C7943376385B5FA4E9` |
 
 Frozen paths:
 
-- `out/frozen/m03-t05b-20261211-rt64frame/` — historical two-frame NRO/ELF/map,
-  traced patch, run `t05b-20261211-1722`.
-- `out/frozen/m03-t05b-acceptance-20261211/` — final frame 3/10/100/textured
-  runs, final C6 NRO/ELF/map, patch, stage manifest, SHA256SUMS.
+- `out/frozen/m03-t05b-t05c-20261211/` — final frame/runtime NRO/ELF/map,
+  patch, stage manifest, CMake cache, SHA256SUMS and the eight run directories.
+- `out/frozen/m03-t05b-acceptance-20261211/` — previous T05b 3/10/100/textured
+  and C6 runs (historical).
+- `out/frozen/m03-t05b-20261211-rt64frame/` — historical two-frame artifact.
 
-The fill-only NRO `CC0E8248…` was overwritten and is **lost**.
+The fill-only NRO `CC0E8248…` remains lost.
 
 ## What changed this session
 
-1. Recovered the tree, froze the tested artifact and proved exact repeatability
-   (`3AEFA93B…`, 14/0 in `t05b-repeat-20261211-1820`).
-2. Root-caused the third-present stall to `vkWaitForPresentKHR` and applied the
-   Switch present-wait capability quirk.
-3. Added `--frames=N` and a bounded present wait; removed the `#if 0` frame
-   limit; fixed the clipped-triangle oracle.
-4. Added the RGBA16 textured draw and GPU region oracle.
-5. Corrected the C6 fixture to RGBA8 output, added CI4/CI8/TLUT, and passed
-   39/0 on hardware.
-6. Gated the 21 trace sites behind `SSSVNX_T05B_TRACE` (default off) and
-   generated the final platform patch.
-7. Hardened `--ensure` and added `input_cleared` to the required run checks.
-8. Recorded the ECC reviews (refuted deadlock hypothesis, build/link findings,
-   staging/evidence findings, architect C7 verdict), accepted ADR 0003A
-   route-only, and updated the notices/milestone docs.
+1. Added `src/t05b_probe.{h,cpp}` and patched the actual RT64/plume call sites
+   for present, acquire, skip, swapchain, readback and uber pipeline events.
+2. Removed the app-thread swapchain `resize()` race; the present thread is the
+   sole swapchain owner and the prior duplicate creation is gone.
+3. Confirmed `presentWait = false` removes only a host throttle: acquire,
+   semaphores, fences, the present ring and the 3-image ring still bound the
+   queue.
+4. Implemented `SwitchRT64Context` from the pinned frontend `RT64Context`,
+   with MI_INTR/DPC storage, `get_vi_regs()` binding, deterministic config,
+   idempotent shutdown and fail-closed partial init.
+5. Added the Runtime adapter, full-dispatch and fail-init fixtures; defined the
+   three librecomp symbols and the two missing Switch thread hooks in a
+   fixture-only glue TU.
+6. Reused the exact synthetic F3DEX content through a shared
+   `synthetic_content.cpp`.
+7. Corrected CI8 terminology and updated the ADRs, milestone and T05b report.
+8. Ran ECC `architect` and `cpp-reviewer` reviews; fixed the MI_INTR null-write,
+   swapchain race, teardown order, acquire-index-on-failure, pipeline-probe
+   generation and dispatch pipeline-wait issues.
 
 ## What is not done
 
-- **C7 completion** — runtime `RendererContext` glue, eight uber pipelines
-  proven through the application, physical panel assertion.
+- **C7 physical panel** — one owner observation or a written waiver. In-app
+  capture returns `0xe0ce`; this is a capture limitation, not proof of no image.
 - **C4** — production driver choice/provenance/source build/licence consequence.
 - **C3** — production pipeline cache, byte-stability, thread-count comparison.
 - **C5** — order-A control and a reviewed regression fixture.
-- **C6** — YUV, 32-bit non-RGBA, CI8 palette selection (pinned shader limitation).
+- **C6** — YUV and 32-bit non-RGBA. (CI8 palette selection is withdrawn.)
 - **C8** — clocks, full F3DEX/S2D/S2DEX content, failing-artifact retention.
 - **Build hardening** — fail closed on a dirty RT64 tree/unexpected files, pin
-  DXC/NVK/55 shader blob hashes, add `-ffile-prefix-map`.
-- **Readback hardening** — derive the copy extent from the source texture and
-  handle noncoherent readback memory explicitly.
+  DXC/NVK/55 shader hashes, `-ffile-prefix-map`.
+- **Readback hardening** — noncoherent readback memory is still not handled
+  explicitly; the readback extent now fails closed on a mismatch.
 - **HIL `--ensure`** — still assumes the selected HOME tile is Sphaira.
+- **T06/M04** — not started and not authorized. When authorized, the first
+  task is the Horizon RDRAM allocation branch in `recomp::start` (the current
+  `sys/mman.h` shim fails every mapping), then the production link, real ucode
+  hash match and first game display list. The T05b adapter is only a
+  feasibility base; see the T05b→T06 ownership note in
+  `docs/m03/t05b/runtime-renderer-context.md` §10.
 
 ## Immediate next action
 
-**One action:** add a present-result counter (log `vkQueuePresentKHR` outcomes
-for the final artifact) and enumerate the eight uber pipelines created through
-`ShaderLibrary`/`RasterShaderCache` during the textured frame, so C7's present
-and pipeline predicates have direct evidence. Do not start T06/M04, do not
-accept 0003B, and do not change the driver.
+**One action:** the owner observes the frozen **textured one-frame** artifact
+(`AC0742F5…`, `--textured --frames=1`) on the physical panel:
+red/green/blue/white quad on black at 1280×720, held during the ~10 s `+` exit
+window. Or record an explicit written waiver of the C7 panel predicate. No code
+change, no driver change, no ADR 0003B acceptance. T06/M04 requires a separate
+explicit owner authorization after that decision.
 
 ## Control-plane rules
 

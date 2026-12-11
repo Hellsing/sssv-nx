@@ -185,11 +185,20 @@ N64 bit layouts and the pinned `TextureDecoder.hlsli` addressing rules:
 | IA4 | 0 | 4 | PASS |
 | RGBA32 | 3 | 32 | PASS |
 
-**Not tested:** CI4/CI8/TLUT (palette addressing needs a trusted reference), YUV,
-32-bit non-RGBA. **Production decode output is RGBA8 while the pinned shader
-declares `Rgba32f`**; that combination is a storage-image format mismatch and is
-not presented as a pass. This is the same class of latent issue the V04/V06
-fixtures did not exercise.
+**Not tested at the time of this run:** CI4/CI8/TLUT (palette addressing
+needs a trusted reference), YUV, 32-bit non-RGBA. **Production decode output is
+RGBA8 while the pinned shader declares `Rgba32f`**; that combination is a
+storage-image format mismatch and is not presented as a pass. This is the same
+class of latent issue the V04/V06 fixtures did not exercise.
+
+> **Superseded for CI4/CI8/TLUT by the T05b RGBA8 run (2026-12-11):** the
+> corrected `TextureDecodeCS` (`8D153E66…`, `[[vk::image_format("rgba8")]]`)
+> passes 11 formats, including CI4 palette bank 0/1 and CI8 RGBA16/IA16 TLUT
+> decode, 39 checks / 0 failures. CI4 selects a 16-entry palette bank; CI8
+> indexes the 256-entry TMEM TLUT directly and has no separate palette-bank
+> feature. YUV and 32-bit non-RGBA remain untested. The production decode
+> format mismatch above is resolved by the corrected shader for the tested
+> RGBA8 path.
 
 ---
 

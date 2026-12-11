@@ -115,15 +115,21 @@ predicate; they are 0003B gates.
 
 ## Subsequent evidence (not part of this predicate)
 
+The **10/56 executed** qualification in *Consequences* is the pre-T05b count.
+The T05b frame additionally executes the raster (`RasterVSDynamic`/
+`RasterPSDynamic`) and VI modules on hardware, but the executed set remains
+partial and F3DEX/S2D/S2DEX content is still NOT VERIFIED; C8's 62/62 remains
+validation, not execution. The table below is the post-decision evidence.
+
 After the predicate was met, the 0003B gates produced:
 
 | Gate | Result |
 |---|---|
 | C3 pipeline cache | **measured** — 5 fresh-process samples per A/B/D, 5 recreate rounds for C; D cuts the first pipeline from 6.718 s to 2.5–3.35 ms with 8/8 feedback hits; 614,552 B / 4 serialized objects; identical output in every scenario ([results](../m03/t05/pipeline-cache-results.md)) |
 | C5 descriptor churn | **order-B soak PASS** — 110/110 and 1000/1000; app-owned peak 46,144 B → 0; order-A control NOT PERFORMED; driver heap reports zero |
-| C6 specialisation/texture | **PASS (scoped)** — 3 non-default states raw vs respv-baked identical, pixel `(255,0,0,7)`; 6/6 optimized blobs match host SHA and `spirv-val`; corrected RGBA8 `TextureDecodeCS` `8D153E66…` passes 11 formats (RGBA16, IA16, IA8, I8, I4, IA4, RGBA32, CI4 palette 0/1, CI8 RGBA16/IA16), 39/0 checks. YUV and CI8 palette selection remain untested |
+| C6 specialisation/texture | **PASS (scoped)** — 3 non-default states raw vs respv-baked identical, pixel `(255,0,0,7)`; 6/6 optimized blobs match host SHA and `spirv-val`; corrected RGBA8 `TextureDecodeCS` `8D153E66…` passes 11 formats (RGBA16, IA16, IA8, I8, I4, IA4, RGBA32, CI4 palette bank 0/1, CI8 RGBA16/IA16), 39/0 checks. YUV and 32-bit non-RGBA remain untested. The old “CI8 palette selection” wording is withdrawn: CI8 indexes the 256-entry TLUT directly; CI4 selects a palette bank |
 | C8 corpus | **62/62** pinned SPIR-V modules validate; the corrected decode blob validates separately |
-| C7 RT64 frame | **PARTIAL (T05b)** — genuine `RT64::Application::setup`, F3DEX fill/triangle and a real RGBA16 textured draw through TextureCache/TextureDecodeCS/VI present/GPU readback; 3/10/100-frame runs pass (307/0 at 100), clean teardown. Not closed: no runtime `RendererContext` glue, no 8-uber-pipeline proof through the application, physical panel output not asserted, and the route is Application-level only |
+| C7 RT64 frame | **PARTIAL ? all code-path links measured; physical panel NOT PERFORMED** — genuine `RT64::Application` through the actual Runtime `RendererContext` factory and `send_dl`, F3DEX fill/triangle and a real RGBA16 textured draw through TextureCache/TextureDecodeCS/VI present/GPU readback; direct counters prove 100/100 successful `vkQueuePresentKHR`, 0 failures/skips, image ring 0/1/2, 100 readbacks, one swapchain creation and clean teardown; 8/8 application-created uber pipelines recorded; adapter-mode 21/0, full-dispatch 11/0 and fail-closed partial-init 3/0. Not closed: physical panel observation (owner), production cache/driver, real game microcode hash match and full game dispatch |
 
 This evidence does **not** accept 0003B or close C7. The owner accepted 0003A
 route-only on 2026-12-11.
@@ -137,6 +143,8 @@ V01–V06, SPIR-V and native-nxlink evidence named by the predicate.
 
 It does **not** accept Option P as a production dependency, does **not** accept
 ADR 0003B, does **not** close C3/C5/C6/C7/C8, and does **not** authorize T06/M04.
-C7 remains PARTIAL; the two-frame/three-frame/multi-frame synthetic evidence is a
-platform-seam result, not a full game frame. 0003B is an independent decision and
-remains PROPOSED.
+C7 remains **PARTIAL — all code-path links measured; physical panel NOT
+PERFORMED**. The C7 predicate still open is the physical panel observation; the
+production cache/driver (C3/C4) and full game dispatch (T06/M04) are not C7
+predicates. The multi-frame synthetic evidence is a platform-seam result, not a
+full game frame. 0003B is an independent decision and remains PROPOSED.

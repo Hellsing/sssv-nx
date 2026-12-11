@@ -23,12 +23,20 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
+#include <xxHash/xxh3.h>
+
+#include "librecomp/files.hpp"
 #include "librecomp/game.hpp"
 #include "ultramodern/error_handling.hpp"
 #include "ultramodern/events.hpp"
@@ -53,6 +61,8 @@ extern "C" {
 extern "C" void recomp_entrypoint(uint8_t *rdram, recomp_context *ctx);
 extern "C" uint8_t *sssvnx_rdram_allocate(size_t size);
 extern "C" int sssvnx_rdram_release(uint8_t *ptr);
+extern "C" void osEepromLongWrite_recomp(uint8_t *rdram, recomp_context *ctx);
+extern "C" void osEepromLongRead_recomp(uint8_t *rdram, recomp_context *ctx);
 extern RspUcodeFunc aspMain;
 extern std::atomic_bool exited;
 gpr get_entrypoint_address();
@@ -401,6 +411,418 @@ namespace {
         sssvnx_log("[memfixture] release result=%d", release_result);
         return failures;
     }
+
+    // -----------------------------------------------------------------------
+    // Isolated Runtime persistence diagnostic (2026-12-12).
+    //
+    // This mode replaces the game entrypoint with a disposable Runtime save
+    // round trip. It uses the actual registered save type, the actual save
+    // buffer, the actual saving thread, the actual EEPROM entry points and the
+    // actual finalize helper. It never touches the production save file: the
+    // Runtime save path is switched to a run-id subfolder under the isolated
+    // project saves directory before any write.
+    // -----------------------------------------------------------------------
+    enum class SaveDiagPhase { None, First, Verify };
+    SaveDiagPhase g_save_diag_phase = SaveDiagPhase::None;
+    std::string g_save_diag_folder;
+    constexpr size_t kSaveDiagSize = 0x200; // EEPROM 4 kbit = 512 bytes
+    constexpr uint32_t kSaveDiagWriteOffset = 0x1000;
+    constexpr uint32_t kSaveDiagReadOffset = 0x2000;
+    // The recompiled EEPROM entry points take a guest KSEG0 address; MEM_B
+    // subtracts 0xFFFFFFFF80000000. Passing a raw RDRAM offset here addresses
+    // 2 GiB past the allocation.
+    constexpr gpr kSaveDiagWriteAddress = 0xFFFFFFFF80000000ULL + kSaveDiagWriteOffset;
+    constexpr gpr kSaveDiagReadAddress = 0xFFFFFFFF80000000ULL + kSaveDiagReadOffset;
+
+    uint64_t DiagHash(const std::vector<uint8_t> &data) {
+        return XXH3_64bits(data.data(), data.size());
+    }
+
+    std::vector<uint8_t> MakeDiagPayload(char tag) {
+        std::vector<uint8_t> data(kSaveDiagSize, 0);
+        const char magic[] = "SSSVNX-SAVE-DIAG-";
+        std::memcpy(data.data(), magic, sizeof(magic) - 1);
+        data[sizeof(magic) - 1] = static_cast<uint8_t>(tag);
+        for (size_t i = sizeof(magic); i < data.size(); i++) {
+            data[i] = static_cast<uint8_t>((i * 37u + static_cast<uint8_t>(tag) * 11u) & 0xFFu);
+        }
+        return data;
+    }
+
+    void DiagCheck(const char *name, bool ok, const char *detail = "") {
+        if (!ok) {
+            g_failures.fetch_add(1, std::memory_order_acq_rel);
+        }
+        g_checks.fetch_add(1, std::memory_order_acq_rel);
+        sssvnx_log("SAVE_DIAG: %s %s%s%s", ok ? "PASS" : "FAIL", name,
+            detail[0] != '\0' ? " " : "", detail);
+    }
+
+    // Platform-behavior observations (ENOSYS/rename semantics). They are
+    // recorded but do not fail the run if a future firmware/libnx changes them.
+    void DiagObserve(const char *name, bool expected, const char *detail = "") {
+        g_checks.fetch_add(1, std::memory_order_acq_rel);
+        sssvnx_log("SAVE_DIAG: %s %s%s%s", expected ? "OBSERVED" : "UNEXPECTED", name,
+            detail[0] != '\0' ? " " : "", detail);
+    }
+
+    bool DiagTempExists(const std::filesystem::path &primary) {
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(primary.string() + ".temp", ec);
+        return exists && !ec;
+    }
+
+    bool DiagReadFile(const std::filesystem::path &path, std::vector<uint8_t> &out) {
+        std::ifstream file{path, std::ios::binary};
+        if (!file.good()) {
+            return false;
+        }
+        out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        return !file.bad();
+    }
+
+    bool DiagFileEquals(const std::filesystem::path &path, const std::vector<uint8_t> &expected) {
+        std::vector<uint8_t> actual;
+        return DiagReadFile(path, actual) && actual == expected;
+    }
+
+    uint64_t DiagFileHash(const std::filesystem::path &path) {
+        std::vector<uint8_t> actual;
+        if (!DiagReadFile(path, actual) || actual.empty()) {
+            return 0;
+        }
+        return XXH3_64bits(actual.data(), actual.size());
+    }
+
+    uintmax_t DiagFileSize(const std::filesystem::path &path) {
+        std::error_code ec;
+        const uintmax_t size = std::filesystem::file_size(path, ec);
+        return ec ? uintmax_t(-1) : size;
+    }
+
+    bool WaitForDiagFile(const std::filesystem::path &path, const std::vector<uint8_t> &expected,
+                         uint64_t timeout_ms) {
+        const uint64_t deadline = armTicksToNs(armGetSystemTick()) + timeout_ms * 1'000'000ULL;
+        while (armTicksToNs(armGetSystemTick()) < deadline) {
+            if (DiagFileEquals(path, expected)) {
+                return true;
+            }
+            SleepMilliseconds(50);
+        }
+        const bool ok = DiagFileEquals(path, expected);
+        if (!ok) {
+            sssvnx_log("[save-diag] wait failed path=%s size=%llu xxh3=%016llX expected_xxh3=%016llX",
+                path.string().c_str(),
+                static_cast<unsigned long long>(DiagFileSize(path)),
+                static_cast<unsigned long long>(DiagFileHash(path)),
+                static_cast<unsigned long long>(DiagHash(expected)));
+        }
+        return ok;
+    }
+
+    void DiagWriteGuest(uint8_t *rdram, uint32_t offset, const std::vector<uint8_t> &data) {
+        std::memcpy(rdram + offset, data.data(), data.size());
+    }
+
+    void DiagReadGuest(uint8_t *rdram, uint32_t offset, std::vector<uint8_t> &data) {
+        data.assign(rdram + offset, rdram + offset + kSaveDiagSize);
+    }
+
+    // MEM_B applies the N64 big-endian byte order (^3 within each word). The
+    // save file stores the guest byte sequence, so the staging buffer must be
+    // word-reversed on write and the read result reversed back. The transform
+    // is its own inverse.
+    std::vector<uint8_t> SwapWords(const std::vector<uint8_t> &in) {
+        std::vector<uint8_t> out(in.size());
+        for (size_t i = 0; i < in.size(); i++) {
+            out[i] = in[(i & ~size_t{3}) + 3 - (i & 3)];
+        }
+        return out;
+    }
+
+    void DiagEepromWrite(uint8_t *rdram, const std::vector<uint8_t> &payload, char tag) {
+        DiagWriteGuest(rdram, kSaveDiagWriteOffset, SwapWords(payload));
+        recomp_context ctx{};
+        ctx.r5 = 0; // EEPROM address 0
+        ctx.r6 = kSaveDiagWriteAddress;
+        ctx.r7 = static_cast<gpr>(kSaveDiagSize);
+        osEepromLongWrite_recomp(rdram, &ctx);
+        sssvnx_log("[save-diag] eeprom-write tag=%c size=%zu xxh3=%016llX",
+            tag, payload.size(), static_cast<unsigned long long>(DiagHash(payload)));
+    }
+
+    void DiagEepromRead(uint8_t *rdram, std::vector<uint8_t> &payload) {
+        recomp_context ctx{};
+        ctx.r5 = 0;
+        ctx.r6 = kSaveDiagReadAddress;
+        ctx.r7 = static_cast<gpr>(kSaveDiagSize);
+        osEepromLongRead_recomp(rdram, &ctx);
+        std::vector<uint8_t> guest;
+        DiagReadGuest(rdram, kSaveDiagReadOffset, guest);
+        payload = SwapWords(guest);
+        sssvnx_log("[save-diag] eeprom-read size=%zu xxh3=%016llX",
+            payload.size(), static_cast<unsigned long long>(DiagHash(payload)));
+    }
+
+    void RunSaveDiagHelperTests(const std::filesystem::path &dir) {
+        std::error_code ec;
+        const auto manual = dir / "manual.bin";
+        const auto manual_temp = dir / "manual.bin.temp";
+        const auto manual_backup = dir / "manual.bin.bak";
+        std::filesystem::remove(manual, ec);
+        std::filesystem::remove(manual_temp, ec);
+        std::filesystem::remove(manual_backup, ec);
+
+        const std::vector<uint8_t> payload_m = MakeDiagPayload('M');
+        {
+            std::ofstream file = recomp::open_output_file_with_backup(manual, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(payload_m.data()), payload_m.size());
+            file.close();
+        }
+        const bool first_ok = recomp::finalize_output_file_with_backup(manual, kSaveDiagSize);
+        DiagCheck("helper-first-save", first_ok && DiagFileEquals(manual, payload_m));
+
+        {
+            std::ofstream file = recomp::open_output_file_with_backup(manual, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(payload_m.data()), 100);
+            file.close();
+        }
+        const bool short_ok = recomp::finalize_output_file_with_backup(manual, kSaveDiagSize);
+        DiagCheck("short-temp-rejected",
+            !short_ok && DiagFileEquals(manual, payload_m) && DiagFileSize(manual_temp) == 100);
+
+        // Establish a valid backup with no primary and verify the Runtime read
+        // helper falls back to it instead of returning an empty buffer.
+        const auto fallback_primary = dir / "fallback.bin";
+        const auto fallback_backup = dir / "fallback.bin.bak";
+        std::filesystem::remove(fallback_primary, ec);
+        std::filesystem::remove(fallback_backup, ec);
+        {
+            std::ofstream file = recomp::open_output_file_with_backup(fallback_primary, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(payload_m.data()), payload_m.size());
+            file.close();
+        }
+        bool fallback_setup = recomp::finalize_output_file_with_backup(fallback_primary, kSaveDiagSize);
+        std::filesystem::rename(fallback_primary, fallback_backup, ec);
+        fallback_setup = fallback_setup && !ec;
+
+        std::vector<uint8_t> fallback_read(kSaveDiagSize, 0);
+        {
+            std::ifstream file = recomp::open_input_file_with_backup(fallback_primary, std::ios::binary);
+            if (file.good()) {
+                file.read(reinterpret_cast<char *>(fallback_read.data()), fallback_read.size());
+                fallback_read.resize(static_cast<size_t>(file.gcount()));
+            }
+        }
+        DiagCheck("backup-read-fallback",
+            fallback_setup && fallback_read == payload_m);
+
+        // Reproduce the exact libstdc++/libnx interaction on disposable files:
+        // copy_file opens the destination with O_TRUNC, then fchmod fails.
+        const auto copy_src = dir / "copy-src.bin";
+        const auto copy_dst = dir / "copy-dst.bin";
+        {
+            std::ofstream file{copy_src, std::ios::binary};
+            file.write(reinterpret_cast<const char *>(payload_m.data()), payload_m.size());
+        }
+        {
+            std::ofstream file{copy_dst, std::ios::binary};
+            const char old_data[8] = { 'O', 'L', 'D', 'D', 'A', 'T', 'A', '\0' };
+            file.write(old_data, sizeof(old_data));
+        }
+        std::error_code copy_ec;
+        std::filesystem::copy_file(copy_src, copy_dst,
+            std::filesystem::copy_options::overwrite_existing, copy_ec);
+        char copy_detail[192] = {};
+        std::snprintf(copy_detail, sizeof(copy_detail), "ec=%d category=%s message=%s dest_size=%llu",
+            copy_ec.value(), copy_ec.category().name(), copy_ec.message().c_str(),
+            static_cast<unsigned long long>(DiagFileSize(copy_dst)));
+        sssvnx_log("[save-diag] copy_file %s", copy_detail);
+        DiagObserve("copy-file-reports-error", static_cast<bool>(copy_ec), copy_detail);
+        DiagObserve("copy-file-truncates-dest", DiagFileSize(copy_dst) == 0);
+
+        const auto perm_path = dir / "perm.bin";
+        {
+            std::ofstream file{perm_path, std::ios::binary};
+            file.write("perm", 4);
+        }
+        errno = 0;
+        const int chmod_result = ::chmod(perm_path.string().c_str(), 0644);
+        const int chmod_errno = errno;
+        char chmod_detail[128] = {};
+        std::snprintf(chmod_detail, sizeof(chmod_detail), "result=%d errno=%d (%s)",
+            chmod_result, chmod_errno, std::strerror(chmod_errno));
+        sssvnx_log("[save-diag] chmod %s", chmod_detail);
+        DiagObserve("chmod-enosys", chmod_result == -1 && chmod_errno == ENOSYS, chmod_detail);
+
+        const int perm_fd = ::open(perm_path.string().c_str(), O_RDONLY);
+        errno = 0;
+        const int fchmod_result = perm_fd >= 0 ? ::fchmod(perm_fd, 0644) : -1;
+        const int fchmod_errno = errno;
+        if (perm_fd >= 0) {
+            ::close(perm_fd);
+        }
+        char fchmod_detail[128] = {};
+        std::snprintf(fchmod_detail, sizeof(fchmod_detail), "result=%d errno=%d (%s)",
+            fchmod_result, fchmod_errno, std::strerror(fchmod_errno));
+        sssvnx_log("[save-diag] fchmod %s", fchmod_detail);
+        DiagObserve("fchmod-enosys", fchmod_result == -1 && fchmod_errno == ENOSYS, fchmod_detail);
+
+        // Record the filesystem's own rename-with-existing-destination
+        // behavior; the finalize path removes the backup first either way.
+        const auto rename_a = dir / "rename-a.bin";
+        const auto rename_b = dir / "rename-b.bin";
+        {
+            std::ofstream file{rename_a, std::ios::binary};
+            file.write("NEW", 3);
+        }
+        {
+            std::ofstream file{rename_b, std::ios::binary};
+            file.write("OLD", 3);
+        }
+        std::error_code rename_ec;
+        std::filesystem::rename(rename_a, rename_b, rename_ec);
+        char rename_detail[160] = {};
+        std::snprintf(rename_detail, sizeof(rename_detail),
+            "ec=%d category=%s dest_size=%llu source_exists=%d",
+            rename_ec.value(), rename_ec.category().name(),
+            static_cast<unsigned long long>(DiagFileSize(rename_b)),
+            std::filesystem::exists(rename_a) ? 1 : 0);
+        sssvnx_log("[save-diag] rename-existing-destination %s", rename_detail);
+        DiagObserve("rename-existing-reported", true, rename_detail);
+    }
+
+    void RunSaveDiagFirst(uint8_t *rdram, const std::filesystem::path &primary,
+                          const std::filesystem::path &backup) {
+        const std::vector<uint8_t> payload_a = MakeDiagPayload('A');
+        const std::vector<uint8_t> payload_b = MakeDiagPayload('B');
+        const std::vector<uint8_t> payload_c = MakeDiagPayload('C');
+
+        DiagEepromWrite(rdram, payload_a, 'A');
+        DiagCheck("first-save", WaitForDiagFile(primary, payload_a, 10000));
+
+        DiagEepromWrite(rdram, payload_b, 'B');
+        const bool replacement_ok = WaitForDiagFile(primary, payload_b, 10000);
+        const bool backup_ok = WaitForDiagFile(backup, payload_a, 10000);
+        DiagCheck("replacement-save", replacement_ok);
+        DiagCheck("previous-generation-backup", backup_ok);
+        DiagCheck("no-temp-after-success", !DiagTempExists(primary));
+
+        // Exercise the actual read path with a truncated primary and a valid
+        // backup. Without the short-read fallback the Runtime would zero-fill
+        // the buffer instead of loading the available backup.
+        {
+            std::error_code ec;
+            const std::filesystem::path saves_root = primary.parent_path().parent_path();
+            const std::string fallback_folder = g_save_diag_folder + "-fb";
+            const std::filesystem::path fallback_dir = saves_root / fallback_folder;
+            std::filesystem::create_directories(fallback_dir, ec);
+            const std::filesystem::path fallback_primary = fallback_dir / "sssv.n64.us.1.0.bin";
+            const std::filesystem::path fallback_backup = fallback_dir / "sssv.n64.us.1.0.bin.bak";
+            const std::vector<uint8_t> payload_k = MakeDiagPayload('K');
+            {
+                std::ofstream file{fallback_primary, std::ios::binary};
+                file.close();
+            }
+            {
+                std::ofstream file{fallback_backup, std::ios::binary};
+                file.write(reinterpret_cast<const char *>(payload_k.data()), payload_k.size());
+                file.close();
+            }
+            const std::u8string fallback_name(fallback_folder.begin(), fallback_folder.end());
+            ultramodern::change_save_file(fallback_name, u8"sssv.n64.us.1.0");
+            std::vector<uint8_t> loaded_k;
+            DiagEepromRead(rdram, loaded_k);
+            DiagCheck("runtime-short-primary-fallback", loaded_k == payload_k,
+                "the Runtime read path loaded the valid backup after a short primary");
+
+            const std::u8string main_name(g_save_diag_folder.begin(), g_save_diag_folder.end());
+            ultramodern::change_save_file(main_name, u8"sssv.n64.us.1.0");
+        }
+
+        RunSaveDiagHelperTests(primary.parent_path());
+
+        // Leave one write pending across the controlled quit. The saving
+        // thread must finish it before join_saving_thread returns. This is a
+        // best-effort exercise: the thread may process C before quit() is
+        // called, so final content alone does not prove the drain path won the
+        // race; the code removes that race by construction.
+        DiagEepromWrite(rdram, payload_c, 'C');
+        sssvnx_log("[save-diag] controlled quit requested with a pending final write");
+    }
+
+    void RunSaveDiagVerify(uint8_t *rdram, const std::filesystem::path &primary,
+                           const std::filesystem::path &backup) {
+        const std::vector<uint8_t> payload_b = MakeDiagPayload('B');
+        const std::vector<uint8_t> payload_c = MakeDiagPayload('C');
+
+        std::vector<uint8_t> loaded(kSaveDiagSize, 0);
+        DiagEepromRead(rdram, loaded);
+        DiagCheck("cross-process-runtime-load", loaded == payload_c,
+            "the EEPROM read path returns the persisted primary contents");
+        DiagCheck("cross-process-file-primary", DiagFileEquals(primary, payload_c));
+        DiagCheck("cross-process-file-backup", DiagFileEquals(backup, payload_b));
+    }
+
+    void SaveDiagEntrypoint(uint8_t *rdram, recomp_context *) {
+        sssvnx_stage("entrypoint");
+        const std::u8string folder(g_save_diag_folder.begin(), g_save_diag_folder.end());
+        ultramodern::change_save_file(folder, u8"sssv.n64.us.1.0");
+        const std::filesystem::path primary = ultramodern::get_save_file_path();
+        std::filesystem::path backup = primary;
+        backup += ".bak";
+        sssvnx_log("[save-diag] phase=%s path=%s",
+            g_save_diag_phase == SaveDiagPhase::First ? "first" : "verify",
+            primary.string().c_str());
+
+        if (g_save_diag_phase == SaveDiagPhase::First) {
+            RunSaveDiagFirst(rdram, primary, backup);
+        }
+        else {
+            RunSaveDiagVerify(rdram, primary, backup);
+        }
+
+        ultramodern::quit();
+    }
+
+    void SaveDiagAfterRuntime() {
+        if (g_save_diag_phase == SaveDiagPhase::None) {
+            const std::filesystem::path primary = ultramodern::get_save_file_path();
+            std::filesystem::path backup = primary;
+            backup += ".bak";
+            sssvnx_log("[save] primary_size=%llu backup_size=%llu temp_exists=%d",
+                static_cast<unsigned long long>(DiagFileSize(primary)),
+                static_cast<unsigned long long>(DiagFileSize(backup)),
+                DiagTempExists(primary) ? 1 : 0);
+            return;
+        }
+
+        const std::u8string folder(g_save_diag_folder.begin(), g_save_diag_folder.end());
+        (void)folder;
+        // The saving thread has already been joined, so the Runtime still holds
+        // the isolated path (change_save_file would wait for that dead thread).
+        const std::filesystem::path primary = ultramodern::get_save_file_path();
+        std::filesystem::path backup = primary;
+        backup += ".bak";
+        const std::vector<uint8_t> payload_b = MakeDiagPayload('B');
+        const std::vector<uint8_t> payload_c = MakeDiagPayload('C');
+
+        sssvnx_log("[save-diag] final primary_size=%llu backup_size=%llu temp_exists=%d primary_xxh3=%016llX backup_xxh3=%016llX",
+            static_cast<unsigned long long>(DiagFileSize(primary)),
+            static_cast<unsigned long long>(DiagFileSize(backup)),
+            DiagTempExists(primary) ? 1 : 0,
+            static_cast<unsigned long long>(DiagFileHash(primary)),
+            static_cast<unsigned long long>(DiagFileHash(backup)));
+
+        if (g_save_diag_phase == SaveDiagPhase::First) {
+            DiagCheck("shutdown-drained-final-write", DiagFileEquals(primary, payload_c));
+            DiagCheck("shutdown-preserved-backup", DiagFileEquals(backup, payload_b));
+        }
+        else {
+            DiagCheck("verify-process-primary", DiagFileEquals(primary, payload_c));
+            DiagCheck("verify-process-backup", DiagFileEquals(backup, payload_b));
+        }
+    }
 }
 
 extern "C" void sssvnx_stage(const char *name) {
@@ -447,6 +869,52 @@ int main(int argc, char **argv) {
         }
         appletSetAutoSleepDisabled(false);
         return EXIT_FAILURE;
+    }
+
+    const std::string save_diag = ArgValue(argc, argv, "--save-diag=");
+    if (!save_diag.empty()) {
+        if (run_id.empty()) {
+            sssvnx_log("[save-diag] --save-diag requires a unique --run-id; refusing to continue");
+            sssvnx::log_close();
+            if (socket_ready) {
+                socketExit();
+            }
+            appletSetAutoSleepDisabled(false);
+            return EXIT_FAILURE;
+        }
+        if (save_diag == "first") {
+            g_save_diag_phase = SaveDiagPhase::First;
+        }
+        else if (save_diag == "verify") {
+            g_save_diag_phase = SaveDiagPhase::Verify;
+        }
+        else {
+            sssvnx_log("[save-diag] unknown phase '%s' (expected first|verify); refusing to continue",
+                save_diag.c_str());
+            sssvnx::log_close();
+            if (socket_ready) {
+                socketExit();
+            }
+            appletSetAutoSleepDisabled(false);
+            return EXIT_FAILURE;
+        }
+        g_save_diag_folder = "save-diag-" + run_id;
+        const std::string save_diag_folder_arg = ArgValue(argc, argv, "--save-diag-folder=");
+        if (!save_diag_folder_arg.empty()) {
+            g_save_diag_folder = save_diag_folder_arg;
+        }
+        if (!IsValidRunId(g_save_diag_folder) || g_save_diag_folder.size() > 64 ||
+            g_save_diag_folder == "." || g_save_diag_folder == "..") {
+            sssvnx_log("[save-diag] invalid --save-diag-folder (expected [A-Za-z0-9._-]{1,64}, not . or ..); refusing to continue");
+            sssvnx::log_close();
+            if (socket_ready) {
+                socketExit();
+            }
+            appletSetAutoSleepDisabled(false);
+            return EXIT_FAILURE;
+        }
+        sssvnx_log("[save-diag] enabled phase=%s folder=%s",
+            save_diag.c_str(), g_save_diag_folder.c_str());
     }
 
     const bool no_readback = HasFlag(argc, argv, "--no-readback");
@@ -527,7 +995,7 @@ int main(int argc, char **argv) {
     game.save_type = recomp::SaveType::Eep4k;
     game.is_enabled = true;
     game.entrypoint_address = get_entrypoint_address();
-    game.entrypoint = EntrypointWithStage;
+    game.entrypoint = (g_save_diag_phase == SaveDiagPhase::None) ? EntrypointWithStage : SaveDiagEntrypoint;
     game.on_init_callback = [](uint8_t *, recomp_context *) {
         // librecomp clears func_map during init_overlays(); the absolute
         // 0x8Fxxxxxx patch bridges must be restored before game execution.
@@ -750,6 +1218,8 @@ int main(int argc, char **argv) {
 
     lifecycle.join();
     watchdog.join();
+
+    SaveDiagAfterRuntime();
 
     if (g_grace_triggered.load(std::memory_order_acquire)) {
         sssvnx_log("SHUTDOWN: grace");

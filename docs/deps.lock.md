@@ -1,11 +1,11 @@
-# Dependency lock — SSSVRecomp-NX
+# Dependency lock â€” SSSVRecomp-NX
 
 - **Status:** M0-2 record
 - **Date:** 2026-12-10
 
 Every pin below was resolved by cloning the repository and reading the actual git object, not by trusting a README. Each entry carries a verification command so the table can be re-checked without redoing the investigation.
 
-> **Provenance note.** These values were captured during the M0 research pass. They are recorded, not yet re-verified in this working tree (which is empty). Run §6 before treating any line as authoritative.
+> **Provenance note.** These values were captured during the M0 research pass. They are recorded, not yet re-verified in this working tree (which is empty). Run Â§6 before treating any line as authoritative.
 
 ---
 
@@ -15,31 +15,31 @@ Every pin below was resolved by cloning the repository and reading the actual gi
 |---|---|
 | Repository | `https://github.com/Cellenseres/SSSV_Recomp` |
 | Pinned commit | `a4dbfe40e205bd804c76db62227e94f6d5858a9b` |
-| License | **none present** — see [licensing/position.md](licensing/position.md) |
-| ROM hash | `0x912A068AADB0D0C5` — **XXH3-64** (`xxhsum -H3`) over the normalized, 4-byte-padded `.z64`. Not SHA-256, not CRC64 |
+| License | **none present** â€” see [licensing/position.md](licensing/position.md) |
+| ROM hash | `0x912A068AADB0D0C5` â€” **XXH3-64** (`xxhsum -H3`) over the normalized, 4-byte-padded `.z64`. Not SHA-256, not CRC64 |
 | Byte order | z64 (`80 37 12 40`). The runtime normalizes `.v64`/`.n64`; **N64Recomp does not** |
-| Internal name | Runtime constant `SILICON VALLEY`; the verified US 1.0 header at `0x20` reads `Silicon Valley`. The name is checked only when the hash fails (`recomp.cpp:393–400`) |
+| Internal name | Runtime constant `SILICON VALLEY`; the verified US 1.0 header at `0x20` reads `Silicon Valley`. The name is checked only when the hash fails (`recomp.cpp:393â€“400`) |
 | Game id | `sssv.n64.us.1.0` |
 | Save type | `Eep4k` |
 
 ---
 
-## 2. Submodule pins (authoritative — from `git ls-tree HEAD:lib`)
+## 2. Submodule pins (authoritative â€” from `git ls-tree HEAD:lib`)
 
 | Path | Pinned commit | `.gitmodules` URL | URL correct? |
 |---|---|---|---|
-| `lib/N64ModernRuntime` | `ca568b6ad79b9029d14077f0c3ffa757727c5559` | `N64Recomp/N64ModernRuntime` (branch `main`) | ✅ |
-| `lib/RecompFrontend` | `b3b7ebb4ec1a8a763c0191486f1b3329f9499a48` | `N64Recomp/RecompFrontend` | ✅ |
-| `lib/rt64` | `9166076c81de25c45b6f87eda32c83a4e627d0b2` | `rt64/rt64` | ⚠️ **wrong repo** — §3 |
-| `SSSVRecompSyms` | `4334fb5bf4e3f1d7ce40cbd0e94f7753c2b9fc93` | `Cellenseres/SSSVRecompSyms.git` (branch `main`) | ✅ |
-| `lib/CellenseresSDK` | in-tree, not a gitlink | — | ✅ |
+| `lib/N64ModernRuntime` | `ca568b6ad79b9029d14077f0c3ffa757727c5559` | `N64Recomp/N64ModernRuntime` (branch `main`) | âœ… |
+| `lib/RecompFrontend` | `b3b7ebb4ec1a8a763c0191486f1b3329f9499a48` | `N64Recomp/RecompFrontend` | âœ… |
+| `lib/rt64` | `9166076c81de25c45b6f87eda32c83a4e627d0b2` | `rt64/rt64` | âš ï¸ **wrong repo** â€” Â§3 |
+| `SSSVRecompSyms` | `4334fb5bf4e3f1d7ce40cbd0e94f7753c2b9fc93` | `Cellenseres/SSSVRecompSyms.git` (branch `main`) | âœ… |
+| `lib/CellenseresSDK` | in-tree, not a gitlink | â€” | âœ… |
 
 `lib/CellenseresSDK` is a launcher-only library (3D launcher, cgltf, launcher music, ~2,233 LOC). It is **not needed** by the Switch port.
 
 ### 2.1 Local patches applied to the pinned runtime
 
 The pins above are unchanged. The Switch build compiles the pinned
-`N64ModernRuntime` checkout with three recorded project patches (the sibling
+`N64ModernRuntime` checkout with four recorded project patches (the sibling
 checkout is the build source; the patches are the authoritative diff):
 
 | Patch | SHA-256 | Scope |
@@ -47,15 +47,18 @@ checkout is the build source; the patches are the authoritative diff):
 | `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` | `0D573EDB842E170AED99A13035240932B4CA53811DEF7AECF372D0AD155FEC72` | `WindowHandle`, POSIX semaphore branch, `_Exit` |
 | `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` | `39EBEB1CE84FFFF31A10352C68BA30B3FC0BE53C1F1159FE4BA56FAEC032A825` | Horizon RDRAM allocation, `mem_size` (64 MiB under `__SWITCH__`), thread hooks, renderer-failure join guards |
 | `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch` | `386F094D90B547D0CAC2DDD0F03EAFCE30FCA2B7F06B0ADABB2D14551D4C76E6` | `RECOMP_FUNC` weak on `__SWITCH__` so recompiled patch functions can interpose on the base functions (applies inside the nested `N64Recomp` tool copy; its headers are used, the tool is not built) |
+| `docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch` | `4BAAA03980C48D119B7B99F25CC10EE26C5073969AD7018FD3F90E65D040BE6F` | `__SWITCH__` save/config finalization by rename rotation (`copy_file` `EEXIST` from libnx zero `st_dev`/`st_ino`; `fchmod` `ENOSYS` second), expected temp/primary size, last-valid-backup preservation, short-read fallback, write/flush/close propagation, saving-thread shutdown drain; desktop branch unchanged. See [`m03/t06/persistence.md`](m03/t06/persistence.md) |
 
-`0002` is required for T06; see
-[`m03/t06/rdram-allocation.md`](m03/t06/rdram-allocation.md). The desktop
+`0002` is required for T06; `0004` is required for T06 persistence (save
+finalization). See
+[`m03/t06/rdram-allocation.md`](m03/t06/rdram-allocation.md) and
+[`m03/t06/persistence.md`](m03/t06/persistence.md). The desktop
 behaviour is unchanged: every new branch is either `__SWITCH__`-only or a
 `joinable()` guard that is true on desktop.
 
 ---
 
-## 3. The RT64 fork — the pin that does not exist upstream
+## 3. The RT64 fork â€” the pin that does not exist upstream
 
 `lib/rt64` is pinned to `9166076`, which is **HEAD of `Cellenseres/rt64`**, despite `.gitmodules` naming `rt64/rt64`.
 
@@ -73,11 +76,11 @@ pinned fork is 5 commits AHEAD of that base:
 upstream rt64/rt64 main is 24 commits ahead of the base in total
 ```
 
-`git merge-base --is-ancestor 9166076 d9817c68` exits **1** — the pinned commit is *not* on upstream `main`. Upstream `d9817c68` carries its own, **different** `src/gbi/rt64_gbi_s2dex.cpp` + `rt64_gbi_s2dex2.cpp`.
+`git merge-base --is-ancestor 9166076 d9817c68` exits **1** â€” the pinned commit is *not* on upstream `main`. Upstream `d9817c68` carries its own, **different** `src/gbi/rt64_gbi_s2dex.cpp` + `rt64_gbi_s2dex2.cpp`.
 
 **Consequence:** fetching `9166076` from `rt64/rt64` currently succeeds only because GitHub shares objects across the fork network. That is an accident of hosting, not a guarantee. The lock must point at `Cellenseres/rt64`.
 
-**Action (M02, D-9):** use a **local URL override** in the disposable sibling checkout — do not edit `.gitmodules`:
+**Action (M02, D-9):** use a **local URL override** in the disposable sibling checkout â€” do not edit `.gitmodules`:
 
 ```bash
 git -C SSSV-upstream submodule init
@@ -96,20 +99,20 @@ The governance repo is not modified. Do not send this upstream without discussin
 |---|---|---|---|
 | `N64Recomp` (tool) | `81213c1831fab2521a6a5459c67b63437d67e253` | MIT | Built from a **dedicated clone** at `C:\tools\sssv-m02\n64recomp`; submodules ELFIO `ad8b641f`, fmt `407c905e`, rabbitizer `e0d80030`, sljit `f6326087`, tomlplusplus `1f7884e5` |
 | `N64ModernRuntime` nested tool copy | `2b6f0568` | GPL-3.0 | A gitlink **inside** `N64ModernRuntime` (`lib/N64ModernRuntime/N64Recomp`), not a submodule of the N64Recomp tool. **Do not build it** |
-| MIPS patch compiler | libdragon prebuilt `gcc-toolchain-mips64-win64.zip` | — | **Not** devkitPro. 103,193,777 bytes; SHA-256 `bd201c35afee4aceb9d2a80c6dc9d25eb2a4d426b1b26ef38e33881641b4d1d0`. No MSYS2 needed on Windows. Flags in `patches/Makefile` |
-| Switch toolchain | devkitA64 `r30-1` — GCC `16.1.0-1`, binutils `2.46.0-1`, newlib `4.6.0.20260123-4`, rules `1.1.1-1` | GPL-3.0 (GCC runtime exception) | Installed 2026-12-10 at `C:\devkitPro`. Windows-level `DEVKITPRO=/opt/devkitpro` (MSYS path) |
+| MIPS patch compiler | libdragon prebuilt `gcc-toolchain-mips64-win64.zip` | â€” | **Not** devkitPro. 103,193,777 bytes; SHA-256 `bd201c35afee4aceb9d2a80c6dc9d25eb2a4d426b1b26ef38e33881641b4d1d0`. No MSYS2 needed on Windows. Flags in `patches/Makefile` |
+| Switch toolchain | devkitA64 `r30-1` â€” GCC `16.1.0-1`, binutils `2.46.0-1`, newlib `4.6.0.20260123-4`, rules `1.1.1-1` | GPL-3.0 (GCC runtime exception) | Installed 2026-12-10 at `C:\devkitPro`. Windows-level `DEVKITPRO=/opt/devkitpro` (MSYS path) |
 | `libnx` | `4.12.0-1` | ISC | Installed 2026-12-10 via `switch-dev`. Upstream `LICENSE.md` is the ISC text (corrected 2026-12-10; this row said MIT) |
-| `switch-tools` | `1.13.1-1` | — | `elf2nro`, `nxlink`, `nacptool`; `nx_create_nro` no longer exists |
-| `switch-sdl2` | `2.28.5` | zlib | Only needed if a Strategy-A fallback is built — **not installed** |
-| `switch-mesa` | `20.1.0` | MIT | Only needed if a Strategy-A fallback is built — **not installed** |
+| `switch-tools` | `1.13.1-1` | â€” | `elf2nro`, `nxlink`, `nacptool`; `nx_create_nro` no longer exists |
+| `switch-sdl2` | `2.28.5` | zlib | Only needed if a Strategy-A fallback is built â€” **not installed** |
+| `switch-mesa` | `20.1.0` | MIT | Only needed if a Strategy-A fallback is built â€” **not installed** |
 | `deko3d` | `0.5.0-1` | zlib | Required for Strategy B. Installed 2026-12-10 as a `switch-dev` group member, ahead of M03 |
-| `uam` | `1.1.0-2` | — | Shader compiler; `switch-dev` group member, installed 2026-12-10 |
-| `switch-cmake` / `devkita64-cmake` | `1.5.2-1` / `1.1.3-1` | — | CMake toolchain files only; no Windows CMake installed |
+| `uam` | `1.1.0-2` | â€” | Shader compiler; `switch-dev` group member, installed 2026-12-10 |
+| `switch-cmake` / `devkita64-cmake` | `1.5.2-1` / `1.1.3-1` | â€” | CMake toolchain files only; no Windows CMake installed |
 | `make` (MSYS2) | `4.4.1-3` | GPL-3.0 | GNU Make inside `C:\devkitPro\msys2\usr\bin`; **not** on the global PATH |
-| `msys2-runtime` | `3.6.12-1` | — | Bundled MSYS2, updated 2026-12-10 |
-| CMake | ≥ **3.20** (upstream and N64Recomp `cmake_minimum_required`) | — | VS **18** BuildTools bundles `4.3.1-msvc1` at `…\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`; not on PATH. MSYS2 also carries `4.5.1-1` |
-| Ninja | current stable | — | VS 18 BuildTools bundles `1.13.2` at `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`; not on PATH |
-| `clang-cl` | VS 18 component | — | Upstream Windows CI's compiler. **Absent at M02 opening**; install approved 2026-12-10 |
+| `msys2-runtime` | `3.6.12-1` | â€” | Bundled MSYS2, updated 2026-12-10 |
+| CMake | â‰¥ **3.20** (upstream and N64Recomp `cmake_minimum_required`) | â€” | VS **18** BuildTools bundles `4.3.1-msvc1` at `â€¦\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`; not on PATH. MSYS2 also carries `4.5.1-1` |
+| Ninja | current stable | â€” | VS 18 BuildTools bundles `1.13.2` at `â€¦\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`; not on PATH |
+| `clang-cl` | VS 18 component | â€” | Upstream Windows CI's compiler. **Absent at M02 opening**; install approved 2026-12-10 |
 
 `SDL2_VERSION` default in CI is `2.30.3` for the *desktop* build. That is a different number from the devkitPro `switch-sdl2` 2.28.5 and should not be mixed up.
 
@@ -117,23 +120,23 @@ Switch package versions above were recorded 2026-12-10 from `pacman -Q` inside `
 
 ---
 
-## 5. Reference repositories — usable vs. not
+## 5. Reference repositories â€” usable vs. not
 
 | Repository | Resolved commit | License | Verdict |
 |---|---|---|---|
 | `Cellenseres/SSSV_Recomp` | `a4dbfe4` | **none** | Private investigation only |
-| `Cellenseres/rt64` | `9166076` | MIT | ✅ Use this pin |
-| `rt64/rt64` | `d9817c68` | MIT | ⚠️ Different S2DEX — do not substitute |
-| `N64Recomp/N64ModernRuntime` | `ca568b6` | GPL-3.0 | ✅ Copyleft |
-| `N64Recomp/N64Recomp` | CI pin `81213c18` | MIT | ✅ |
-| `gonetz/GLideN64` | `a04081ad` | **GPL-2.0-only** | ❌ Conflicts with GPL-3.0 |
-| `Trinalord777/DK64Recomp-NX` | `c8d12fe2` (`nx`) | GPL-3.0 | ⚠️ Patterns yes, code is copyleft |
-| `adumah/MegaMan64Recomp-NX` | `3970135e` | GPL-3.0 | ⚠️ Same |
-| `DomazinUS/RaceWave46-Switch` | `81ff926f` | none | ❌ **README only, no source** |
-| `1weell/RaceWave46-Switch` | `d55ef4b9691529d694fe7357a4e8508e1b4e204e` (branch `switch-port`) | repo `LICENSE`/`COPYING` present; not copied | ✅ **Behavior reference only.** The empty `send_dummy_workload` behavior was adopted with a source pointer; no RaceWave code or binary is copied or linked |
-| `devkitPro/pacman-packages` | — | MIT / zlib | ✅ Package source of truth |
-| `ChanseyIsTheBest/sa2-nx` | `56ecc20d` | GPL-3.0 repo, **MIT** for `plume_deko3d*` | ✅ The deko3d enabler |
-| `masterspike52/reNut` | `fd58b995` | **no license file** | ❌ Do not reuse |
+| `Cellenseres/rt64` | `9166076` | MIT | âœ… Use this pin |
+| `rt64/rt64` | `d9817c68` | MIT | âš ï¸ Different S2DEX â€” do not substitute |
+| `N64Recomp/N64ModernRuntime` | `ca568b6` | GPL-3.0 | âœ… Copyleft |
+| `N64Recomp/N64Recomp` | CI pin `81213c18` | MIT | âœ… |
+| `gonetz/GLideN64` | `a04081ad` | **GPL-2.0-only** | âŒ Conflicts with GPL-3.0 |
+| `Trinalord777/DK64Recomp-NX` | `c8d12fe2` (`nx`) | GPL-3.0 | âš ï¸ Patterns yes, code is copyleft |
+| `adumah/MegaMan64Recomp-NX` | `3970135e` | GPL-3.0 | âš ï¸ Same |
+| `DomazinUS/RaceWave46-Switch` | `81ff926f` | none | âŒ **README only, no source** |
+| `1weell/RaceWave46-Switch` | `d55ef4b9691529d694fe7357a4e8508e1b4e204e` (branch `switch-port`) | repo `LICENSE`/`COPYING` present; not copied | âœ… **Behavior reference only.** The empty `send_dummy_workload` behavior was adopted with a source pointer; no RaceWave code or binary is copied or linked |
+| `devkitPro/pacman-packages` | â€” | MIT / zlib | âœ… Package source of truth |
+| `ChanseyIsTheBest/sa2-nx` | `56ecc20d` | GPL-3.0 repo, **MIT** for `plume_deko3d*` | âœ… The deko3d enabler |
+| `masterspike52/reNut` | `fd58b995` | **no license file** | âŒ Do not reuse |
 
 ### 5.1 The `plume_deko3d` source of truth
 
@@ -146,7 +149,7 @@ plume_deko3d_commands.cpp
 plume_deko3d_region.h
 ```
 
-Header credit: *"plume deko3d back end (banjo-nx, 2026-10-17) … MIT, as plume. deko3d is zlib (fincs, devkitPro); the shaders are compiled by uam."* `sa2-nx/THIRD_PARTY_NOTICES.md` confirms the MIT grant for `plume_deko3d*`. Tag these files explicitly when vendoring; do not inherit the repository's GPL-3.0 label wholesale.
+Header credit: *"plume deko3d back end (banjo-nx, 2026-10-17) â€¦ MIT, as plume. deko3d is zlib (fincs, devkitPro); the shaders are compiled by uam."* `sa2-nx/THIRD_PARTY_NOTICES.md` confirms the MIT grant for `plume_deko3d*`. Tag these files explicitly when vendoring; do not inherit the repository's GPL-3.0 label wholesale.
 
 ---
 
@@ -159,7 +162,7 @@ Run from a clean directory. Every check is read-only.
 git clone https://github.com/Cellenseres/SSSV_Recomp.git
 cd SSSV_Recomp
 git rev-parse HEAD                      # expect a4dbfe40e205bd804c76db62227e94f6d5858a9b
-git ls-tree HEAD lib/                   # expect the four gitlinks in §2
+git ls-tree HEAD lib/                   # expect the four gitlinks in Â§2
 git ls-tree HEAD SSSVRecompSyms
 
 # 2. License state (expect the promptfont licence only)
@@ -184,29 +187,29 @@ git -C ../runtime checkout ca568b6ad79b9029d14077f0c3ffa757727c5559
 git -C ../runtime grep -n RECOMP_FUNC_WEAK || echo "ABSENT (expected)"
 ```
 
-If any check disagrees with this document, **the document is wrong** — correct it before building on it.
+If any check disagrees with this document, **the document is wrong** â€” correct it before building on it.
 
-### 6.1 Verification record — 2026-12-10
+### 6.1 Verification record â€” 2026-12-10
 
-Executed against fresh clones under `%TEMP%\sssv-research`. Every claim in §2–§5 above was independently re-checked.
+Executed against fresh clones under `%TEMP%\sssv-research`. Every claim in Â§2â€“Â§5 above was independently re-checked.
 
 | # | Check | Result |
 |---|---|---|
-| 1 | `git rev-parse HEAD` upstream | ✅ `a4dbfe40e205bd804c76db62227e94f6d5858a9b` |
-| 2 | `git ls-tree HEAD lib/` | ✅ all four gitlinks match §2 digit-for-digit |
-| 3 | `.gitmodules` `lib/rt64` URL | ✅ reads `rt64/rt64` — **wrong**, as §3 states |
-| 4 | `merge-base --is-ancestor 9166076 origin/main` | ✅ exit 1 — **not** an ancestor |
-| 5 | Root license present? | ✅ none; only `assets/promptfont/LICENSE.txt` |
-| 6 | `RECOMP_FUNC_WEAK` at `ca568b6` | ✅ absent (`git grep` exit 1) |
-| 7 | `patches/Makefile` flags | ✅ confirmed verbatim, incl. `-DRT64_EXTENDED_OPCODE=0x64` |
-| 8 | `BUILDING.md` exists? | ✅ absent, while `README.md` links it |
-| 9 | `patches/sssv_rt64_tagging.h` gates every `gEX*` | ✅ confirmed |
+| 1 | `git rev-parse HEAD` upstream | âœ… `a4dbfe40e205bd804c76db62227e94f6d5858a9b` |
+| 2 | `git ls-tree HEAD lib/` | âœ… all four gitlinks match Â§2 digit-for-digit |
+| 3 | `.gitmodules` `lib/rt64` URL | âœ… reads `rt64/rt64` â€” **wrong**, as Â§3 states |
+| 4 | `merge-base --is-ancestor 9166076 origin/main` | âœ… exit 1 â€” **not** an ancestor |
+| 5 | Root license present? | âœ… none; only `assets/promptfont/LICENSE.txt` |
+| 6 | `RECOMP_FUNC_WEAK` at `ca568b6` | âœ… absent (`git grep` exit 1) |
+| 7 | `patches/Makefile` flags | âœ… confirmed verbatim, incl. `-DRT64_EXTENDED_OPCODE=0x64` |
+| 8 | `BUILDING.md` exists? | âœ… absent, while `README.md` links it |
+| 9 | `patches/sssv_rt64_tagging.h` gates every `gEX*` | âœ… confirmed |
 
-**Ephemerality warning:** the clones live in `%TEMP%` and will be cleared. This record is a snapshot, not a permanent artifact. Re-run §6 before relying on any pin after a machine reset or disk cleanup. The recipe is cheap — read-only clones, no build.
+**Ephemerality warning:** the clones live in `%TEMP%` and will be cleared. This record is a snapshot, not a permanent artifact. Re-run Â§6 before relying on any pin after a machine reset or disk cleanup. The recipe is cheap â€” read-only clones, no build.
 
-**Conclusion:** §2–§5 are accurate as of this date, with the §4 tool-state corrections applied at M02.
+**Conclusion:** Â§2â€“Â§5 are accurate as of this date, with the Â§4 tool-state corrections applied at M02.
 
-### 6.2 ROM verification — 2026-12-10
+### 6.2 ROM verification â€” 2026-12-10
 
 ```powershell
 & 'C:\tools\sssv-m02\xxhsum\xxhsum.exe' -H3 'rom\SpaceStation Silicon Valley (USA).z64'
@@ -218,7 +221,7 @@ exit=0
 ```
 
 Magic `80 37 12 40`; 8,388,608 bytes; `% 4 = 0`. The runtime re-checks the same hash via
-`select_rom` (`librecomp/src/recomp.cpp:360–411`). N64Recomp performs **no** normalization, so
+`select_rom` (`librecomp/src/recomp.cpp:360â€“411`). N64Recomp performs **no** normalization, so
 codegen must consume this `.z64` directly.
 
 ---
@@ -235,9 +238,9 @@ codegen must consume this `.z64` directly.
 
 ## 8. Open items
 
-- [ ] Re-run §6 and sign off
+- [ ] Re-run Â§6 and sign off
 - [ ] Repoint `.gitmodules` `lib/rt64` to `Cellenseres/rt64` (our fork only)
-- [ ] Confirm `RecompFrontend` license state — no root license file was found
+- [ ] Confirm `RecompFrontend` license state â€” no root license file was found
 - [ ] Confirm `SSSVRecompSyms` redistribution terms
 - [x] Exact devkitPro package set recorded from `pacman -Q` at M01-T03 (`out/dkp-packages.txt`, 173 packages)
 
@@ -245,20 +248,20 @@ codegen must consume this `.z64` directly.
 
 ## 9. NVK driver dependencies (M03-T05)
 
-### 9.1 Option P — prebuilt bring-up probe (acquired, verified, untracked)
+### 9.1 Option P â€” prebuilt bring-up probe (acquired, verified, untracked)
 
 | Item | Value |
 |---|---|
 | Repository | `https://github.com/jhuz0/nvk-switch` |
 | Release | `nvk-switch-mesa-25.0.7-r1` |
 | Asset | `nvk-switch-25.0.7.tar.xz`, 3,091,612 B |
-| Published and measured SHA-256 | `4AB244F982DC078AAFF8C58640D7CF8A0F3AB43BBF2DAADFD00C02FBF352AF86` — **match** |
-| `lib/libvulkan.a` | 27,235,516 B; `FF65A74B46FE749F6BE73EAC3C8968D70E312C7646F815F26B69F4AA35737D26` — **match** |
+| Published and measured SHA-256 | `4AB244F982DC078AAFF8C58640D7CF8A0F3AB43BBF2DAADFD00C02FBF352AF86` â€” **match** |
+| `lib/libvulkan.a` | 27,235,516 B; `FF65A74B46FE749F6BE73EAC3C8968D70E312C7646F815F26B69F4AA35737D26` â€” **match** |
 | Headers | Vulkan 1.3 `VK_HEADER_VERSION 305`; `include/vulkan` complete except the packaging gap below |
 | Local location | `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1\` (untracked) |
 | Licence | MIT packaging + Mesa MIT + nxvk MIT + expat MIT; `NOTICE.md` is authoritative |
 | Role | **Probe only.** Not a production dependency |
-| Verification | `Get-FileHash … -Algorithm SHA256` on the tarball and `lib/libvulkan.a`; both were run on 2026-12-11 and matched |
+| Verification | `Get-FileHash â€¦ -Algorithm SHA256` on the tarball and `lib/libvulkan.a`; both were run on 2026-12-11 and matched |
 
 **Packaging gap (verified):** the tarball omits `include/vk_video/`, while its own
 `vulkan_core.h` includes `vk_video/vulkan_video_codec_h264std.h` unconditionally. A version-matched
@@ -267,7 +270,7 @@ the pinned `nxvk` 25.0.7 source tree `96e6e7bb05bdd9ca2fb6055b730e7ce36ed3e03d`.
 `vulkan_core.h` and that tree's copy are line-for-line identical (21,298 lines; SHA-256 differs
 only because of line endings). No new dependency was acquired.
 
-### 9.2 Option A — production-candidate source build (pinned, not built)
+### 9.2 Option A â€” production-candidate source build (pinned, not built)
 
 | Item | Value |
 |---|---|
@@ -275,7 +278,7 @@ only because of line endings). No new dependency was acquired.
 | Commit | `4a04094393d9e0521cf30c377086e339767c3a0f` (Mesa 26.3.1) |
 | Licence | MIT |
 | Local source checkout | `C:\tools\sssv-m03\nvk-research\mesa-switch-4a04094\` (untracked) |
-| Build status | **BLOCKED ON APPROVAL** — exact prerequisites in [`m03/t05/option-a-requirements.md`](m03/t05/option-a-requirements.md) |
+| Build status | **BLOCKED ON APPROVAL** â€” exact prerequisites in [`m03/t05/option-a-requirements.md`](m03/t05/option-a-requirements.md) |
 | Role | Production candidate, conditional on V01-V05 |
 
 The commit is a full 40-character hash; the repository publishes no tags or release assets. The

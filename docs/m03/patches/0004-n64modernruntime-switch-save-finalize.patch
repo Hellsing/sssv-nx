@@ -1,0 +1,345 @@
+Modified source notice - GPL-3.0 section 5(a)
+=============================================
+
+This patch modifies N64ModernRuntime,
+https://github.com/N64Recomp/N64ModernRuntime, pinned at
+ca568b6ad79b9029d14077f0c3ffa757727c5559, which is licensed under the GNU
+General Public License, version 3. See LICENSES/GPL-3.0.txt.
+
+Modified by the SSSVRecomp-NX project, https://github.com/Hellsing/sssv-nx,
+on 2026-12-12. Changes: a __SWITCH__ save/config finalization path that rotates
+the completed temporary file and the previous complete primary with Horizon
+renames instead of std::filesystem::copy_file; an optional expected
+temporary-file size; primary-size validation before a backup is replaced; a
+short-read backup fallback in the save reader; explicit write/flush/close
+propagation in update_save_file; and a saving-thread shutdown drain. The
+desktop branch is unchanged.
+
+The trigger was verified on hardware. std::filesystem::copy_file() returns
+EEXIST (17) before copying because libnx 4.12.0 fsdev_fstat() leaves st_dev
+and st_ino zero, so libstdc++ equiv_files() treats distinct files as the same
+file. libnx fsdev_fchmod() also reports ENOSYS (errno 88), but the observed
+copy_file failure happens before that call. The rename rotation avoids both
+incompatibilities. The hardware diagnostic also observed that
+fsFsRenameFile() refuses an existing destination (EEXIST), which is why the
+old backup is removed first.
+
+The rename-rotation pattern was independently established by DK64Recomp-NX
+(branch nx, c8d12fe20ff1ab2f1136948b36f0a9a197feb3a9, Runtime submodule
+8fe786b52177d087821cf3affb85296f663b508d), MegaMan64Recomp-NX (branch main,
+3970135e4e3707cee59920c6cd1974fd9bb9ffc7, Runtime submodule
+9ae9dbbe41cafcd6f425135c726aebe80777d682) and BM64Switch (branch main,
+41ae3937a72963cc666fb9661bf82d9d7efe88a6, Runtime submodule
+0bb76b0fc7078cdec37ec3d220af4aaf8212c611). This patch does not copy their
+unrelated Runtime changes (RDRAM sizing, JIT/mods, renderer integration) and
+does not copy the reference patches' unconditional backup removal.
+
+Apply from the root of the pinned N64ModernRuntime checkout after patches 0001
+and 0002 with:
+    git apply docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch
+diff --git a/librecomp/include/librecomp/files.hpp b/librecomp/include/librecomp/files.hpp
+index 63e3e9d..7512420 100644
+--- a/librecomp/include/librecomp/files.hpp
++++ b/librecomp/include/librecomp/files.hpp
+@@ -1,14 +1,22 @@
+ #ifndef __RECOMP_FILES_H__
+ #define __RECOMP_FILES_H__
+ 
++#include <cstddef>
+ #include <filesystem>
+ #include <fstream>
+ 
+ namespace recomp {
++    // A save/config file is written to a temporary file and finalized afterwards.
++    // Pass the expected byte size to require a completed temporary file before the
++    // previous generation is replaced; `no_expected_size` disables the check.
++    // The size check is enforced only by the __SWITCH__ finalize branch; the
++    // desktop branch keeps its original copy_file behavior.
++    constexpr std::size_t no_expected_size = static_cast<std::size_t>(-1);
++
+     std::ifstream open_input_file_with_backup(const std::filesystem::path& filepath, std::ios_base::openmode mode = std::ios_base::in);
+     std::ifstream open_input_backup_file(const std::filesystem::path& filepath, std::ios_base::openmode mode = std::ios_base::in);
+     std::ofstream open_output_file_with_backup(const std::filesystem::path& filepath, std::ios_base::openmode mode = std::ios_base::out);
+-    bool finalize_output_file_with_backup(const std::filesystem::path& filepath);
++    bool finalize_output_file_with_backup(const std::filesystem::path& filepath, std::size_t expected_size = no_expected_size);
+ };
+ 
+ #endif
+diff --git a/librecomp/src/files.cpp b/librecomp/src/files.cpp
+index af6f18d..65d836d 100644
+--- a/librecomp/src/files.cpp
++++ b/librecomp/src/files.cpp
+@@ -1,5 +1,7 @@
+ #include "files.hpp"
+ 
++#include <cstdint>
++
+ constexpr std::u8string_view backup_suffix = u8".bak";
+ constexpr std::u8string_view temp_suffix = u8".temp";
+ 
+@@ -28,7 +30,7 @@ std::ofstream recomp::open_output_file_with_backup(const std::filesystem::path&
+     return temp_file_out;
+ }
+ 
+-bool recomp::finalize_output_file_with_backup(const std::filesystem::path& filepath) {
++bool recomp::finalize_output_file_with_backup(const std::filesystem::path& filepath, std::size_t expected_size) {
+     std::filesystem::path backup_path{filepath};
+     backup_path += backup_suffix;
+ 
+@@ -36,6 +38,94 @@ bool recomp::finalize_output_file_with_backup(const std::filesystem::path& filep
+     temp_path += temp_suffix;
+ 
+     std::error_code ec;
++
++#if defined(__SWITCH__)
++    // std::filesystem::copy_file() is unusable on this platform for two
++    // independent reasons:
++    //  1. libnx's fsdev_fstat() leaves st_dev and st_ino at zero, so libstdc++'s
++    //     equiv_files() treats every pair of files as the same file and
++    //     copy_file() returns EEXIST before opening or copying anything.
++    //     Observed on hardware: copy_file ec=17 "File exists", destination
++    //     unchanged.
++    //  2. Even if the equivalence check were fixed, do_copy_file() opens the
++    //     destination with O_TRUNC and then calls fchmod(); libnx's
++    //     fsdev_fchmod() reports ENOSYS (errno 88), so the destination would be
++    //     left truncated before the copy starts.
++    // Rotate whole files with the native rename operation instead. Horizon's
++    // fsFsRenameFile() does not replace an existing destination, so the old
++    // backup is removed first.
++    //
++    // Invariants: the temporary file is the new, complete generation; the
++    // primary only replaces the backup when it is a complete generation (when
++    // the expected size is known); an incomplete primary is removed instead of
++    // being promoted to the backup; the backup is never discarded while the
++    // primary is absent, unreadable or incomplete.
++    const std::uintmax_t temp_size = std::filesystem::file_size(temp_path, ec);
++    if (ec) {
++        return false;
++    }
++    if (expected_size != no_expected_size && temp_size != expected_size) {
++        return false;
++    }
++
++    const bool primary_exists = std::filesystem::exists(filepath, ec);
++    if (ec) {
++        // An inspection error is not evidence that the primary is absent.
++        return false;
++    }
++
++    bool primary_complete = primary_exists;
++    if (primary_exists && expected_size != no_expected_size) {
++        const std::uintmax_t primary_size = std::filesystem::file_size(filepath, ec);
++        if (ec) {
++            return false;
++        }
++        primary_complete = (primary_size == expected_size);
++    }
++
++    if (primary_complete) {
++        const bool backup_exists = std::filesystem::exists(backup_path, ec);
++        if (ec) {
++            return false;
++        }
++        if (backup_exists) {
++            std::filesystem::remove(backup_path, ec);
++            if (ec) {
++                return false;
++            }
++        }
++
++        std::filesystem::rename(filepath, backup_path, ec);
++        if (ec) {
++            return false;
++        }
++    }
++    else if (primary_exists) {
++        // A zero-length or short primary (for example the file the old
++        // copy_file path truncated before failing) is not a generation worth
++        // preserving as the backup. Keep the existing backup and remove only
++        // the invalid primary so the complete temporary can be promoted.
++        if (!std::filesystem::remove(filepath, ec) || ec) {
++            return false;
++        }
++    }
++
++    std::filesystem::rename(temp_path, filepath, ec);
++    if (ec) {
++        // Promotion failed. If a complete primary had moved to the backup, put
++        // it back; otherwise the backup (if any) is still a valid fallback and
++        // the complete temporary file is kept for the next attempt or
++        // diagnosis.
++        if (primary_complete) {
++            std::error_code restore_ec;
++            std::filesystem::rename(backup_path, filepath, restore_ec);
++        }
++        return false;
++    }
++
++    return true;
++#else
++    (void)expected_size;
+     if (std::filesystem::exists(filepath, ec)) {
+         std::filesystem::copy_file(filepath, backup_path, std::filesystem::copy_options::overwrite_existing, ec);
+         if (ec) {
+@@ -48,4 +138,5 @@ bool recomp::finalize_output_file_with_backup(const std::filesystem::path& filep
+     }
+     std::filesystem::remove(temp_path, ec);
+     return true;
++#endif
+ }
+diff --git a/librecomp/src/pi.cpp b/librecomp/src/pi.cpp
+index 62656ad..8deddcb 100644
+--- a/librecomp/src/pi.cpp
++++ b/librecomp/src/pi.cpp
+@@ -1,6 +1,7 @@
+ #include <memory>
+ #include <fstream>
+ #include <array>
++#include <atomic>
+ #include <cstring>
+ #include <string>
+ #include <mutex>
+@@ -94,6 +95,10 @@ struct {
+     // Used to tell the consumer thread that the saving thread is ready for a file swap.
+     moodycamel::LightweightSemaphore swap_file_ready_sempahore;
+     std::mutex save_buffer_mutex;
++    // Set by join_saving_thread after the game and event threads have stopped.
++    // Keeps the saving thread draining writes until shutdown instead of exiting
++    // as soon as `exited` is set, which could drop a pending save.
++    std::atomic_bool shutdown_requested{false};
+ } save_context;
+ 
+ const std::u8string save_folder = u8"saves";
+@@ -114,29 +119,44 @@ void set_save_file_path(const std::u8string& subfolder, const std::u8string& nam
+ 
+ void update_save_file() {
+     bool saving_failed = false;
++    const std::filesystem::path save_file_path = ultramodern::get_save_file_path();
+     {
+-        std::ofstream save_file = recomp::open_output_file_with_backup(ultramodern::get_save_file_path(), std::ios_base::binary);
++        std::ofstream save_file = recomp::open_output_file_with_backup(save_file_path, std::ios_base::binary);
+ 
+         if (save_file.good()) {
+-            std::lock_guard lock{ save_context.save_buffer_mutex };
+-            save_file.write(save_context.save_buffer.data(), save_context.save_buffer.size());
++            {
++                std::lock_guard lock{ save_context.save_buffer_mutex };
++                save_file.write(save_context.save_buffer.data(), save_context.save_buffer.size());
++            }
++            save_file.flush();
++            if (!save_file.good()) {
++                saving_failed = true;
++            }
+         }
+         else {
+             saving_failed = true;
+         }
++
++        if (save_file.is_open()) {
++            save_file.close();
++            if (save_file.fail()) {
++                saving_failed = true;
++            }
++        }
+     }
+     if (!saving_failed) {
+-        saving_failed = !recomp::finalize_output_file_with_backup(ultramodern::get_save_file_path());
++        // Require a complete temporary file of the expected save-buffer size
++        // before finalization rotates the current primary generation.
++        saving_failed = !recomp::finalize_output_file_with_backup(
++            save_file_path, save_context.save_buffer.size());
+     }
+     if (saving_failed) {
+         ultramodern::error_handling::message_box("Failed to write to the save file. Check your file permissions and whether the save folder has been moved to Dropbox or similar, as this can cause issues.");
+     }
+ }
+ 
+-extern std::atomic_bool exited;
+-
+ void saving_thread_func(RDRAM_ARG1) {
+-    while (!exited) {
++    while (true) {
+         bool save_buffer_updated = false;
+         // Repeatedly wait for a new action to be sent.
+         constexpr int64_t wait_time_microseconds = 10000;
+@@ -159,6 +179,20 @@ void saving_thread_func(RDRAM_ARG1) {
+         if (save_context.swap_file_pending_sempahore.tryWait()) {
+             save_context.swap_file_ready_sempahore.signal();
+         }
++
++        if (save_context.shutdown_requested.load(std::memory_order_acquire)) {
++            // join_saving_thread is called after the game and event threads have
++            // stopped, so every remaining signal is already pending here. Drain
++            // them into one final write before the thread exits.
++            bool write_pending = false;
++            while (save_context.write_sempahore.tryWait()) {
++                write_pending = true;
++            }
++            if (write_pending) {
++                update_save_file();
++            }
++            return;
++        }
+     }
+ }
+ 
+@@ -229,13 +263,30 @@ void read_save_file() {
+     // Ensure the save file directory exists.
+     std::filesystem::create_directories(save_file_path.parent_path());
+ 
+-    // Read the save file if it exists.
+-    std::ifstream save_file = recomp::open_input_file_with_backup(save_file_path, std::ios_base::binary);
+-    if (save_file.good()) {
+-        save_file.read(save_context.save_buffer.data(), save_context.save_buffer.size());
++    auto read_buffer = [](std::ifstream& file) {
++        if (!file.good()) {
++            return false;
++        }
++        file.read(save_context.save_buffer.data(), save_context.save_buffer.size());
++        return !file.bad() &&
++            static_cast<size_t>(file.gcount()) == save_context.save_buffer.size();
++    };
++
++    // Prefer the primary. open_input_file_with_backup already falls back to the
++    // backup when the primary cannot be opened; also retry the backup when the
++    // primary opened but is truncated/incomplete, so a valid backup is not
++    // silently replaced by zero-filled default data.
++    bool read_ok = false;
++    {
++        std::ifstream save_file = recomp::open_input_file_with_backup(save_file_path, std::ios_base::binary);
++        read_ok = read_buffer(save_file);
++    }
++    if (!read_ok) {
++        std::ifstream backup_file = recomp::open_input_backup_file(save_file_path, std::ios_base::binary);
++        read_ok = read_buffer(backup_file);
+     }
+-    else {
+-        // Otherwise clear the save file to all zeroes.
++    if (!read_ok) {
++        // Otherwise clear the save buffer to all zeroes.
+         std::fill(save_context.save_buffer.begin(), save_context.save_buffer.end(), 0);
+     }
+ }
+@@ -247,6 +298,10 @@ void ultramodern::init_saving(RDRAM_ARG1) {
+ 
+     read_save_file();
+ 
++    // One game start per process; reset the shutdown flag so a second explicit
++    // init (not used by this frontend) does not start a thread that exits
++    // immediately.
++    save_context.shutdown_requested.store(false, std::memory_order_release);
+     save_context.saving_thread = std::thread{saving_thread_func, PASS_RDRAM};
+ }
+ 
+@@ -262,6 +317,10 @@ void ultramodern::change_save_file(const std::u8string& subfolder, const std::u8
+ 
+ void ultramodern::join_saving_thread() {
+     if (save_context.saving_thread.joinable()) {
++        // The caller joins the game and event threads first, so no new save
++        // signals can arrive after this point. The saving thread wakes from its
++        // bounded 10 ms wait and drains the last pending write before exiting.
++        save_context.shutdown_requested.store(true, std::memory_order_release);
+         save_context.saving_thread.join();
+     }
+ }
+

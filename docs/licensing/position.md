@@ -96,13 +96,15 @@ scope the policy rather than remove it. Content audit of `42e8913`:
   push them publicly** until the owner records a licence decision or the
   adapter is rewritten clean-room against the GPL-3.0 Runtime interface and the
   MIT RT64 API.
-- Four upstream-derived artifacts, all recorded patches:
+- Five upstream-derived artifacts, all recorded patches:
   `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` (3,170 B) against
   **`N64ModernRuntime`, GPL-3.0**;
   `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` against the same
   runtime (Horizon RDRAM allocation and safety guards);
   `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch` against the
-  nested **`N64Recomp`, GPL-3.0** header copy; and
+  nested **`N64Recomp`, GPL-3.0** header copy;
+  `docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch` against
+  the same runtime (Horizon save finalization by rename rotation); and
   `docs/m02/0001-sdl-m-prefetch-clang22.patch` (1,246 B) against **SDL2 2.26.3
   headers, zlib**. All are distributable under their upstream terms; headers
   carry the dated modification notices.
@@ -117,7 +119,7 @@ notices those licences require. Corrected as follows:
 | Obligation | Instrument |
 |---|---|
 | GPL-3.0 §4/§6 — recipients receive the licence text | [`LICENSES/GPL-3.0.txt`](../../LICENSES/GPL-3.0.txt) |
-| GPL-3.0 §5(a) — prominent modification notice with date | Headers of `docs/m03/patches/0001-n64modernruntime-switch-guards.patch`, `0002-n64modernruntime-switch-rdram.patch` and `0003-n64recomp-switch-weak-functions.patch` |
+| GPL-3.0 §5(a) — prominent modification notice with date | Headers of `docs/m03/patches/0001-n64modernruntime-switch-guards.patch`, `0002-n64modernruntime-switch-rdram.patch`, `0003-n64recomp-switch-weak-functions.patch` and `0004-n64modernruntime-switch-save-finalize.patch` |
 | zlib clause 2 — altered versions plainly marked | Headers of both patch files |
 | zlib clause 3 — notice not removed | [`LICENSES/Zlib.txt`](../../LICENSES/Zlib.txt), reproduced verbatim |
 | Component-level accuracy | [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) |

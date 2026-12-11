@@ -96,9 +96,10 @@ colon; drive `cmake --build` through `cmd.exe` redirection.
 ## Immediate next action
 
 The owner runs `out/nvk-smoke/nvk-smoke.nro` on the physical Switch in title override mode and
-returns the console log plus `sdmc:/SmokeTest-trace.log`. The primary session then marks V01/V02
-`PASS`/`FAIL`/`INCONCLUSIVE` against §V01/V02 of the probe README. **Do not** build V03/V04, integrate
-RT64, freeze the deko3d patch set, or accept ADR 0003 before that.
+returns the console log, `sdmc:/SmokeTest-trace.log` and `sdmc:/nvk-v01-caps.log`. The primary
+session then marks V01/V02 `PASS`/`FAIL`/`INCONCLUSIVE` against §V01/V02 of the probe README.
+**Do not** build V03/V04, integrate RT64, freeze the deko3d patch set, or accept ADR 0003 before
+that.
 
 ## What T05 established (do not re-derive)
 

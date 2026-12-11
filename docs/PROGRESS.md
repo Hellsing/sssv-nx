@@ -24,7 +24,7 @@
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| ADR 0003A/0003B proposed | M03 | user | Split per C1; both **PROPOSED**, not accepted. See `docs/adr/0003a-*.md` / `0003b-*.md` |
+| ADR 0003A/0003B proposed | M03 | user | Architect final review: 0003A route predicate met, recommend acceptance **route-only** after text corrections; 0003B **REVISE** (C1 now PASS after T05b sizing; C4/C7 open). Both remain proposed |
 | Pipeline-cache benefit | M03 | agent | **MEASURED**: A 6.718 s / 2.11 s; B 6.72 s / 0.045 ms; D load 0.27 ms, state0 2.5–3.35 ms, 8/8 hits; cache 614,552 B / 4 objects. No production cache implemented |
 | Descriptor churn | M03 | agent | **Order-B soak PASS**: 110/110 and 1000/1000, app peak 46,144 B → 0. Order-A control **NOT PERFORMED**; driver heap reports zero |
 | Driver selection (C4) | M03 | user | Owner selected Option P for the **experimental** integration; production provenance, deterministic rebuild and source-build conditions remain open |
@@ -81,6 +81,7 @@
 | D-38 | **C3/C5/C6/C8 measured on hardware (Option P).** C3: 5 fresh-process samples per A/B/D, 5 recreate rounds for C; cache 614,552 B / 4 objects; D first pipeline 2.5–3.35 ms vs 6.718 s, 8/8 hits; outputs identical. C5: 110/110 and 1000/1000 order-B churn, app peak 46,144 B → 0; order-A not tested; driver heap zero. C6: raw vs respv-baked identical `(255,0,0,7)`, 6/6 blobs match host + `spirv-val`, 7 formats match oracle; CI/TLUT and production RGBA8 output not tested. C8: 62/62 SPIR-V. Evidence: `docs/m03/t05/pipeline-cache-results.md` | 2026-12-11 |
 | D-39 | **C7 stopped at the exact T05b seam.** `Application::setup` creates an SDL2 window + swapchain; plume Vulkan has no `__SWITCH__` swapchain arm and uses volk. C7 is **NOT PERFORMED**, not waived; the smallest additional authorization is T05b (headless window + VI swapchain + volk/loaderless seam). `docs/m03/t05/c7-boundary.md` | 2026-12-11 |
 
+| D-40 | **Architect final review after C3/C5/C6/C8.** C1 resolved: 0003A is route-only with one predicate; 0003B is driver/production with a matrix. 0003A recommended for acceptance **route-only** after two text corrections (10/56 executed shaders; compile-enablement patch wording). 0003B remains **REVISE/PROPOSED**; C1 is now PASS after adding the T05b sizing; C4/C7 open. T05b (headless Switch window + VI swapchain + volk/loaderless seam) is the smallest C7 authorization; C7 is not waived. No acceptance recorded | 2026-12-11 |
 ## Session log
 
 | Date | Milestone | What changed |
@@ -136,4 +137,5 @@
 | 2026-12-11 | M03 | **C3 hardware benchmark:** 5 fresh-process samples A/B/D, 5 recreate rounds C, 8 uber states; A 6.718 s / 2.11 s, B 6.72 s / 0.045 ms, D load 0.27 ms / state0 2.5–3.35 ms / 8 hits; cache 614,552 B / 4 objects; all outputs identical |
 | 2026-12-11 | M03 | **C5 hardware churn:** 110/110 and 1000/1000 order-B iterations PASS; app peak 46,144 B → 0; pool 0.31 ms, resources 5.69 ms, sets 0.026 ms, pipeline 57.66 ms, dispatch 0.38 ms; driver heap zero |
 | 2026-12-11 | M03 | **C6 hardware:** 3 spec states raw vs respv-baked identical `(255,0,0,7)`; respv PS 3.7 ms; all 6 optimized blobs match host SHA and `spirv-val`; RGBA16/IA16/IA8/I8/I4/IA4/RGBA32 match oracle; CI/TLUT and RGBA8 output NOT tested |
-| 2026-12-11 | gov | **C8 62/62:** 6 frontend SPIR-V modules plus the 56 RT64 modules validate; netloader restoration after the final acceptance cycle proved by `c3a-20261211-1500`; ADR 0003B C3/C5/C6/C7/C8 rows updated; C7 boundary recorded |
+| 2026-12-11 | gov | **C8 62/62:** 6 frontend SPIR-V modules plus the 56 RT64 modules validate; netloader restoration after the final acceptance cycle proved by `c3a-20261211-1500`; ADR 0003B C3/C5/C6/C7/C8 rows updated; C7 boundary recorded || 2026-12-11 | M03 | **Architect final review:** 0003A route predicate met, recommend route-only acceptance after text corrections; 0003B REVISE; C1 PASS after T05b sizing; T05b is the smallest C7 authorization |
+| 2026-12-11 | M03 | **C3 negative cache test:** valid header + wrong meta schema rejected before NVK (`c3d-negative-20261211-1601`), original meta restored, `c3d-recovery-20261211-1605` PASS 8/8; cache blob not byte-stable across load/save (614,552 ? 614,548) |

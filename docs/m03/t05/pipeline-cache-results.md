@@ -81,6 +81,19 @@ header `headerSize/headerVersion/vendorID/deviceID/pipelineCacheUUID` checks
 `vkCreatePipelineCache`. The app never feeds an unvalidated blob to the driver.
 A rejected D run aborts instead of being measured as a cold run.
 
+**Negative test (2026-12-11):** the valid cache file was left in place and only
+the meta schema was deliberately changed to `rt64-perf-c3-WRONG`. Run
+`c3d-negative-20261211-1601` rejected it:
+`C3-03 persisted cache rejected (META_MISMATCH, meta schema mismatch); D aborted
+rather than measured as a cold run`, `RESULT: FAIL checks=24 failures=1`,
+`APP_EXIT=clean`. No malformed header reached NVK. The original meta was then
+restored and `c3d-recovery-20261211-1605` loaded the cache and passed (8/8 hits).
+
+**Cache blob is not byte-stable across load/save.** The seed is 614,552 B
+(`c4874376…`); a D load re-serializes to 614,548 B (`a0c4f185…`), stable across
+all five D runs. A production writer must re-hash and re-size after every save;
+"identical" applies to the rendered output, not the cache file bytes.
+
 ### 1.4 Not measured
 
 - `respv::Optimizer::run` is measured in C6, not inside C3 (the uber states use
@@ -90,6 +103,9 @@ A rejected D run aborts instead of being measured as a cold run.
   value.
 - The 16-entry variable texture sets are smaller than the 8,192-entry V03-C
   worst case. The layout is the same; the set size is a deliberate cost bound.
+- Applet type is not recorded in the C3/C5/C6 run logs; the nxlink runner
+  records `foreground=normal`, but C8's "applet type" hygiene item is **partial**
+  for these runs. Clocks are not read at all.
 
 ---
 
@@ -197,6 +213,7 @@ screenshot. The HOME frame alone remains insufficient, as stated in §7.5.
 | Item | Path |
 |---|---|
 | C3 A/B/C/D runs | `out/hil/runs/c3{a,b,c,d}-20261211-*` |
+| C3 negative/recovery | `out/hil/runs/c3d-negative-20261211-1601`, `c3d-recovery-20261211-1605` |
 | C3 aggregate | `out/analysis/c3-summary.{json,md}` |
 | C5 runs | `out/hil/runs/c5-20261211-1530-100`, `…-1532-1000` |
 | C6 run | `out/hil/runs/c6-20261211-1540` |

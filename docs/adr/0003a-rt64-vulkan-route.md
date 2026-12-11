@@ -85,14 +85,17 @@ supported by an RT64 frame or by content execution; C7 and F3DEX/S2D/S2DEX remai
 source-only.
 
 Negative: the route depends on an experimental, unofficial driver (0003B); the production
-seam (C7) is still unexercised; the shader corpus is only partially executed (9/56 with
-V06's genuine blobs); F3DEX/S2D/S2DEX is NOT VERIFIED.
+seam (C7) is still unexercised; the executed shader set is partial (**10/56** distinct
+blobs: V04/V06 plus C6's `TextureDecodeCS`; C8's 62/62 is validation, not execution);
+F3DEX/S2D/S2DEX is NOT VERIFIED.
 
-**Patch/effort context (restored from ADR 0003):** the platform patch set is **4 RT64
-files / 7 hunks** (including the `__SWITCH__` window header guard) and **6 plume hunks**,
-plus the `switch/` renderer-context glue. It excludes the renderer-context glue, the frame
-loop, the pipeline-cache work (C3, M) and the descriptor-lifetime work (C5, S–M), which
-are 0003B production items. This is not a schedule promise.
+**Patch/effort context (restored from ADR 0003):** the **compile-enablement** patch set is
+**4 RT64 files / 7 hunks** (including the `__SWITCH__` window header guard) and **6 plume
+hunks**. It does not include the `switch/` renderer-context glue, the frame loop, the
+pipeline-cache work (C3), the descriptor-lifetime work (C5), or the separate **T05b**
+platform seam (headless Switch window, `VK_NN_vi_surface` swapchain, volk/loaderless
+dispatch; see [`c7-boundary.md`](../m03/t05/c7-boundary.md)). Those are T05b/0003B items.
+This is not a schedule promise.
 
 ## Gate predicate (single, explicit)
 
@@ -124,7 +127,7 @@ This evidence does **not** accept 0003A or 0003B; the owner decides.
 
 ## Acceptance
 
-**Not accepted.** The owner may accept this route when the gate predicate above is met
+**Not accepted.** Acceptance would be route selection only. It does **not** accept Option P as a production dependency, accept 0003B, authorize T06/M04, or change the M03 exit criterion; the proposed T05a/T05b restructuring remains unaccepted. The owner may accept this route when the gate predicate above is met
 (it is met) and the document corrections are in place. Acceptance of 0003A does **not**
 accept Option P as a production dependency, does not accept 0003B, and does not authorise
 T06/M04. 0003B is an independent decision and remains proposed.

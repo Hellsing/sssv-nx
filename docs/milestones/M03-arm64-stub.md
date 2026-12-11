@@ -339,7 +339,7 @@ position, a one-element image-info array for an 8192-count write, and an SPIR-V 
 freeing those buffers, hangs NVK; destroying resources before the pool completes. Neither finding
 changes the V03/V04 verdict, which is about creation and execution.
 
-Still **NOT TESTED**: dynamic indexing into the 8,192-entry sampled-image array at draw time (the
+Still **NOT TESTED**: full F3DEX/S2D/S2DEX rendering, the production renderer selection, and an actual RT64 frame (C7). The C3/C5/C6/C8 evidence update below supersedes the earlier 'pipeline caching / runtime specialisation not tested' statement.
 all-zero spec-constant raster state never samples), runtime raster specialisation, pipeline caching,
 and full F3DEX/S2D/S2DEX rendering. **ADR 0003 remains proposed; the deko3d T05 scope below is
 unchanged and still blocked on the owner.**

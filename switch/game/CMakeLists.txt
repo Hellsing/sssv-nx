@@ -56,6 +56,7 @@ if(NOT EXISTS "${SSSVNX_DXC}")
 endif()
 
 set(SSSVNX_GAME_BUILD_ID "t06-native-1" CACHE STRING "Build identity recorded by the game target")
+option(SSSVNX_T06_TRACE "Compile the T06 submit/present trace into this diagnostic build" OFF)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -212,6 +213,10 @@ target_compile_definitions(sssvnx_game_rt64 PRIVATE
     IMGUI_IMPL_VULKAN_NO_PROTOTYPES=1
     VK_USE_PLATFORM_VI_NN=1
 )
+if(SSSVNX_T06_TRACE)
+    target_compile_definitions(sssvnx_game_rt64 PRIVATE SSSVNX_T06_TRACE=1)
+    target_include_directories(sssvnx_game_rt64 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+endif()
 target_include_directories(sssvnx_game_rt64 PRIVATE
     "${SHADER_GEN_DIR}"
     "${SSSVNX_RT64_SHADER_DIR}"
@@ -326,6 +331,11 @@ target_compile_definitions(sssvnx-game PRIVATE
     VK_USE_PLATFORM_VI_NN=1
     SSSVNX_GAME_BUILD_ID="${SSSVNX_GAME_BUILD_ID}"
 )
+
+if(SSSVNX_T06_TRACE)
+    target_sources(sssvnx-game PRIVATE src/t06_trace.cpp)
+    target_compile_definitions(sssvnx-game PRIVATE SSSVNX_T06_TRACE=1)
+endif()
 
 target_include_directories(sssvnx-game PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"

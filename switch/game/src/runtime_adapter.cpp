@@ -28,6 +28,10 @@
 #include "ultramodern/config.hpp"
 #include "ultramodern/ultramodern.hpp"
 
+#ifdef SSSVNX_T06_TRACE
+#include "t06_trace.h"
+#endif
+
 extern "C" void sssvnx_log(const char *format, ...);
 
 // T06 stage markers implemented by main.cpp. The renderer calls these from
@@ -177,7 +181,7 @@ namespace sssvnx {
         plume::RenderBuffer *g_captureBuffer = nullptr;
         uint32_t g_captureWidth = 1280;
         uint32_t g_captureHeight = 720;
-        bool g_readbackEnabled = true;
+        bool g_readbackEnabled = false;
 
         void CaptureHook(plume::RenderCommandList *commandList, plume::RenderFramebuffer *framebuffer) {
             if (!g_captureArmed.load(std::memory_order_acquire)) {
@@ -468,6 +472,9 @@ namespace sssvnx {
             return;
         }
 
+#ifdef SSSVNX_T06_TRACE
+        sssvnx_t06_set_phase("display-list");
+#endif
         static std::atomic<bool> first_task{true};
         if (first_task.exchange(false)) {
             sssvnx_stage("first-send-dl");
@@ -541,15 +548,17 @@ namespace sssvnx {
     }
 
     void SwitchRT64Context::send_dummy_workload(uint32_t fb_address) {
-        if (app == nullptr) {
-            return;
-        }
-        app->state->listProcessBegin();
-        app->state->rdp->setColorImage(G_IM_FMT_RGBA, G_IM_SIZ_16b, 320, fb_address);
-        app->state->rdp->setOtherMode(0x382C30, 0);
-        app->state->rdp->fillRect(0, 0, 320 << 2, 240 << 2);
-        app->state->fullSync();
-        app->state->listProcessEnd();
+        // The pinned desktop frontend fills a 320x240 RGBA16 dummy framebuffer
+        // here. On Horizon/NVK that fill creates overlapping 241-row
+        // framebuffers at 0x700000/0x725800 and drives the framebuffer
+        // upload/present path before the game owns the VI; the first game VI
+        // update then ends in VK_ERROR_DEVICE_LOST. The reference Switch port
+        // leaves this empty (RaceWave46-Switch, switch-port d55ef4b,
+        // src/rt64_renderer.cpp RT64Context::send_dummy_workload). The
+        // Runtime's dummy VI still presents the RDRAM snapshot, and the real
+        // game VI/framebuffer path is unaffected. Keep this empty unless a
+        // verified Switch framebuffer-fill path replaces it.
+        (void)fb_address;
     }
 
     void SwitchRT64Context::update_screen() {
@@ -565,55 +574,49 @@ namespace sssvnx {
         }
         app->updateScreen();
 
-        if ((g_captureBuffer != nullptr) &&
-            g_captureArmed.load(std::memory_order_acquire) &&
-            g_captureRecorded.load(std::memory_order_acquire) &&
-            !g_captureCopied.load(std::memory_order_acquire)) {
-            // The capture copy is recorded in the draw command list. Wait for
-            // the present queue to finish it before mapping.
-            app->presentQueue->waitForIdle();
-            void *mapped = g_captureBuffer->map();
-            if (mapped != nullptr) {
-                const uint8_t *pixels = static_cast<const uint8_t *>(mapped);
-                const size_t pixel_count = size_t(g_captureWidth) * g_captureHeight;
-                uint32_t nonBlack = 0;
-                uint64_t channel_sum = 0;
-                for (size_t i = 0; i < pixel_count; i++) {
-                    const uint8_t r = pixels[i * 4 + 0];
-                    const uint8_t g = pixels[i * 4 + 1];
-                    const uint8_t b = pixels[i * 4 + 2];
-                    if ((r | g | b) > 8) {
-                        nonBlack++;
-                    }
-                    channel_sum += r + g + b;
-                }
-                g_captureBuffer->unmap();
-                g_captureCopied.store(true, std::memory_order_release);
-                g_captureArmed.store(false, std::memory_order_release);
-                sssvnx_stage("frame-buffer-mapped");
-                // The copy execution is NOT proven here. The first game run
-                // lost the device before the capture submit; these bytes are a
-                // mapped buffer, not a verified presented frame.
-                sssvnx_log("FRAME: buffer-map=1 copy=unproven nonblack=%u total=%u channel_sum=%llu",
-                    nonBlack, uint32_t(pixel_count), static_cast<unsigned long long>(channel_sum));
-            }
-            else {
-                g_captureArmed.store(false, std::memory_order_release);
-                sssvnx_stage_failure("first-frame-readback-map");
-                sssvnx_log("FRAME: attempt=1 readback=0 map=failed");
+#ifdef SSSVNX_T06_TRACE
+        {
+            static int t06Snapshots = 0;
+            if ((t06Snapshots < 8) && sssvnx_t06_log_enabled(SSSVNX_T06_LOG_SNAP)) {
+                T06TraceStats stats = {};
+                sssvnx_t06_snapshot(&stats);
+                sssvnx_log("[trace] after-update submit=%u fail=%u lost=%u acquire=%u/%u present=%u/%u lost=%u vi=%u work=%llu",
+                    stats.submitCalls, stats.submitFailures, stats.submitDeviceLost,
+                    stats.acquireCalls, stats.acquireSuccess, stats.presentCalls,
+                    stats.presentSuccess, stats.presentDeviceLost, stats.viUpdates,
+                    static_cast<unsigned long long>(app->state->workloadId));
+                t06Snapshots++;
             }
         }
+#endif
     }
 
     void SwitchRT64Context::shutdown() {
         if (app != nullptr) {
             sssvnx_log("[renderer] shutdown begin app=%p", (void *)app.get());
+#ifdef SSSVNX_T06_TRACE
+            T06TraceStats stats = {};
+            sssvnx_t06_snapshot(&stats);
+            sssvnx_log("[trace] shutdown submit=%u fail=%u lost=%u acquire=%u/%u present=%u/%u/%u/%u/%u/%u last=0x%08X/0x%08X/0x%08X swap=%u/%u/%u vi=%u",
+                stats.submitCalls, stats.submitFailures, stats.submitDeviceLost,
+                stats.acquireCalls, stats.acquireSuccess,
+                stats.presentCalls, stats.presentSuccess, stats.presentSuboptimal,
+                stats.presentOutOfDate, stats.presentDeviceLost, stats.presentOther,
+                uint32_t(stats.lastSubmitResult), uint32_t(stats.lastAcquireResult),
+                uint32_t(stats.lastPresentResult),
+                stats.swapchainCreates, stats.swapchainRecreates, stats.swapchainDestroys,
+                stats.viUpdates);
+#endif
             RT64::SetRenderHooks(nullptr, nullptr, nullptr);
-            g_captureBuffer = nullptr;
             app->end();
-            // The present thread is joined by end(); only now is it safe to
-            // destroy the readback buffer the hook referenced.
-            captureBuffer.reset();
+            // The present thread is joined by end(); the readback buffer is
+            // diagnostic-only and off by default. Do not destroy it after
+            // Application::end(): end() destroys the device/allocator and
+            // ~VulkanBuffer would use a dangling device pointer. Leak it until
+            // process exit instead (the process is already shutting down).
+            if (captureBuffer != nullptr) {
+                (void)captureBuffer.release();
+            }
             app.reset();
             sssvnx_log("[renderer] shutdown end");
         }

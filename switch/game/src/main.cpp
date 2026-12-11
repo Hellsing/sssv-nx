@@ -36,6 +36,10 @@
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
 
+#ifdef SSSVNX_T06_TRACE
+#include "t06_trace.h"
+#endif
+
 #include "mem_probe_core.h"
 #include "nx_log.h"
 #include "nx_stage.h"
@@ -87,9 +91,28 @@ namespace {
         if (text.empty()) {
             return kDefaultRunSeconds;
         }
-        const long requested = std::strtol(text.c_str(), nullptr, 10);
-        if (requested < 10) {
-            return 10;
+        char *end = nullptr;
+        const long requested = std::strtol(text.c_str(), &end, 10);
+        if ((end == text.c_str()) || (*end != '\0') || (requested < 10)) {
+            return kDefaultRunSeconds;
+        }
+        if (requested > 600) {
+            return 600;
+        }
+        return uint64_t(requested);
+    }
+
+    uint64_t ParseGraceSeconds(const std::string &text) {
+        if (text.empty()) {
+            return 15;
+        }
+        char *end = nullptr;
+        const long requested = std::strtol(text.c_str(), &end, 10);
+        if ((end == text.c_str()) || (*end != '\0') || (requested < 0)) {
+            return 15;
+        }
+        if (requested == 0) {
+            return 0;
         }
         if (requested > 600) {
             return 600;
@@ -105,6 +128,47 @@ namespace {
         }
         return false;
     }
+
+#ifdef SSSVNX_T06_TRACE
+    uint32_t ParseTraceMask(const std::string &text) {
+        if (text.empty() || (text == "all")) {
+            return SSSVNX_T06_LOG_ALL;
+        }
+        if (text == "none") {
+            return 0;
+        }
+
+        uint32_t mask = 0;
+        size_t start = 0;
+        while (start <= text.size()) {
+            const size_t comma = text.find(',', start);
+            const std::string part = text.substr(start, (comma == std::string::npos) ? std::string::npos : comma - start);
+            if (part == "vi") {
+                mask |= SSSVNX_T06_LOG_VI;
+            }
+            else if (part == "submit") {
+                mask |= SSSVNX_T06_LOG_SUBMIT;
+            }
+            else if (part == "present") {
+                mask |= SSSVNX_T06_LOG_PRESENT;
+            }
+            else if (part == "upload") {
+                mask |= SSSVNX_T06_LOG_UPLOAD;
+            }
+            else if (part == "path") {
+                mask |= SSSVNX_T06_LOG_PATH;
+            }
+            else if (part == "snap") {
+                mask |= SSSVNX_T06_LOG_SNAP;
+            }
+            if (comma == std::string::npos) {
+                break;
+            }
+            start = comma + 1;
+        }
+        return mask;
+    }
+#endif
 
     void SleepMilliseconds(uint64_t millis) {
         svcSleepThread(millis * 1'000'000ULL);
@@ -372,6 +436,8 @@ int main(int argc, char **argv) {
     const std::string run_id = ArgValue(argc, argv, "--run-id=");
     const std::string seconds_text = ArgValue(argc, argv, "--seconds=");
     const uint64_t run_seconds = ParseSeconds(seconds_text);
+    const std::string task_grace_text = ArgValue(argc, argv, "--task-grace=");
+    const uint64_t task_grace_seconds = ParseGraceSeconds(task_grace_text);
 
     if (!run_id.empty() && !IsValidRunId(run_id)) {
         sssvnx_log("[i] invalid --run-id (expected [A-Za-z0-9._-]{1,64}); refusing to continue");
@@ -384,9 +450,19 @@ int main(int argc, char **argv) {
     }
 
     const bool no_readback = HasFlag(argc, argv, "--no-readback");
-    if (no_readback) {
+    const bool readback = HasFlag(argc, argv, "--readback");
+    if (readback && !no_readback) {
+        sssvnx::SetFrameReadbackEnabled(true);
+    }
+    else {
         sssvnx::SetFrameReadbackEnabled(false);
     }
+
+#ifdef SSSVNX_T06_TRACE
+    const std::string trace_mask_text = ArgValue(argc, argv, "--trace=");
+    const uint32_t trace_mask = trace_mask_text.empty() ? SSSVNX_T06_LOG_ALL : ParseTraceMask(trace_mask_text);
+    sssvnx_t06_set_log_mask(trace_mask);
+#endif
 
     sssvnx_stage("native-entry");
     sssvnx_log("=== SSSVRecomp-NX T06 native SSSV bootstrap ===");
@@ -415,7 +491,7 @@ int main(int argc, char **argv) {
     sssvnx_log("[i] build: %s applet=%d watchdog=%llu",
         SSSVNX_GAME_BUILD_ID, int(appletGetAppletType()),
         static_cast<unsigned long long>(run_seconds));
-    sssvnx_log("[i] frame readback: %s", no_readback ? "disabled" : "enabled");
+    sssvnx_log("[i] frame readback: %s", (readback && !no_readback) ? "enabled (diagnostic)" : "disabled");
 
     if (HasFlag(argc, argv, "--mem-probe")) {
         sssvnx_log("STAGE: memfixture-mode");
@@ -606,7 +682,7 @@ int main(int argc, char **argv) {
     });
 
     std::thread watchdog([&]() {
-        constexpr uint64_t kFirstTaskGraceNs = 15'000'000'000ULL;
+        const uint64_t first_task_grace_ns = task_grace_seconds * 1'000'000'000ULL;
         const uint64_t ticks = run_seconds * 10;
         bool grace_triggered = false;
         for (uint64_t i = 0; i < ticks; i++) {
@@ -614,9 +690,9 @@ int main(int argc, char **argv) {
                 return;
             }
             const uint64_t task_ns = g_first_task_ns.load(std::memory_order_acquire);
-            if (task_ns != 0) {
+            if ((first_task_grace_ns != 0) && (task_ns != 0)) {
                 const uint64_t now_ns = armTicksToNs(armGetSystemTick());
-                if (now_ns >= task_ns && (now_ns - task_ns) >= kFirstTaskGraceNs) {
+                if (now_ns >= task_ns && (now_ns - task_ns) >= first_task_grace_ns) {
                     grace_triggered = true;
                     g_grace_triggered.store(true, std::memory_order_release);
                     sssvnx_log("[watchdog] first graphics task grace reached; requesting quit");

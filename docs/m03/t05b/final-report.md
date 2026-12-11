@@ -180,6 +180,14 @@ capture resource is the swapchain image, transitioned to `COPY_SOURCE`, copied
 before the PRESENT barrier, then returned to `COLOR_WRITE`; the readback buffer
 is host-visible. Coherent/noncoherent invalidation hardening remains open.
 
+**Option P loaderless enablement:** the packaged shim's constructor sets
+`NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, but the archive member is not linked in
+because volk references only `vk_icdGetInstanceProcAddr`. The Switch arm sets
+the same variable explicitly with `overwrite = 0` and calls
+`volkInitializeCustom(vk_icdGetInstanceProcAddr)`; device entry points are
+resolved with `volkLoadDevice` after `vkCreateDevice`. The driver is not
+modified and the "testing use only" status is not hidden.
+
 ## 10. Separate successful-present evidence
 
 In the diagnostic build, every present logged:

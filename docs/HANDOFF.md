@@ -7,8 +7,9 @@ Overwritten each handoff. Not a log.
 ## Where we are
 
 **M02 `DONE`**, **M01 `DONE`**, **M03 `ACTIVE`** (T05 at the V01/V02 hardware gate; ADR 0002
-accepted, ADR 0003 proposed). **HIL**: B00 **PASS** on hardware; a resource-reduced **B01**
-candidate is built and measured but **not installed**. No project test NRO has run yet.
+accepted, ADR 0003 proposed). **HIL**: B00 **PASS** and **HIL-002 PASS on hardware** (memory probe,
+78/78). A resource-reduced **B01** candidate is built and measured but **not installed**. The NVK
+V01/V02 probe has not run yet.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`. This session started at
 `ebf3228`; the incident record is committed.
@@ -34,7 +35,7 @@ call `nxlinkStdio()`, so `nxlink -s` cannot capture their output. Their results 
 
    | Candidate | Base | `.bss` |
    |---|---|---:|
-   | stock 1.6.0 | 1.6.0 | 6,526,232 |
+   | stock 1.6.0 | 1.6.0 | 6,528,360 |
    | **B (recommended)** | 1.6.0 | **2,399,592** |
    | B2 | 1.6.0 | 1,875,304 |
    | A (PR #30 head) | 1.5.0 | 1,839,672 |
@@ -49,11 +50,15 @@ call `nxlinkStdio()`, so `nxlink -s` cannot capture their output. Their results 
    `out/hil/build/candB/sys-autopilot.nsp`, SHA-256 `1A25D243…EBC1`, 259,136 B.
 4. **`tools/hil/Provision-B01.ps1`** prepared: fail-closed, backups, `files[]` manifest the
    generic rollback can consume, dry-run default. **Not run.**
-5. Three specialist reviews were requested (cpp resource/heap, security/auth, code/PS-5.1).
+5. Three specialist reviews completed (cpp resource/heap, security/auth, code/PS-5.1); all
+   actionable findings were fixed before the candidate was frozen.
+6. **HIL-002 PASS on hardware** via Sphaira NXlink: memory probe `checks=78 failures=0`, arena
+   50,331,488 B, 383/23 block counts — identical to the host reference. Evidence is the owner's
+   photograph; the raw `sdmc:/mem_probe.log` is pending the next card session.
 
 ## What is not done
 
-- **HIL-002 (memory probe)** and **HIL-003 (NVK V01/V02)** — blocked on netloader.
+- **HIL-003 (NVK V01/V02)** — blocked on the next NXlink session. HIL-002 is done: PASS, 78/78.
 - **B01 install and boot test** — needs an SD-card session, and only after the probe runs if
   possible.
 - **B02** (GDB isolation).
@@ -63,9 +68,9 @@ call `nxlinkStdio()`, so `nxlink -s` cannot capture their output. Their results 
 
 ## Immediate next action
 
-Owner, on the console: open **hbmenu in title-override mode** (hold `R` while launching a title)
-and start **netloader**, then confirm it is listening. That unblocks nxlink deployment of the
-frozen probes. Do not install B01 while the card is in the console for those runs.
+Owner, on the console: press `+` to exit the memory probe, relaunch **Sphaira via title override**
+(hold `R` while opening a title), start **NXlink**, and confirm it is listening. Then deploy the
+12 MB NVK V01/V02 probe. Do not install B01 while the card is in the console for these runs.
 
 ## Non-negotiables
 

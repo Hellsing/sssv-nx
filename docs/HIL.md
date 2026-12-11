@@ -173,6 +173,7 @@ rebuilt; their hashes match the recorded values byte-for-byte.
 |---|---|
 | Boot with HIL additions | **FAIL** — 2001-0132 (0x10801) in `am`; see §8 |
 | **B00 boot (hardware)** | **PASS** — console booted normally, 2026-12-11 |
+| **Memory probe HIL-002** | **PASS (hardware, 78/78)** — see §10 |
 | Console reachability / status | NOT PERFORMED — console offline |
 | Screenshot acquisition | NOT PERFORMED — console offline |
 | Model vision | **PASS** (offline: synthetic target interpreted correctly) |
@@ -459,3 +460,32 @@ requires `-RotateToken`, rewrites the `[server]` token on the card and in
 hold minted tokens that a static-token rotation would not invalidate). It pins both the candidate
 hash and the current image hash, parses credentials only from `[server]`, and refuses if
 `system_settings.ini` is not at the B00 baseline hash.
+
+## 10. Hardware results
+
+Kept separate from the HIL commissioning status above. A result is only listed
+here with an artifact hash, a date and named evidence.
+
+### HIL-002 — frozen runtime memory probe: **PASS** (2026-12-11)
+
+| Field | Value |
+|---|---|
+| Artifact | `out/mem-probe/mem-probe.nro`, 241,720 B, `1BD75530…21C4BD2` |
+| Launch | Sphaira NXlink receiver; the 64 MiB backing allocation succeeded, so the application memory profile was available |
+| Observed | `[mem-probe] SUMMARY: checks=78 failures=0` · `RESULT: PASS` · `exit failures=0` |
+| Arena | 50,331,488 bytes (48.00 MiB), matching the host reference |
+| 64 KiB request | 383 blocks, payload 23.94 MiB, arena 47.88 MiB |
+| 1 MiB request | 23 blocks, payload 23.00 MiB, arena 46.00 MiB |
+| Block counts | `0x17f` (64 KiB), `0x17` (1 MiB) — identical to the host reference |
+| Evidence | owner photograph of the final screen (2026-12-11); raw `sdmc:/mem_probe.log` still to be pulled |
+
+The hardware output agrees line-for-line with `out/mem-probe-host/host-reference.log`
+on every published capacity value. This confirms the probe's portable core and the
+64 MiB / 48 MiB arena hypothesis on real hardware. It **does not** complete M04:
+the gameplay pointer trace is still required, and this result says nothing about
+the renderer.
+
+### HIL-003 — NVK V01/V02: NOT RUN
+
+Pending the next NXlink deployment. It requires application memory mode and the
+12 MB probe; classification will follow `switch/experiments/nvk-smoke/README.md`.

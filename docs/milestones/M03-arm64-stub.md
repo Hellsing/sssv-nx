@@ -325,7 +325,7 @@ console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
 | Boot with HIL additions | **FAIL** — `2001-0132 (0x10801)` in `am` on FW 22.5.0; evidence preserved, **B00** baseline restored |
 | B00 boot | **PASS** (hardware, 2026-12-11) |
 | B01 candidate | built and measured (`.bss` 2,399,592 vs 6,526,232 stock); **not installed** |
-| Hardware results | **none** — no test NRO has run; V01/V02 remain AWAITING_HARDWARE |
+| Hardware results | **HIL-002 memory probe PASS on hardware (78/78, capacities match the host reference)**; NVK V01/V02 remain AWAITING_HARDWARE |
 
 **Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work
 into T05a (driver V01–V05 feasibility) and T05b (RT64/plume Vulkan platform integration), and change

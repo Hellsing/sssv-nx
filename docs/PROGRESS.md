@@ -9,16 +9,15 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` · **M03 `ACTIVE`** (T05 awaiting hardware) · **HIL: B00 `PASS` (hardware)**, B01 candidate prepared, **not installed** |
-| **Last task** | 2026-12-11: B00 confirmed by the owner. nxlink audited — netloader off, probes lack `nxlinkStdio`. Built and measured 1.6.0-based candidates (B: `.bss` 2,399,592 vs stock 6,526,232). Prepared `Provision-B01.ps1` + rollback. **No probe has run** |
-| **Blocked by** | **Netloader activation (owner)** for HIL-002/003; B01 install window (SD card) |
+| **State** | M02 `DONE` · **M03 `ACTIVE`** (T05 awaiting V01/V02) · **HIL: B00 `PASS`**, **HIL-002 `PASS` (78/78)**, B01 candidate ready, not installed |
+| **Last task** | 2026-12-11: memory probe ran on hardware via Sphaira NXlink — **78 checks, 0 failures, PASS**, capacities identical to the host reference. NVK V01/V02 not yet run |
+| **Blocked by** | **NXlink restart (owner)** for the NVK probe; B01 install window (SD card) |
 
 ## Next action
 
-> **One action only:** on the console, open hbmenu in **title-override** mode (hold `R` while
-> launching a title) and start **netloader** (the `Y` entry in hbmenu), then confirm it is
-> listening. This unblocks deploying the frozen memory and NVK probes over nxlink. Do not install
-> B01 yet — the card must stay in the console for those runs.
+> **One action only:** on the console press `+` to exit the memory probe, relaunch **Sphaira via
+> title override** (hold `R` while opening a title), start **NXlink**, and say it is listening.
+> Then the 12 MB NVK V01/V02 probe can be deployed. Do not install B01 yet.
 
 ## Open blockers
 
@@ -90,7 +89,8 @@
 | 2026-12-11 | M03 | **ECC review:** `architect`, `cpp-reviewer`, `code-reviewer`; fixed a hardware-fatal `padUpdate(0)` call, a latent device-load null path, instance teardown, swapchain guards and memory-probe assertion quality |
 | 2026-12-11 | HIL | **Console harness prepared:** SD card identified (`D:`, FAT32) and provisioned after backup; sys-autopilot 1.6.0 installed (auth on); standalone GDB stub enabled on 22225 from 1.12.2 source evidence; three frozen probes deployed and hashed on-card; SysDVR v6.3 staged but deferred. Added restricted MCP adapter (`hil_switch_*`, 17 tools), CLI, deterministic image oracle, rollback dry-run 8/0, project skill + hardware-tester agent. **No hardware result** |
 | 2026-12-11 | HIL | **Boot incident:** first boot fataled `2001-0132 (0x10801)` in `am` on FW 22.5.0 before any test NRO. Fatal + crash reports recovered; `0x10801` verified LimitReached; leading cause sys-autopilot Pool 2 demand (upstream #30). **B00** applied: boot2 flag quarantined, settings restored byte-identical (`DC87C2CC…`), all other sysmodules unchanged, NRO hashes unchanged. Awaiting physical boot |
-| 2026-12-11 | HIL | **B00 PASS** (owner). Netloader off; probes use `consoleInit` only (no `nxlinkStdio`). Built candidates from pinned 1.6.0: B (1 MiB heap/64 KiB chunk) `.bss` **2,399,592**; B2 (512 KiB) **1,875,304**; A (PR #30 head, 1.5.0 base) **1,839,672**; stock **6,526,232**. NPDM identical, rebuild deterministic. `Provision-B01.ps1` + rollback prepared; **not deployed** |
+| 2026-12-11 | HIL | **B00 PASS** (owner). Netloader off; probes use `consoleInit` only (no `nxlinkStdio`). Built candidates from pinned 1.6.0: B (1 MiB heap/64 KiB chunk) `.bss` **2,399,592**; B2 (512 KiB) **1,875,304**; A (PR #30 head, 1.5.0 base) **1,839,672**; stock **6,528,360**. NPDM identical, rebuild deterministic. `Provision-B01.ps1` + rollback prepared; **not deployed** |
+| 2026-12-11 | HIL | **HIL-002 PASS on hardware:** memory probe via Sphaira NXlink, `checks=78 failures=0`, arena 50,331,488 B, 383/23 block counts — identical to the host reference. Evidence: owner photo; `sdmc:/mem_probe.log` pending. NVK V01/V02 not run |
 
 ---
 

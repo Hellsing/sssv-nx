@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile (stub) | `BLOCKED` | M03-T05 renderer gate — owner decision | Stub NRO ✅ · runtime libs ✅ · interface decision ✅ (ADR 0002) · full RT64 matrix ✅ · **renderer gate open** |
+| M03 | ARM64 compile (stub) | `AWAITING_HARDWARE` | **V01/V02 hardware test** (owner) | Stub NRO ✅ · runtime libs ✅ · interface decision ✅ (ADR 0002) · full RT64 matrix ✅ · **V01/V02 + memory NRO built, not run** · V03/V04 static fixtures ✅ |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |
@@ -38,8 +38,8 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | Blocker | Affects | Owner |
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
-| **T05 renderer gate** — RT64 has no `DEKO3D` shader format, no HLSL→GLSL stage, and a 23-vs-16 descriptor-slot mismatch; the NVK-first reassessment is recorded but not accepted | M03 → M04/M05 | **user** |
-| **NVK driver dependency approval** — no `libvulkan.a`, no MSYS2/Rust/LLVM host tools; V01/V02 source is ready but unbuilt | M03/M04 | **user** |
+| **V01/V02 hardware test** — `nvk-smoke.nro` and `mem-probe.nro` are built and hashed; neither has run on a console | M03 → M04/M05 | **user** |
+| **Option A prerequisites** — MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd; exact request recorded | M03 production candidate | **user** |
 
 ## M00 retrospective
 

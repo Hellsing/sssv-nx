@@ -7,135 +7,127 @@ Overwritten each handoff. Not a log.
 ## Where we are
 
 **M02 `DONE`** — accepted 2026-12-10 with two waivers. **M01 `DONE`**. **M03 `ACTIVE`** — T01–T04
-done, **ADR 0002 accepted (D-16)**, **T05's matrix complete and T05 stopped at its renderer gate.**
-
-The **T05 recovery investigation is complete**: the comparative renderer reassessment is at
-[`m03/t05/renderer-reassessment.md`](m03/t05/renderer-reassessment.md), ADR 0003 is **proposed, not
-accepted**, and the isolated V01/V02 probe source is at
-`switch/experiments/nvk-smoke/`. **No driver was installed and no hardware was run.** T05 is blocked
-on the driver dependency approval (reassessment §17), not on more source reading.
+done, **ADR 0002 accepted (D-16)**. **T05 is at the V01/V02 hardware gate**: two NROs are built and
+hashed, but **no hardware has been run**. Option A is pinned and **blocked on an explicit
+prerequisite approval**.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, `origin` =
-`https://github.com/Hellsing/sssv-nx.git` (**public**, D-14).
+`https://github.com/Hellsing/sssv-nx.git` (**public**, D-14). Starting checkpoint for this session was
+`7d162948ec3d404f3e12b10271594d0a76564a9a`.
 
-Frozen M01 artifact: `out/smoke/sssvnx-smoke.nro`, 215,237 bytes, SHA-256
-`dc28e3995940e570b8665834899c2cdcbe8000df057ea05c6087d93f711f4cd1`, built from `d35a8ee`.
+Frozen M01 artifact: `out/smoke/sssvnx-smoke.nro`, 215,237 B, SHA-256
+`dc28e3995940e570b8665834899c2cdcbe8000df057ea05c6087d93f711f4cd1`, from `d35a8ee`.
 
 Upstream checkout (disposable, never pushed): `C:\Users\laris\OneDrive\Dokumente\SSSV-upstream` @
-`a4dbfe4`. N64Recomp clone: `C:\tools\sssv-m02\n64recomp` @ `81213c18`. Tool assets:
-`C:\tools\sssv-m02\` (`xxhsum`, `n64-toolchain`, `logs`). NVK research checkouts live under
-`C:\tools\sssv-m03\nvk-research\` (untracked).
+`a4dbfe4`. N64Recomp: `C:\tools\sssv-m02\n64recomp` @ `81213c18`. NVK research: `C:\tools\sssv-m03\`
+(`nvk-research`, `nvk-sdk`, `logs`), all untracked.
 
-## What changed in the last session
+## The two hardware artifacts
 
-1. **Six ECC specialist sessions plus one adversarial `code-reviewer` pass** (architect ×2,
-   cpp-reviewer ×2, cpp-build-resolver, docs-lookup, code-reviewer) reconstructed the WaveRace
-   RT64/NVK mechanism, audited RT64's Vulkan requirements, compared three driver candidates,
-   reassessed the deko3d fallback and traced the N64ModernRuntime memory model. All findings are in
-   the reassessment; the primary session re-checked the load-bearing claims and rejected one
-   reviewer premise (Vulkan has no separate per-stage texel-buffer limits).
-2. **The deko3d G2 claim was corrected.** `tools/deko3d_glsl.py` **does exist** at
-   `sa2-nx/tools/deko3d_glsl.py` (22,586 B) and `_opt.py` (164,988 B); the T05 gate searched only
-   the plume and uam trees. The tool is GPL-3.0 and its input contract is Renut's, not RT64's, so
-   G2 is narrowed, not solved.
-3. **G3 was corrected and scoped.** The raster set has 23 storage-buffer-class ranges; the RSP set
-   has **21**, and the deko3d layout builder counts formatted buffers as SSBO slots. Under Vulkan,
-   NVK's per-stage limit is `1<<20` and the active MVP shaders declare only 5–9 storage buffers.
-   **G3 is a deko3d property, not a Vulkan/platform property.**
-4. **The memory model was re-derived.** `recomp.cpp` commits **512 MiB**, not 8 MiB; the 4 GiB
-   reservation is the sign-extended 32-bit space, not physical RAM. A local scan (not committed;
-   exact game addresses withheld as ROM-derived) found SSSV's generated code inside the 8 MiB RDRAM
-   window; the patch area and heap base are runtime constants. **64 MiB** is the supported-hypothesis
-   recommendation; 128 MiB matches the RT64 reference. Goemon reports 512 MiB does not run in applet
-   mode; SSSV's exact ceiling awaits the pointer trace, so this is **HARDWARE TEST REQUIRED**.
-5. **The V01/V02 probe source was prepared and host-compiled.** `SmokeTest.cpp` (MIT reference,
-   `danfromtico/vulkan-smoke-test-switch` @ `a4c8de2`) plus original `v01_caps.cpp` pass
-   `aarch64-none-elf-g++ -fsyntax-only` **and** `-c -O2` with the project arch flags. No link and no
-   hardware run.
-6. **Nothing was vendored, no dependency was downloaded, no production patch was applied, no pin
-   moved.** The RT64 pin, runtime pin and all frozen artifacts are unchanged.
+| Probe | NRO | Size | SHA-256 | Status |
+|---|---|---|---|---|
+| V01/V02 NVK | `out/nvk-smoke/nvk-smoke.nro` | 11,993,144 B | `936C3CFBC745B1C1305B0F27DCCFACAE07B1C02AA2F867EAE6E996178CAA4BAD` | **AWAITING_HARDWARE** |
+| Memory | `out/mem-probe/mem-probe.nro` | 241,720 B | `1BD755304C3FECF3EBFA09BC802A71BF323CA5B1D33FFF4D430E5B0CB21C4BD2` | **AWAITING_HARDWARE** |
+
+Both launch in **title override** mode. Instructions and pass criteria:
+`switch/experiments/nvk-smoke/README.md`, `switch/experiments/mem-probe/README.md`.
+
+## What changed in this session
+
+1. **Option P was acquired and verified.** Tarball `4AB244F9…52AF86` (3,091,612 B) and
+   `libvulkan.a` `FF65A74B…737D26` (27,235,516 B) both match the published values. Extracted to
+   `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1` (untracked).
+2. **A packaging gap was fixed without a new dependency.** The tarball omits `include/vk_video`,
+   which its own `vulkan_core.h` includes unconditionally. A version-matched overlay from the pinned
+   `nxvk` 25.0.7 tree (`96e6e7b`) is at `…\25.0.7-r1-compat\include`. The two `vulkan_core.h` files
+   are line-for-line identical; only line endings differ.
+3. **The archive is an ICD, not a loader.** It exports only `vkGetInstanceProcAddr`, the four ICD
+   entries and `vk_common_GetDeviceProcAddr`. `vk_dispatch.{h,cpp}` (original, probe-only) resolves
+   the entry points a loader would provide; the MIT reference source stays otherwise unchanged.
+4. **The V01/V02 NRO links** against the verified archive and produces the capability report.
+5. **The memory probe is built and the host reference passes 78/78 checks.** Key measurements: 48 MiB
+   arena; o1heap power-of-two rounding yields **23.94 MiB payload for 64 KiB requests** and
+   **23.00 MiB for 1 MiB requests**; KSEG1/KSEG2 aliases are outside a 64 MiB backing; the raw
+   `MEM_*` accessors have no bounds check.
+6. **V03/V04 static fixtures exist.** 62 pinned SPIR-V blobs and 28 declared descriptor sets parsed.
+   The fixture reproduces **23** raster storage-class ranges (19 SSBO + 4 storage texel), **21** RSP
+   (9 SSBO + 12 uniform texel) and the 8,192-descriptor variable array. V03/V04 hardware is
+   **NOT BUILT / NOT TESTED** — gated on V01/V02.
+7. **Option A is pinned but blocked.** `mesa-switch` @ `4a04094` is checked out; the host lacks
+   MSYS2 clang64/LLVM, meson/ninja/flex/bison, the Rust `aarch64-unknown-linux-gnu` target and the
+   Switch zlib/expat/zstd portlibs. Exact request:
+   [`m03/t05/option-a-requirements.md`](m03/t05/option-a-requirements.md).
+8. **Three ECC reviews ran and their findings were applied.** `code-reviewer` found a hardware-fatal
+   `padUpdate(0)` null call in the memory probe; `cpp-reviewer` found a latent null-call path when
+   device entry-point loading fails; `architect` found the 66-vs-67 conditional range and the RSP
+   descriptor-type mislabel. All are fixed; the probe NRO and V01/V02 NRO were rebuilt and rehashed.
 
 ## The one thing to know
 
-**NVK is an investigation priority, not an accepted architecture.** The strongest new evidence is
-that RT64's Vulkan backend and all 56 SPIR-V shaders already exist at the SSSV pin, and that the
-23-vs-16 descriptor problem is a deko3d limit rather than a Vulkan one. The strongest remaining
-risk is the driver: Mesa does not list Tegra/GM20B as supported, NVK's own source says
-`/* Tegra is not currently supported */`, and the Switch port bypasses the conformance gate under
-`#ifndef __SWITCH__`. **No hardware has been run.** V01/V02 only prove bring-up; V03/V04 are the
-real RT64 resource/shader gate.
+**Nothing here is a hardware result.** The NROs prove linkage and build reproducibility only. V01/V02
+must run before V03/V04 or any RT64 integration. Option P proves the platform mechanism only; a
+second V01 run on the production 26.x candidate is required. **Option A is not disqualified by an
+Option P failure, and Option P success does not verify Option A.**
 
-Second trap: **do not measure RT64 at C++20.** It is a C++17 target. At C++20 it produces a
-`char8_t` family *and* a GCC 16.1.0 internal compiler error in `rt64_dynamic_libraries.cpp` that is a
-compiler defect, not a source problem.
+Second trap: **the driver hides the GPU by default.** NVK enumerates only conformant discrete
+Turing–Ada parts unless `NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1` is set. The jhuz0 archive sets it from
+a constructor with `overwrite=0`; a zero-device result is a driver/packaging failure, not a probe bug.
 
-Third trap, inherited: the global `make` is Embarcadero 37.0; use GNU make by absolute path. N64Recomp
-does **not** normalise ROM byte order. `clang-cl` is the only missing desktop compiler.
+Third trap, inherited: **do not measure RT64 at C++20.** It is a C++17 target; C++20 produces a
+`char8_t` family *and* a GCC 16.1.0 internal compiler error in `rt64_dynamic_libraries.cpp`.
 
-Fourth trap, new: Windows PowerShell 5.1 rewrites a native process's stderr into `ErrorRecord` text,
-which silently truncates compiler diagnostics at the first colon. The matrix runner therefore drives
-`System.Diagnostics.Process` directly. Do not "simplify" it back to `& $exe 2>&1`.
+Fourth trap, inherited: the global `make` is Embarcadero 37.0; use GNU make by absolute path.
+`clang-cl` is the only missing desktop compiler. PowerShell 5.1 truncates native stderr at the first
+colon; drive `cmake --build` through `cmd.exe` redirection.
 
 ## What is not done
 
-- **V01/V02** — source exists and compiles; **not built, not run**. Blocked on the driver approval.
-- **V03/V04/V05** — RT64 resource/shader/performance tests; not started.
-- **M03 T05** — still blocked at the renderer gate; the deko3d patch set is not frozen.
+- **V01/V02** — NRO built; **not run**. The next mandatory gate.
+- **Memory probe** — NRO built; **not run**. Independent of V01/V02.
+- **V03/V04/V05** — static fixtures only; hardware probes not built. Gated on V01/V02.
+- **Option A** — blocked on approval; no build attempted.
 - **M03 T06–T07** — full stub link, symbol audit, docs, closure.
-- **M04** — RDRAM allocation: replace the failing `mman` shim with a `__SWITCH__` 64 MiB heap
-  allocation; see reassessment §9.
+- **ADR 0003 governance gap** — if accepted, it must explicitly supersede ADR 0002's **backend**
+  row (the interface decision can stand); otherwise two accepted ADRs would name different backends.
+- **M04** — RDRAM allocation; the 64 MiB hypothesis now has a host reference and a hardware probe,
+  but the gameplay pointer trace is still required.
 - M11 license request — deferred by decision; do not chase.
 
 ## Immediate next action
 
-The owner approves the consolidated dependency request in
-[`m03/t05/renderer-reassessment.md`](m03/t05/renderer-reassessment.md) §17. **Option A**
-(`mesa-switch` @ `4a04094`, MIT, the WaveRace lineage) is the first architecture candidate;
-**Option P** (MIT prebuilt NVK 25.0.7, published SHA-256, `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1\`)
-is an optional, faster bring-up probe. After approval, build `switch/experiments/nvk-smoke` and run
-V01/V02 on hardware. **Do not** implement V03/V04, integrate RT64, freeze the deko3d patch set, or
-accept ADR 0003 first.
+The owner runs `out/nvk-smoke/nvk-smoke.nro` on the physical Switch in title override mode and
+returns the console log plus `sdmc:/SmokeTest-trace.log`. The primary session then marks V01/V02
+`PASS`/`FAIL`/`INCONCLUSIVE` against §V01/V02 of the probe README. **Do not** build V03/V04, integrate
+RT64, freeze the deko3d patch set, or accept ADR 0003 before that.
 
 ## What T05 established (do not re-derive)
 
-- 81 in-scope RT64 units; **54 compile clean** for `aarch64-none-elf` at C++17. The whole of
-  `render/`, `preset/`, `rhi/` and `shared/` is clean.
-- The include-path substitution is **load-bearing and measured**: 54 clean with the vendored sa2-nx
-  interface, 23 with RT64's own. The 31-unit delta is exactly the interface category.
-- 674 warning lines deduplicate to **17 distinct warnings; 2 in RT64's own code**. The other 672 are
-  one `-Wcast-user-defined` family from `hlslpp/include/hlsl++/dependent.h`.
-- `plume_deko3d*` **is** MIT — `sa2-nx/THIRD_PARTY_NOTICES.md:29` grants it at repository level.
-  uam is zlib + Mesa-MIT + MPL-2.0 patches, and both the zlib and MIT texts **are** present in
-  `uam/LICENSE`; only the MPL text is absent, and this repo already carries it.
+- **Option P is a packaging of nxvk 25.0.7**, MIT. It is a probe, not a production dependency.
+- **The 23-vs-16 descriptor problem is a deko3d limit.** The declared RT64 layouts are 23 and 21
+  storage-class ranges; NVK's per-stage limits are `1<<20`, and the active shaders use far fewer.
+- **The deko3d G2 claim is narrowed, not solved.** `sa2-nx/tools/deko3d_glsl.py` exists but its input
+  contract is Renut's, not RT64's.
+- **The runtime memory recommendation is 64 MiB** (supported hypothesis). o1heap payload is about
+  half the arena for power-of-two-sized requests; the pointer trace remains the ceiling test.
 
 ## What T04 established (do not re-derive)
 
-- The two plume interfaces are **not divergent forks**. The sa2-nx copy is a strict **superset**:
-  virtuals 123→128 (+5/−0), enums 263→273 (0 removed), structs 80→81, **0 of 115 shared signatures
-  changed**. All five added virtuals have default bodies.
-- RT64's own interface **cannot compile for `__SWITCH__`** — it ends in
-  `static_assert(false, "RenderWindow was not defined for this platform.")`. Strategy A as
-  originally worded ("keep the RT64 pin untouched") is unattainable.
-- With the sa2-nx interface, **0** diagnostics name plume across 9 renderer TUs. With RT64's
-  interface the same TUs fail only on the `RenderWindow` cascade.
-- `plume_deko3d` vs RT64's interface: 18 distinct missing entities. vs sa2-nx: exit 0.
-- `plume_deko3d` uses `uam_api.h`, not `uam.exe`; uam must be vendored as a static library and is
-  **not reentrant** (single compile thread).
-- `RenderCommandSemaphore` / empty `RenderSwapChain::wait()` are explained by construction: one
-  queue, `presentWait` defaults to `false` (`plume_render_interface_types.h:1790-1791`). Static
-  reading only; M05 confirms at runtime.
+- The two plume interfaces are a strict **superset** relation, not divergent forks: +5/−0 virtuals,
+  0 removed enums/structs, 0 of 115 shared signatures changed.
+- RT64's own interface **cannot compile for `__SWITCH__`** (`RenderWindow` static_assert).
+- With the sa2-nx interface, **0** diagnostics name plume across 9 renderer TUs.
+- `plume_deko3d` requires `uam_api.h`, not `uam.exe`; uam must be vendored as a static library.
+- `RECOMP_FUNC_WEAK` is absent but unnecessary at this pin (suffixed patch symbols).
 
 Full evidence: `docs/m03/t04/interface-spike.md`; corrections: ADR 0002 §Revision record.
 
 ## Constraints to carry forward
 
 - Build tree stays in OneDrive (D-1). The OneDrive client is not running on this host (D-12), but
-  re-check each session.
-- `L:` is a network backup share. No build tree or toolchain there, and its address is not to be
-  re-recorded.
+  re-check each session. The proposed Option A 10 GB build tree is a separate location decision.
+- `L:` is a network backup share. No build tree or toolchain there.
 - Do not re-add `C:\devkitPro\msys2\usr\bin` to the global PATH (T03 deviation 2).
 - Public **source** only (D-14): docs, tooling, stub, GPL-3.0 runtime patches. Never binaries/`.nro`,
-  releases, ROM data, ROM-derived files, `SSSV_Recomp` code, or GLideN64. See
-  `docs/licensing/position.md` §4.
+  releases, ROM data, ROM-derived files, `SSSV_Recomp` code, or GLideN64.
 - The environment holds live API credentials. Never paste environment dumps into transcripts, and
   never record a credential name plus its status in a public document.

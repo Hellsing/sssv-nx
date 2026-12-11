@@ -88,7 +88,7 @@ SSSVRecompiled.nro / .elf
 | T02 | `switch/` CMake root + libnx stub `.nro` | T01 | **done** |
 | T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
 | T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **done** — ADR 0002 accepted (D-16) |
-| T05 | deko3d backend + uam shader path | T04 | **blocked at renderer gate** — matrix done, decision required |
+| T05 | deko3d backend + uam shader path | T04 | **blocked at hardware gate** — V01/V02 + memory probe built; owner hardware run required |
 | T06 | Full link with stub entrypoint + symbol audit | T03/T05 | yes |
 | T07 | Docs, corrections, closure | all | user accepts |
 
@@ -277,7 +277,8 @@ for a vendoring reason. Three blockers were verified against the pinned source:
 Full evidence and the three options: [`../m03/t05/integration-gate.md`](../m03/t05/integration-gate.md).
 Steps 2–7 below are **not** started: no vendoring, no patch set frozen, no uam.
 
-**T05 recovery (2026-12-10).** A comparative renderer reassessment was run after the owner
+**T05 recovery (2026-12-10).** *(Historical; the 2026-12-11 execution record below supersedes the
+status sentence.)* A comparative renderer reassessment was run after the owner
 identified a public RT64/Vulkan/NVK Switch port. It is recorded in
 [`../m03/t05/renderer-reassessment.md`](../m03/t05/renderer-reassessment.md); ADR 0003 is
 **proposed, not accepted**. It corrects G2 (`sa2-nx/tools/deko3d_glsl.py` exists; its input
@@ -285,6 +286,28 @@ contract is Renut's) and scopes G3 as a deko3d limit rather than a Vulkan limit.
 V01/V02 probe source is `switch/experiments/nvk-smoke/`; it compiles host-side but was **not
 linked or run**. T05 remains **BLOCKED**, now on the driver dependency approval in reassessment
 §17. No dependency was installed; no RT64 patch was applied; no pin moved.
+
+**T05 execution — NVK feasibility (2026-12-11, owner-approved).** The owner approved Option A as the
+primary candidate and Option P as a bounded probe. Starting checkpoint `7d16294`; working tree clean.
+
+| Item | Result |
+|---|---|
+| Option P tarball | `nvk-switch-25.0.7.tar.xz`, 3,091,612 B, SHA-256 `4AB244F9…52AF86` — **matches published** |
+| Option P archive | `lib/libvulkan.a`, 27,235,516 B, SHA-256 `FF65A74B…737D26` — **matches published** |
+| Packaging gap | tarball omits `include/vk_video`; its `vulkan_core.h` includes it unconditionally. Version-matched overlay staged from `nxvk` 25.0.7 `96e6e7b`; `vulkan_core.h` identical line-for-line (line endings only). No new dependency |
+| ICD/loader finding | the archive exports only `vkGetInstanceProcAddr`, the four ICD entries and `vk_common_GetDeviceProcAddr`. Direct entry points are absent. An original loaderless dispatch (`vk_dispatch.{h,cpp}`) resolves them; it is probe-only |
+| V01/V02 NRO | `out/nvk-smoke/nvk-smoke.nro`, **11,993,144 B**, SHA-256 `936C3CFB…CAA4BAD` — **BUILT, AWAITING_HARDWARE** |
+| Memory probe NRO | `out/mem-probe/mem-probe.nro`, **241,720 B**, SHA-256 `1BD75530…21C4BD2` — **BUILT, AWAITING_HARDWARE** |
+| Memory host reference | 78/78 checks PASS; 48 MiB arena; 383×64 KiB payload 23.94 MiB; 23×1 MiB payload 23.00 MiB; KSEG1/KSEG2 outside 64 MiB; raw `MEM_*` unchecked |
+| Reproducibility | clean rebuild in the recorded build directory reproduces both NRO hashes exactly; a different directory changes the linker build-id at offset `0x40` |
+| ECC review | `cpp-reviewer`, `code-reviewer`, `architect`; fixed a hardware-fatal `padUpdate(0)` null call, a latent null-call path after device-load failure, instance teardown, swapchain entry-point guard, and assertion quality in the memory probe |
+| V03 static fixtures | 62 pinned SPIR-V blobs parsed; 28 declared descriptor sets parsed. Reproduces **23** storage-class raster ranges (19 SSBO + 4 storage texel), **21** RSP (9 SSBO + 12 uniform texel), 8,192-image variable array |
+| V03/V04 hardware | **NOT TESTED / NOT BUILT** — gated on V01/V02 per reassessment §18 |
+| Option A | source pinned at `4a04094`; **BLOCKED ON APPROVAL** — [`../m03/t05/option-a-requirements.md`](../m03/t05/option-a-requirements.md) lists the exact MSYS2/LLVM/Rust/portlib set |
+| Production integration | none; deko3d remains the fallback; ADR 0003 remains proposed |
+
+The first hardware gate is V01/V02 on `nvk-smoke.nro`; the memory probe is an independent second
+artifact and does not block V01/V02. Neither artifact has been run on a console.
 
 **Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work
 into T05a (driver V01–V05 feasibility) and T05b (RT64/plume Vulkan platform integration), and change
@@ -412,5 +435,14 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 | 2026-12-10 | T05 | `rt64_descriptor_sets.h:216-285` counted; `plume_deko3d_commands.cpp:1248-1252,1196-1216` | **G3** — 23 storage ranges vs 16 slots; one image table per command buffer |
 | 2026-12-10 | T05 | `sa2-nx/THIRD_PARTY_NOTICES.md:29-30` read | `plume_deko3d*` MIT confirmed at repository level; "no grant" claim rejected |
 | 2026-12-10 | T05 | AArch64 link probe for `pthread_setname_np` | declared under `_GNU_SOURCE`, **absent from every archive** — link failure, not a shortcut |
+| 2026-12-11 | T05 | `Get-FileHash nvk-switch-25.0.7.tar.xz -Algorithm SHA256` | `4AB244F9…52AF86` — matches published value; 3,091,612 B |
+| 2026-12-11 | T05 | `Get-FileHash lib/libvulkan.a -Algorithm SHA256` | `FF65A74B…737D26` — matches published value and shipped `.sha256`; 27,235,516 B |
+| 2026-12-11 | T05 | `aarch64-none-elf-nm --defined-only libvulkan.a`; exported-symbols list | only 5 Vulkan globals: ICD entry points + `vk_common_GetDeviceProcAddr`; direct entry points absent |
+| 2026-12-11 | T05 | `cmake --build out/nvk-smoke` with loaderless dispatch | exit 0; NRO 11,993,144 B; SHA-256 `936C3CFB…CAA4BAD`; map shows `libvulkan.a` |
+| 2026-12-11 | T05 | host `mem_probe_host.exe` | 65 checks, 0 failures; arena 48 MiB; 383×64 KiB and 23×1 MiB capacity |
+| 2026-12-11 | T05 | `cmake --build out/mem-probe` | exit 0; NRO 241,720 B; SHA-256 `1BD75530…21C4BD2` |
+| 2026-12-11 | T05 | `spirv_descriptors.py` over 62 `*.spirv.c` blobs | 22 compute / 32 fragment / 8 vertex; per-shader types/counts recorded |
+| 2026-12-11 | T05 | `rt64_layout_requirements.py` over `rt64_descriptor_sets.h` | 28 sets; raster common **23** ranges (19 SSBO + 4 storage texel); RSP **21** (9 SSBO + 12 uniform texel); texture set 8,192 |
+| 2026-12-11 | T05 | host prerequisite audit (MSYS2 packages, clang64, Rust targets, portlibs) | Option A **BLOCKED**; exact request in `docs/m03/t05/option-a-requirements.md` |
 
 Logs: `C:\tools\sssv-m02\logs` (shared with M02; M03 uses `C:\tools\sssv-m03`).

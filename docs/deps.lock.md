@@ -222,3 +222,43 @@ codegen must consume this `.z64` directly.
 - [ ] Confirm `RecompFrontend` license state — no root license file was found
 - [ ] Confirm `SSSVRecompSyms` redistribution terms
 - [x] Exact devkitPro package set recorded from `pacman -Q` at M01-T03 (`out/dkp-packages.txt`, 173 packages)
+
+---
+
+## 9. NVK driver dependencies (M03-T05)
+
+### 9.1 Option P — prebuilt bring-up probe (acquired, verified, untracked)
+
+| Item | Value |
+|---|---|
+| Repository | `https://github.com/jhuz0/nvk-switch` |
+| Release | `nvk-switch-mesa-25.0.7-r1` |
+| Asset | `nvk-switch-25.0.7.tar.xz`, 3,091,612 B |
+| Published and measured SHA-256 | `4AB244F982DC078AAFF8C58640D7CF8A0F3AB43BBF2DAADFD00C02FBF352AF86` — **match** |
+| `lib/libvulkan.a` | 27,235,516 B; `FF65A74B46FE749F6BE73EAC3C8968D70E312C7646F815F26B69F4AA35737D26` — **match** |
+| Headers | Vulkan 1.3 `VK_HEADER_VERSION 305`; `include/vulkan` complete except the packaging gap below |
+| Local location | `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1\` (untracked) |
+| Licence | MIT packaging + Mesa MIT + nxvk MIT + expat MIT; `NOTICE.md` is authoritative |
+| Role | **Probe only.** Not a production dependency |
+| Verification | `Get-FileHash … -Algorithm SHA256` on the tarball and `lib/libvulkan.a`; both were run on 2026-12-11 and matched |
+
+**Packaging gap (verified):** the tarball omits `include/vk_video/`, while its own
+`vulkan_core.h` includes `vk_video/vulkan_video_codec_h264std.h` unconditionally. A version-matched
+overlay is staged at `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1-compat\include\vk_video\`, copied from
+the pinned `nxvk` 25.0.7 source tree `96e6e7bb05bdd9ca2fb6055b730e7ce36ed3e03d`. The tarball's
+`vulkan_core.h` and that tree's copy are line-for-line identical (21,298 lines; SHA-256 differs
+only because of line endings). No new dependency was acquired.
+
+### 9.2 Option A — production-candidate source build (pinned, not built)
+
+| Item | Value |
+|---|---|
+| Repository | `https://github.com/danfromtico/mesa-switch` |
+| Commit | `4a04094393d9e0521cf30c377086e339767c3a0f` (Mesa 26.3.1) |
+| Licence | MIT |
+| Local source checkout | `C:\tools\sssv-m03\nvk-research\mesa-switch-4a04094\` (untracked) |
+| Build status | **BLOCKED ON APPROVAL** — exact prerequisites in [`m03/t05/option-a-requirements.md`](m03/t05/option-a-requirements.md) |
+| Role | Production candidate, conditional on V01-V05 |
+
+The commit is a full 40-character hash; the repository publishes no tags or release assets. The
+local checkout is shallow (`--depth 1`) and is identified by `git rev-parse HEAD`.

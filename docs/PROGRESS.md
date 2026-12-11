@@ -9,26 +9,26 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T04 done; **T05 blocked at its renderer gate**) |
-| **Last task** | M03-T05 recovery: NVK-first comparative renderer reassessment recorded; V01/V02 probe source prepared; **no hardware run** |
-| **Blocked by** | **T05 renderer gate + driver dependency approval** ([`renderer-reassessment.md`](m03/t05/renderer-reassessment.md)); RDRAM allocation (M04); no license reply (M11 only) |
+| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T04 done; **T05 at the V01/V02 hardware gate**) |
+| **Last task** | M03-T05 execution: Option P driver verified; V01/V02 NRO + separate memory-probe NRO built; V03/V04 static fixtures prepared; Option A dependency request written. **No hardware run** |
+| **Blocked by** | **V01/V02 hardware test (owner)**; Option A prerequisites (approval); RDRAM allocation (M04) |
 
 ## Next action
 
-> **One action only:** owner approves the consolidated dependency request in
-> [`docs/m03/t05/renderer-reassessment.md`](m03/t05/renderer-reassessment.md) §17. **Option A**
-> (`mesa-switch` @ `4a04094`, MIT, the WaveRace lineage) is the first architecture candidate;
-> **Option P** (MIT prebuilt NVK 25.0.7 at `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1\`) is an optional,
-> faster bring-up probe. After approval, build `switch/experiments/nvk-smoke` and run V01/V02 on
-> hardware. **Do not** implement V03/V04, integrate RT64, freeze the deko3d patch set, or accept
-> ADR 0003 before that.
+> **One action only:** owner runs `out/nvk-smoke/nvk-smoke.nro` (SHA-256
+> `936C3CFBC745B1C1305B0F27DCCFACAE07B1C02AA2F867EAE6E996178CAA4BAD`) on the physical Switch in
+> **title override** mode and returns the console log, `sdmc:/SmokeTest-trace.log` and
+> `sdmc:/nvk-v01-caps.log`. This is the V01/V02 gate; do not open V03/V04 or integrate RT64 before
+> it passes. The separate memory probe (`out/mem-probe/mem-probe.nro`) may be run in the same
+> session; it does not gate V01/V02.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| NVK driver dependency approval | M03/M04 | user | No `libvulkan.a`; no MSYS2/Rust/LLVM host tools; see §17 of the reassessment |
-| RDRAM allocation | M04 | agent | M03 links with a failing `mman` shim; 64 MiB `__SWITCH__` heap allocation is the supported hypothesis (128 MiB reference value); the gameplay pointer trace is still required per reassessment §9 |
+| V01/V02 hardware test | M03 | user | NRO built and hashed; no console run yet. See `switch/experiments/nvk-smoke/README.md` |
+| Option A prerequisites | M03 | user | MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd. Exact request in `docs/m03/t05/option-a-requirements.md` |
+| RDRAM allocation | M04 | agent | 64 MiB hypothesis; host reference passes 78/78; hardware probe built. The gameplay pointer trace is still required per reassessment §9 |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
 ## Decisions on record
@@ -55,6 +55,7 @@
 | D-18 | **Architecture reaffirmed: stay on static recompilation.** The owner reassessed whether the matching decompilation (`mkst/sssv`) should become the production foundation and decided **no** — it still targets MIPS/VR4300, the 32-bit N64 ABI, big-endian data and libultra; its NON_MATCHING mode is not a native ARM64 source port, and switching would add 64-bit, pointer-layout, endianness, asset, overlay and system-integration work without removing the F3DEX/S2DEX rendering problem. `mkst/sssv` is a **technical reference only**, never a production codebase. ADR 0001 and ADR 0002 reaffirmed, not rewritten | 2026-12-10 |
 | D-19 | **T05 compile matrix recorded** (81 in-scope RT64 units: 54 clean / 27 failing at C++17; 3 root causes). Corrections: `char8_t` patch **withdrawn** (C++20 artifact — RT64 declares C++17), `-fno-exceptions` was a probe artifact, `sys/mman.h` added to the residual list, two hidden `static_assert`s found in `rt64_application_window.cpp`. **Renderer gate raised:** RT64 has no `DEKO3D` shader format, no HLSL→GLSL stage, and its descriptor layout needs 23 storage slots where 16 exist — none of which compile flags or vendoring can fix. T05 stops pending the owner's decision | 2026-12-10 |
 | D-20 | **T05 recovery: NVK-first investigation.** Owner direction: reassess RT64 → Vulkan → Mesa NVK against the WaveRace RT64/NVK evidence; retain deko3d as fallback; no source-port migration; no M00–M02 reopening; no master-plan rewrite. Investigation recorded in [`renderer-reassessment.md`](m03/t05/renderer-reassessment.md); ADR 0003 is **proposed, not accepted**. G3 corrected to a deko3d-only limit; **no hardware test run**; driver dependency approval is the next gate | 2026-12-10 |
+| D-21 | **T05 execution: Option P acquired as a probe only.** Both published SHA-256 values verified (tarball `4AB244F9…`, `libvulkan.a` `FF65A74B…`). The archive is an ICD, not a loader; an original loaderless dispatch was written. V01/V02 NRO `936C3CFB…` and memory-probe NRO `1BD75530…` are built and hashed. **No hardware run; no production integration; ADR 0003 still proposed.** Option A is pinned but blocked on an explicit prerequisite approval | 2026-12-11 |
 
 ## Session log
 
@@ -81,6 +82,10 @@
 | 2026-12-10 | gov | **D-15 / D-16 / D-17:** histogram withdrawn; ADR 0002 revised and accepted; `LICENSES/` + `THIRD_PARTY_NOTICES.md` + dated patch notices added; two personal-infrastructure disclosures redacted. Compliance findings and T05 scope recorded in M03 |
 | 2026-12-10 | M03 | **T05 gate:** full RT64 matrix recorded (`docs/m03/t05/compile-matrix.md`) — 81 in-scope units, 54 clean / 27 failing at C++17 under the real defines; include-path precedence proved worth 31 units; warnings deduplicated 674→17 (2 in RT64's own code). Three corrections to the accepted patch list. Renderer gate raised: shader-format, HLSL→GLSL and descriptor-capacity blockers verified against source; T05 stopped for owner decision |
 | 2026-12-10 | M03 | **T05 recovery:** six ECC specialist investigations plus one adversarial `code-reviewer` pass; WaveRace RT64/NVK mechanism reconstructed; 56 SPIR-V blobs and NVK feature/limit matrix verified; deko3d G2 corrected (`deko3d_glsl.py` exists) and G3 corrected to a deko3d-only limit; runtime memory recommendation 64 MiB (supported hypothesis); V01/V02 probe source compile-checked; **no hardware run, no dependency installed**. ADR 0003 proposed, not accepted |
+| 2026-12-11 | M03 | **T05 execution:** Option P tarball + archive hashes verified; packaging gap (`vk_video`) fixed with a version-matched overlay; loaderless ICD dispatch written; V01/V02 NRO built (11,993,144 B). Option A source pinned, prerequisites audited and blocked on approval |
+| 2026-12-11 | M03 | **Memory probe:** portable core + Switch NRO (241,720 B); host reference 78/78 PASS; measured 48 MiB arena and o1heap power-of-two payload halving; KSEG1/KSEG2 outside 64 MiB; raw `MEM_*` unchecked |
+| 2026-12-11 | M03 | **V03/V04 fixtures:** 62 SPIR-V blobs and 28 declared descriptor sets parsed; 23 raster / 21 RSP storage-class ranges reproduced; 8,192-image array confirmed. Static only; hardware gated on V01/V02 |
+| 2026-12-11 | M03 | **ECC review:** `architect`, `cpp-reviewer`, `code-reviewer`; fixed a hardware-fatal `padUpdate(0)` call, a latent device-load null path, instance teardown, swapchain guards and memory-probe assertion quality |
 
 ---
 

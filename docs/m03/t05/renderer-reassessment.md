@@ -741,7 +741,9 @@ that result.
 - The WaveRace driver revision is **not** reproducible from the reference repo; only its directory
   name is recorded. This is a finding, not a gap this project can close by guessing.
 - The `jhuz0` release hash was read from the GitHub release page and its asset URL was checked with
-  `Invoke-WebRequest -Method Head` (200; sizes above). No asset was downloaded.
+  `Invoke-WebRequest -Method Head` (200; sizes above). **No asset was downloaded on 2026-12-10.**
+  *2026-12-11 addendum:* the owner approved Option P and both assets were subsequently acquired and
+  hash-verified; see §21.
 - The 56-blob count is from the M02 desktop build, which used D3D12; the Vulkan backend itself was
   not exercised by the desktop baseline. V03/V04 are the first Vulkan execution tests.
 - The compile checks used the Mesa 26.3.1 headers, not the 25.0.7 probe headers. The probe tarball
@@ -791,3 +793,26 @@ The investigation did not modify the production source tree; the only new code i
 probe source under `switch/experiments/nvk-smoke/`. The documentation and that probe are part of a
 focused local evidence commit; nothing is pushed. The commit hash and final `git status --short`
 are reported in the session response.
+
+---
+
+## 21. Execution update — 2026-12-11
+
+This section is additive; §1–§20 remain the 2026-12-10 record. The owner approved Option A as the
+primary candidate and Option P as a bounded probe. No hardware was run in this session.
+
+| Item | Result | Classification |
+|---|---|---|
+| Option P tarball hash | `4AB244F982DC078AAFF8C58640D7CF8A0F3AB43BBF2DAADFD00C02FBF352AF86`, 3,091,612 B | **VERIFIED** against the published value |
+| Option P `libvulkan.a` hash | `FF65A74B46FE749F6BE73EAC3C8968D70E312C7646F815F26B69F4AA35737D26`, 27,235,516 B | **VERIFIED** against the published value and shipped `.sha256` |
+| Package completeness | `include/vk_video` omitted, but `vulkan_core.h` includes it unconditionally | **FAILED as packaged**; fixed by a version-matched overlay from `nxvk` 25.0.7 `96e6e7b` (no new dependency) |
+| Loader contract | archive is an ICD: exports only `vkGetInstanceProcAddr`, four ICD entries, `vk_common_GetDeviceProcAddr`; no direct entry points | **VERIFIED**; original loaderless dispatch added, probe-only |
+| V01/V02 NRO | `out/nvk-smoke/nvk-smoke.nro`, 11,993,144 B, SHA-256 `936C3CFBC745B1C1305B0F27DCCFACAE07B1C02AA2F867EAE6E996178CAA4BAD` | **BUILT / AWAITING_HARDWARE** |
+| Memory probe NRO | `out/mem-probe/mem-probe.nro`, 241,720 B, SHA-256 `1BD755304C3FECF3EBFA09BC802A71BF323CA5B1D33FFF4D430E5B0CB21C4BD2` | **BUILT / AWAITING_HARDWARE** |
+| Memory host reference | 78/78 checks PASS; 48 MiB arena; 383 × 64 KiB payload 23.94 MiB; 23 × 1 MiB payload 23.00 MiB | **VERIFIED on host**; hardware comparison pending |
+| V03 static fixtures | 62 SPIR-V blobs + 28 declared sets; 23 raster / 21 RSP storage-class ranges; 8,192-image array | **PREPARED / STATIC ONLY** |
+| V03/V04 hardware | not built | **NOT TESTED** — gated on V01/V02 |
+| Option A | source at `4a04094`; host prerequisites missing | **BLOCKED ON APPROVAL** — see [`option-a-requirements.md`](option-a-requirements.md) |
+
+The V01/V02 hardware result is still the decisive missing evidence. A successful build is not a V01
+pass, and a memory-probe pass would not close M04 without the gameplay pointer trace.

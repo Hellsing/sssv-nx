@@ -9,24 +9,22 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T04 done; **T05 at the V01/V02 hardware gate**) |
-| **Last task** | M03-T05 execution: Option P driver verified; V01/V02 NRO + separate memory-probe NRO built; V03/V04 static fixtures prepared; Option A dependency request written. **No hardware run** |
-| **Blocked by** | **V01/V02 hardware test (owner)**; Option A prerequisites (approval); RDRAM allocation (M04) |
+| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T04 done; **T05 awaiting console boot**) · **HIL harness `PREPARED — AWAITING_CONSOLE_BOOT`** |
+| **Last task** | HIL setup 2026-12-11: SD card identified and provisioned, sys-autopilot 1.6.0 installed, GDB stub enabled, frozen probes deployed, restricted MCP adapter + harness + rollback written. **No hardware run** |
+| **Blocked by** | **Console boot with the prepared SD card (owner)**; Option A prerequisites (approval); RDRAM allocation (M04) |
 
 ## Next action
 
-> **One action only:** owner runs `out/nvk-smoke/nvk-smoke.nro` (SHA-256
-> `936C3CFBC745B1C1305B0F27DCCFACAE07B1C02AA2F867EAE6E996178CAA4BAD`) on the physical Switch in
-> **title override** mode and returns the console log, `sdmc:/SmokeTest-trace.log` and
-> `sdmc:/nvk-v01-caps.log`. This is the V01/V02 gate; do not open V03/V04 or integrate RT64 before
-> it passes. The separate memory probe (`out/mem-probe/mem-probe.nro`) may be run in the same
-> session; it does not gate V01/V02.
+> **One action only:** owner safely ejects the SD card, inserts it into the Switch, boots the
+> existing Atmosphère environment, connects to the trusted dev network, and confirms the console
+> is up. Then resume `docs/HIL.md` §7 (C01 first). Do not open V03/V04 or integrate RT64 before
+> V01/V02 passes.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| V01/V02 hardware test | M03 | user | NRO built and hashed; no console run yet. See `switch/experiments/nvk-smoke/README.md` |
+| Console boot + network | M03 | user | SD prepared 2026-12-11; HIL harness ready. Resume at `docs/HIL.md` §7 |
 | Option A prerequisites | M03 | user | MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd. Exact request in `docs/m03/t05/option-a-requirements.md` |
 | RDRAM allocation | M04 | agent | 64 MiB hypothesis; host reference passes 78/78; hardware probe built. The gameplay pointer trace is still required per reassessment §9 |
 | License reply | M11 | user | **deferred by decision** — do not chase |
@@ -56,6 +54,7 @@
 | D-19 | **T05 compile matrix recorded** (81 in-scope RT64 units: 54 clean / 27 failing at C++17; 3 root causes). Corrections: `char8_t` patch **withdrawn** (C++20 artifact — RT64 declares C++17), `-fno-exceptions` was a probe artifact, `sys/mman.h` added to the residual list, two hidden `static_assert`s found in `rt64_application_window.cpp`. **Renderer gate raised:** RT64 has no `DEKO3D` shader format, no HLSL→GLSL stage, and its descriptor layout needs 23 storage slots where 16 exist — none of which compile flags or vendoring can fix. T05 stops pending the owner's decision | 2026-12-10 |
 | D-20 | **T05 recovery: NVK-first investigation.** Owner direction: reassess RT64 → Vulkan → Mesa NVK against the WaveRace RT64/NVK evidence; retain deko3d as fallback; no source-port migration; no M00–M02 reopening; no master-plan rewrite. Investigation recorded in [`renderer-reassessment.md`](m03/t05/renderer-reassessment.md); ADR 0003 is **proposed, not accepted**. G3 corrected to a deko3d-only limit; **no hardware test run**; driver dependency approval is the next gate | 2026-12-10 |
 | D-21 | **T05 execution: Option P acquired as a probe only.** Both published SHA-256 values verified (tarball `4AB244F9…`, `libvulkan.a` `FF65A74B…`). The archive is an ICD, not a loader; an original loaderless dispatch was written. V01/V02 NRO `936C3CFB…` and memory-probe NRO `1BD75530…` are built and hashed. **No hardware run; no production integration; ADR 0003 still proposed.** Option A is pinned but blocked on an explicit prerequisite approval | 2026-12-11 |
+| D-22 | **HIL console harness prepared on the owner's SD card** (authorized). sys-autopilot 1.6.0 installed (archive digest matches GitHub's published value) with bearer auth; Atmosphère standalone GDB stub enabled on TCP 22225 after verifying the key in the 1.12.2 source (the shipped template no longer documents it); frozen probes deployed under `/switch/sssvnx-*` with hashes re-verified on the card. SysDVR v6.3 verified and **staged, not installed**: firmware is unknown offline and a display-path mismatch risks the boot. Restricted 17-tool MCP adapter + rollback script are project-local. No firmware, bootloader, clock or save data changed. **Nothing is hardware-verified yet** | 2026-12-11 |
 
 ## Session log
 
@@ -86,6 +85,7 @@
 | 2026-12-11 | M03 | **Memory probe:** portable core + Switch NRO (241,720 B); host reference 78/78 PASS; measured 48 MiB arena and o1heap power-of-two payload halving; KSEG1/KSEG2 outside 64 MiB; raw `MEM_*` unchecked |
 | 2026-12-11 | M03 | **V03/V04 fixtures:** 62 SPIR-V blobs and 28 declared descriptor sets parsed; 23 raster / 21 RSP storage-class ranges reproduced; 8,192-image array confirmed. Static only; hardware gated on V01/V02 |
 | 2026-12-11 | M03 | **ECC review:** `architect`, `cpp-reviewer`, `code-reviewer`; fixed a hardware-fatal `padUpdate(0)` call, a latent device-load null path, instance teardown, swapchain guards and memory-probe assertion quality |
+| 2026-12-11 | HIL | **Console harness prepared:** SD card identified (`D:`, FAT32) and provisioned after backup; sys-autopilot 1.6.0 installed (auth on); standalone GDB stub enabled on 22225 from 1.12.2 source evidence; three frozen probes deployed and hashed on-card; SysDVR v6.3 staged but deferred. Added restricted MCP adapter (`hil_switch_*`, 17 tools), CLI, deterministic image oracle, rollback dry-run 8/0, project skill + hardware-tester agent. **No hardware result** |
 
 ---
 

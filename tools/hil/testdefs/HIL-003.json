@@ -1,0 +1,18 @@
+{
+  "id": "HIL-003",
+  "description": "Frozen NVK V01/V02 probe. Launch must be verified by log growth; V01/V02 classification is done against the probe README, not by this runner alone.",
+  "artifact": {
+    "path": "out/nvk-smoke/nvk-smoke.nro",
+    "sha256": "936C3CFBC745B1C1305B0F27DCCFACAE07B1C02AA2F867EAE6E996178CAA4BAD",
+    "remote": "/switch/sssvnx-nvk-smoke/nvk-smoke.nro"
+  },
+  "launch": {
+    "spec": "nvk-smoke",
+    "expectLog": "/SmokeTest-trace.log",
+    "steps": []
+  },
+  "expect": {
+    "minDistinctColors": 2
+  },
+  "timeout_s": 180
+}

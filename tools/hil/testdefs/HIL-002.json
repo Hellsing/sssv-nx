@@ -1,0 +1,21 @@
+{
+  "id": "HIL-002",
+  "description": "Frozen runtime memory probe. Contract from switch/experiments/mem-probe/README.md: host reference is 78 checks, 0 failures.",
+  "artifact": {
+    "path": "out/mem-probe/mem-probe.nro",
+    "sha256": "1BD755304C3FECF3EBFA09BC802A71BF323CA5B1D33FFF4D430E5B0CB21C4BD2",
+    "remote": "/switch/sssvnx-mem-probe/mem-probe.nro"
+  },
+  "launch": {
+    "spec": "mem-probe",
+    "expectLog": "/mem_probe.log",
+    "steps": []
+  },
+  "expect": {
+    "log": [
+      { "path": "/mem_probe.log", "contains": "[PASS]" },
+      { "path": "/mem_probe.log", "contains": "0 failures" }
+    ]
+  },
+  "timeout_s": 120
+}

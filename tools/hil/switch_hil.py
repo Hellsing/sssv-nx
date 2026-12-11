@@ -1,0 +1,331 @@
+﻿#!/usr/bin/env python3
+"""Command-line front end for the SSSVRecomp-NX Switch HIL harness.
+
+Every command prints JSON so results can be captured and diffed. Run
+`python tools/hil/switch_hil.py --help` for the command list.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hil_switch as hil  # noqa: E402
+
+DEVKIT_GDB = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-gdb.exe"
+DEVKIT_ADDR2LINE = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-addr2line.exe"
+NXLINK = r"C:\devkitPro\tools\bin\nxlink.exe"
+
+
+def emit(obj) -> None:
+    print(json.dumps(obj, indent=2, sort_keys=True))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Switch HIL harness")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status")
+    s = sub.add_parser("screenshot"); s.add_argument("--label", default="screen"); s.add_argument("--stats", action="store_true")
+    s = sub.add_parser("press"); s.add_argument("buttons", nargs="+"); s.add_argument("--ms", type=int, default=100)
+    s = sub.add_parser("sequence"); s.add_argument("json", help="JSON list of {buttons:[...],durationMs,waitMs}")
+    s = sub.add_parser("stick"); s.add_argument("side", choices=["left", "right"]); s.add_argument("x", type=float); s.add_argument("y", type=float); s.add_argument("--ms", type=int, default=250)
+    sub.add_parser("clear")
+    s = sub.add_parser("deploy"); s.add_argument("local"); s.add_argument("remote"); s.add_argument("--sha")
+    s = sub.add_parser("launch"); s.add_argument("spec"); s.add_argument("--timeout", type=int, default=45)
+    s = sub.add_parser("log"); s.add_argument("path"); s.add_argument("--bytes", type=int, default=16384)
+    s = sub.add_parser("wait"); s.add_argument("path"); s.add_argument("contains"); s.add_argument("--timeout", type=int, default=30)
+    s = sub.add_parser("crash"); s.add_argument("--kind", choices=["crash", "fatal"], default="crash")
+    s = sub.add_parser("symbolize"); s.add_argument("elf"); s.add_argument("addresses", nargs="+")
+    s = sub.add_parser("gdb"); s.add_argument("--pid", type=int); s.add_argument("--elf"); s.add_argument("--timeout", type=int, default=45)
+    s = sub.add_parser("run-test"); s.add_argument("test_id"); s.add_argument("--timeout", type=int, default=180)
+    s = sub.add_parser("nxlink"); s.add_argument("nro"); s.add_argument("--timeout", type=int, default=60)
+    sub.add_parser("auth-check")
+    sub.add_parser("stop")
+    sub.add_parser("self-check")
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.cmd == "self-check":
+            result = hil_self_check()
+            emit(result)
+            return 0 if result["passed"] else 1
+        client = hil.SwitchClient()
+        if args.cmd == "status":
+            emit(client.status())
+        elif args.cmd == "screenshot":
+            res = client.save_screenshot(label=args.label)
+            if args.stats:
+                res["stats"] = hil.image_stats(Path(res["path"]))
+            emit(res)
+        elif args.cmd == "press":
+            hil.require_recent_capture()
+            with hil.device_lock("press"):
+                try:
+                    emit(client.tap(args.buttons, args.ms))
+                finally:
+                    with __import__("contextlib").suppress(Exception):
+                        client.clear_input()
+        elif args.cmd == "sequence":
+            hil.require_recent_capture()
+            taps = json.loads(args.json)
+            with hil.device_lock("sequence"):
+                try:
+                    emit(client.sequence(taps))
+                finally:
+                    with __import__("contextlib").suppress(Exception):
+                        client.clear_input()
+        elif args.cmd == "stick":
+            hil.require_recent_capture()
+            with hil.device_lock("stick"):
+                try:
+                    emit(client.stick(args.side, args.x, args.y, args.ms))
+                finally:
+                    with __import__("contextlib").suppress(Exception):
+                        client.clear_input()
+        elif args.cmd == "clear":
+            emit(client.clear_input())
+        elif args.cmd == "deploy":
+            local = Path(args.local).resolve()
+            if not local.is_relative_to(hil.REPO_ROOT.resolve()):
+                raise hil.HilError("local path must stay inside the repository")
+            if local.suffix.lower() != ".nro":
+                raise hil.HilError("only .nro artifacts may be deployed")
+            with hil.device_lock("deploy"):
+                emit(client.upload_bytes(local.read_bytes(), args.remote, args.sha))
+        elif args.cmd == "launch":
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", args.spec or ""):
+                raise hil.HilError("invalid spec name")
+            spec_path = hil.APPS_DIR / f"{args.spec}.json"
+            if not spec_path.exists():
+                raise hil.HilError(f"no navigation spec: {spec_path}")
+            spec = json.loads(spec_path.read_text(encoding="utf-8-sig"))
+            steps = spec.get("steps") or []
+            log_path = spec.get("expectLog")
+            if not steps:
+                raise hil.HilError("navigation spec has no steps; record the hbmenu path first")
+            if not log_path:
+                raise hil.HilError("navigation spec must declare expectLog; launch must be verifiable")
+            with hil.device_lock("launch"):
+                try:
+                    before = client.read_file(log_path, offset=-4096, max_bytes=4096)
+                    for step in steps:
+                        client.tap(step["buttons"], step.get("durationMs", 100))
+                        wait_ms = max(0, min(int(step.get("waitMs", 300)), hil.MAX_STEP_WAIT_MS))
+                        time.sleep(wait_ms / 1000.0)
+                    changed = False
+                    deadline = time.time() + args.timeout
+                    while time.time() < deadline:
+                        now = client.read_file(log_path, offset=-4096, max_bytes=4096)
+                        if now != before:
+                            changed = True
+                            break
+                        time.sleep(0.5)
+                finally:
+                    with __import__("contextlib").suppress(Exception):
+                        client.clear_input()
+            emit({"launched": spec.get("app", args.spec), "log": log_path, "verified": changed})
+            return 0 if changed else 1
+        elif args.cmd == "log":
+            data = client.read_file(args.path, max_bytes=args.bytes)
+            emit({"path": args.path, "bytes": len(data), "text": data.decode("utf-8", "replace")})
+        elif args.cmd == "wait":
+            if not args.contains or not args.contains.strip():
+                raise hil.HilError("contains must be a non-empty marker")
+            deadline = time.time() + args.timeout
+            last = ""
+            while time.time() < deadline:
+                try:
+                    last = client.read_file(args.path, max_bytes=65536).decode("utf-8", "replace")
+                except hil.HilError:
+                    time.sleep(0.5)
+                    continue
+                if args.contains in last:
+                    emit({"matched": True, "path": args.path}); return 0
+                time.sleep(0.5)
+            emit({"matched": False, "path": args.path, "tail": last[-1200:]})
+            return 2
+        elif args.cmd == "crash":
+            root = "/atmosphere/crash_reports/" if args.kind == "crash" else "/atmosphere/fatal_reports/"
+            emit(client.list_dir(root))
+        elif args.cmd == "symbolize":
+            elf = Path(args.elf).resolve()
+            proc = subprocess.run(
+                [DEVKIT_ADDR2LINE,
+                 "-e", str(elf), "-f", "-C", "-p"] + args.addresses,
+                capture_output=True, text=True, timeout=60)
+            emit({"exit": proc.returncode, "output": (proc.stdout + proc.stderr)[:8000]})
+        elif args.cmd == "gdb":
+            cfg = hil.load_config()
+            host = cfg.host or cfg.mdns
+            script = ["set pagination off", "set confirm off", "set architecture aarch64",
+                      f"target extended-remote {host}:22225"]
+            if args.elf:
+                script.append(f"file {args.elf}")
+            if args.pid:
+                script += [f"attach {args.pid}", "info threads", "thread apply all bt", "detach"]
+            else:
+                script.append("info os processes")
+            script.append("quit")
+            cmd = [DEVKIT_GDB, "-batch"]
+            for line in script:
+                cmd += ["-ex", line]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout)
+            emit({"exit": proc.returncode, "output": (proc.stdout + "\n" + proc.stderr)[:12000]})
+        elif args.cmd == "run-test":
+            import mcp_switch_server as mcp
+            res = mcp.tool_run_test({"test_id": args.test_id, "timeout_s": args.timeout})
+            text = res["content"][0]["text"]
+            if res.get("isError"):
+                emit({"ok": False, "error": text})
+                return 1
+            payload = json.loads(text)
+            emit(payload)
+            return 0 if payload.get("verdict") == "PASS" else 1
+        elif args.cmd == "nxlink":
+            cfg = hil.load_config()
+            host = hil.valid_host(cfg.host or cfg.mdns)
+            nro = Path(args.nro).resolve()
+            if not nro.is_relative_to(hil.REPO_ROOT.resolve()):
+                raise hil.HilError("nro must stay inside the repository")
+            if nro.suffix.lower() != ".nro":
+                raise hil.HilError("only .nro artifacts may be launched")
+            digest = hil.sha256_file(nro)
+            # Netloader must already be accepting on the console; this uploads and
+            # starts the app, forwarding stdout/stderr back over the connection.
+            proc = subprocess.run(
+                [NXLINK, "-a", host, "-s", str(nro)],
+                capture_output=True, text=True, timeout=args.timeout,
+            )
+            emit({"host": host, "artifactSha256": digest, "exit": proc.returncode,
+                  "output": (proc.stdout + "\n" + proc.stderr)[:12000]})
+        elif args.cmd == "auth-check":
+            import urllib.error
+            import urllib.request
+            cfg = hil.load_config()
+            url = cfg.base_url + "/status"
+            try:
+                with urllib.request.urlopen(url, timeout=10) as resp:
+                    unauth = f"HTTP {resp.status}"
+            except urllib.error.HTTPError as exc:
+                unauth = f"HTTP {exc.code}"
+            except urllib.error.URLError as exc:
+                raise hil.HilError(f"cannot reach the console: {exc.reason}")
+            authed = client.status()
+            emit({
+                "unauthenticatedStatus": unauth,
+                "authEnforced": unauth.startswith("HTTP 401"),
+                "authenticatedOk": bool(authed),
+                "version": authed.get("version"),
+            })
+            return 0 if unauth.startswith("HTTP 401") else 2
+        elif args.cmd == "stop":
+            out = {}
+            try:
+                out["clear"] = client.clear_input()
+            except hil.HilError as exc:
+                out["clearError"] = str(exc)
+            try:
+                holder = json.loads(hil.LOCK_PATH.read_text(encoding="utf-8"))
+                if holder.get("pid") == __import__("os").getpid() or not hil._pid_alive(holder.get("pid")):
+                    hil.LOCK_PATH.unlink()
+                    out["lockReleased"] = True
+                else:
+                    out["lockHeldBy"] = holder.get("owner", "another operation")
+            except FileNotFoundError:
+                out["lockReleased"] = False
+            emit(out)
+        return 0
+    except hil.NotConfigured as exc:
+        emit({"ok": False, "error": "not_configured", "detail": str(exc)})
+        return 3
+    except hil.HilError as exc:
+        emit({"ok": False, "error": str(exc)})
+        return 1
+
+
+def hil_self_check() -> dict:
+    """Offline checks that need no console: policy guards, hashing, image oracle."""
+    checks = []
+
+    def c(name, fn):
+        try:
+            fn()
+            checks.append({"name": name, "passed": True})
+        except Exception as exc:  # noqa: BLE001
+            checks.append({"name": name, "passed": False, "detail": str(exc)})
+
+    def rejects(fn):
+        try:
+            fn()
+        except hil.HilError:
+            return
+        raise AssertionError("expected HilError")
+
+    c("reject_traversal", lambda: rejects(lambda: hil.check_remote_write("/switch/sssvnx-hil/../../etc/passwd")))
+    c("reject_outside_write", lambda: rejects(lambda: hil.check_remote_write("/switch/other/app.nro")))
+    c("reject_token_config_read", lambda: rejects(lambda: hil.check_remote_read("/config/sys-autopilot/config.ini")))
+    c("reject_token_store_read", lambda: rejects(lambda: hil.check_remote_read("/config/sys-autopilot/tokens.txt")))
+    c("reject_token_dir_listing", lambda: rejects(lambda: hil.check_remote_read("/config/sys-autopilot/")))
+    c("reject_atmosphere_listing", lambda: rejects(lambda: hil.check_remote_read("/atmosphere/")))
+    c("reject_backslash", lambda: rejects(lambda: hil.check_remote_write("/switch/sssvnx-hil/a\\b.nro")))
+    c("accept_approved_write", lambda: hil.check_remote_write("/switch/sssvnx-hil/run.nro"))
+    c("accept_diagnostic_read", lambda: hil.check_remote_read("/SmokeTest-trace.log"))
+    c("accept_approved_dir", lambda: hil.check_remote_dir("/switch/sssvnx-hil/"))
+    c("accept_crash_dir", lambda: hil.check_remote_dir("/atmosphere/crash_reports/"))
+    c("reject_unauthorized_dir", lambda: rejects(lambda: hil.check_remote_dir("/config/sys-autopilot/")))
+
+    def lock_excludes_second_owner():
+        with hil.device_lock("self-check-1", wait_seconds=5):
+            try:
+                with hil.device_lock("self-check-2", wait_seconds=1):
+                    raise AssertionError("second owner acquired a held lock")
+            except hil.HilError:
+                pass
+        if hil.LOCK_PATH.exists():
+            raise AssertionError("lock not released")
+
+    c("device_lock_exclusive", lock_excludes_second_owner)
+    c("reject_bad_button", lambda: rejects(lambda: hil.validate_buttons(["A", "NOPE"])))
+
+    def duration_bounds():
+        if hil.clamp_duration(250) != 250:
+            raise AssertionError("valid duration altered")
+        rejects(lambda: hil.clamp_duration(99999))
+
+    c("duration_bounds", duration_bounds)
+
+    def image_oracle():
+        png = hil.OUT_ROOT / "vision-test" / "vision-target.png"
+        if not png.exists():
+            subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", str(Path(__file__).with_name("vision_target.ps1"))],
+                capture_output=True, text=True, timeout=60, check=True)
+        if not png.exists():
+            raise AssertionError("vision target could not be generated")
+        stats = hil.image_stats(png)
+        assert stats["width"] == 320 and stats["height"] == 180
+        assert abs(stats["darkFraction"] - 0.1333) < 0.02, stats["darkFraction"]
+        assert stats["distinctColors"] >= 4
+        left = stats["grid"][2][0]
+        right = stats["grid"][2][2]
+        assert left["r"] > 180 and left["b"] < 80, left
+        assert right["b"] > 180 and right["r"] < 80, right
+    c("image_oracle", image_oracle)
+
+    return {"checks": checks, "passed": all(x["passed"] for x in checks),
+            "count": len(checks)}
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,17 @@
+{
+  "id": "HIL-001",
+  "description": "Connection, identity, deployment and input. Launch/navigation verification is appended once an hbmenu navigation spec is recorded.",
+  "artifact": {
+    "path": "out/smoke/sssvnx-smoke.nro",
+    "sha256": "DC28E3995940E570B8665834899C2CDCBE8000DF057EA05C6087D93F711F4CD1",
+    "remote": "/switch/sssvnx-smoke/sssvnx-smoke.nro"
+  },
+  "inputs": [
+    { "tap": ["A"], "durationMs": 80, "waitMs": 500 },
+    { "tap": ["B"], "durationMs": 80, "waitMs": 300 }
+  ],
+  "expect": {
+    "minDistinctColors": 2
+  },
+  "timeout_s": 90
+}

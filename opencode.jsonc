@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Project-local configuration for SSSVRecomp-NX.
+  // Source-only: no credentials, console addresses or device ids belong here.
+  // tools/hil/mcp_switch_server.py reads the bearer token from
+  // %LOCALAPPDATA%\sssvnx-hil\sys-autopilot.token (outside the sync root).
+
+  "mcp": {
+    // Defaults for every MCP server, including the console adapter.
+    "timeout": {
+      "startup": 20000,
+      "catalog": 20000,
+      "execution": 300000
+    },
+    "servers": {
+      "hil": {
+        "type": "local",
+        "command": ["C:/Python315/python.exe", "tools/hil/mcp_switch_server.py"],
+        "cwd": ".",
+        // The adapter speaks the classic initialize/tools protocol, not the
+        // 2026-07-28 discovery probe.
+        "protocol": "legacy"
+      }
+    }
+  }
+}

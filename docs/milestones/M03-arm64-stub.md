@@ -309,6 +309,21 @@ primary candidate and Option P as a bounded probe. Starting checkpoint `7d16294`
 The first hardware gate is V01/V02 on `nvk-smoke.nro`; the memory probe is an independent second
 artifact and does not block V01/V02. Neither artifact has been run on a console.
 
+**Hardware harness (2026-12-11).** The owner authorized direct SD-card provisioning and made the
+console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
+
+| Item | Result |
+|---|---|
+| SD card | identified by layout + filesystem + volume serial on every write; backups under `out/hil/` |
+| sys-autopilot | 1.6.0 installed; archive SHA-256 matches GitHub's published digest; bearer auth on |
+| GDB stub | `enable_standalone_gdbstub = u8!0x1` merged; key verified in 1.12.2 source; TCP 22225; htc stays off |
+| Frozen probes | deployed to `/switch/sssvnx-*` and re-hashed on the card; not rebuilt |
+| Streaming | SysDVR v6.3 verified and staged, **not installed** (firmware unknown; boot risk) |
+| Rollback | dry-run **8 planned, 0 refused** |
+| Host harness | restricted 17-tool MCP adapter, CLI, deterministic image oracle, 16/16 self-checks |
+| Vision | model interpreted a synthetic target correctly (offline evidence) |
+| Hardware results | **none** — console not booted; V01/V02 remain AWAITING_HARDWARE |
+
 **Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work
 into T05a (driver V01–V05 feasibility) and T05b (RT64/plume Vulkan platform integration), and change
 the M03 exit criterion's link target from `plume_deko3d + deko3d` to `plume Vulkan + libvulkan.a`.

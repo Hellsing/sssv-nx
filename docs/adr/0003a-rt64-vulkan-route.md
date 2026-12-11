@@ -50,7 +50,7 @@ produced the following **Vulkan-route** evidence:
 specialization (C6) and a full RT64 frame (C7) remain unexercised. "G1/G3 resolved"
 means **resolved for the Vulkan fixtures**, not for full F3DEX/S2D/S2DEX rendering.
 
-## Decision (proposed)
+## Decision (accepted route-only)
 
 Adopt **RT64 `9166076` + Vulkan + `plume` Vulkan + the ADR 0002 interface** as the
 renderer route for the production port, with these fixed points:
@@ -101,7 +101,7 @@ This is not a schedule promise.
 
 ## Gate predicate (single, explicit)
 
-0003A may be accepted when **all** of the following hold:
+0003A was accepted on 2026-12-11 because **all** of the following held:
 
 1. V01, V02 and V03 pass on the physical console;
 2. V04 passes for the surviving fixtures, with V04-5j excluded;

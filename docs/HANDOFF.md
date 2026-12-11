@@ -37,8 +37,9 @@ Overwritten each handoff. Not a log.
   assertion. The `RenderHookDraw` capture is pre-PRESENT image content.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`.
-Recovery checkpoint: `8eafb7b`. Final T05b commit: the commit containing
-`docs/m03/t05b/final-report.md` (see `git log`).
+Recovery checkpoint: `8eafb7b`. T05b code/docs commit:
+`7147e94`. The documentation tip is the commit containing this line; run
+`git log -1` for the exact final HEAD.
 
 ## The one thing to know
 

@@ -271,10 +271,12 @@ bootloader changes, no public pushes. The Option P driver remains unmodified.
 
 ## 15. Final HEAD, working-tree status and cleanup
 
-- Base before this report: `8eafb7bbb0a8daf1bf48f5aa72c37f0f948c4423`.
-- All T05b changes are committed together with this report; the final HEAD is the
-  commit that contains it (see the repository log for `feat(m03): complete T05b
-  textured RT64 frame and RGBA8 decode evidence`).
+- Recovery checkpoint: `8eafb7bbb0a8daf1bf48f5aa72c37f0f948c4423`.
+- T05b code/docs commit: `7147e9479964ff10947b0b1488eee66c0442e019`.
+- Documentation tip when this report was finalised:
+  `3e3ee17d11678a9c38a08ce3057e4a6516b3c6fc`; the ADR status/heading correction
+  and this line are committed immediately after it. The final HEAD is the last
+  commit shown by `git log -1`.
 - No `nxlink` or `rt64-frame` process leaked; the device lock is free; input was
   cleared after every run; the console was left at HOME after the final run.
 - `git status --short` is clean after the commit.

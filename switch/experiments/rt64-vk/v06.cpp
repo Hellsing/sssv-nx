@@ -7,7 +7,7 @@
  * `RasterPSDynamic` blobs and drives `gpuTile.textureIndex` from a real
  * `GPUTiles` storage buffer at draw time:
  *
- *   RenderParams.ccL selects TEXEL0 as the color combiner result.
+ *   RenderParams.ccH D1 selects TEXEL0 as the color combiner result.
  *   GPUTile.textureIndex selects the descriptor-array element.
  *
  * Four 1x1 RGBA8 textures plus a sparse high index (8191) give distinguishable
@@ -21,6 +21,7 @@
 #include "probe.h"
 #include "v03.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -66,6 +67,20 @@ struct RasterParams {
     float screenScale[2];
     float screenOffset[2];
 };
+
+static_assert(sizeof(RenderParams) == 20, "RenderParams layout");
+static_assert(offsetof(RenderParams, ccL) == 0, "ccL");
+static_assert(offsetof(RenderParams, ccH) == 4, "ccH");
+static_assert(offsetof(RenderParams, omL) == 8, "omL");
+static_assert(offsetof(RenderParams, omH) == 12, "omH");
+static_assert(offsetof(RenderParams, flags) == 16, "flags");
+static_assert(sizeof(RenderIndices) == 20, "RenderIndices layout");
+static_assert(offsetof(RenderIndices, instanceIndex) == 0, "instanceIndex");
+static_assert(offsetof(GPUTile, textureIndex) == 32, "textureIndex");
+static_assert(offsetof(GPUTile, flags) == 48, "GPUTile flags");
+static_assert(sizeof(GPUTile) == 52, "GPUTile layout");
+static_assert(sizeof(RDPTile) == 64, "RDPTile layout");
+static_assert(sizeof(RasterParams) == 32, "RasterParams layout");
 
 constexpr uint32_t kDim = 32;
 constexpr uint32_t kTextureCount = 8192;
@@ -129,19 +144,16 @@ void
 record_draw(VkCommandBuffer cmd, void *user)
 {
     DrawJob *j = static_cast<DrawJob *>(user);
-    if (j->host_written != VK_NULL_HANDLE) {
-        VkBufferMemoryBarrier b = {};
-        b.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-        b.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-        b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.buffer = j->host_written;
-        b.offset = 0;
-        b.size = VK_WHOLE_SIZE;
+    {
+        VkMemoryBarrier mb = {};
+        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT,
-                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                             nullptr, 1, &b, 0, nullptr);
+                             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 1, &mb, 0, nullptr, 0, nullptr);
     }
 
     VkRenderPassBeginInfo bi = {};
@@ -358,13 +370,15 @@ v06_run()
     ProbeImage dummy_storage = {}, dummy_sampled = {};
     bool ok =
         probe_create_buffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &ubo) &&
-        probe_create_buffer(112, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &instance_rdp) &&
+        probe_create_buffer(128, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &instance_rdp) &&
         probe_create_buffer(64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &rdptiles) &&
         probe_create_buffer(64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &gputiles) &&
         probe_create_buffer(24, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &render_indices) &&
         probe_create_buffer(24, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &dynamic_params) &&
         probe_create_buffer(20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &fb_params) &&
-        probe_create_buffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &dummy_ssbo) &&
+        probe_create_buffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
+                            &dummy_ssbo) &&
         probe_create_image(1, 1, VK_FORMAT_R32G32B32A32_SFLOAT,
                            VK_IMAGE_USAGE_STORAGE_BIT, nullptr, &dummy_storage) &&
         probe_create_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM,
@@ -380,7 +394,10 @@ v06_run()
     probe_upload(&render_indices, &ri, sizeof(ri));
 
     RenderParams rp = {};
-    rp.ccL = (4u << 20) | (6u << 15) | (6u << 12) | (4u << 9); // SHADE
+    // One-cycle mode reads the second-cycle mux fields. D1 = TEXEL0 at H bits
+    // 6..8; A/B/C stay zero, so (0-0)*0 + TEXEL0 = TEXEL0.
+    rp.ccL = 0;
+    rp.ccH = 1u << 6;
     rp.flags = 1u << 17; // usesTexture0
     probe_upload(&dynamic_params, &rp, sizeof(rp));
 
@@ -413,7 +430,7 @@ v06_run()
         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kTextureCount + 8},
         {VK_DESCRIPTOR_TYPE_SAMPLER, 18},
     };
-    VkDescriptorPool pool = make_pool(ps, 6, 4, true);
+    VkDescriptorPool pool = make_pool(ps, 6, 5, true);
     VkDescriptorSet sets[4] = {};
     if (pool == VK_NULL_HANDLE ||
         !alloc_set(pool, L->common, UINT32_MAX, &sets[0]) ||
@@ -498,13 +515,10 @@ v06_run()
         w.pImageInfo = &info;
         vkUpdateDescriptorSets(g_dev.device, 1, &w, 0, nullptr);
     }
-    VkDescriptorImageInfo tmem_info = {VK_NULL_HANDLE, dummy_sampled.view,
-                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet tw = {};
-    tw.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    tw.dstSet = sets[2]; tw.dstBinding = 0; tw.descriptorCount = 1;
-    tw.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; tw.pImageInfo = &tmem_info;
-    vkUpdateDescriptorSets(g_dev.device, 1, &tw, 0, nullptr);
+    // Set 2 (gTMEM) is intentionally left partially bound: this state never
+    // decodes TMEM, and binding a 2D RGBA8 view to a 1D-uint array is invalid.
+    // A future TMEM fixture must create a 1D R32_UINT view.
+    check("V06e2", true, "gTMEM set left partially bound (not accessed)");
     check("V06e", true, "sparse textures at 0..3 and 8191");
 
     const Vertex verts[3] = {
@@ -575,15 +589,67 @@ v06_run()
               bad, out[0], out[1], out[2], out[3]);
     }
 
-    /* V04-5 oracle correction: one attachment + dual-source blend. The second
-     * output (Location 0 Index 1) must feed blending for attachment 0, never a
-     * nonexistent attachment 1. The same shader state selects SHADE; expected
-     * attachment 0 is (shade.rgb * 1, coverage alpha * 1) = (128,64,32,7). */
+    /* Production shape: RT64 ends the texture set with the live cache size, not
+     * the declared 8192. Allocate a small variable-count set and draw the same
+     * runtime index through it. */
+    VkDescriptorSet small_set = VK_NULL_HANDLE;
+    if (alloc_set(pool, L->texture, 4, &small_set)) {
+        for (int i = 0; i < 4; ++i) {
+            VkDescriptorImageInfo info = {VK_NULL_HANDLE, textures[i].view,
+                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet w = {};
+            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w.dstSet = small_set;
+            w.dstBinding = 0;
+            w.dstArrayElement = static_cast<uint32_t>(i);
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            w.pImageInfo = &info;
+            vkUpdateDescriptorSets(g_dev.device, 1, &w, 0, nullptr);
+        }
+        VkDescriptorSet small_sets[4] = {sets[0], small_set, sets[2], sets[3]};
+        gpu.textureIndex = 3;
+        probe_upload(&gputiles, &gpu, sizeof(gpu));
+        job.sets = small_sets;
+        if (probe_submit("V06 small-set draw", record_draw, &job)) {
+            uint8_t out[kDim * kDim * 4] = {};
+            if (probe_read_image(&target, out, sizeof(out))) {
+                int bad = 0;
+                for (uint32_t p = 0; p < kDim * kDim; ++p) {
+                    const uint8_t *q = out + p * 4;
+                    if (!(q[0] == colors[3][0] && q[1] == colors[3][1] &&
+                          q[2] == colors[3][2] && q[3] == 7))
+                        bad++;
+                }
+                check("V06j", bad == 0,
+                      "variable-count 4 set, index 3 -> yellow; mismatches=%d", bad);
+            } else {
+                check("V06j", false, "variable-count set readback failed");
+            }
+        } else {
+            check("V06j", false, "variable-count set draw failed");
+        }
+        job.sets = sets;
+    } else {
+        check("V06j", false, "variable-count 4 set allocation failed");
+    }
+
+    /* V04-5 oracle correction: one attachment + dual-source blend.
+     * The second output (Location 0 Index 1) must feed blending for attachment 0.
+     * SHADE + FORCE_BL/framebuffer/second-source-one makes resultColor the SHADE
+     * RGB with alpha 7/255, and resultAlpha=(1,1,1,7/255). With SRC1_COLOR /
+     * SRC1_ALPHA / ZERO the expected attachment 0 is (128,64,32,0). If the
+     * driver ignores Index 1 and supplies a default second source of 1, the
+     * alpha is 7 - a discriminating failure. */
     if (dual != VK_NULL_HANDLE) {
         RenderParams shade = {};
-        // (SHADE - 0) * TEXEL0_ALPHA + 0; texVal0 is (0,0,0,1) when texturing
-        // is off, so C is 1.0 and the result is SHADE.
-        shade.ccL = (4u << 20) | (8u << 15) | (6u << 12) | (1u << 9);
+        // One-cycle D1 = SHADE (color and alpha) at H bits 6..8 and 0..2.
+        // omL: FORCE_BL | M0=PM_FRAMEBUFFER_COLOR | B0=B_ONE makes
+        // Blender::usesAlphaBlend true and stores the coverage alpha 7/255 in
+        // resultAlpha.a, while resultColor.rgb stays the SHADE color.
+        shade.ccL = 0;
+        shade.ccH = (4u << 6) | 4u;
+        shade.omL = 0x484000u;
         shade.flags = 0;
         probe_upload(&dynamic_params, &shade, sizeof(shade));
         job.pipeline = dual;
@@ -594,11 +660,11 @@ v06_run()
                 int bad = 0;
                 for (uint32_t p = 0; p < kDim * kDim; ++p) {
                     const uint8_t *q = out + p * 4;
-                    if (!(q[0] == 128 && q[1] == 64 && q[2] == 32 && q[3] == 7))
+                    if (!(q[0] == 128 && q[1] == 64 && q[2] == 32 && q[3] == 0))
                         bad++;
                 }
                 check("V06i", bad == 0,
-                      "dual-source attachment0 all (128,64,32,7); mismatches=%d sample=%u,%u,%u,%u",
+                      "dual-source attachment0 all (128,64,32,0); mismatches=%d sample=%u,%u,%u,%u",
                       bad, out[0], out[1], out[2], out[3]);
             } else {
                 check("V06i", false, "dual-source readback failed");

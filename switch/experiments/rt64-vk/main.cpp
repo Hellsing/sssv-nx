@@ -11,8 +11,11 @@
 
 #include "probe.h"
 
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 extern "C" {
 /* Request application memory: the toolchain's default applet heap is far
@@ -37,14 +40,39 @@ void v06_run();
 
 static bool g_console = false;
 
+static std::string arg_value(int argc, char **argv, const char *prefix) {
+    const size_t n = std::strlen(prefix);
+    for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], prefix, n) == 0) return argv[i] + n;
+    }
+    return {};
+}
+
+static bool has_arg(int argc, char **argv, const char *name) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], name) == 0) return true;
+    }
+    return false;
+}
+
+static int connect_nxlink_with_retry() {
+    for (int i = 0; i < 24; ++i) {
+        const int fd = nxlinkConnectToHost(true, true);
+        if (fd >= 0) return fd;
+        svcSleepThread(250'000'000ULL);
+    }
+    return -1;
+}
+
 int
 main(int argc, char *argv[])
 {
-    (void)argc;
-    (void)argv;
-
     consoleInit(nullptr);
     g_console = true;
+    socketInitializeDefault();
+    const int nxlink_socket = connect_nxlink_with_retry();
+    const std::string run_id = arg_value(argc, argv, "--run-id=");
+    const bool auto_exit = has_arg(argc, argv, "--auto-exit");
 
     /* Fresh log per run so the harness reads only this run's evidence. */
     std::FILE *f = std::fopen("sdmc:/rt64-vk.log", "w");
@@ -53,9 +81,13 @@ main(int argc, char *argv[])
         std::fclose(f);
     }
 
-    probe_log("=== SSSVRecomp-NX V03/V04 RT64 Vulkan feasibility ===");
+    probe_log("=== SSSVRecomp-NX V03/V04/V06 RT64 Vulkan feasibility ===");
     probe_log("[i] probe id: %s", SSSVNX_PROBE_ID);
     probe_log("[i] driver: NVK 25.0.7 (Option P prebuilt ICD archive)");
+    probe_log("[i] nxlink socket: %d", nxlink_socket);
+    if (!run_id.empty()) {
+        probe_log("RUN_ID=%s", run_id.c_str());
+    }
 
     const double start = probe_ms();
 
@@ -102,19 +134,26 @@ main(int argc, char *argv[])
     }
 
     /* Keep the console visible until the operator or harness presses +. */
-    PadState pad;
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-    padInitializeDefault(&pad);
-    probe_log("Press + to exit.");
+    if (!auto_exit) {
+        PadState pad;
+        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+        padInitializeDefault(&pad);
+        probe_log("Press + to exit.");
 
-    while (appletMainLoop()) {
-        padUpdate(&pad);
-        if (padGetButtonsDown(&pad) & HidNpadButton_Plus)
-            break;
-        svcSleepThread(16000000ULL);
-        consoleUpdate(nullptr);
+        while (appletMainLoop()) {
+            padUpdate(&pad);
+            if (padGetButtonsDown(&pad) & HidNpadButton_Plus)
+                break;
+            svcSleepThread(16000000ULL);
+            consoleUpdate(nullptr);
+        }
     }
 
+    probe_log("APP_EXIT=clean");
+    if (nxlink_socket >= 0) {
+        close(nxlink_socket);
+    }
+    socketExit();
     if (g_console) {
         consoleExit(nullptr);
         g_console = false;

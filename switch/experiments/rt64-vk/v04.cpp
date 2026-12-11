@@ -779,6 +779,16 @@ record_draw(VkCommandBuffer cmd, void *user)
 {
     DrawJob *j = static_cast<DrawJob *>(user);
 
+    VkMemoryBarrier host_barrier = {};
+    host_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    host_barrier.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+    host_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT,
+                         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         0, 1, &host_barrier, 0, nullptr, 0, nullptr);
+
     VkRenderPassBeginInfo bi = {};
     bi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     bi.renderPass = j->pass;
@@ -1131,9 +1141,9 @@ v04_raster(const V03Layouts *L)
         probe_create_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM,
                            VK_IMAGE_USAGE_SAMPLED_BIT, nullptr, &dummy_sampled) &&
         probe_create_buffer(12, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &vr_params) &&
-        probe_create_buffer(112, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &instance_rdp) &&
+        probe_create_buffer(128, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &instance_rdp) &&
         probe_create_buffer(64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &rdptiles) &&
-        probe_create_buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &gputiles) &&
+        probe_create_buffer(64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &gputiles) &&
         probe_create_buffer(20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &render_indices) &&
         probe_create_buffer(20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &fb_params);
     check("V04-5b", ok, "common-set backing resources created");
@@ -1154,7 +1164,7 @@ v04_raster(const V03Layouts *L)
         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 32},
         {VK_DESCRIPTOR_TYPE_SAMPLER, 18},
     };
-    VkDescriptorPool pool = make_pool(ps, 6, 4, false);
+    VkDescriptorPool pool = make_pool(ps, 6, 4, true);
     VkDescriptorSet sets[2] = {};
     if (pool == VK_NULL_HANDLE ||
         !alloc_set(pool, L->common, UINT32_MAX, &sets[0]) ||

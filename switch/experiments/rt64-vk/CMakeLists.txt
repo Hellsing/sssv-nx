@@ -136,9 +136,9 @@ endif()
 
 set(SSSVNX_NACP "${CMAKE_BINARY_DIR}/rt64-vk.nacp")
 add_custom_command(TARGET rt64-vk POST_BUILD
-    COMMAND "${NX_NACPTOOL_EXE}" --create "SSSVRecomp-NX V03/V04" "SSSVRecomp-NX" "0.1.0-rt64vk-probe" "${SSSVNX_NACP}"
+    COMMAND "${NX_NACPTOOL_EXE}" --create "SSSVRecomp-NX V03/V04/V06" "SSSVRecomp-NX" "0.1.0-rt64vk-probe" "${SSSVNX_NACP}"
     COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:rt64-vk>" "${CMAKE_BINARY_DIR}/rt64-vk.nro" "--nacp=${SSSVNX_NACP}"
     BYPRODUCTS "${CMAKE_BINARY_DIR}/rt64-vk.nro" "${SSSVNX_NACP}"
-    COMMENT "Creating isolated V03/V04 RT64-on-NVK probe NRO"
+    COMMENT "Creating isolated V03/V04/V06 RT64-on-NVK probe NRO"
     VERBATIM
 )

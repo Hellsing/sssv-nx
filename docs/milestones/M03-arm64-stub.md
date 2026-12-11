@@ -344,6 +344,23 @@ all-zero spec-constant raster state never samples), runtime raster specialisatio
 and full F3DEX/S2D/S2DEX rendering. **ADR 0003 remains proposed; the deko3d T05 scope below is
 unchanged and still blocked on the owner.**
 
+**C3/C5/C6/C8 evidence update — 2026-12-11 (Option P, owner-authorized).** New
+fixture `switch/experiments/rt64-perf/` on the frozen V03/V04 device/layout
+builders. Full record: [`../m03/t05/pipeline-cache-results.md`](../m03/t05/pipeline-cache-results.md).
+
+| Gate | Result |
+|---|---|
+| C3 pipeline cache | **MEASURED.** 8 genuine uber states; 5 fresh-process samples for A/B/D; C destroys/recreates 5×. A: state0 6.718 s, states1–7 ~2.11 s. B: state0 ~6.72 s, states1–7 0.043–0.051 ms. D: 614,552 B loaded in ~0.27 ms, state0 2.5–3.35 ms, 8/8 feedback hits. Cache 614,552 B / 4 object records; all scenario/state readbacks identical |
+| C5 churn | **ORDER-B SOAK PASS.** 110/110 and 1000/1000 iterations; app-owned peak 46,144 B → 0 B; order-A control **NOT PERFORMED**; driver heap reports zero |
+| C6 specialization/texture | **PASS (scoped).** 3 non-default spec states raw vs respv-baked identical (`(255,0,0,7)`); all 6 optimized blobs match host SHA and validate with `spirv-val`; 7 N64 formats match the derived oracle; CI/TLUT and production RGBA8 output **NOT tested** |
+| C7 RT64 frame | **NOT PERFORMED.** [`../m03/t05/c7-boundary.md`](../m03/t05/c7-boundary.md): SDL2 application window, no `__SWITCH__` swapchain arm, volk loader. T05b is the smallest additional authorization; C7 is not waived |
+| C8 corpus | **62/62 PASS** (56 RT64 + 6 frontend); clocks not read; F3DEX/S2D/S2DEX NOT VERIFIED |
+| Netloader | A later bounded nxlink transaction (`c3a-20261211-1500`) proved restoration after the final acceptance cycle; HOME screenshot alone is not proof |
+
+The perf artifact is `rt64-perf.nro` SHA-256 `F12669AF…659C`; matching
+ELF/map are archived under `out/frozen/m03-t05/`. ADR 0003A/0003B remain
+**PROPOSED**. C7 is the remaining T05 execution gate; C4 remains the owner's.
+
 **Hardware harness (2026-12-11).** The owner authorized direct SD-card provisioning and made the
 console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
 

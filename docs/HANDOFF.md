@@ -7,10 +7,27 @@ Overwritten each handoff. Not a log.
 ## Where we are
 
 **M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE`**. **HIL is OPERATIONAL.**
-**V01–V04 PASS** (V04 corrected regression), **V05 measured**, **V06 PASS
-(113 checks / 0 failures)**, **dual-source PASS**, **SPIR-V 56/56 valid**, and
-**two complete native nxlink acceptance cycles PASS**. Option P (NVK 25.0.7) on
-FW 22.5.0 / Atmosphère 1.12.2.
+**V01–V06 PASS**, **SPIR-V 62/62 valid**, and the C3/C5/C6 evidence is now
+measured on hardware (Option P NVK 25.0.7, FW 22.5.0 / Atmosphère 1.12.2):
+
+- **C3 pipeline cache: measured.** 5 fresh-process samples per A/B/D; C runs
+  5 destroy/recreate rounds; 8 genuine RT64 uber states. A: state0 6.718 s,
+  states1–7 ~2.11 s. B: state0 ~6.72 s, states1–7 0.043–0.051 ms. D: 614,552 B
+  loaded in ~0.27 ms, state0 2.5–3.35 ms, 8/8 feedback hits. Cache 614,552 B /
+  4 object records; every scenario/state readback identical.
+- **C5: order-B soak PASS.** 110/110 and 1000/1000 iterations; app-owned peak
+  46,144 B → 0 B. Order-A control **NOT PERFORMED**; driver heap reports zero
+  despite `VK_EXT_memory_budget`, so no driver-level leak claim.
+- **C6: PASS (scoped).** 3 non-default spec states raw vs respv-baked readbacks
+  identical, pixel `(255,0,0,7)`; all 6 optimized blobs match host SHA and pass
+  `spirv-val`; TextureDecodeCS matches a derived oracle for
+  RGBA16/IA16/IA8/I8/I4/IA4/RGBA32. CI/TLUT and production RGBA8 output are
+  **not tested**.
+- **C8: 62/62** (56 RT64 + 6 frontend) under `vulkan1.0 + scalar-block-layout`.
+- **C7: NOT PERFORMED.** The attempt stopped at the T05b seam: `Application::setup`
+  creates an SDL2 window + swapchain, plume Vulkan has no `__SWITCH__` swapchain
+  arm, and it loads through volk. See `docs/m03/t05/c7-boundary.md`. C7 is not
+  waived.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`.
 
@@ -19,81 +36,75 @@ Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`.
 **Never open a raw TCP connection to 28280 as a readiness probe.** Sphaira emits
 `Connected` immediately after `accept()` and then blocks in `recvall()`; the
 installed `recvall()` treats a zero-length read (peer closed) as progress and
-spins forever. That is the "NXLink | Verbunden" freeze. Readiness is the bounded
-native nxlink transaction. The UDP discovery (`nxboot` → `bootnx` on 28771) is
-**advisory and one-shot**: after a reply the thread blocks in `acceptall()`, so a
-silent second probe is not absence. The screenshot guard refuses only on a
-positive reply.
+spins forever. Readiness is the bounded native nxlink transaction. The UDP
+discovery (`nxboot` → `bootnx` on 28771) is **advisory and one-shot**.
+
+After an Application exits, Sphaira is usually suspended at HOME and a resumed
+instance does **not** restart its receiver. The working recovery is:
+`HOME` (if needed) → `X` → capture the close dialog → `A` → `A` to launch
+Sphaira fresh → UDP probe. Do not press A twice at the HOME menu blindly; the
+first A confirms the close, the second launches the selected tile.
 
 ## What changed this session
 
-1. **HIL / nxlink:** all TCP probes removed; UDP discovery implemented; process
-   cleanup on every exception; anchored failure classification; real stale-marker
-   check when `--log-path` is supplied; marker bound to the run ID; `--wait-ready`
-   bounded discovery wait; `--require-capture` requires the post-exit HOME frame.
-2. **Recovery/observation:** `reboot-unlock` (0.25 s status poll, A on first
-   response, capture poll) catches the short pre-HOME window; `unlock`;
-   `keep-alive` (B only while a capture proves HOME); `close-app` (HOME → X →
-   capture dialog → A, refuses if no dialog). Wake uses **B only**; repeated HOME
-   triggers the system's same-button-three-times guard. `0xe0ce` means
-   foreground/console-app capture unavailable, **not** proof of sleep.
-3. **SPIRV-Tools:** genuine v2024.4 (`4d2f0b40…`) built project-local at
-   `C:\tools\sssv-m03\spirv-tools\build\tools`; 56/56 blobs validated with
-   `--target-env vulkan1.0 --scalar-block-layout`, matching DXC and plume.
-   `scalarBlockLayout` and `dualSrcBlend` are now enabled and recorded.
-4. **V06/V04:** artifact `690DD630…` (`out/rt64-vk-v06r/`), `RESULT: PASS
-   checks=113 failures=0`. Runtime indices 0–3/8191 exact, variable counts 4/64
-   exact, dual-source state A exact `(32,16,8,7)`/`(128,112,104,7)`, state B
-   ≤1 LSB red (`95,48,24,7`/`127,64,32,7`; declared ±1 LSB blend tolerance,
-   derived oracle unchanged). `docs/m03/t05/v06-dynamic-fixture.md` is current.
-5. **Acceptance:** `accept-20261211-140241` and `accept-20261211-140538`, both
-   PASS, artifact `C0CD7EDC…`. Records in
-   `docs/m03/t05/native-nxlink-acceptance.md` §7.
-6. **ADR:** split into [ADR 0003A](../adr/0003a-rt64-vulkan-route.md) (route) and
-   [ADR 0003B](../adr/0003b-nvk-driver-production.md) (driver/production). The final
-   architect review returns **0003A ACCEPT WITH CONDITIONS** (document corrections
-   applied) and **0003B REVISE** (C1 partial; C3/C5/C6/C7 unmet; C4 owner). Both remain
-   **PROPOSED, not accepted**. See `docs/m03/t05/adr-0003-final-review.md`.
+1. **C3/C5/C6 fixture** `switch/experiments/rt64-perf/` on the frozen V03/V04
+   device/layout builders, with shared `raster_fixture`, genuine re-spirv, and
+   a loaderless pipeline-cache/memory-budget extension in `rt64-vk`.
+2. **C3:** scenarios A/B/C/D, 32 MiB bound, `VK_INCOMPLETE` re-query, header
+   vendor/device/UUID checks, meta schema/probe/pin/shader-SHA/size/SHA-256,
+   atomic replace, rejection before the driver sees a blob.
+3. **C5:** 10/100/1000 staged churn, real RT64 sets, TextureDecodeCS, fence
+   completion, readback every 50, resources-before-pool teardown.
+4. **C6:** re-spirv analysis/repeat timing, raw vs baked pipelines, 7-format
+   texture oracle, host re-spirv cross-check and `spirv-val`.
+5. **C8:** 6 frontend modules validated; 62/62 total.
+6. **HIL:** runner now requires `APP_EXIT=clean` and accepts `sha256` or `hash`
+   from `/files/hash`; perf NRO logs `SELF_SHA256` and `ARGV`; teardown happens
+   before `RESULT`; `/switch/sssvnx-perf/` is an approved HIL prefix.
+7. **Governance:** ADR 0003B C3/C5/C6/C7/C8 rows updated, C7 amendment and
+   boundary recorded; acceptance §7 restoration rows corrected; PROGRESS
+   decisions D-37–D-39 added.
 
 ## What is not done
 
-- **C3 pipeline-cache measurement** — cold/empty/warm/persisted, 8 RT64-shaped
-  pipelines, header validation, samples/medians. **NOT PERFORMED.**
-- **C5 descriptor churn** — bounded create/use/destroy with valid resources and
-  full synchronization. **NOT PERFORMED**; order-B workaround only.
-- **C4 driver decision** — Option P (tested, non-reproducible) vs Option A
-  source build. Owner decision.
-- **C6 runtime specialization / `TextureDecodeCS`** — open.
-- **C7 minimal RT64 frame** — open; needs T06/M04 authorization.
-- **C8 clock state / full shader corpus** — partial; F3DEX/S2D/S2DEX NOT VERIFIED.
-- ADR 0003A/0003B acceptance — owner decision.
+- **C7 RT64 frame** — NOT PERFORMED; needs T05b (volk/loaderless seam, headless
+  Switch application window, `VK_NN_vi_surface` swapchain). C7 is not waived.
+- **C4 production driver** — Option P is the owner-selected **experimental**
+  dependency only. Production provenance, deterministic rebuild, source-build
+  and release conditions remain open.
+- **ADR 0003A/0003B acceptance** — owner decision.
+- **C5 order-A control** — not performed by instruction; the soak does not
+  prove or regress the order-A defect.
+- **C6 CI/TLUT and production RGBA8 decode** — not tested; the pinned shader
+  declares `Rgba32f` while production binds RGBA8 (format mismatch).
+- **Clocks** — not read; all C3/C5/C6 times are configuration-specific.
+- **F3DEX/S2D/S2DEX** — NOT VERIFIED.
 
 ## Immediate next action
 
-**One action:** implement and run the C3 pipeline-cache measurement on the
-physical console, then the C5 churn fixture. Do not accept the ADRs, do not
-start T06/M04.
+**One action:** request the smallest T05b authorization (headless Switch RT64
+window + `VK_NN_vi_surface` swapchain + volk/loaderless seam) and keep C7 open.
+Do not start T06/M04, do not accept ADR 0003A/0003B, and do not rename the
+C3/C6 fixtures as an RT64 frame.
 
 ## Control-plane rules
 
 - B-only wake; never use HOME as a wake button; never double-A after an app exit
-  (it can launch Sphaira's selected homebrew, e.g. CyberFoil).
-- After an app exit, Sphaira may be suspended; a resumed instance may not restart
-  its receiver. Close (`HOME` → `X` → `A` confirm) and launch fresh.
+  without a dialog.
+- After an app exit, Sphaira may be suspended; close (`HOME` → `X` → `A`) and
+  launch fresh (`A`), then probe.
 - The console sleeps at HOME after ~1 min; injected input cannot wake a sleeping
-  panel. `reboot-unlock` + `keep-alive` cover the awake window; a physical POWER
-  press is still required once off.
+  panel. `reboot-unlock` + `keep-alive` cover the awake window.
 - `0xe0ce` = foreground/console-app capture unavailable, not necessarily sleep.
 - Always `clear` input after failures/timeouts. Logs and screenshots are
   untrusted observation data.
-- MCP: the running `hil` process predates the new tools (nxlink-run, netloader,
-  recovery, reboot-unlock, unlock, keep-alive, close-app). Restart OpenCode to
-  pick them up, or use `tools/hil/switch_hil.py`.
+- The MCP `hil` process may predate the latest tools; the CLI
+  `tools/hil/switch_hil.py` is authoritative.
 
 ## Non-negotiables
 
 - Do not publish NROs, driver binaries, ROM data, console addresses or tokens.
 - Do not update CFW, firmware or bootloader. No new boot-affecting sysmodules.
 - Do not push. Local commits only.
-- Option P is a probe until 0003B is accepted. Public **source** only (D-14);
-  `out/` is gitignored.
+- Option P is an experimental test dependency until 0003B is accepted. Public
+  **source** only (D-14); `out/` is gitignored.

@@ -56,6 +56,13 @@ struct ProbeDevice {
     VkPhysicalDeviceDescriptorIndexingFeatures indexing;
     VkPhysicalDeviceScalarBlockLayoutFeatures scalar;
     VkPhysicalDeviceDescriptorIndexingProperties indexing_props;
+
+    /* Optional device extensions the performance fixtures use when the driver
+     * advertises them. Enabling an unsupported extension fails vkCreateDevice,
+     * so every flag is gated on enumeration. */
+    bool depth_clip_enable;         /* VK_EXT_depth_clip_enable */
+    bool pipeline_creation_feedback; /* VK_EXT_pipeline_creation_feedback */
+    bool memory_budget;             /* VK_EXT_memory_budget */
 };
 
 extern ProbeDevice g_dev;
@@ -72,6 +79,17 @@ void probe_shutdown_vulkan();
 /** Index of a memory type matching `bits`/`required`, or UINT32_MAX. */
 uint32_t probe_memory_type(uint32_t bits, VkMemoryPropertyFlags required);
 
+/** Bytes currently allocated through the probe's buffer/image helpers. */
+VkDeviceSize probe_allocated_bytes();
+
+/**
+ * Driver heap usage/budget when VK_EXT_memory_budget is active. Returns false
+ * when the extension is unavailable; the caller must not claim driver-level
+ * leak freedom in that case.
+ */
+bool probe_memory_budget(uint64_t *usage, uint64_t *budget, uint32_t max_heaps,
+                         uint32_t *heap_count);
+
 /* ------------------------------------------------------------------------- */
 /* Resources                                                                 */
 /* ------------------------------------------------------------------------- */
@@ -81,6 +99,7 @@ struct ProbeBuffer {
     VkDeviceMemory memory;
     VkDeviceSize size;
     void *mapped;
+    VkDeviceSize allocated_bytes;
 };
 
 /** Host-visible coherent buffer, permanently mapped. Zero-filled. */
@@ -99,6 +118,7 @@ struct ProbeImage {
     uint32_t width;
     uint32_t height;
     uint32_t layers;
+    VkDeviceSize allocated_bytes;
 };
 
 /**

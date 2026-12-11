@@ -145,3 +145,23 @@ then, `spirv-val` / `spirv-dis` remain **NOT PERFORMED**.
 - **Limitations:** the validator proves module validity under that environment, not
   driver execution. Execution evidence is V04/V06. A grammar parser remains
   supplementary evidence, not a validator.
+
+## 9. Frontend modules - complete 62-module corpus (2026-12-11)
+
+The six frontend modules under `SSSV-upstream/build-m02/shaders` were validated
+with the same pinned tool and environment:
+
+| Module | Result |
+|---|---|
+| `InterfacePS.hlsl.spv` | PASS |
+| `InterfaceVS.hlsl.spv` | PASS |
+| `LauncherModelPS.hlsl.spv` | PASS |
+| `LauncherModelVS.hlsl.spv` | PASS |
+| `LauncherShadowPS.hlsl.spv` | PASS |
+| `LauncherShadowVS.hlsl.spv` | PASS |
+
+Command (per module):
+`spirv-val --target-env vulkan1.0 --scalar-block-layout <module>` - exit 0.
+**Total corpus: 56 RT64 + 6 frontend = 62/62 PASS.** No module was added,
+removed or regenerated. This completes the C8 corpus requirement; the clock
+observability limitation remains separate.

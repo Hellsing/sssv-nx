@@ -9,30 +9,30 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** · **V01–V04 `PASS` (V04 corrected regression PASS)** · **V05 measured** · **V06 `PASS` (113/0)** · **dual-source `PASS`** · **SPIR-V 56/56 valid** · **native nxlink acceptance `PASS ×2`** |
-| **Last task** | 2026-12-11: NXLink freeze root-caused (raw TCP probe fires `Connected`, `recvall` spins on EOF) and all TCP probes removed; official SPIRV-Tools v2024.4 built and 56/56 blobs validated; corrected V06/V04 hardware `RESULT: PASS checks=113 failures=0` (runtime indices 0–3/8191, counts 4/64, dual-source exact); two full acceptance cycles PASS; ADR split into 0003A/0003B (both still proposed) |
-| **Blocked by** | C3 pipeline-cache measurement and C5 descriptor-churn fixture are **NOT PERFORMED**; C4 driver decision (Option P vs source build) is the owner's; C6/C7 remain open. T05 stays open |
+| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** · **V01–V06 `PASS`** · **C3 cache measured** · **C5 order-B soak PASS (1000)** · **C6 specialized/decode PASS (scoped)** · **C8 62/62** · **C7 NOT PERFORMED (T05b)** · **native nxlink acceptance `PASS ×2`** |
+| **Last task** | 2026-12-11: C3 pipeline-cache benchmark on hardware (5 fresh-process samples each for A/B/D; 5 destroy/recreate rounds for C; 8 genuine RT64 uber states; persisted 614,552 B / 4 object records; D cuts first-pipeline 6.72 s → 2.5–3.35 ms and 8/8 feedback hits); C5 110/110 and 1000/1000 order-B churn PASS (app-owned peak 46,144 B → 0); C6 raw vs respv-baked readbacks identical, 6/6 optimized blobs match host SHA and `spirv-val`, 7 N64 formats match the derived oracle; frontend SPIR-V 6/6, corpus 62/62; C7 stopped at the T05b seam |
+| **Blocked by** | **C7 RT64 frame NOT PERFORMED** — needs T05b (headless Switch window, `VK_NN_vi_surface` swapchain, volk/loaderless seam); C4 production driver decision is the owner's; ADR 0003A/0003B still proposed; C5 order-A control not performed. T05 stays open |
 
 ## Next action
 
-> **One action only:** implement and run the C3 pipeline-cache measurement
-> (cold/empty/warm/persisted, 8 RT64-shaped pipelines, header validation,
-> samples/medians) on the physical console. The C5 churn fixture follows. Do not
-> accept ADR 0003A/0003B or start T06/M04.
+> **One action only:** present the C7 boundary and request the smallest T05b
+> authorization (headless Switch RT64 window + VI swapchain + volk/loaderless
+> seam). Do not start T06/M04, do not accept ADR 0003A/0003B, and do not rename
+> the C3/C6 fixtures as an RT64 frame.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
 | ADR 0003A/0003B proposed | M03 | user | Split per C1; both **PROPOSED**, not accepted. See `docs/adr/0003a-*.md` / `0003b-*.md` |
-| Pipeline-cache benefit | M03 | agent | Source path exists; cold/warm/persisted hardware measurement **NOT PERFORMED**. Next task |
-| Descriptor churn | M03 | agent | Order-B workaround recorded; bounded create/use/destroy fixture and hardware count **NOT PERFORMED** |
-| Driver selection (C4) | M03 | user | Option P tested/non-reproducible vs Option A source build. Decision not made |
-| C6 runtime specialization / texture decode | M03 | agent | Not exercised; V04 used zero spec constants |
-| C7 minimal RT64 frame | M03 | agent | No integration seam yet; needs T06/M04 authorization |
+| Pipeline-cache benefit | M03 | agent | **MEASURED**: A 6.718 s / 2.11 s; B 6.72 s / 0.045 ms; D load 0.27 ms, state0 2.5–3.35 ms, 8/8 hits; cache 614,552 B / 4 objects. No production cache implemented |
+| Descriptor churn | M03 | agent | **Order-B soak PASS**: 110/110 and 1000/1000, app peak 46,144 B → 0. Order-A control **NOT PERFORMED**; driver heap reports zero |
+| Driver selection (C4) | M03 | user | Owner selected Option P for the **experimental** integration; production provenance, deterministic rebuild and source-build conditions remain open |
+| C6 runtime specialization / texture decode | M03 | agent | **PASS (scoped)**: 3 non-default states raw vs respv-baked identical `(255,0,0,7)`; 6/6 blobs match host SHA + `spirv-val`; 7 formats match oracle; CI/TLUT and production RGBA8 output NOT tested |
+| C7 minimal RT64 frame | M03 | agent | **NOT PERFORMED.** Exact seam: SDL2 `ApplicationWindow`, no `__SWITCH__` swapchain arm, volk loader. Needs T05b authorization; C7 not waived |
 | V06 dynamic indexing | M03 | agent | **PASS** 113/0 on `690DD630…`; within-draw divergence not possible through the real path (documented) |
 | Dual-source oracle | M03 | agent | **PASS**; state A exact, state B ≤1 LSB red (declared ±1 LSB blend tolerance, oracle unchanged) |
-| Teardown ordering defect | M03 | agent | Both orders legal; order-A hang is a driver-defect candidate; resources-before-pool workaround |
+| Teardown ordering defect | M03 | agent | Both orders legal; order-A hang is a driver-defect candidate; resources-before-pool workaround. C5 is an order-B soak only |
 | RDRAM allocation | M04 | agent | 64 MiB hypothesis; host reference passes 78/78; hardware probe built. The gameplay pointer trace is still required per reassessment §9 |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
@@ -76,6 +76,10 @@
 | D-34 | **Two complete native nxlink acceptance cycles PASS** (`accept-20261211-140241`, `accept-20261211-140538`) with artifact `C0CD7EDC…`, distinct run IDs, live logs, Application mode, `RESULT: PASS checks=7 failures=0`, self-hash identity, clean exit, post-exit HOME screenshot, input/process cleanup. A console-framebuffer app is not capturable in-run (`0xe0ce`); the post-exit HOME frame is the required fresh screenshot. An in-app screenshot failure is not an app failure | 2026-12-11 |
 | D-35 | **ADR split per C1.** [ADR 0003A](../adr/0003a-rt64-vulkan-route.md) (RT64+Vulkan+plume route) and [ADR 0003B](../adr/0003b-nvk-driver-production.md) (NVK driver selection/production) are **both PROPOSED, not accepted**. 0003 retained as historical record. C2 PASS; C3/C5 NOT PERFORMED; C4 owner; C6/C7 open; C8 partial | 2026-12-11 |
 | D-36 | **HIL recovery hardened.** Raw TCP probes forbidden; B-only wake (repeated HOME triggers the same-button-three-times guard); `reboot-unlock` polls at 0.25 s and unlocks the pre-HOME window; `keep-alive` taps B only while a capture proves HOME; `close-app` does HOME→X→dialog capture→A; `0xe0ce` classified as foreground/console-app capture unavailable, not proof of sleep; test apps call `appletSetAutoSleepDisabled(true)` while running. Injected input still cannot wake a sleeping panel | 2026-12-11 |
+
+| D-37 | **Option P selected for the experimental integration** (owner, 2026-12-11). It does not approve production provenance, source-build, licensing or release requirements; ADR 0003B remains proposed | 2026-12-11 |
+| D-38 | **C3/C5/C6/C8 measured on hardware (Option P).** C3: 5 fresh-process samples per A/B/D, 5 recreate rounds for C; cache 614,552 B / 4 objects; D first pipeline 2.5–3.35 ms vs 6.718 s, 8/8 hits; outputs identical. C5: 110/110 and 1000/1000 order-B churn, app peak 46,144 B → 0; order-A not tested; driver heap zero. C6: raw vs respv-baked identical `(255,0,0,7)`, 6/6 blobs match host + `spirv-val`, 7 formats match oracle; CI/TLUT and production RGBA8 output not tested. C8: 62/62 SPIR-V. Evidence: `docs/m03/t05/pipeline-cache-results.md` | 2026-12-11 |
+| D-39 | **C7 stopped at the exact T05b seam.** `Application::setup` creates an SDL2 window + swapchain; plume Vulkan has no `__SWITCH__` swapchain arm and uses volk. C7 is **NOT PERFORMED**, not waived; the smallest additional authorization is T05b (headless window + VI swapchain + volk/loaderless seam). `docs/m03/t05/c7-boundary.md` | 2026-12-11 |
 
 ## Session log
 
@@ -129,3 +133,7 @@
 | 2026-12-11 | M03 | **V06/V04 PASS on hardware:** `690DD630�`, 113 checks/0 failures. Runtime indices 0�3/8191 exact, counts 4/64, dual-source state A exact, state B =1 LSB red. On-card hash verified post-run |
 | 2026-12-11 | HIL | **Native nxlink acceptance PASS �2** (`140241`, `140538`): distinct run IDs, live logs, Application mode, self-hash, clean exit, post-exit HOME capture, input/process cleanup. In-app `0xe0ce` documented as a capture limitation |
 | 2026-12-11 | gov | **ADR 0003A/0003B split** (both proposed); V06 doc corrected and hardware results recorded; HIL hazards/skill updated (B-only wake, reboot-unlock, keep-alive, close-app, 0xe0ce). C3/C5 remain open |
+| 2026-12-11 | M03 | **C3 hardware benchmark:** 5 fresh-process samples A/B/D, 5 recreate rounds C, 8 uber states; A 6.718 s / 2.11 s, B 6.72 s / 0.045 ms, D load 0.27 ms / state0 2.5–3.35 ms / 8 hits; cache 614,552 B / 4 objects; all outputs identical |
+| 2026-12-11 | M03 | **C5 hardware churn:** 110/110 and 1000/1000 order-B iterations PASS; app peak 46,144 B → 0; pool 0.31 ms, resources 5.69 ms, sets 0.026 ms, pipeline 57.66 ms, dispatch 0.38 ms; driver heap zero |
+| 2026-12-11 | M03 | **C6 hardware:** 3 spec states raw vs respv-baked identical `(255,0,0,7)`; respv PS 3.7 ms; all 6 optimized blobs match host SHA and `spirv-val`; RGBA16/IA16/IA8/I8/I4/IA4/RGBA32 match oracle; CI/TLUT and RGBA8 output NOT tested |
+| 2026-12-11 | gov | **C8 62/62:** 6 frontend SPIR-V modules plus the 56 RT64 modules validate; netloader restoration after the final acceptance cycle proved by `c3a-20261211-1500`; ADR 0003B C3/C5/C6/C7/C8 rows updated; C7 boundary recorded |

@@ -513,6 +513,11 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     passed_line = bool(result_line and result_re.match(result_line)
                        and result_re.match(result_line).group(1) == "PASS")
     check("app_result_pass", passed_line, result_line or "no RESULT line")
+    app_exit_clean = any(line.strip() == "APP_EXIT=clean"
+                         for line in stdout_text.splitlines())
+    check("app_exit_clean", app_exit_clean,
+          "APP_EXIT=clean present after the result" if app_exit_clean
+          else "missing APP_EXIT=clean (teardown incomplete, crashed or hung)")
 
     self_sha = ""
     for line in stdout_text.splitlines():
@@ -523,7 +528,9 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         check("self_hash_match", self_sha == local_hash, f"{self_sha} vs {local_hash}")
 
     try:
-        remote_hash = client.hash_file(remote).get("sha256", "").upper()
+        remote_digest = client.hash_file(remote)
+        remote_hash = (remote_digest.get("sha256")
+                       or remote_digest.get("hash") or "").upper()
     except hil.HilError as exc:
         remote_hash = ""
         result["remoteHashError"] = str(exc)
@@ -571,7 +578,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     )
     result["failureCategory"] = category
     required_names = {"netloader_ready", "nxlink_exited", "run_marker_seen",
-                      "app_result_pass", "on_card_identity"}
+                      "app_result_pass", "app_exit_clean", "on_card_identity"}
     if require_capture:
         # The post-exit HOME frame is the required fresh-screenshot evidence.
         # An in-run capture of a console-framebuffer app is attempted and

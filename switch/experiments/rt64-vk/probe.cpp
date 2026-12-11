@@ -8,12 +8,14 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 ProbeDevice g_dev = {};
 
 namespace {
 int g_checks = 0;
 int g_failures = 0;
+VkDeviceSize g_allocated_bytes = 0;
 const double kTickHz = 19200000.0;
 
 VkCommandPool g_pool = VK_NULL_HANDLE;
@@ -306,8 +308,38 @@ probe_init_vulkan()
     enabled.features.independentBlend = g_dev.features.independentBlend;
     enabled.features.shaderInt64 = VK_FALSE;
 
+    /* Optional device extensions: enable only what the driver advertises.
+     * VK_EXT_depth_clip_enable reproduces RT64's `depthClipEnabled = !NoN`;
+     * VK_EXT_pipeline_creation_feedback supplies per-pipeline compile evidence;
+     * VK_EXT_memory_budget exposes driver heap usage for the churn fixture. */
+    uint32_t ext_count = 0;
+    vkEnumerateDeviceExtensionProperties(g_dev.physical, nullptr, &ext_count,
+                                         nullptr);
+    std::vector<VkExtensionProperties> extensions(ext_count);
+    if (ext_count > 0)
+        vkEnumerateDeviceExtensionProperties(g_dev.physical, nullptr, &ext_count,
+                                             extensions.data());
+    for (const VkExtensionProperties &e : extensions) {
+        if (std::strcmp(e.extensionName, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME) == 0)
+            g_dev.depth_clip_enable = true;
+        else if (std::strcmp(e.extensionName, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME) == 0)
+            g_dev.pipeline_creation_feedback = true;
+        else if (std::strcmp(e.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0)
+            g_dev.memory_budget = true;
+    }
+    const char *device_extensions[3] = {};
+    uint32_t device_extension_count = 0;
+    if (g_dev.depth_clip_enable)
+        device_extensions[device_extension_count++] = VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME;
+    if (g_dev.pipeline_creation_feedback)
+        device_extensions[device_extension_count++] = VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME;
+    if (g_dev.memory_budget)
+        device_extensions[device_extension_count++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+
     VkDeviceCreateInfo dci = {};
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    dci.enabledExtensionCount = device_extension_count;
+    dci.ppEnabledExtensionNames = device_extensions;
     /* plume enables VK_EXT_scalar_block_layout for RT64's -fvk-use-dx-layout
      * buffers; the SSBO/RDPParams layout requires it (vec3 at offset 92). */
     VkPhysicalDeviceScalarBlockLayoutFeatures scalar_enabled = {};
@@ -470,6 +502,8 @@ probe_create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
              (unsigned long long)req.size, vk_result_str(r));
         return false;
     }
+    g_allocated_bytes += req.size;
+    out->allocated_bytes = req.size;
 
     r = vkBindBufferMemory(g_dev.device, out->buffer, out->memory, 0);
     if (r != VK_SUCCESS) {
@@ -504,8 +538,10 @@ probe_destroy_buffer(ProbeBuffer *b)
         vkUnmapMemory(g_dev.device, b->memory);
     if (b->buffer != VK_NULL_HANDLE)
         vkDestroyBuffer(g_dev.device, b->buffer, nullptr);
-    if (b->memory != VK_NULL_HANDLE)
+    if (b->memory != VK_NULL_HANDLE) {
         vkFreeMemory(g_dev.device, b->memory, nullptr);
+        g_allocated_bytes -= b->allocated_bytes;
+    }
     std::memset(b, 0, sizeof(*b));
 }
 
@@ -519,8 +555,10 @@ probe_destroy_buffer_traced(ProbeBuffer *b, const char *label)
     if (b->buffer != VK_NULL_HANDLE)
         vkDestroyBuffer(g_dev.device, b->buffer, nullptr);
     note("destroy %s: memory", label);
-    if (b->memory != VK_NULL_HANDLE)
+    if (b->memory != VK_NULL_HANDLE) {
         vkFreeMemory(g_dev.device, b->memory, nullptr);
+        g_allocated_bytes -= b->allocated_bytes;
+    }
     note("destroy %s: done", label);
     std::memset(b, 0, sizeof(*b));
 }
@@ -670,6 +708,8 @@ probe_create_image_impl(VkImageType image_type, VkImageViewType view_type,
              (unsigned long long)req.size, vk_result_str(r));
         return false;
     }
+    g_allocated_bytes += req.size;
+    out->allocated_bytes = req.size;
 
     r = vkBindImageMemory(g_dev.device, out->image, out->memory, 0);
     if (r != VK_SUCCESS) {
@@ -682,7 +722,12 @@ probe_create_image_impl(VkImageType image_type, VkImageViewType view_type,
     vci.image = out->image;
     vci.viewType = view_type;
     vci.format = format;
-    vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    const bool depth_format = (format == VK_FORMAT_D32_SFLOAT) ||
+                              (format == VK_FORMAT_D16_UNORM) ||
+                              (format == VK_FORMAT_D24_UNORM_S8_UINT) ||
+                              (format == VK_FORMAT_D32_SFLOAT_S8_UINT);
+    vci.subresourceRange.aspectMask =
+        depth_format ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     vci.subresourceRange.levelCount = 1;
     vci.subresourceRange.layerCount = 1;
     r = vkCreateImageView(g_dev.device, &vci, nullptr, &out->view);
@@ -694,8 +739,17 @@ probe_create_image_impl(VkImageType image_type, VkImageViewType view_type,
     if (!wants_upload)
         return true;
 
+    VkDeviceSize texel_bytes = 4;
+    switch (format) {
+    case VK_FORMAT_R8_UINT:
+    case VK_FORMAT_R8_UNORM: texel_bytes = 1; break;
+    case VK_FORMAT_R16_UINT:
+    case VK_FORMAT_R16_UNORM: texel_bytes = 2; break;
+    case VK_FORMAT_R32G32B32A32_SFLOAT: texel_bytes = 16; break;
+    default: texel_bytes = 4; break;
+    }
     const VkDeviceSize bytes =
-        static_cast<VkDeviceSize>(width) * height * 4ull;
+        static_cast<VkDeviceSize>(width) * height * texel_bytes;
     ProbeBuffer staging = {};
     if (!probe_create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging))
         return false;
@@ -775,8 +829,10 @@ probe_destroy_image(ProbeImage *img)
         vkDestroyImageView(g_dev.device, img->view, nullptr);
     if (img->image != VK_NULL_HANDLE)
         vkDestroyImage(g_dev.device, img->image, nullptr);
-    if (img->memory != VK_NULL_HANDLE)
+    if (img->memory != VK_NULL_HANDLE) {
         vkFreeMemory(g_dev.device, img->memory, nullptr);
+        g_allocated_bytes -= img->allocated_bytes;
+    }
     std::memset(img, 0, sizeof(*img));
 }
 
@@ -790,8 +846,10 @@ probe_destroy_image_traced(ProbeImage *img, const char *label)
     if (img->image != VK_NULL_HANDLE)
         vkDestroyImage(g_dev.device, img->image, nullptr);
     note("destroy %s: memory", label);
-    if (img->memory != VK_NULL_HANDLE)
+    if (img->memory != VK_NULL_HANDLE) {
         vkFreeMemory(g_dev.device, img->memory, nullptr);
+        g_allocated_bytes -= img->allocated_bytes;
+    }
     note("destroy %s: done", label);
     std::memset(img, 0, sizeof(*img));
 }
@@ -957,4 +1015,40 @@ probe_compute_pipeline(VkShaderModule module, VkPipelineLayout layout,
     if (r != VK_SUCCESS)
         note("%s: vkCreateComputePipelines -> %s", label, vk_result_str(r));
     return pipeline;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Memory observations                                                       */
+/* ------------------------------------------------------------------------- */
+
+VkDeviceSize
+probe_allocated_bytes()
+{
+    return g_allocated_bytes;
+}
+
+bool
+probe_memory_budget(uint64_t *usage, uint64_t *budget, uint32_t max_heaps,
+                    uint32_t *heap_count)
+{
+    if (!g_dev.memory_budget || usage == nullptr || budget == nullptr ||
+        heap_count == nullptr)
+        return false;
+
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT mb = {};
+    mb.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+    VkPhysicalDeviceMemoryProperties2 p2 = {};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+    p2.pNext = &mb;
+    vkGetPhysicalDeviceMemoryProperties2(g_dev.physical, &p2);
+
+    const uint32_t n = p2.memoryProperties.memoryHeapCount < max_heaps
+                           ? p2.memoryProperties.memoryHeapCount
+                           : max_heaps;
+    for (uint32_t i = 0; i < n; i++) {
+        usage[i] = mb.heapUsage[i];
+        budget[i] = mb.heapBudget[i];
+    }
+    *heap_count = n;
+    return true;
 }

@@ -66,6 +66,7 @@ WRITE_PREFIXES = (
     "/switch/sssvnx-smoke/",
     "/switch/sssvnx-hil/",
     "/switch/sssvnx-rt64-vk/",
+    "/switch/sssvnx-perf/",
 )
 
 READ_PREFIXES = WRITE_PREFIXES + (

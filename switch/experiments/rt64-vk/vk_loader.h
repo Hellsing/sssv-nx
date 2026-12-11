@@ -32,6 +32,7 @@
     X(vkGetPhysicalDeviceProperties2)              \
     X(vkGetPhysicalDeviceFeatures2)                \
     X(vkGetPhysicalDeviceMemoryProperties)         \
+    X(vkGetPhysicalDeviceMemoryProperties2)        \
     X(vkGetPhysicalDeviceQueueFamilyProperties)    \
     X(vkGetPhysicalDeviceFormatProperties)         \
     X(vkCreateDevice)                              \
@@ -111,7 +112,10 @@
     X(vkDestroyQueryPool)                              \
     X(vkCmdResetQueryPool)                             \
     X(vkCmdWriteTimestamp)                             \
-    X(vkGetQueryPoolResults)
+    X(vkGetQueryPoolResults)                           \
+    X(vkCreatePipelineCache)                           \
+    X(vkGetPipelineCacheData)                          \
+    X(vkDestroyPipelineCache)
 
 /* clang-format on */
 
@@ -132,6 +136,7 @@ SSSV_VK_DEVICE_FUNCS(SSSV_VK_DECL)
 #define vkGetPhysicalDeviceProperties2 ssvv_vkGetPhysicalDeviceProperties2
 #define vkGetPhysicalDeviceFeatures2 ssvv_vkGetPhysicalDeviceFeatures2
 #define vkGetPhysicalDeviceMemoryProperties ssvv_vkGetPhysicalDeviceMemoryProperties
+#define vkGetPhysicalDeviceMemoryProperties2 ssvv_vkGetPhysicalDeviceMemoryProperties2
 #define vkGetPhysicalDeviceQueueFamilyProperties ssvv_vkGetPhysicalDeviceQueueFamilyProperties
 #define vkGetPhysicalDeviceFormatProperties ssvv_vkGetPhysicalDeviceFormatProperties
 #define vkCreateDevice ssvv_vkCreateDevice
@@ -210,6 +215,9 @@ SSSV_VK_DEVICE_FUNCS(SSSV_VK_DECL)
 #define vkCmdResetQueryPool ssvv_vkCmdResetQueryPool
 #define vkCmdWriteTimestamp ssvv_vkCmdWriteTimestamp
 #define vkGetQueryPoolResults ssvv_vkGetQueryPoolResults
+#define vkCreatePipelineCache ssvv_vkCreatePipelineCache
+#define vkGetPipelineCacheData ssvv_vkGetPipelineCacheData
+#define vkDestroyPipelineCache ssvv_vkDestroyPipelineCache
 
 /**
  * Resolve the NULL-instance entry points. Call once before the first Vulkan

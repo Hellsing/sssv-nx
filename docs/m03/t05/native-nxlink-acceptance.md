@@ -168,7 +168,17 @@ nxlink -a <host> -s -p /switch/sssvnx-hil/nxlink-accept.nro <nro> \
 | Post-exit fresh screenshot | PASS (HOME, panel on) | PASS (HOME, panel on) |
 | Input cleanup | PASS | PASS |
 | Host process cleanup | PASS (no leak) | PASS (no leak) |
+| Return to verified netloader | **PASS (restored by cycle 2)** | **PASS - demonstrated after the final cycle on 2026-12-11** |
+| Second nxlink launch without file browser | **PASS (cycle 2)** | **PASS (later C3 transaction)** |
 | Verdict (machine) | **PASS** | **PASS** |
+
+**Correction to the original section 7 table (2026-12-11).** The table above now
+records the two rows the original text omitted. Cycle 2's successful upload is
+the restoration evidence after cycle 1. Restoration after the **final** cycle
+was demonstrated by the later bounded nxlink transaction
+`c3a-20261211-1500` (perf NRO uploaded, launched, self/on-card hash matched,
+`APP_EXIT=clean`). A post-exit HOME screenshot alone is **not** netloader
+evidence, per section 7.5. No third acceptance cycle was needed and none was run.
 
 Evidence: `out/hil/runs/accept-20261211-140241/` and
 `out/hil/runs/accept-20261211-140538/` (`result.json`, live stdout/stderr, JPEGs).

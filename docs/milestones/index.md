@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile + native game integration | `ACTIVE` | T07 docs/review/user acceptance; T06 A-H complete | Stub NRO ok; runtime libs ok; interface decision ok (ADR 0002); RT64 matrix ok; V01-V06 hardware PASS; T05 CLOSED; **T06 COMPLETE 2026-12-12**: real link, memory 78/78, real entrypoint, 428-1297 real F3DEX tasks, 569/569 and 1181/1181 VI presents, owner panel observation, seven clean shutdowns; readback default-off/unsafe; save writes open; M04 PENDING |
+| M03 | ARM64 compile + native game integration | `ACTIVE` | T07 docs/review/user acceptance | Stub NRO ok; runtime libs ok; interface decision ok (ADR 0002); RT64 matrix ok; V01-V06 hardware PASS; T05 CLOSED; **T06 COMPLETE 2026-12-12**: real link, memory 78/78, real entrypoint, 428-1297 real F3DEX tasks, 569/569 and 1181/1181 VI presents, owner panel observation, seven clean shutdowns; readback default-off/unsafe; **save persistence FIXED 2026-12-12**: patch 0004, artifact `7D754719...`, Runtime first/verify PASS, two game runs `RESULT: PASS`/`failures=0`, frozen evidence; M04 PENDING |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |
@@ -39,7 +39,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
 | **None for T05** — C7 closed by owner observation 2026-12-11; C4 production driver decision deferred by owner for the experimental integration | — | — |
-| **M03 T07** - docs/review/user acceptance; T06 A-H complete, save writes separate | M03 | agent/user |
+| **M03 T07** - docs/review/user acceptance; T06 A-H complete, save persistence fixed 2026-12-12 | M03 | agent/user |
 | **C4 production driver** — Option P is experimental; production provenance/source build remains open. Deferred to a later gate, does not block T06 | M03 → release | user |
 | **Option A prerequisites** — MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd; exact request recorded | M03 production candidate | **user** |
 

@@ -1,4 +1,4 @@
-# HANDOFF — session resume brief
+# HANDOFF - session resume brief
 
 Overwritten each handoff. Not a log.
 
@@ -6,77 +6,78 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE` ? T05 `CLOSED`,
-T06 `COMPLETE (official A?H)`**, **M04 `PENDING`**, **HIL `OPERATIONAL`**.
+**M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE`** - T05 `CLOSED`,
+T06 `COMPLETE (official A-H)`, **save persistence `FIXED` (2026-12-12)**,
+**M04 `PENDING`**, **HIL `OPERATIONAL`**.
 
-**The native SSSV game now renders and presents on the Switch.** The
-reproducible `VK_ERROR_DEVICE_LOST` was the **pre-game dummy workload fill**,
-not the game's 16-bit VI. The desktop frontend fills a 320x240 RGBA16 dummy
-framebuffer from `send_dummy_workload`; on NVK that creates overlapping 241-row
-dummy framebuffers at `0x700000`/`0x725800` before the game owns the VI. The
-correction is the reference Switch port's empty implementation
-(`RaceWave46-Switch`, branch `switch-port`, revision `d55ef4b`,
-`src/rt64_renderer.cpp`, `RT64Context::send_dummy_workload`). The Runtime's
-dummy VI still presents the RDRAM snapshot; the game's genuine VI and
-framebuffers are unaffected.
+**The native SSSV game renders and presents on the Switch, and the save write
+now succeeds.** T06's continuation correction remains the empty
+`send_dummy_workload` (reference `RaceWave46-Switch`, branch `switch-port`,
+revision `d55ef4b`). The save failure was `std::filesystem::copy_file`
+returning `EEXIST` (17) before copying: libnx 4.12.0 `fsdev_fstat` leaves
+`st_dev`/`st_ino` zero, so libstdc++ `equiv_files` treats distinct files as the
+same. `fchmod` also reports `ENOSYS` (errno 88), but the observed `copy_file`
+failure happens before it. Patch
+`docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch` replaces
+`copy_file` with the Switch rename rotation, validates the temp/primary size,
+preserves the last valid backup, adds a short-read backup fallback, and fixes
+write/flush/close propagation plus the saving-thread shutdown drain.
 
-Panel-observed artifact `2C2A4CA243AE39722E34DD307C3C1F213C632F71056EC8EC9B2B966042C554F7`
-(`out/t06-final-build`) and final fixed-source artifact
-`F14EEB734942FA5D5B4A0EF831D5CA6A545C30B24E3EF8EB63D4ECA3BAC92650`
-(`out/t06-final2-build`, `SSSVNX_T06_TRACE=OFF`):
+## Final persistence artifact
 
-- `2C2A4CA2...`: three same-artifact 120 s runs (`t06-final-r1`, `t06-final-r2`,
-  `t06-panel-observe-20261212-2212`) with **1250 / 1092 / 1262 real F3DEX
-  `send_dl` tasks**, **0 `vkQueueSubmit`/`vkWaitForFences` failures**, and
-  **`SHUTDOWN: clean` / `APP_EXIT=clean`** (`forced=0`, `grace=0`);
-- `F14EEB73...`: four same-artifact 120 s runs (`t06-final2-r1`,
-  `t06-final2-r2`, `t06-final2-panel`, `t06-final2-panel2`) with **1297 / 1254 /
-  1295 / 1278 real tasks**, 0 Vulkan errors and the
-  same clean markers. This is the source-matched artifact after the
-  diagnostic readback lifetime fix and the `--task-grace=0` parser fix;
-- counter runs: **569/569** and **1181/1181** acquire/present successes,
-  0 device lost (`t06-gamecounts-a`, `t06-gamevi-a`);
-- the owner observed native game rendering on the physical panel in
-  `t06-panel-observe-20261212-2212` (artifact `2C2A4CA2...`): game output
-  starts after ~25 s, a persistent "Controller not connected" overlay is at
-  the top, rendering is slow/stuttering, **no artifacts**. The owner confirmed the **same behavior** on the final fixed-source artifact `F14EEB73...` in run `t06-final2-panel2-20261212`. The rendering path is unchanged between the two artifacts (only diagnostic readback teardown, parser and
-  trace caps changed). This is an observation, not a GPU readback or a
-  pixel-perfect claim.
+| Item | SHA-256 |
+|---|---|
+| Final NRO `t06-save-1` | `7D7547190E7ADE5161E77D1CA402B911969F58E5B256FE425361A3E5FB44349B` |
+| Matching ELF | `515178861898176EB14099D6DC822607BB66A15BFC679B4EC55774E149A48DC4` |
+| Matching map | `C973FDD3CF7B7D1E33AA59A6B0C1B3A229059BBBE6EBACDF297BE851A60DB3FE` |
+| Scratch patch 0004 | `E158A63E58A4349F961000E6C546D1F56E38C27C18DC334F45895DD4E18A7296` |
 
-**The save-file write still fails.** `saves/sssv.n64.us.1.0.bin` fails to
-write, so `failures=1` and the app prints `RESULT: FAIL`; persistence is not
-claimed. **Readback is not used as evidence:** the 3.52 MiB buffer is diagnostic-only
-and defaults **off**; the readback runs hung around teardown and mapped zero
-bytes. The final source leaks the buffer rather than destroying it after the
-device, so the old use-after-free cannot occur. T06's
-rendering/VI/presentation/shutdown evidence is complete without readback.
+Four same-artifact hardware runs, all `RESULT: PASS`, `failures=0`,
+`forced=0`, `grace=0`, `APP_EXIT=clean`, HIL verdict PASS, on-card NRO hash
+match:
 
-Full record: [`m03/t06/final-report.md`](m03/t06/final-report.md) ?21.
-Frozen: `out/frozen/m03-t06-20261212/` (final artifact, runs, owner
-observation) and `out/frozen/m03-t06-20261211/` (historical failure record).
+- `t06-save-diag-first-20261211-2350` - isolated Runtime persistence,
+  first/replacement/backup/short-primary/drain, 23/0;
+- `t06-save-diag-verify-20261211-2353` - new process, same folder,
+  cross-process load of payload C (`DFB9495AF1FB86C2`), 13/0;
+- `t06-save-game-r1-20261211-2355` - real game, 120 s; creates a 512-byte
+  production save; `[save] primary_size=512 backup_size=0`;
+- `t06-save-game-r2-20261211-2357` - repeat; loads the save, no new write, same
+  `RESULT: PASS`.
+
+Frozen evidence: `out/frozen/m03-t06-save-20261212/` (NRO/ELF/map/NACP, patch,
+host fixture, four runs, extracts, `SHA256SUMS.txt`). Full record:
+[`m03/t06/persistence.md`](m03/t06/persistence.md). T06 A-H history remains
+[`m03/t06/final-report.md`](m03/t06/final-report.md) section 21; the new
+reconciliation note is section 22.
 
 ## The one thing to know
 
-**Do not reintroduce the dummy fill or the 3.52 MiB readback buffer into the
-production path.** The empty dummy is the reference-port correction; the
-readback buffer exhausts memory and hangs teardown. The game's genuine VI
-(framebuffers `0x400`/`0x25C00`, 16-bit) presents successfully. The remaining
-failure is the save write, not rendering.
+**Do not reintroduce the dummy fill, the 3.52 MiB readback buffer, or
+`std::filesystem::copy_file` into the save/config finalize path.** The empty
+dummy is the reference-port correction; the readback buffer exhausts memory and
+hangs teardown; `copy_file` is unusable on this libnx/libstdc++ combination.
+The game's genuine VI (framebuffers `0x400`/`0x25C00`, 16-bit) presents
+successfully.
 
 **Never open a raw TCP connection to 28280 as a readiness probe.** Sphaira
 emits `Connected` immediately after `accept()` and then blocks in `recvall()`;
 the installed `recvall()` treats a zero-length read as progress and spins.
 Readiness is the bounded native nxlink transaction. UDP discovery is advisory
-and one-shot.
+and one-shot. After an app exit, use `nxlink-run --ensure` (or the existing
+`ensure_netloader` helper) to restore Sphaira's NXLink receiver; the plain
+`netloader --restore` can fail while a foreground app owns the panel.
 
 **The HIL game folder is write-only for ROM and saves.** Only
 `/switch/sssvnx-game/boot.log` and the NRO are readable; `.z64` and `saves/`
 are rejected. Do not weaken this.
 
-## Artifact identity
+## Artifact identity (historical + current)
 
 | Item | SHA-256 |
 |---|---|
+| Current persistence NRO | `7D7547190E7ADE5161E77D1CA402B911969F58E5B256FE425361A3E5FB44349B` |
+| Current persistence ELF | `515178861898176EB14099D6DC822607BB66A15BFC679B4EC55774E149A48DC4` |
 | Panel-observed T06 NRO | `2C2A4CA243AE39722E34DD307C3C1F213C632F71056EC8EC9B2B966042C554F7` |
 | Final fixed-source T06 NRO | `F14EEB734942FA5D5B4A0EF831D5CA6A545C30B24E3EF8EB63D4ECA3BAC92650` |
 | Final fixed-source T06 ELF | `25978CC0AAB06C235AF5BE5CFBB2A44EDA3547CE6F99E35DF7D07789955B5A92` |
@@ -89,66 +90,74 @@ are rejected. Do not weaken this.
 
 Frozen paths:
 
-- `out/frozen/m03-t06-20261212/` ? final NRO/ELF/map/nacp, the
-  `t06-final-r1/r2` and `t06-panel-observe` runs, counter runs, the failing
-  control reproductions, `SOURCE_COMMIT.txt`, `SHA256SUMS.txt`, owner
-  observation, and the continuation patch.
-- `out/frozen/m03-t06-20261211/` ? historical T06 failure/readback evidence.
-- `out/frozen/m03-t05b-t05c-20261211/` ? T05 frozen artifacts.
+- `out/frozen/m03-t06-save-20261212/` - current persistence artifact, patch,
+  four runs, extracts, host fixture, `SHA256SUMS.txt`.
+- `out/frozen/m03-t06-20261212/` - T06 rendering/presentation history.
+- `out/frozen/m03-t06-20261211/` - historical T06 failure/readback evidence.
+- `out/frozen/m03-t05b-t05c-20261211/` - T05 frozen artifacts.
 
 ## What changed this session
 
-1. Reproduced the frozen control's failure 3/3 and rebuilt a trace-off control
-   that failed identically.
-2. Localized the trigger to the pre-game dummy fill; tested and discarded the
-   `updateScreen` `workloadMutex` lock; confirmed the trace/logging variants
-   only shift timing/layout.
-3. Adopted the reference Switch port's empty `send_dummy_workload`; the game
-   then processed 428-1297 real F3DEX tasks per run and presented all VIs.
-4. Added the gated T06 submit/present trace diagnostics and the
-   `--task-grace` run-bound override; the production build remains trace-off.
-5. Obtained seven same-artifact clean shutdown runs (three panel artifact,
-   four final artifact) and the owner's physical-panel observation of native
-   game rendering on both the panel artifact and the final artifact.
-6. Confirmed the readback buffer is unsafe at this memory budget; readback is
-   not used as evidence.
-7. Ran the mandated ECC specialist reviews (architect, cpp-reviewer,
-   code-reviewer, security-reviewer); findings and dispositions are in the
-   final report ?21.
+1. Blind-resumed at `39f6e391cd4979c7c511278029d93a14463e434e`, clean tree.
+2. Resolved the exact save failure with a disposable hardware diagnostic:
+   `copy_file` `EEXIST` (17), destination unchanged; `chmod`/`fchmod`
+   `ENOSYS` (88); rename-with-existing-destination `EEXIST` with both files
+   intact. This refined the reference hypothesis: libnx's zero `st_dev`/
+   `st_ino` triggers `equiv_files` before `fchmod` is reached.
+3. Adapted the smallest proven Switch solution (DK64Recomp-NX /
+   MegaMan64Recomp-NX rename rotation; BM64 stdio copy rejected) into patch
+   `0004`, adding primary-size validation, last-valid-backup preservation,
+   short-read backup fallback, write/flush/close propagation and the
+   saving-thread drain.
+4. Built the final `t06-save-1` artifact and verified it on hardware:
+   Runtime first/verify PASS, cross-process payload C load, two native game
+   runs PASS with `failures=0` and clean shutdown.
+5. Ran the mandated ECC reviews (architect, cpp-reviewer, security-reviewer,
+   code-reviewer); applied the justified findings, including the
+   primary-validity check, short-read read fallback, throwing-`exists` fix,
+   dot-folder rejection, diagnostic-only observation classification, and the
+   host fixture coverage of the backup-removal path.
+6. Froze the evidence and recorded the exact reference revisions, toolchain
+   behavior, patch identity and run/artifact correlation.
 
 ## What is not done
 
-- **Save-file writes** ? still fail; next persistence task. Do not claim
-  persistence.
-- **GPU readback** ? not performed; the 3.52 MiB buffer hangs teardown.
-  G-render evidence is the owner panel observation plus successful game VI
-  presents, not a GPU readback.
-- **KSEG1/KSEG2 alias analysis** ? NOT PERFORMED; the 64 MiB layout is
+- **Controller input / game progress** - not integrated. The game reaches its
+  opening rendering; actual input-driven progress and game-progress save/reload
+  are M04+.
+- **GPU readback** - not used; the 3.52 MiB buffer hangs teardown. G-render
+  evidence is the earlier owner panel observation plus successful game VI
+  presents.
+- **Desktop save regression** - NOT PERFORMED. The desktop `#else` branch is
+  source-unchanged and the `expected_size` default preserves callers, but no
+  desktop save/config/mods smoke test was built.
+- **KSEG1/KSEG2 alias analysis** - NOT PERFORMED; the 64 MiB layout is
   unchanged.
-- **Build provenance** ? inputs are existence-checked, not hash-checked; the
-  artifact hashes are recorded but source-to-binary reproducibility is not yet
-  proven.
-- **C4/C3/C6/C8 production items** ? deferred; ADR 0003B stays PROPOSED.
-- **Adapter publication gate** ? `runtime_adapter.{h,cpp}` is adapted from
+- **Build provenance** - inputs are existence-checked, not hash-checked.
+- **C4/C3/C6/C8 production items** - deferred; ADR 0003B stays PROPOSED.
+- **Adapter publication gate** - `runtime_adapter.{h,cpp}` adapted from
   RecompFrontend (no root licence). Local-only; do not push.
-- **M04/M05** ? PENDING; no gameplay, performance or visual-equivalence claim.
+- **M04/M05** - PENDING; no gameplay, performance or visual-equivalence claim.
 
 ## Immediate next action
 
-**One action:** investigate the save-write failure in the isolated
-`sdmc:/switch/sssvnx-game/saves/` path (open/`copy_file` semantics on Horizon)
-and, only if it is a newlib filesystem limitation, add the smallest verified
-Switch-specific finalize path. Do not claim persistence until a save writes and
-a reload reads back. This is a separate persistence task; T06's rendering and
-shutdown evidence is complete.
+**One action:** close **M03-T07** - record the final reviews, verify the
+governance tree and frozen evidence, and present the M03 acceptance record to
+the owner. Do not start M04/M05. After owner acceptance, the first
+gameplay-advancing task is **M04 controller-input integration**: replace the
+`GetConnectedDeviceInfo` `None` return and the Plus-only `UpdateGfx` with a real
+libnx pad mapping through the Runtime input callbacks, starting from the final
+persistence artifact and using the upstream desktop input mapping (and a
+Switch recompilation port such as `RaceWave46-Switch` for libnx specifics) as
+references. No new renderer fixture is needed for that task.
 
 ## Control-plane rules
 
 - B-only wake; never use HOME as a wake button; never double-A after an app exit
   without a dialog.
-- After an app exit, Sphaira may be suspended; close (`HOME` → `X` → `A`) and
-  launch fresh (`A`), then probe. `--ensure` automates this but still assumes
-  the selected tile.
+- After an app exit, Sphaira may be suspended; close (`HOME` -> `X` -> `A`) and
+  launch fresh (`A`), then probe. `nxlink-run --ensure` automates the bounded
+  path; it still assumes the selected HOME tile is Sphaira.
 - The console sleeps at HOME after ~1 min; injected input cannot wake a sleeping
   panel. `reboot-unlock` + `keep-alive` cover the awake window.
 - `0xe0ce` = foreground/console-app capture unavailable, not necessarily sleep.

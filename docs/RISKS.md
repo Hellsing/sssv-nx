@@ -38,3 +38,13 @@ Scored `L` (likelihood) × `I` (impact): H / M / L. Critical = blocks the projec
 **R8 is accepted, not solved.** The owner chose to build inside OneDrive. The mitigations listed are procedural habits, not safeguards. The concrete failure mode: OneDrive uploading `RecompiledFuncs/` or `patches.bin` to cloud storage, which is a licensing breach, not just a nuisance.
 
 **R10 is a warning to future agents.** This repo has no hook or CI enforcing transitions. If a future session claims a milestone is enforced or gated mechanically, that claim is false.
+
+---
+
+## Post-T06 persistence addendum (2026-12-12)
+
+| ID | Risk | L | I | Mitigation | Evidence needed to close |
+|---|---|---|---|---|---|
+| R22 | **Horizon save/config finalization uses `std::filesystem::copy_file`** - libnx leaves `st_dev`/`st_ino` zero, so libstdc++ `equiv_files` returns `EEXIST` before copying; `fchmod` is also ENOSYS | H (before fix) | H | Patch `0004` rotates by rename, validates temp/primary size, preserves the last valid backup, adds short-read fallback and write/close propagation. Final artifact `7D754719...` passes Runtime first/verify and two game runs | Closed for the tested artifact 2026-12-12; re-verify if libnx/libstdc++ or the save path changes |
+| R23 | **Desktop save regression not run** for patch `0004` | M | M | The desktop `#else` branch is source-unchanged and the `expected_size` default preserves callers; no desktop binary was rebuilt/run | A desktop save/config/mods smoke test before M04/M05 closure |
+| R24 | **Game-progress persistence not demonstrated** - only game-generated save creation and disposable Runtime reload are proven | M | M | M04 input/gameplay work; do not claim game progress until a real save is created and restored | A controller-driven save/reload record |

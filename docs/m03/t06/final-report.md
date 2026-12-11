@@ -21,6 +21,11 @@
   fixed. Readback is not used as evidence: the 3.52 MiB buffer hung
   `Application::end()` and mapped zero bytes. M04 remains `PENDING`. Full
   continuation record: §21.
+- **Post-consolidation update (2026-12-12):** the save-write failure is fixed
+  and verified in the separate persistence task; see §22 and
+  [`persistence.md`](persistence.md). The §21 statements remain the historical
+  record of the 2026-12-12 continuation. The final persistence artifact is
+  `7D754719...`; the T06 A-H matrix is unchanged. M04 remains `PENDING`.
 - **Starting HEAD:** `fea53682a4fcf6a6b252c5576a17489c1f9e13a8`.
 - **Continuation starting HEAD:** `2b9ef5096bef6074febc6f9fab48aba7ff1ea6fb`.
 - **Continuation source commit:** `2524b98cdb5a981736613720e3d07b74a1b5a9ef`; the docs commit that adds this continuation follows.
@@ -719,3 +724,171 @@ and, if it is a newlib filesystem limitation, add the smallest verified
 Switch-specific finalize path. Do not claim persistence until a save writes and
 a reload reads back. This is a separate persistence task; T06's rendering and
 shutdown evidence is complete.
+
+---
+
+## 22. Persistence consolidation (2026-12-12, separate owner-authorized task)
+
+This section is an update, not a rewrite of the historical A-H matrix in
+section 21.8. The save-write failure described there is now fixed and verified.
+
+### 22.1 Starting point
+
+| Item | Value |
+|---|---|
+| Starting HEAD | `39f6e391cd4979c7c511278029d93a14463e434e`; branch `main`; tree clean |
+| Starting artifact | `F14EEB73...` (T06 rendering) |
+| Scope | save finalization only; renderer, VI, driver, RDRAM, game code and accepted architecture unchanged |
+
+### 22.2 Exact failure
+
+The pinned Runtime writes the save buffer to `.temp` and then uses
+`std::filesystem::copy_file` (primary -> `.bak`, temp -> primary).
+The hardware diagnostic proved the actual first failure:
+
+- `copy_file(src, dst, overwrite_existing)` returned `ec=17 "File exists"`
+  and left the 8-byte destination **unchanged**;
+- libnx 4.12.0 `fsdev_fstat` zeroes `struct stat` and leaves `st_dev`/`st_ino`
+  at 0; libstdc++ `equiv_files` compares those fields, so distinct files are
+  reported as the same and `copy_file` returns `EEXIST` before opening or
+  copying;
+- `chmod`/`fchmod` independently returned `errno=88` (ENOSYS); the `fchmod`
+  call is real but is not reached before the `EEXIST` return;
+- `fsFsRenameFile` with an existing destination returned `EEXIST` and left
+  both files intact.
+
+The reference ports' rename rotation is the compatible correction for both the
+zero-inode equivalence check and the later `fchmod` incompatibility. The exact
+toolchain and libnx evidence is in
+[`persistence.md`](persistence.md) sections 1-2.
+
+### 22.3 Production change
+
+Patch `docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch`
+(SHA-256 `E158A63E58A4349F961000E6C546D1F56E38C27C18DC334F45895DD4E18A7296`)
+against `N64ModernRuntime` `ca568b6`:
+
+- `__SWITCH__` finalize: verify the temp size, validate the primary before it
+  replaces the backup, remove an existing backup only when the primary is
+  complete, rotate by rename, restore on promotion failure, retain the temp on
+  failure;
+- `update_save_file`: check write, flush and close; pass the exact save-buffer
+  size to finalize;
+- `read_save_file`: retry the backup on a short primary read;
+- saving thread: keep running until `join_saving_thread` and drain the last
+  pending write after the game/event joins.
+
+The desktop branch is unchanged by source inspection; the `expected_size`
+default preserves `config.cpp`/`mods.cpp`. A desktop save/config smoke test was
+**NOT PERFORMED** and is recorded as a residual risk. The host fixture
+`tools/m03/t06/save_finalize_host.cpp` exercised the `__SWITCH__` branch
+32/32 PASS, including the existing-backup removal, short-temp rejection,
+invalid-primary preservation, absent-primary backup preservation and missing
+temp.
+
+### 22.4 Hardware evidence
+
+Final artifact `t06-save-1`:
+NRO `7D7547190E7ADE5161E77D1CA402B911969F58E5B256FE425361A3E5FB44349B`,
+ELF `515178861898176EB14099D6DC822607BB66A15BFC679B4EC55774E149A48DC4`,
+map `C973FDD3CF7B7D1E33AA59A6B0C1B3A229059BBBE6EBACDF297BE851A60DB3FE`,
+NACP `A06EFB7D3F4BC8CD1C7492BDC02E783BFE48D18149B6D2297F5BD8EB59D337E6`.
+
+| Run | Result |
+|---|---|
+| `t06-save-diag-first-20261211-2350` | Runtime persistence first/replacement/backup/short-primary/drain; `RESULT: PASS checks=23 failures=0`; HIL PASS |
+| `t06-save-diag-verify-20261211-2353` | new process, same folder; loads payload C `DFB9495AF1FB86C2`; `RESULT: PASS checks=13 failures=0`; HIL PASS |
+| `t06-save-game-r1-20261211-2355` | real game 120 s; creates a 512-byte save; `RESULT: PASS checks=10 failures=0`; HIL PASS |
+| `t06-save-game-r2-20261211-2357` | same artifact repeat; loads the save, no new write; `RESULT: PASS checks=10 failures=0`; HIL PASS |
+
+All four: `deployment_method=nxlink`, on-card NRO hash match, `APP_EXIT=clean`,
+`forced=0`, `grace=0`, readback disabled. Frozen evidence:
+`out/frozen/m03-t06-save-20261212/`; full record
+[`persistence.md`](persistence.md) section 5.
+
+### 22.5 T06 acceptance reconciliation
+
+The official A-H matrix is **unchanged** and remains complete as recorded in
+section 21.8. The save work is **outside** that matrix: the T06 scope amendment
+(T06-D1..D4) explicitly excludes persistence, and the A-H predicates are
+startup, execution, rendering/presentation and shutdown. The previous
+classification was a scope exclusion, not a waiver.
+
+- **G-render:** the official wording is "first game frame rendered/presented"
+  and the acceptance text permits a named human observation; it does not
+  mandate GPU readback. The historical section 19 used the stricter
+  "rendered / read back" wording and failed it. The continuation's
+  `PASS (panel-observed only)` is consistent with the official wording, but it
+  is **not** a pixel-perfect or readback claim. The 3.52 MiB readback buffer
+  remains unsafe and default-off. If the owner wants a readback predicate, it
+  is a new criterion, not a retroactive waiver.
+- **G-present:** the 569/569 and 1181/1181 counters belong to the instrumented
+  counter artifacts `FFA1B1B3...` and `C300E76C...`, not to the final
+  uninstrumented `F14EEB73...`/`7D754719...`. The final persistence artifact's
+  presentation evidence is the unchanged game VI path plus `first-send-dl`; the
+  owner panel observation remains associated with `2C2A4CA2...` and was
+  confirmed on `F14EEB73...`.
+- **H:** clean shutdown and repeatability pass independently of the prior HIL
+  aggregate verdict. The prior HIL `FAIL` came from `app_result_pass`
+  consuming `RESULT: FAIL` due to the save error; `app_exit_clean` passed. The
+  new artifact's runs produce `failures=0` and HIL PASS, strengthening the
+  record without changing H's definition.
+- **Save persistence:** not an A-H predicate. The separate persistence
+  criterion (a save writes and a reload reads back) is now met for disposable
+  Runtime data and for game-generated save creation; actual game-progress
+  reload is not demonstrated.
+
+M04 remains `PENDING`. This section does not close M03-T07, M04 or M05.
+
+### 22.6 Evidence timestamps
+
+The T06 continuation run ids/directories contain `20261212` and the observation
+id `...-2212`, while the authoritative `result.json` windows are
+2026-12-11T22:04:54Z through 22:47:16Z. The host is UTC+1 in December, so the
+local date was still 2026-12-11 (23:04-23:47), and the commits are dated
+2026-12-11 23:43-23:48 +0100. The harness's `new_run_id()` uses UTC plus a
+random suffix; the observation id lacks that suffix, so it was supplied
+manually. The `20261212` label is a session/document label, and `2212` is not
+the actual UTC or local window. The frozen evidence was not renamed; the
+authoritative correlation remains the artifact SHA-256 plus
+`startedUtc`/`completedUtc`. The exact manual-label intent cannot be
+established and is recorded as uncertain.
+
+### 22.7 Remaining limitations
+
+- Game progress is not saved/restored; controller input and M04 gameplay are
+  not integrated.
+- The read path now falls back on open failure and short reads, but a present,
+  openable, size-correct corrupt primary is not detected.
+- No crash-consistency/power-loss atomicity guarantee.
+- Desktop regression is `NOT PERFORMED`; the desktop branch is source-unchanged.
+- KSEG1/KSEG2 alias analysis remains `NOT PERFORMED`.
+- Timer-thread lifetime and RDRAM retention remain as before; the saving-thread
+  drain relies on the documented join order.
+- EEPROM save writes still use `assert` bounds in the release build; future
+  hardening.
+
+### 22.8 Exact next executable task
+
+**One action:** close **M03-T07** (docs, final reviews, owner acceptance). After
+acceptance, the first gameplay-advancing task is **M04 controller-input
+integration**, not another renderer fixture: implement real libnx pad input in
+the Runtime input callbacks and `UpdateGfx`, starting from artifact
+`7D754719...`, using the upstream desktop input mapping and a Switch
+recompilation port reference. M04 remains `PENDING` until the owner accepts M03.
+
+### 22.9 ECC reviews
+
+| Specialist | Key findings | Disposition |
+|---|---|---|
+| `architect` | ACCEPT. The pinned contract and the three reference patterns are compatible; the rename rotation is the smallest justified correction. Caveats: the no-producer assumption for the saving-thread drain is SSSV-specific; the pending-write test is not a deterministic race injection; the desktop binary was not rebuilt. | Accepted. The join-order assumption is documented; the drain test is described as best-effort; desktop regression is recorded `NOT PERFORMED`. |
+| `cpp-reviewer` | REVISE. **MEDIUM:** throwing `exists()` in the diagnostic path could abort after a clean run; a present-but-invalid primary could replace a valid backup; the host fixture did not execute the backup-removal path. **LOW:** spurious `remove` result, size check is Switch-only, folder `.`/`..`, environment observations as failures, one-game-per-process, assert-only EEPROM bounds. | Fixed: error-code `exists`, primary-size validation, short-read read fallback, host fixture backup-removal/invalid-primary cases (32/32), dot-folder rejection, observations separated from PASS/FAIL, shutdown flag reset in `init_saving`. Documented: Switch-only size check, assert-only EEPROM bounds, one-process/join precondition. |
+| `security-reviewer` | ACCEPT. No traversal: `[A-Za-z0-9._-]{1,64}` plus a literal `save-diag-` prefix; the production save is only read by normal startup before `change_save_file`; all helper files are inside the run-scoped folder; logs contain sizes/hashes, not save contents or credentials. LOW: diag folders are not auto-cleaned; helper cleanup errors are ignored. | Accepted. A unique folder per session is used; the frozen evidence is local-only and addresses are redacted. No HIL read boundary was broadened. |
+| `code-reviewer` | REVISE. The rename class is correct and the references' unrelated changes are excluded; `expected_size` is defensible; the diagnostic uses the real Runtime path. Findings: cross-process folder issue, P5/P8 claims need precision, `chmod` observations should not be failures, desktop regression absent, patch/deps/licensing/frozen documentation must be updated. | Fixed: shared `--save-diag-folder`, observation classification, explicit P5/P8 wording, patch 0004 registered in `deps.lock`/notices/licensing, frozen directory and extracts, T06 A-H reconciliation. Desktop regression remains `NOT PERFORMED` with R23. |
+
+The local host fixture was re-run after the revisions: **32/32 PASS**. The patch
+applies cleanly to a detached `ca568b6` worktree and the applied diff equals the
+working-tree diff. The primary agent verified the specialists' material claims
+against the actual source, the installed toolchain archive and the hardware
+logs; the `copy_file` `EEXIST`/zero-inode finding is the main correction to the
+reference hypothesis.

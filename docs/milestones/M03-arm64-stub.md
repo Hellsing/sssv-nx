@@ -564,6 +564,7 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] First game-generated frame rendered - **PASS (panel-observed)**; game framebuffers `0x400`/`0x25C00`, 569/569 and 1181/1181 VI presents; GPU readback not used (3.52 MiB buffer hangs teardown)
 - [x] First game-generated frame **presented** - **PASS**; owner observed native game rendering in `t06-panel-observe-20261212-2212`
 - [x] Clean shutdown after a frame (stage H) - **PASS**; seven runs (`2C2A4CA2...` three, `F14EEB73...` four), `SHUTDOWN: clean`/`APP_EXIT=clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit; save failure remains separate
+- [x] Save persistence consolidation (separate task, outside official A-H) - **PASS 2026-12-12**; patch `0004`, final artifact `7D754719...`, Runtime first/verify (23/0, 13/0, cross-process C hash match), two native game runs `RESULT: PASS`/`failures=0`, clean shutdown, HIL PASS; game-progress reload not claimed. [`../m03/t06/persistence.md`](../m03/t06/persistence.md)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03; **superseded at T06** by patch `0003`, which makes `RECOMP_FUNC` weak on `__SWITCH__` so the recompiled patch functions interpose)
 - [ ] Docs updated; governance tree clean (T07)
 - [ ] User accepts M03
@@ -583,6 +584,23 @@ fixed-source artifact `F14EEB73...`: 1297/1254/1295/1278 real tasks, 0 Vulkan
 errors, four clean shutdowns, and the owner confirmed the same behavior. Readback is not used (diagnostic
 only, default off; 3.52 MiB buffer unsafe); save writes remain failing. M04
 remains `PENDING`.
+
+**T06 persistence consolidation (2026-12-12, separate owner-authorized task).**
+This is not a reopening of the T06 A-H matrix; the T06 scope amendment
+explicitly excluded persistence. The separate save-write blocker is closed:
+`std::filesystem::copy_file` returned `EEXIST` before copying because libnx
+`fsdev_fstat` leaves `st_dev`/`st_ino` zero, so libstdc++ `equiv_files` treats
+distinct files as the same; `fchmod` is also `ENOSYS` but was not reached.
+Patch `0004` adds the Switch rename rotation, expected-temp/primary-size
+validation, last-valid-backup preservation, short-read backup fallback,
+write/flush/close propagation and the saving-thread drain. Final artifact
+`7D754719...`: isolated Runtime persistence first/verify PASS (23/0, 13/0;
+cross-process payload C `DFB9495AF1FB86C2`) and two 120 s native game runs
+PASS (`RESULT: PASS`, `failures=0`, clean shutdown, HIL PASS); run 1 creates a
+512-byte production save, run 2 loads it without a new write. Game-progress
+reload and desktop regression are **not** claimed. Record:
+[`../m03/t06/persistence.md`](../m03/t06/persistence.md); frozen evidence
+`out/frozen/m03-t06-save-20261212/`. M04 remains `PENDING`.
 
 ---
 

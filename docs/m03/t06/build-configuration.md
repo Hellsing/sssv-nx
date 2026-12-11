@@ -156,3 +156,41 @@ diagnostic copies only; they are not production dependencies.
 The final artifact's `RESULT` is `FAIL` because the save-write failure is
 counted (`failures=1`). The shutdown markers are `SHUTDOWN: clean` and
 `APP_EXIT=clean`; the save failure is a separate persistence issue.
+
+## 9. Persistence consolidation build (2026-12-12)
+
+The final persistence artifact uses the same pinned inputs and the same
+configuration as section 8, plus
+`-DSSSVNX_GAME_BUILD_ID=t06-save-1` and runtime patch `0004`:
+
+| Item | Value |
+|---|---|
+| Build ID | `t06-save-1` |
+| Build directory | `out/t06-final2-build` |
+| Runtime patch | `docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch`, SHA-256 `E158A63E58A4349F961000E6C546D1F56E38C27C18DC334F45895DD4E18A7296` |
+| NRO | `7D7547190E7ADE5161E77D1CA402B911969F58E5B256FE425361A3E5FB44349B` (18,980,920 B) |
+| ELF | `515178861898176EB14099D6DC822607BB66A15BFC679B4EC55774E149A48DC4` (134,819,128 B) |
+| Map | `C973FDD3CF7B7D1E33AA59A6B0C1B3A229059BBBE6EBACDF297BE851A60DB3FE` (11,331,491 B) |
+| NACP | `A06EFB7D3F4BC8CD1C7492BDC02E783BFE48D18149B6D2297F5BD8EB59D337E6` (16,384 B) |
+| Frozen evidence | `out/frozen/m03-t06-save-20261212/` |
+
+Diagnostic modes (argv only; no effect on the normal game path):
+
+```
+--save-diag=first  --save-diag-folder=<id> --run-id=<id>
+--save-diag=verify --save-diag-folder=<id> --run-id=<id>
+```
+
+The diagnostic replaces the game entrypoint with a disposable Runtime save
+round trip and switches the save path to
+`sdmc:/switch/sssvnx-game/saves/<id>/`. It uses the real registered save type
+(Eep4k, 512 B), save buffer, saving thread, EEPROM entry points and finalize
+helper. The normal launch remains:
+
+```
+--no-readback --seconds=120 --task-grace=0
+```
+
+`SSSVNX_T06_TRACE` remains `OFF`; the diagnostic readback is default-off and the
+runs used `--no-readback`. Full record:
+[`persistence.md`](persistence.md).

@@ -1,0 +1,795 @@
+diff --git a/common/rt64_thread.cpp b/common/rt64_thread.cpp
+--- a/common/rt64_thread.cpp
++++ b/common/rt64_thread.cpp
+@@ -46,21 +46,28 @@
+ #   elif defined(__linux__)
+         pthread_setname_np(pthread_self(), str.c_str());
+ #   elif defined(__APPLE__)
+         pthread_setname_np(str.c_str());
++#   elif defined(__SWITCH__)
++        // SSSVRecomp-NX 2026-12-11 (T05b): Horizon has no portable thread-name
++        // API. pthread_setname_np is declared by newlib but not exported by
++        // any archive (compile-matrix.md section 5), so this is a no-op.
++        (void)str;
+ #   else
+         static_assert(false, "Unimplemented");
+ #   endif
+     }
+ 
+     void Thread::setCurrentThreadPriority(Priority priority) {
+ #   if defined(_WIN32)
+         SetThreadPriority(GetCurrentThread(), toWindowsPriority(priority));
+-#   elif defined(__linux__) || defined(__APPLE__)
++#   elif defined(__linux__) || defined(__APPLE__) || defined(__SWITCH__)
+         // On Linux, thread priorities can't be changed under the default scheduler policy (SCHED_OTHER) and the other policies
+         // that are available without root privileges are lower priority. Instead you can set the thread's "nice" value, which ranges
+         // from -20 to 19 (lower being higher priority). However, by strict POSIX spec "nice" is meant to be per-process instead of
+         // per-thread. Therefore to avoid issues in case Linux is modified to match the spec in the future, this function does nothing.
++        // SSSVRecomp-NX 2026-12-11: Horizon priorities are svcSetThreadPriority on the current handle; no T05b
++        // requirement, and changing scheduler state is outside the authorized scope. No-op.
+         (void)priority;
+ #   else
+         static_assert(false, "Unimplemented");
+ #   endif
+diff --git a/contrib/plume/plume_vulkan.cpp b/contrib/plume/plume_vulkan.cpp
+--- a/contrib/plume/plume_vulkan.cpp
++++ b/contrib/plume/plume_vulkan.cpp
+@@ -12,12 +12,21 @@
+ 
+ #include <algorithm>
+ #include <cmath>
+ #include <climits>
++#include <cstdlib>
+ #include <unordered_map>
+ 
+ #if DLSS_ENABLED
+ #   include "render/plume_dlss.h"
++#endif
++
++#if defined(__SWITCH__)
++// Exported by the linked NVK ICD archive (not a loader). Signature matches
++// PFN_vkGetInstanceProcAddr; the cast is in VulkanInterface below.
++extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName);
++// newlib provides setenv, but the C++ wrapper does not declare it here.
++extern "C" int setenv(const char *name, const char *value, int overwrite);
+ #endif
+ 
+ #ifndef NDEBUG
+ #   define VULKAN_VALIDATION_LAYER_ENABLED
+@@ -49,8 +58,10 @@
+         VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
+ #   endif
+ #   if defined(_WIN64)
+         VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
++#   elif defined(__SWITCH__)
++        VK_NN_VI_SURFACE_EXTENSION_NAME,
+ #   elif defined(__ANDROID__)
+         VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,
+ #   elif defined(__linux__)
+ #   if !defined(PLUME_SDL_VULKAN_ENABLED)
+@@ -2094,8 +2105,22 @@
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkCreateWin32SurfaceKHR failed with error code 0x%X.\n", res);
+             return;
+         }
++#   elif defined(__SWITCH__)
++        // SSSVRecomp-NX 2026-12-11 (T05b): present to the default NWindow. The
++        // application passes that same window through ApplicationWindow, so
++        // Vulkan is the only owner of the native display surface.
++        VulkanInterface *renderInterface = commandQueue->device->renderInterface;
++        NWindow *nativeWindow = (desc.renderWindow != nullptr) ? desc.renderWindow : nwindowGetDefault();
++        VkViSurfaceCreateInfoNN surfaceCreateInfo = {};
++        surfaceCreateInfo.sType = VK_STRUCTURE_TYPE_VI_SURFACE_CREATE_INFO_NN;
++        surfaceCreateInfo.window = nativeWindow;
++        res = vkCreateViSurfaceNN(renderInterface->instance, &surfaceCreateInfo, nullptr, &surface);
++        if (res != VK_SUCCESS) {
++            fprintf(stderr, "vkCreateViSurfaceNN failed with error code 0x%X.\n", res);
++            return;
++        }
+ #   elif defined(PLUME_SDL_VULKAN_ENABLED)
+         VulkanInterface *renderInterface = commandQueue->device->renderInterface;
+         SDL_bool sdlRes = SDL_Vulkan_CreateSurface(desc.renderWindow, renderInterface->instance, &surface);
+         if (sdlRes == SDL_FALSE) {
+@@ -2204,8 +2229,23 @@
+             }
+         }
+ 
+         if (compatibleSurfaceFormats.empty()) {
++#if defined(__SWITCH__)
++            // The VI surface may expose only one 8-bit RGBA ordering. Keep the
++            // swapchain and the RT64 report in agreement by switching both.
++            const VkFormat fallbackFormat = (requestedFormat == VK_FORMAT_R8G8B8A8_UNORM) ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
++            for (uint32_t i = 0; i < surfaceFormatCount; i++) {
++                if (surfaceFormats[i].format == fallbackFormat) {
++                    compatibleSurfaceFormats.emplace_back(surfaceFormats[i]);
++                    this->desc.format = (fallbackFormat == VK_FORMAT_R8G8B8A8_UNORM) ? RenderFormat::R8G8B8A8_UNORM : RenderFormat::B8G8R8A8_UNORM;
++                    break;
++                }
++            }
++#endif
++        }
++
++        if (compatibleSurfaceFormats.empty()) {
+             fprintf(stderr, "No compatible surface formats were found.\n");
+             return;
+         }
+ 
+@@ -2219,8 +2259,14 @@
+ 
+         if (pickedSurfaceFormat.format == VK_FORMAT_UNDEFINED) {
+             pickedSurfaceFormat = compatibleSurfaceFormats[0];
+         }
++
++        // SSSVRecomp-NX 2026-12-11 (T05b): record the negotiated VI surface.
++        fprintf(stderr, "[plume] VI surface format=%d colorSpace=%d extent=%ux%u minImages=%u maxImages=%u\n",
++            int(pickedSurfaceFormat.format), int(pickedSurfaceFormat.colorSpace),
++            surfaceCapabilities.currentExtent.width, surfaceCapabilities.currentExtent.height,
++            surfaceCapabilities.minImageCount, surfaceCapabilities.maxImageCount);
+ 
+         // Sets the required presentation mode.
+         setVsyncEnabled(true);
+ 
+@@ -2331,9 +2377,18 @@
+         createInfo.imageColorSpace = pickedSurfaceFormat.colorSpace;
+         createInfo.imageExtent.width = width;
+         createInfo.imageExtent.height = height;
+         createInfo.imageArrayLayers = 1;
++        // SSSVRecomp-NX 2026-12-11 (T05b): TRANSFER_SRC lets the capture hook
++        // copy the VI frame before presentation. Add it only when the surface
++        // advertises it; the readback oracle fails closed otherwise.
+         createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++        if ((surfaceCapabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) {
++            createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++        }
++        else {
++            fprintf(stderr, "[plume] VI surface does not support TRANSFER_SRC; capture will fail.\n");
++        }
+         createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+         createInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+         createInfo.compositeAlpha = pickedAlphaFlag;
+         createInfo.presentMode = requiredPresentMode;
+@@ -2456,8 +2511,20 @@
+         RECT rect;
+         GetClientRect(desc.renderWindow, &rect);
+         dstWidth = rect.right - rect.left;
+         dstHeight = rect.bottom - rect.top;
++#   elif defined(__SWITCH__)
++        NWindow *nativeWindow = (desc.renderWindow != nullptr) ? desc.renderWindow : nwindowGetDefault();
++        uint32_t nativeWidth = 0;
++        uint32_t nativeHeight = 0;
++        if (R_SUCCEEDED(nwindowGetDimensions(nativeWindow, &nativeWidth, &nativeHeight))) {
++            dstWidth = nativeWidth;
++            dstHeight = nativeHeight;
++        }
++        else {
++            dstWidth = 1280;
++            dstHeight = 720;
++        }
+ #   elif defined(PLUME_SDL_VULKAN_ENABLED)
+         SDL_GetWindowSizeInPixels(desc.renderWindow, (int *)(&dstWidth), (int *)(&dstHeight));
+ #   elif defined(__ANDROID__)
+         dstWidth = ANativeWindow_getWidth(desc.renderWindow);
+@@ -3733,9 +3800,10 @@
+ 
+         this->renderInterface = renderInterface;
+ 
+         uint32_t deviceCount = 0;
+-        vkEnumeratePhysicalDevices(renderInterface->instance, &deviceCount, nullptr);
++        const VkResult deviceEnumResult = vkEnumeratePhysicalDevices(renderInterface->instance, &deviceCount, nullptr);
++        fprintf(stderr, "[plume] device enumeration res=0x%X count=%u\n", deviceEnumResult, deviceCount);
+         if (deviceCount == 0) {
+             fprintf(stderr, "Unable to find devices that support Vulkan.\n");
+             return;
+         }
+@@ -4047,8 +4115,15 @@
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkCreateDevice failed with error code 0x%X.\n", res);
+             return;
+         }
++
++#if defined(__SWITCH__)
++        // Loaderless Option P: resolve device entry points through the ICD's
++        // vkGetDeviceProcAddr instead of relying on vkGetInstanceProcAddr to
++        // return device-level commands. RT64 owns a single device.
++        volkLoadDevice(vk);
++#endif
+ 
+         for (uint32_t i = 0; i < queueFamilyCount; i++) {
+             for (uint32_t j = 0; j < queueFamilies[i].queues.size(); j++) {
+                 vkGetDeviceQueue(vk, i, j, &queueFamilies[i].queues[j].vk);
+@@ -4457,13 +4532,30 @@
+     VulkanInterface::VulkanInterface(RenderWindow sdlWindow) {
+ #else
+     VulkanInterface::VulkanInterface() {
+ #endif
++#if defined(__SWITCH__)
++        // The Option P archive's loaderless shim sets this from a constructor,
++        // but volk references only vk_icdGetInstanceProcAddr, so that archive
++        // member is not linked in. Set the same documented experimental
++        // enablement here; overwrite=0 keeps an explicit caller value.
++        setenv("NVK_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 0);
++        // SSSVRecomp-NX 2026-12-11 (T05b): the Option P archive is a Vulkan ICD,
++        // not a loader. Feed volk the ICD's exported vkGetInstanceProcAddr
++        // instead of letting it dlopen libvulkan.so.1.
++        volkInitializeCustom((PFN_vkGetInstanceProcAddr)(void (*)(void))vk_icdGetInstanceProcAddr);
++        if ((vkGetInstanceProcAddr == nullptr) || (vkCreateInstance == nullptr)) {
++            fprintf(stderr, "volkInitializeCustom(vk_icdGetInstanceProcAddr) failed.\n");
++            return;
++        }
++        VkResult res = VK_SUCCESS;
++#else
+         VkResult res = volkInitialize();
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "volkInitialize failed with error code 0x%X.\n", res);
+             return;
+         }
++#endif
+ 
+         appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+         appInfo.pApplicationName = "plume";
+         appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+@@ -4574,8 +4666,24 @@
+         }
+ 
+         volkLoadInstance(instance);
+ 
++#if defined(__SWITCH__)
++        {
++            uint32_t diagDeviceCount = 0;
++            const VkResult diagResult = vkEnumeratePhysicalDevices(instance, &diagDeviceCount, nullptr);
++            PFN_vkEnumeratePhysicalDevices directEnumerate = (PFN_vkEnumeratePhysicalDevices)vk_icdGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices");
++            uint32_t directCount = 0;
++            VkResult directResult = VK_ERROR_INITIALIZATION_FAILED;
++            if (directEnumerate != nullptr) {
++                directResult = directEnumerate(instance, &directCount, nullptr);
++            }
++            fprintf(stderr, "[plume] diag: instance=%p gipa=%p epd=%p direct=%p res=0x%X count=%u directRes=0x%X directCount=%u\n",
++                (void *)instance, (void *)vkGetInstanceProcAddr, (void *)vkEnumeratePhysicalDevices,
++                (void *)directEnumerate, diagResult, diagDeviceCount, directResult, directCount);
++        }
++#endif
++
+         // Fill capabilities.
+         capabilities.shaderFormat = RenderShaderFormat::SPIRV;
+ 
+         // Fill device names.
+diff --git a/contrib/plume/plume_vulkan.h b/contrib/plume/plume_vulkan.h
+--- a/contrib/plume/plume_vulkan.h
++++ b/contrib/plume/plume_vulkan.h
+@@ -15,8 +15,12 @@
+ #include <unordered_set>
+ 
+ #if defined(_WIN64)
+ #define VK_USE_PLATFORM_WIN32_KHR
++#elif defined(__SWITCH__)
++// SSSVRecomp-NX 2026-12-11 (T05b): VK_NN_vi_surface is the only WSI on Horizon.
++#define VK_USE_PLATFORM_VI_NN
++#include <switch.h>
+ #elif defined(__ANDROID__)
+ #define VK_USE_PLATFORM_ANDROID_KHR
+ #elif defined(__linux__) && !defined(PLUME_SDL_VULKAN_ENABLED)
+ #define VK_USE_PLATFORM_XLIB_KHR
+diff --git a/gbi/rt64_gbi_f3d.cpp b/gbi/rt64_gbi_f3d.cpp
+--- a/gbi/rt64_gbi_f3d.cpp
++++ b/gbi/rt64_gbi_f3d.cpp
+@@ -4,8 +4,11 @@
+ 
+ #include "rt64_gbi_f3d.h"
+ 
+ #include <cassert>
++#ifdef __SWITCH__
++#include <cstdio>
++#endif
+ 
+ #include "../include/rt64_extended_gbi.h"
+ 
+ #include "rt64_f3d.h"
+@@ -177,8 +180,11 @@
+             const uint8_t fmt = (*dl)->p0(21, 3);
+             const uint8_t siz = (*dl)->p0(19, 2);
+             const uint16_t width = (*dl)->p0(0, 12) + 1;
+             const uint32_t address = (*dl)->w1;
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] SETCIMG fmt=%u siz=%u width=%u addr=%08X\n", fmt, siz, width, address);
++#endif
+             state->rsp->setColorImage(fmt, siz, width, address);
+         }
+ 
+         void setDepthImage(State *state, DisplayList **dl) {
+diff --git a/gbi/rt64_gbi_rdp.cpp b/gbi/rt64_gbi_rdp.cpp
+--- a/gbi/rt64_gbi_rdp.cpp
++++ b/gbi/rt64_gbi_rdp.cpp
+@@ -4,8 +4,11 @@
+ 
+ #include "rt64_gbi_rdp.h"
+ 
+ #include "../include/rt64_extended_gbi.h"
++#ifdef __SWITCH__
++#include <cstdio>
++#endif
+ 
+ #include "rt64_f3d.h"
+ 
+ namespace RT64 {
+@@ -116,8 +119,11 @@
+         }
+ 
+         void setFillColor(State *state, DisplayList **dl) {
+             const uint32_t color = (*dl)->w1;
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] SETFILLCOLOR %08X\n", color);
++#endif
+             state->rdp->setFillColor(color);
+         }
+ 
+         void setOtherMode(State *state, DisplayList **dl) {
+@@ -137,8 +143,11 @@
+             const int32_t ulx = (*dl)->p0(12, 12);
+             const int32_t uly = (*dl)->p0(0, 12);
+             const int32_t lrx = (*dl)->p1(12, 12);
+             const int32_t lry = (*dl)->p1(0, 12);
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] SETSCISSOR mode=%u %d,%d-%d,%d\n", mode, ulx, uly, lrx, lry);
++#endif
+             state->rdp->setScissor(mode, ulx, uly, lrx, lry);
+         }
+ 
+         void setConvert(State *state, DisplayList **dl) {
+@@ -236,9 +245,15 @@
+             const int32_t ulx = (*dl)->p1(12, 12);
+             const int32_t uly = (*dl)->p1(0, 12);
+             const int32_t lrx = (*dl)->p0(12, 12);
+             const int32_t lry = (*dl)->p0(0, 12);
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] FILLRECT %d,%d-%d,%d\n", ulx, uly, lrx, lry);
++#endif
+             state->rdp->fillRect(ulx, uly, lrx, lry);
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] FILLRECT done\n");
++#endif
+         }
+ 
+         void loadSync(State *state, DisplayList **dl) {
+             // Do nothing.
+diff --git a/hle/rt64_application.cpp b/hle/rt64_application.cpp
+--- a/hle/rt64_application.cpp
++++ b/hle/rt64_application.cpp
+@@ -64,9 +64,11 @@
+     // Application
+ 
+     Application::Application(const Core &core, const ApplicationConfiguration &appConfig) {
+         Timer::initialize();
++#ifndef __SWITCH__
+         FileDialog::initialize();
++#endif
+ 
+         this->core = core;
+         this->appConfig = appConfig;
+ 
+@@ -315,9 +317,14 @@
+ 
+         // Create the swap chain with the texture count specified from the configuration.
+         RenderSwapChainDesc swapChainDesc;
+         swapChainDesc.renderWindow = appWindow->windowHandle;
++#ifdef __SWITCH__
++        // The VI surface advertises RGBA8; see the T05b hardware capture.
++        swapChainDesc.format = RenderFormat::R8G8B8A8_UNORM;
++#else
+         swapChainDesc.format = RenderFormat::B8G8R8A8_UNORM;
++#endif
+         swapChainDesc.textureCount = (userConfig.displayBuffering == UserConfiguration::DisplayBuffering::Triple) ? 3 : 2;
+ 
+         // Enable present wait if supported by the device. We specify a max latency of 1 as we use it to wait right before the next
+         // presentation call is issued.
+@@ -587,8 +594,13 @@
+     }
+ #endif
+ 
+     bool Application::sdlEventFilter(SDL_Event *event) {
++#ifdef __SWITCH__
++        // No SDL event loop on Horizon in T05b; input is polled by the target.
++        (void)event;
++        return false;
++#else
+         if (userConfig.developerMode && (presentQueue != nullptr) && (state != nullptr) && !FileDialog::isOpen) {
+             const std::lock_guard lock(presentQueue->inspectorMutex);
+             if ((presentQueue->inspector != nullptr) && presentQueue->inspector->handleSdlEvent(event)) {
+                 return true;
+@@ -615,15 +627,20 @@
+             }
+         }
+ 
+         return false;
++#endif
+     }
+ 
+     bool Application::usesWindowMessageFilter() {
+         return userConfig.developerMode;
+     }
+ 
+     void Application::processDeveloperShortcut(DeveloperShortcut developerShortcut) {
++#ifdef __SWITCH__
++        // The ImGui inspector, file dialog and capture shortcuts are desktop-only.
++        (void)developerShortcut;
++#else
+         switch (developerShortcut) {
+         case DeveloperShortcut::Inspector: {
+             if (userConfig.developerMode) {
+                 const std::lock_guard lock(presentQueue->inspectorMutex);
+@@ -659,8 +676,9 @@
+         }
+         default:
+             break;
+         };
++#endif
+     }
+ 
+     void Application::end() {
+ #   if SCRIPT_ENABLED
+@@ -701,9 +719,11 @@
+         shaderLibrary.reset();
+         device.reset();
+         renderInterface.reset();
+ 
++#ifndef __SWITCH__
+         FileDialog::finish();
++#endif
+     }
+ 
+     bool Application::loadConfiguration() {
+         if (!appConfig.useConfigurationFile || userPaths.isEmpty()) {
+diff --git a/hle/rt64_application_window.h b/hle/rt64_application_window.h
+--- a/hle/rt64_application_window.h
++++ b/hle/rt64_application_window.h
+@@ -2,8 +2,10 @@
+ // RT64
+ //
+ 
+ #pragma once
++
++#include <cstdint>
+ 
+ #include "common/rt64_plume.h"
+ #ifdef _WIN32
+ #include <Windows.h>
+@@ -11,8 +13,17 @@
+ #include "apple/rt64_apple.h"
+ #include "plume_apple.h"
+ #endif
+ 
++#ifdef __SWITCH__
++// SSSVRecomp-NX 2026-12-11 (T05b): Horizon has no SDL window. The class is an
++// opaque native-NWindow holder; SDL types are declared only so the Listener
++// interface keeps its desktop shape. The Switch implementation lives in
++// switch/experiments/rt64-frame/src/switch_window.cpp.
++struct SDL_Window;
++struct SDL_Event;
++typedef int (*SDL_EventFilter)(void *userdata, SDL_Event *event);
++#else
+ #include "SDL.h"
+ #include "SDL_events.h"
+ #include "SDL_system.h"
+ #include "SDL_syswm.h"
+@@ -24,8 +35,9 @@
+ #undef LockMask
+ #undef ControlMask
+ #undef Success
+ #undef Always
++#endif
+ 
+ namespace RT64 {
+     struct ApplicationWindow {
+         static ApplicationWindow *HookedApplicationWindow;
+@@ -45,18 +57,20 @@
+         RenderWindow windowHandle = {};
+ #if defined(__APPLE__)
+         std::unique_ptr<CocoaWindow> windowWrapper;
+ #endif
+-        Listener *listener;
++        Listener *listener = nullptr;
+         uint32_t refreshRate = 0;
+         bool fullScreen = false;
+         bool lastMaximizedState = false;
+         int32_t windowLeft = INT32_MAX;
+         int32_t windowTop = INT32_MAX;
++#ifndef __SWITCH__
+         SDL_Window *sdlWindow = nullptr;
+         SDL_EventFilter sdlEventFilterStored = nullptr;
+         void *sdlEventFilterUserdata = nullptr;
+         bool sdlEventFilterInstalled = false;
++#endif
+ 
+ #   ifdef _WIN32
+         HHOOK windowHook = nullptr;
+         HMENU windowMenu = nullptr;
+diff --git a/hle/rt64_interpreter.cpp b/hle/rt64_interpreter.cpp
+--- a/hle/rt64_interpreter.cpp
++++ b/hle/rt64_interpreter.cpp
+@@ -4,8 +4,11 @@
+ 
+ #include "rt64_interpreter.h"
+ 
+ #include <cassert>
++#ifdef __SWITCH__
++#include <cstdio>
++#endif
+ 
+ //#define DUMP_DISPLAY_LISTS
+ 
+ namespace RT64 {
+@@ -155,8 +158,11 @@
+ 
+     void Interpreter::processDisplayLists(uint32_t dlStartAdddress, DisplayList *dlStart) {
+         assert(hleGBI != nullptr);
+ 
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] processDisplayLists start addr=%08X\n", dlStartAdddress);
++#endif
+         state->dlCpuProfiler.start();
+ 
+         // Update the state with the current display list address.
+         state->displayListAddress = dlStartAdddress;
+@@ -176,8 +182,11 @@
+                 extendedFunction(state, &dl);
+             }
+             else {
+                 func = hleGBI->map[opCode];
++#ifdef __SWITCH__
++                std::fprintf(stderr, "[t05b-trace] op=%02X w0=%08X w1=%08X func=%p\n", opCode, dl->w0, dl->w1, (void *)func);
++#endif
+ 
+ #       ifdef DUMP_DISPLAY_LISTS
+                 RT64_LOG_PRINTF("0x%08X 0x%08X", dl->w0, dl->w1);
+ #       endif
+diff --git a/hle/rt64_present_queue.cpp b/hle/rt64_present_queue.cpp
+--- a/hle/rt64_present_queue.cpp
++++ b/hle/rt64_present_queue.cpp
+@@ -353,12 +353,14 @@
+                     drawHook(commandList, swapChainFramebuffer);
+                 }
+ 
+                 {
++#ifndef __SWITCH__
+                     const std::scoped_lock lock(inspectorMutex);
+                     if (inspector != nullptr) {
+                         inspector->draw(commandList);
+                     }
++#endif
+                     
+                     commandList->barriers(RenderBarrierStage::NONE, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::PRESENT));
+                     commandList->end();
+                     const RenderCommandList *commandList = ext.presentGraphicsWorker->commandList.get();
+diff --git a/hle/rt64_present_queue.h b/hle/rt64_present_queue.h
+--- a/hle/rt64_present_queue.h
++++ b/hle/rt64_present_queue.h
+@@ -4,9 +4,11 @@
+ 
+ #pragma once
+ 
+ #include "common/rt64_profiling_timer.h"
++#ifndef __SWITCH__
+ #include "gui/rt64_inspector.h"
++#endif
+ #include "render/rt64_vi_renderer.h"
+ 
+ #include "rt64_application_window.h"
+ #include "rt64_present.h"
+@@ -51,9 +53,11 @@
+         std::vector<std::unique_ptr<RenderFramebuffer>> swapChainFramebuffers;
+         std::unique_ptr<RenderCommandSemaphore> acquiredSemaphore;
+         std::vector<std::unique_ptr<RenderCommandSemaphore>> drawSemaphores;
+         std::unique_ptr<VIRenderer> viRenderer;
++#ifndef __SWITCH__
+         std::unique_ptr<Inspector> inspector;
++#endif
+         ProfilingTimer presentProfiler = ProfilingTimer(120);
+         Timestamp presentTimestamp;
+         VIHistory viHistory;
+         bool presentWaitEnabled = false;
+diff --git a/hle/rt64_rsp.cpp b/hle/rt64_rsp.cpp
+--- a/hle/rt64_rsp.cpp
++++ b/hle/rt64_rsp.cpp
+@@ -4,8 +4,11 @@
+ 
+ #include "rt64_rsp.h"
+ 
+ #include <cassert>
++#ifdef __SWITCH__
++#include <cstdio>
++#endif
+ 
+ #include "../include/rt64_extended_gbi.h"
+ #include "common/rt64_common.h"
+ #include "common/rt64_math.h"
+@@ -217,8 +220,12 @@
+     void RSP::matrix(uint32_t address, uint8_t params) {
+         const uint32_t rdramAddress = fromSegmentedMasked(address);
+         const FixedMatrix *fixedMatrix = reinterpret_cast<FixedMatrix *>(state->fromRDRAM(rdramAddress));
+         const hlslpp::float4x4 floatMatrix = fixedMatrix->toMatrix4x4();
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] matrix addr=%08X params=%02X m00=%f m03=%f m30=%f m33=%f\n",
++            address, params, floatMatrix[0][0], floatMatrix[0][3], floatMatrix[3][0], floatMatrix[3][3]);
++#endif
+         matrixCommon(floatMatrix, address, params);
+     }
+ 
+     void RSP::matrixFloat(uint32_t address, uint8_t params) {
+@@ -367,8 +374,12 @@
+ 
+     void RSP::computeModelViewProj() {
+         const hlslpp::float4x4 &viewProjMatrix = viewProjMatrixStack[projectionMatrixStackSize - 1];
+         modelViewProjMatrix = hlslpp::mul(modelMatrixStack[modelMatrixStackSize - 1], viewProjMatrix);
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] computeMVP model00=%f viewproj00=%f result00=%f projmask=%u loadmask=%u\n",
++            modelMatrixStack[modelMatrixStackSize - 1][0][0], viewProjMatrix[0][0], modelViewProjMatrix[0][0], projMask, loadMask);
++#endif
+         modelViewProjInserted = false;
+         modelViewProjChanged = false;
+     }
+ 
+@@ -731,8 +742,16 @@
+             const hlslpp::float4 tfPos = hlslpp::mul(hlslpp::float4(posFloats[floatIndex + 0], posFloats[floatIndex + 1], posFloats[floatIndex + 2], 1.0f), mvp);
+             const interop::RSPViewport &viewport = viewportStack[viewportStackSize - 1];
+             posTransformed.emplace_back(tfPos);
+             posScreen.emplace_back((tfPos.xyz / hlslpp::float3(tfPos.w, -tfPos.w, tfPos.w)) * viewport.scale + viewport.translate);
++#ifdef __SWITCH__
++            if (i < 3) {
++                const auto &screen = posScreen.back();
++                std::fprintf(stderr, "[t05b-trace] vtx%u pos=%f,%f,%f tf=%f,%f,%f,%f screen=%f,%f,%f\n",
++                    i, posFloats[floatIndex + 0], posFloats[floatIndex + 1], posFloats[floatIndex + 2],
++                    tfPos.x, tfPos.y, tfPos.z, tfPos.w, screen.x, screen.y, screen.z);
++            }
++#endif
+             floatIndex += 3;
+         }
+ 
+         if (usesTextureGen) {
+@@ -1069,8 +1088,11 @@
+         state->rdp->setTextureImage(fmt, siz, width, fromSegmented(segAddress));
+     }
+ 
+     void RSP::drawIndexedTri(uint32_t a, uint32_t b, uint32_t c, bool rawGlobalIndices) {
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] drawTri begin %u,%u,%u\n", a, b, c);
++#endif
+         // Copy mode is not supported when drawing regular tris and crashes the hardware.
+         const uint32_t cycleType = state->rdp->otherMode.cycleType();
+         assert(cycleType != G_CYC_COPY);
+ 
+@@ -1080,17 +1102,26 @@
+             return;
+         }
+         
+         state->rdp->checkFramebufferPair();
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] drawTri fbPair done\n");
++#endif
+         
+         // We must add the current projection again if we're not in the right state.
+         const int workloadCursor = state->ext.workloadQueue->writeCursor;
+         Workload &workload = state->ext.workloadQueue->workloads[workloadCursor];
+         FramebufferPair &fbPair = workload.fbPairs[workload.currentFramebufferPairIndex()];
+         const Projection::Type projType = getCurrentProjectionType();
+         if (!fbPair.inProjection(curViewProjIndex, projType)) {
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] drawTri flush+projection begin\n");
++#endif
+             state->flush();
+             addCurrentProjection(projType);
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] drawTri flush+projection done\n");
++#endif
+         }
+ 
+         // Check if the texture needs to be updated.
+         auto &drawCall = state->drawCall;
+@@ -1101,9 +1132,15 @@
+             state->updateDrawStatusAttribute(DrawAttribute::Texture);
+         }
+ 
+         if (state->checkDrawState()) {
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] drawTri loadDrawState begin\n");
++#endif
+             state->loadDrawState();
++#ifdef __SWITCH__
++            std::fprintf(stderr, "[t05b-trace] drawTri loadDrawState done\n");
++#endif
+         }
+ 
+         const bool usesShade = geometryMode & G_SHADE;
+         const bool usesLighting = geometryMode & G_LIGHTING;
+@@ -1179,8 +1216,11 @@
+             }
+         }
+ 
+         drawCall.triangleCount++;
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] drawTri end count=%u\n", drawCall.triangleCount);
++#endif
+     }
+ 
+     void RSP::drawIndexedTri(uint32_t a, uint32_t b, uint32_t c) {
+         drawIndexedTri(a, b, c, false);
+diff --git a/hle/rt64_state.cpp b/hle/rt64_state.cpp
+--- a/hle/rt64_state.cpp
++++ b/hle/rt64_state.cpp
+@@ -4,8 +4,11 @@
+ 
+ #include "rt64_state.h"
+ 
+ #include <cassert>
++#ifdef __SWITCH__
++#include <cstdio>
++#endif
+ #include <cinttypes>
+ 
+ #include "im3d/im3d.h"
+ #include "im3d/im3d_math.h"
+@@ -153,8 +156,11 @@
+         return true;
+     }
+ 
+     void State::loadDrawState() {
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] loadDrawState begin\n");
++#endif
+         const bool gpuCopiesEnabled = ext.emulatorConfig->framebuffer.copyWithGPU;
+         bool textureCheck = false;
+         if (drawStatus.isChanged(DrawAttribute::Combine)) {
+             drawCall.colorCombiner = rdp->colorCombinerStack[rdp->colorCombinerStackSize - 1];
+@@ -430,12 +436,18 @@
+         if (drawStatus.isChanged(DrawAttribute::ExtendedFlags)) {
+             drawCall.extendedFlags = rdp->extended.drawExtendedFlags;
+         }
+ 
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] loadDrawState end\n");
++#endif
+         drawStatus.clearChanges();
+     }
+ 
+     void State::flush() {
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] flush begin triangles=%u\n", drawCall.triangleCount);
++#endif
+         if (drawCall.triangleCount == 0) {
+             return;
+         }
+ 
+@@ -500,8 +512,11 @@
+         drawCall.loadCount = 0;
+         drawCall.minWorldMatrix = USHRT_MAX;
+         drawCall.maxWorldMatrix = 0;
+         drawCall.triangleCount = 0;
++#ifdef __SWITCH__
++        std::fprintf(stderr, "[t05b-trace] flush end\n");
++#endif
+     }
+     
+     void State::submitFramebufferPair(FramebufferPair::FlushReason flushReason) {
+         const int workloadCursor = ext.workloadQueue->writeCursor;
+@@ -1947,8 +1962,13 @@
+         updateRenderFlagSampleCount();
+     }
+ 
+     void State::inspect() {
++#ifdef __SWITCH__
++        // The debugger inspector is a desktop ImGui surface. T05b does not
++        // build gui/rt64_inspector.cpp, so the whole overlay is compiled out.
++        return;
++#else
+         ext.presentQueue->inspectorMutex.lock();
+         Inspector *inspector = ext.presentQueue->inspector.get();
+         if (inspector == nullptr) {
+             ext.presentQueue->inspectorMutex.unlock();
+@@ -2624,8 +2644,9 @@
+ 
+         if (emulatorConfigChanged) {
+             ext.sharedQueueResources->setEmulatorConfig(emulatorConfig);
+         }
++#endif
+     }
+ 
+     void State::advanceWorkload(Workload &workload, bool paused) {
+         workload.workloadId = ++workloadId;

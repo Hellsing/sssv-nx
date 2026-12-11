@@ -58,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sha256", default=""); s.add_argument("--foreground", choices=["normal", "sphaira"], default="normal")
     s.add_argument("--require-capture", action="store_true")
     s.add_argument("--wait-ready", type=int, default=0)
+    s.add_argument("--ensure", action="store_true",
+                   help="bring Sphaira's NXLink receiver up from any capturable state")
     s = sub.add_parser("netloader"); s.add_argument("--restore", action="store_true")
     s = sub.add_parser("reboot"); s.add_argument("--confirm", action="store_true")
     s.add_argument("--timeout", type=int, default=180)
@@ -248,6 +250,7 @@ def main(argv=None) -> int:
                         foreground=args.foreground,
                         require_capture=args.require_capture,
                         wait_ready_s=args.wait_ready,
+                        ensure=args.ensure,
                     )
             except nxr.NxlinkError as exc:
                 emit({"ok": False, "runId": run_id, "deploymentMethod": "nxlink",

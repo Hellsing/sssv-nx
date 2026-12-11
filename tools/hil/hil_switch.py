@@ -67,6 +67,7 @@ WRITE_PREFIXES = (
     "/switch/sssvnx-hil/",
     "/switch/sssvnx-rt64-vk/",
     "/switch/sssvnx-perf/",
+    "/switch/sssvnx-t05b/",
 )
 
 READ_PREFIXES = WRITE_PREFIXES + (
@@ -80,6 +81,8 @@ READ_FILES = (
     "/nvk-v01-caps.log",
     "/mem_probe.log",
     "/rt64-vk.log",
+    "/switch/sssvnx-t05b/rt64-frame.log",
+    "/rt64-frame-t05b.log",
     "/nxlink-accept.log",
     "/set-sleep.log",
     "/config/sys-autopilot/log.txt",

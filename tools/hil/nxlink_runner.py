@@ -282,7 +282,8 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                expected_sha256: str | None = None, run_id: str | None = None,
                nxlink_exe: str | None = None,
                run_dir: Path | None = None, foreground: str = "normal",
-               require_capture: bool = False, wait_ready_s: int = 0) -> dict:
+               require_capture: bool = False, wait_ready_s: int = 0,
+               ensure: bool = False) -> dict:
     """Upload+launch one NRO over nxlink, capture live logs, verify identity.
 
     Caller holds the device lock. Readiness is the bounded nxlink transaction
@@ -357,6 +358,17 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     # negative. A TCP readiness probe is forbidden (it wedges the receiver).
     not_performed("netloader_preprobe",
                   "skipped: readiness is the actual nxlink transaction (UDP discovery is one-shot)")
+
+    if ensure:
+        ensured = ensure_netloader(client, host, timeout_s=max(wait_ready_s, 90))
+        result["ensureNetloader"] = ensured
+        if not ensured.get("ready"):
+            result["failureCategory"] = "no_netloader"
+            finish()
+            raise NxlinkError("no_netloader",
+                              "Sphaira's NXLink receiver did not come up")
+        check("netloader_ensured", True,
+              f"attempts={ensured.get('attempts')} elapsedMs={ensured.get('elapsedMs')}")
 
     if wait_ready_s > 0:
         # Optional bounded wait for Sphaira's receiver to come up after launch.
@@ -592,6 +604,68 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     result["verdict"] = "PASS" if ok else "FAIL"
     finish()
     return result
+
+
+def ensure_netloader(client, host: str, timeout_s: int = 90) -> dict:
+    """Feedback-driven Sphaira NXLink bring-up from any capturable state.
+
+    Every transition is driven by an observed screenshot or the UDP discovery
+    answer, not by a fixed long sleep. The close dialog and HOME frame differ
+    in JPEG size by roughly 2x on this console; the threshold only chooses the
+    next input, and the netloader probe remains the success gate.
+    """
+    started = time.monotonic()
+    probe = probe_netloader(host, timeout=1.0)
+    if probe.get("ready"):
+        return {"ready": True, "alreadyReady": True, "probe": probe}
+
+    home_shot = None
+    for _ in range(16):
+        try:
+            home_shot = client.save_screenshot(label="ensure-netloader", force=True)
+            break
+        except hil.HilError as exc:
+            if "0xe0ce" in str(exc):
+                # A foreground app owns the panel; one HOME returns to the menu.
+                client.tap(["HOME"], 80)
+                time.sleep(0.4)
+                continue
+            raise
+    if home_shot is None:
+        return {"ready": False, "error": "no capturable screen",
+                "elapsedMs": int((time.monotonic() - started) * 1000)}
+
+    # If the panel already shows the close dialog, confirm it first.
+    if home_shot["bytes"] < 120000:
+        client.tap(["A"], 80)
+        time.sleep(0.4)
+
+    for attempt in range(5):
+        # X opens "close software" only when a title is active; otherwise this
+        # is a no-op and the next A launches the selected tile.
+        client.tap(["X"], 80)
+        time.sleep(0.3)
+        shot = client.save_screenshot(label="ensure-x", force=True)
+        if shot["bytes"] < 120000:
+            client.tap(["A"], 80)
+            time.sleep(0.4)
+        client.tap(["A"], 80)
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            probe = probe_netloader(host, timeout=0.7)
+            if probe.get("ready"):
+                return {"ready": True, "attempts": attempt + 1,
+                        "elapsedMs": int((time.monotonic() - started) * 1000),
+                        "probe": probe}
+            time.sleep(0.35)
+
+        # Return to the menu for the next attempt.
+        client.tap(["HOME"], 80)
+        time.sleep(0.4)
+
+    return {"ready": False, "attempts": 5,
+            "elapsedMs": int((time.monotonic() - started) * 1000)}
 
 
 def restore_netloader(client, host: str, timeout_s: int = 30,

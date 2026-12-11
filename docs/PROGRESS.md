@@ -8,17 +8,17 @@
 
 | Field | Value |
 |---|---|
-| **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** · **V01–V06 `PASS`** · **C3 cache measured** · **C5 order-B soak PASS (1000)** · **C6 specialized/decode PASS (scoped)** · **C8 62/62** · **C7 NOT PERFORMED (T05b)** · **native nxlink acceptance `PASS ×2`** |
-| **Last task** | 2026-12-11: C3 pipeline-cache benchmark on hardware (5 fresh-process samples each for A/B/D; 5 destroy/recreate rounds for C; 8 genuine RT64 uber states; persisted 614,552 B / 4 object records; D cuts first-pipeline 6.72 s → 2.5–3.35 ms and 8/8 feedback hits); C5 110/110 and 1000/1000 order-B churn PASS (app-owned peak 46,144 B → 0); C6 raw vs respv-baked readbacks identical, 6/6 optimized blobs match host SHA and `spirv-val`, 7 N64 formats match the derived oracle; frontend SPIR-V 6/6, corpus 62/62; C7 stopped at the T05b seam |
-| **Blocked by** | **C7 RT64 frame NOT PERFORMED** — needs T05b (headless Switch window, `VK_NN_vi_surface` swapchain, volk/loaderless seam); C4 production driver decision is the owner's; ADR 0003A/0003B still proposed; C5 order-A control not performed. T05 stays open |
+| **Milestone** | `M03` ? ARM64 compile (T05b renderer integration) |
+| **State** | M02 `DONE` ? **M03 `ACTIVE` / T05b `WIP`** ? **HIL `OPERATIONAL`** ? **V01?V06 `PASS`** ? **C3 cache measured** ? **C5 order-B soak PASS (1000)** ? **C6 specialized/decode PASS (scoped)** ? **C8 62/62** ? **C7 now PARTIAL: genuine RT64 Application, F3DEX fill + triangle, VI swapchain and GPU readback PASS in a two-frame run; third present deadlocks** ? **native nxlink acceptance `PASS ?2`** |
+| **Last task** | 2026-12-11: recovered the context-exhausted T05b tree at `d06ec52`; froze the exact tested NRO `3AEFA93B?`, matching ELF/map, traced patch, staged manifest and run `t05b-20261211-1722` under `out/frozen/m03-t05b-20261211-rt64frame/`; confirmed `--ensure` HIL additions, the native RT64 frame fixture and the corrected `TextureDecodeCS` SPIR-V `8D153E66?`; deterministic rebuild reproduced `3AEFA93B?` byte-for-byte. The fill-only NRO `CC0E8248?` was overwritten and is recorded as lost. Third present (`frame2-shifted`) still stalls at `waitForPresentId` |
+| **Blocked by** | **T05b open:** third-present deadlock (source hypothesis: `framesToPresent = InterpolatedFrameCounters::count == 0` when `RefreshRate::Original` and raytracing are disabled); RGBA8 texture-decode hardware oracle not yet re-run; no textured RT64 draw. C4 production driver remains the owner's; ADR 0003A route-only acceptance is authorized but not yet recorded; ADR 0003B stays PROPOSED; C5 order-A control not performed |
 
 ## Next action
 
-> **One action only:** present the C7 boundary and request the smallest T05b
-> authorization (headless Switch RT64 window + VI swapchain + volk/loaderless
-> seam). Do not start T06/M04, do not accept ADR 0003A/0003B, and do not rename
-> the C3/C6 fixtures as an RT64 frame.
+> **One action only:** reproduce the preserved `3AEFA93B?` two-frame artifact in
+> a fresh native-nxlink run with a new run ID, then confirm the third-present
+> blocking predicate with bounded synchronised instrumentation before changing
+> any lifecycle code. Do not start T06/M04, do not accept ADR 0003B, and do not
 
 ## Open blockers
 
@@ -130,12 +130,13 @@
 - Move finished work into the milestone file, not into this list.
 - Append one row to the session log per session that changes tree state.
 | 2026-12-11 | HIL | **NXLink freeze root-caused:** Sphaira `recvall()` spins on a zero-length read after `Connected`; all raw TCP 28280 probes removed. UDP discovery is advisory/one-shot; the transaction is readiness. Self-check 29/29 |
-| 2026-12-11 | M03 | **SPIRV-Tools v2024.4** built project-local (`4d2f0b4�`, MSVC x64); 56/56 corpus blobs valid with `vulkan1.0 + scalar-block-layout`; probe enables/records `scalarBlockLayout` and `dualSrcBlend` |
-| 2026-12-11 | M03 | **V06/V04 PASS on hardware:** `690DD630�`, 113 checks/0 failures. Runtime indices 0�3/8191 exact, counts 4/64, dual-source state A exact, state B =1 LSB red. On-card hash verified post-run |
-| 2026-12-11 | HIL | **Native nxlink acceptance PASS �2** (`140241`, `140538`): distinct run IDs, live logs, Application mode, self-hash, clean exit, post-exit HOME capture, input/process cleanup. In-app `0xe0ce` documented as a capture limitation |
+| 2026-12-11 | M03 | **SPIRV-Tools v2024.4** built project-local (`4d2f0b4…`, MSVC x64); 56/56 corpus blobs valid with `vulkan1.0 + scalar-block-layout`; probe enables/records `scalarBlockLayout` and `dualSrcBlend` |
+| 2026-12-11 | M03 | **V06/V04 PASS on hardware:** `690DD630…`, 113 checks/0 failures. Runtime indices 0–3/8191 exact, counts 4/64, dual-source state A exact, state B =1 LSB red. On-card hash verified post-run |
+| 2026-12-11 | HIL | **Native nxlink acceptance PASS ×2** (`140241`, `140538`): distinct run IDs, live logs, Application mode, self-hash, clean exit, post-exit HOME capture, input/process cleanup. In-app `0xe0ce` documented as a capture limitation |
 | 2026-12-11 | gov | **ADR 0003A/0003B split** (both proposed); V06 doc corrected and hardware results recorded; HIL hazards/skill updated (B-only wake, reboot-unlock, keep-alive, close-app, 0xe0ce). C3/C5 remain open |
 | 2026-12-11 | M03 | **C3 hardware benchmark:** 5 fresh-process samples A/B/D, 5 recreate rounds C, 8 uber states; A 6.718 s / 2.11 s, B 6.72 s / 0.045 ms, D load 0.27 ms / state0 2.5–3.35 ms / 8 hits; cache 614,552 B / 4 objects; all outputs identical |
 | 2026-12-11 | M03 | **C5 hardware churn:** 110/110 and 1000/1000 order-B iterations PASS; app peak 46,144 B → 0; pool 0.31 ms, resources 5.69 ms, sets 0.026 ms, pipeline 57.66 ms, dispatch 0.38 ms; driver heap zero |
 | 2026-12-11 | M03 | **C6 hardware:** 3 spec states raw vs respv-baked identical `(255,0,0,7)`; respv PS 3.7 ms; all 6 optimized blobs match host SHA and `spirv-val`; RGBA16/IA16/IA8/I8/I4/IA4/RGBA32 match oracle; CI/TLUT and RGBA8 output NOT tested |
 | 2026-12-11 | gov | **C8 62/62:** 6 frontend SPIR-V modules plus the 56 RT64 modules validate; netloader restoration after the final acceptance cycle proved by `c3a-20261211-1500`; ADR 0003B C3/C5/C6/C7/C8 rows updated; C7 boundary recorded || 2026-12-11 | M03 | **Architect final review:** 0003A route predicate met, recommend route-only acceptance after text corrections; 0003B REVISE; C1 PASS after T05b sizing; T05b is the smallest C7 authorization |
 | 2026-12-11 | M03 | **C3 negative cache test:** valid header + wrong meta schema rejected before NVK (`c3d-negative-20261211-1601`), original meta restored, `c3d-recovery-20261211-1605` PASS 8/8; cache blob not byte-stable across load/save (614,552 ? 614,548) |
+| 2026-12-11 | M03 | **T05b recovery checkpoint:** exact tested NRO `3AEFA93B?`, ELF/map, traced patch and run `t05b-20261211-1722` frozen under `out/frozen/m03-t05b-20261211-rt64frame/`; deterministic rebuild reproduces the hash. Fill-only NRO `CC0E8248?` lost to overwrite. Corrected decode SPIR-V `8D153E66?` verified. Third present still stalls at `waitForPresentId`; two-frame run is PARTIAL C7, not closure |

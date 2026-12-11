@@ -15,7 +15,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M00 | Bootstrap & governance | `DONE` | — | State files ✅ · pin verification ✅ · variant count ✅ · ADR accepted ✅ |
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
-| M03 | ARM64 compile (stub) | `ACTIVE` | **C7 physical panel observation** (owner) + C4 driver decision/deferral for T05 closure | Stub NRO ok · runtime libs ok · interface decision ok (ADR 0002) · full RT64 matrix ok · V01–V06 hardware PASS · C3 cache measured · C5 order-B soak PASS · C6 scoped PASS · C8 62/62 · **C7 PARTIAL — all code-path links measured, physical panel NOT PERFORMED** (Runtime `RendererContext` adapter 27/0 + dispatch 20/0 + fail-closed 3/0; 100/100 direct presents; 8/8 uber pipelines; 100 readbacks) |
+| M03 | ARM64 compile + native game integration | `ACTIVE` | **T06** (native RDRAM allocation, full link, bootstrap, real entrypoint) | Stub NRO ok · runtime libs ok · interface decision ok (ADR 0002) · full RT64 matrix ok · V01–V06 hardware PASS · C3 measured · C5 order-B soak PASS · C6 scoped PASS · C8 62/62 · **C7 PASS — owner observed frozen textured artifact `AC0742F5…` for ~2-3 s** · **T05 CLOSED 2026-12-11** · exit criterion amended (Vulkan route) · T06 active |
 | M04 | Runtime bring-up | `PENDING` | M03 + M02 | `nxlink` log, 60 s stability |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |
@@ -38,8 +38,9 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | Blocker | Affects | Owner |
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
-| **C7 physical panel observation** — direct presents/readbacks and the Runtime `RendererContext` chain are measured; only visible panel output is NOT PERFORMED (`0xe0ce` capture limitation) | M03 → M04/M05 | **user** |
-| **C4 driver decision/deferral** — Option P is experimental; production provenance/source build remains open. Needed for T05 closure or an explicit waiver | M03 | **user** |
+| **None for T05** — C7 closed by owner observation 2026-12-11; C4 production driver decision deferred by owner for the experimental integration | — | — |
+| **T06 native integration** — allocation branch, full link, bootstrap and real entrypoint; no external blocker known at session start | M03 | agent |
+| **C4 production driver** — Option P is experimental; production provenance/source build remains open. Deferred to a later gate, does not block T06 | M03 → release | user |
 | **Option A prerequisites** — MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd; exact request recorded | M03 production candidate | **user** |
 
 ## M00 retrospective

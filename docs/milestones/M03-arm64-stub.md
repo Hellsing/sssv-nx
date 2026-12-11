@@ -1,6 +1,6 @@
 # M03 — ARM64 compile with a stub entrypoint
 
-- **State:** `ACTIVE` — opened 2026-12-10 after M02 acceptance
+- **State:** `ACTIVE` — T05 **CLOSED 2026-12-11**; **T06 ACTIVE** (scope amended for the native game integration smoke test)
 - **Gate type:** cross-compile + link map + symbol audit (no execution)
 - **Owner:** agent for T01–T06; user for T04 decision and T07 acceptance
 
@@ -88,8 +88,8 @@ SSSVRecompiled.nro / .elf
 | T02 | `switch/` CMake root + libnx stub `.nro` | T01 | **done** |
 | T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
 | T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **done** — ADR 0002 accepted (D-16) |
-| T05 | deko3d backend + uam shader path | T04 | **blocked at hardware gate** — V01/V02 + memory probe built; owner hardware run required |
-| T06 | Full link with stub entrypoint + symbol audit | T03/T05 | yes |
+| T05 | Renderer feasibility gate (Vulkan route) | T04 | **DONE / CLOSED 2026-12-11** — [closure record](../m03/t05/closure-20261211.md) |
+| T06 | Full native application: link, bootstrap, game entrypoint, first game frame | T03/T05 | **ACTIVE 2026-12-11** — scope amended by owner; T06a-T06e below |
 | T07 | Docs, corrections, closure | all | user accepts |
 
 ---
@@ -233,7 +233,24 @@ revision record and the corrected T05 scope.
 
 ---
 
-### T05 — deko3d backend and uam shader path
+### T05 — Renderer feasibility gate — DONE / CLOSED 2026-12-11
+
+**Status: CLOSED.** Full closure record, C1-C8 disposition, owner decisions
+T05-D1..T05-D12, the physical-panel observation and the accepted exit-criterion
+amendment: [`../m03/t05/closure-20261211.md`](../m03/t05/closure-20261211.md).
+
+The owner observed the frozen textured one-frame artifact `AC0742F5…`
+(workload `--textured --frames=1`, run `t05c-panel-observe-20261211-2032`,
+`PASS checks=33 failures=0`, on-card hash matching) on the physical panel for
+**approximately 2-3 seconds**. The C7 criterion is an observation predicate, not
+a minimum-duration predicate, so no duration waiver is required; the shorter
+duration than the procedure's "~10 s exit window" is recorded, not inflated.
+In-app capture returned `0xe0ce`; no screenshot or video of the observed frame
+exists. ADR 0003A stays **ACCEPTED route-only**; ADR 0003B stays **PROPOSED**.
+The deko3d/uam steps below are **superseded for the accepted Vulkan route** and
+are retained as historical scope plus the documented contingency.
+
+The historical 2026-12-10 text follows.
 
 **Status 2026-12-10 — step 1 done, then STOPPED at the renderer gate.**
 
@@ -416,8 +433,10 @@ unchanged.
 
 > **Status 2026-12-11:** ADR 0003A (RT64 + Vulkan + plume Vulkan) was accepted
 > **route-only** and the T05b split is in effect. The M03 **exit-criterion**
-> amendment is still **PROPOSED, not accepted**; see *Exit criteria* below. The
-> C1–C8 matrix and T05 acceptance are unchanged by this note.
+> amendment was **ACCEPTED 2026-12-11** (T05-D5) and T05 is **CLOSED**; see
+> *Exit criteria* below and [`../m03/t05/closure-20261211.md`](../m03/t05/closure-20261211.md).
+> The C1–C8 matrix is unchanged; C7 was closed by the owner's physical-panel
+> observation. T06 is active.
 
 **Scope** (corrected 2026-12-10, D-16). Measure before vendoring:
 
@@ -448,14 +467,46 @@ copied — only the MIT `plume*` files; every vendored component has its notice 
 
 ---
 
-### T06 — Full link and symbol audit
+### T06 — Full native application and first game execution (ACTIVE, scope amended)
 
-**Scope.** Link the stub entrypoint against `ultramodern`, `librecomp`, `rt64`, `plume_deko3d`,
-`deko3d` and `libnx`; produce the `.elf`/`.nro` and map.
+**Original scope.** Link the stub entrypoint against `ultramodern`, `librecomp`,
+`rt64`, `plume_deko3d`, `deko3d` and `libnx`; produce the `.elf`/`.nro` and map.
 
-**Acceptance.** Link succeeds; the map contains every required library; `aarch64-none-elf-nm`
-shows the stub `recomp_entrypoint`; no unresolved host-only symbols; the binary is a valid NRO.
-No execution is claimed.
+**Owner scope amendment, 2026-12-11 (T06-D1..T06-D4).** The owner authorized
+actual native SSSV integration inside M03-T06 as an **integration smoke test**,
+because the roadmap placed execution in M04. This amendment permits exactly the
+startup path needed to execute the real recompiled entrypoint and to reach a
+first game-generated frame attempt. It does **not** authorize full M04
+implementation, M04 closure, gameplay, audio, input, persistence, enhancement
+or performance work, and M04 remains `PENDING`.
+
+| ID | Task | Scope |
+|---|---|---|
+| T06a | Horizon native RDRAM allocation | `__SWITCH__` branch in the pinned `recomp::start`; 64 MiB physically backed + zeroed, 16 MiB runtime floor, ~48 MiB o1heap arena; no generic POSIX VM emulation; documented loss of the desktop guard region |
+| T06b | Full application link | Locally generated SSSV functions + `librecomp` + `ultramodern` + RSP support + `SwitchRT64Context` + pinned RT64/Plume + loaderless volk + Option P NVK; real symbols in the final ARM64 ELF |
+| T06c | Native bootstrap | Minimal libnx application-mode bootstrap: config path, ROM registration/validation/load, Runtime callbacks, VI readiness, `recomp::start` + `start_game`, controlled shutdown. Isolated project save path; no user save overwrite |
+| T06d | Execute the real entrypoint | nxlink deploy with trace points at real call sites: Runtime init, RDRAM allocation, ROM validation, game registration, overlay/section init, `start_game`, generated entrypoint entry, first game thread progression |
+| T06e | First game graphics task and frame attempt | Real `OSTask` through the Runtime/RT64 path; real microcode identification; display-list processing; present/readback; first game-generated frame attempt against the desktop baseline |
+
+**Acceptance (amended).** The real generated SSSV functions are present in the
+final ARM64 ELF; the native NRO starts in application mode and reaches
+`recomp::start`; the RDRAM allocation succeeds and its invariants are verified;
+the real ROM is validated locally and loaded; the real generated entrypoint
+executes; and the earliest achieved stage among "first game graphics task" and
+"first game frame" is recorded with the exact earliest blocker if not reached.
+No execution result is claimed without a live log or a named human observation.
+
+**Stage classification (T06).** A: T05 closed (done). B: Runtime allocation
+integrated and executed. C: full link with real game functions. D: NRO starts
+and reaches Runtime initialization. E: real game entrypoint executes. F: real
+game graphics task reaches RT64. G: first game frame rendered/presented.
+H: controlled shutdown and repeatability. Each stage is reported separately.
+
+**Historical scope (superseded).** Link the stub entrypoint against
+`ultramodern`, `librecomp`, `rt64`, `plume_deko3d`, `deko3d` and `libnx`; the map
+contains every required library; `aarch64-none-elf-nm` shows the stub
+`recomp_entrypoint`. The deko3d half is superseded by ADR 0003A. The real
+game-function link and symbol audit are carried by T06b.
 
 ---
 
@@ -474,17 +525,16 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 
 > `switch/` CMake root links `ultramodern` + `rt64` + `plume_deko3d` + `deko3d` for aarch64 with a stub entrypoint; `RECOMP_FUNC_WEAK` override resolved or documented.
 
-> **T05 exit-criterion amendment (PROPOSED, not accepted).** ADR 0003A accepted
-> the RT64 `9166076` + Vulkan + plume Vulkan route (route-only) and superseded
-> ADR 0001's Graphics RHI/Presentation rows. The deko3d line above and the T05
-> steps 2–7 checkbox are therefore obsolete for the accepted route. Proposed
-> replacement wording: “`switch/` CMake root links `ultramodern` + `rt64` +
-> plume Vulkan for aarch64 with a stub entrypoint; the RT64/plume/VI platform
-> seam is evidenced by T05b; `RECOMP_FUNC_WEAK` override resolved or
-> documented; deko3d is retained only as the documented contingency.” The owner
-> must accept this amendment (or waive it) before M03 closes. It is not a
-> silent weakening of T05: the C1–C8 matrix is unchanged and C7 remains
-> PARTIAL until the physical panel predicate is observed or waived.
+> **T05 exit-criterion amendment — ACCEPTED 2026-12-11 (T05-D5).** ADR 0003A
+> accepted the RT64 `9166076` + Vulkan + plume Vulkan route (route-only) and
+> superseded ADR 0001's Graphics RHI/Presentation rows. The accepted replacement
+> wording is: “`switch/` CMake root links `ultramodern` + `rt64` + plume Vulkan
+> for aarch64 with a stub entrypoint; the RT64/plume/VI platform seam is
+> evidenced by T05b; `RECOMP_FUNC_WEAK` override resolved or documented; deko3d
+> is retained only as the documented contingency.” Closure record:
+> [`../m03/t05/closure-20261211.md`](../m03/t05/closure-20261211.md). It is not a
+> silent weakening of T05: the C1–C8 matrix is unchanged and C7 was closed by
+> the owner's panel observation, not waived.
 
 - [x] Link graph and gap analysis recorded (T01)
 - [x] `switch/CMakeLists.txt` builds a libnx stub NRO (T02)
@@ -492,8 +542,11 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] RT64 × `plume_deko3d` interface decision recorded (T04) — **ADR 0002 accepted 2026-12-10 (D-16)**
 - [x] Full RT64 compile matrix recorded, every residual classified (T05 step 1) — [`../m03/t05/compile-matrix.md`](../m03/t05/compile-matrix.md)
 - [x] **V03/V04 PASS on hardware (Option P)** — RT64 layouts and genuine shaders execute; [`../m03/t05/v03-v04-hardware-results.md`](../m03/t05/v03-v04-hardware-results.md)
-- [ ] deko3d backend + uam shaders link (T05 steps 2–7) — **superseded for the accepted Vulkan route by ADR 0003A; the exit-criterion amendment above is PROPOSED, not accepted**
-- [ ] Full stub link + symbol audit (T06)
+- [x] Renderer feasibility gate (T05) — **CLOSED 2026-12-11**; C1–C8 disposed; deko3d/uam superseded by the accepted Vulkan-route amendment; [`../m03/t05/closure-20261211.md`](../m03/t05/closure-20261211.md)
+- [ ] Full native application with real generated game code + symbol audit (T06b)
+- [ ] Horizon RDRAM allocation integrated and executed through `recomp::start` (T06a/C)
+- [ ] Native bootstrap and real game entrypoint execution (T06c/T06d)
+- [ ] First game graphics task / first game-frame attempt (T06e)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)
 - [ ] Docs updated; governance tree clean (T07)
 - [ ] User accepts M03

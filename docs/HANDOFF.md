@@ -6,38 +6,32 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE`**, **T05b evidence complete
-(amended)**. **HIL is OPERATIONAL.** The evidence is in
-`docs/m03/t05b/final-report.md` §17,
-`docs/m03/t05b/present-and-pipeline-evidence.md` and
-`docs/m03/t05b/runtime-renderer-context.md`.
+**M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE` — T05 `CLOSED` 2026-12-11,
+T06 `ACTIVE`.** **HIL is OPERATIONAL.**
 
-- **Direct presentation is measured, not inferred:** the final frame artifact
-  `AC0742F5…` records **100/100 successful `vkQueuePresentKHR`** calls, 0
-  failures, 0 skips, image ring 0/1/2 (34/33/33), **100 GPU readback copies and
-  100 host maps**, one swapchain creation, zero recreations and clean
-  destruction. The 3/10/100-frame runs pass 36/58/328 checks; the textured quad
-  passes 33/0.
-- **The eight uber pipelines are proven through the application:** all eight
-  `RasterShaderUber` states are created during `Application::setup` (mask
-  `0xFF`, 8 records, one creation thread). State 0 is selected and executed by
-  the textured quad. The first creation costs ~7.41 s and each of the next
-  seven ~2.11 s, consistent with C3's 6.718 s first-pipeline median and ~2.11 s subsequent states.
-- **Runtime `RendererContext` integration (T05b scope amendment):** the final
-  runtime artifact `8998809B…` passes adapter-mode textured **27/0**, full
-  `init_events` + `submit_rsp_task` + SP/DP dispatch **20/0**, and a
-  fail-closed `InvalidGraphicsAPI` partial-init test **3/0**. This enters RT64
-  through the real Runtime factory and `send_dl`, not
-  `Application::processDisplayLists` directly.
-- **C7 is PARTIAL — all code-path links measured; the only remaining C7
-  predicate is physical panel observation.** In-app capture returns `0xe0ce`.
-  C4 remains the owner's, C3 the production cache is not implemented, C5 order-A
-  is not tested, C6 YUV/32-bit non-RGBA is not tested, C8 clocks/full content is
-  open. **ADR 0003A remains accepted route-only; ADR 0003B remains PROPOSED.**
-  T06/M04 is not started.
-- **CI8 terminology corrected:** CI4 selects a 4-bit palette bank; CI8 directly
-  indexes the 256-entry TMEM TLUT. There is no separate CI8 palette-bank
-  feature.
+- **T05 is closed as a renderer-feasibility task.** The C7 physical-panel
+  predicate was satisfied by the owner's observation of the frozen textured
+  artifact `AC0742F5…` (`--textured --frames=1`) in run
+  `t05c-panel-observe-20261211-2032`: `RESULT: PASS checks=33 failures=0`,
+  on-card SHA-256 matching the local artifact, clean exit. The owner reports
+  the four-colour pattern for **approximately 2–3 seconds**. The C7 criterion
+  is observation-based, not duration-based, so **no duration waiver was
+  required**; the observation is not inflated to ten seconds. In-app capture
+  returned `0xe0ce`; **no screenshot or video of the observed frame exists**.
+  Correlation is artifact identity + workload + documented pattern.
+- **Full closure record:** [`m03/t05/closure-20261211.md`](m03/t05/closure-20261211.md).
+  It lists C1–C8 disposition, owner decisions T05-D1..D12, the accepted
+  Vulkan-route exit-criterion amendment, and every deferred/untested item.
+- **ADR 0003A remains accepted route-only. ADR 0003B remains PROPOSED.**
+  Option P is confirmed as the hash-pinned **experimental** integration driver.
+  Order-B resource lifetime is accepted for the experimental integration; the
+  historical order-A hang is not required to be reproduced. Production driver
+  provenance, deterministic rebuild, production pipeline cache and release
+  authorization are deferred to explicit later gates.
+- **T06 is active with an owner-authorized scope amendment (T06-D1..D4):** an
+  integration smoke test of the real natively recompiled SSSV is permitted
+  inside M03-T06 even though the roadmap placed execution in M04. M04 remains
+  `PENDING` and is not closed by this work.
 
 Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`.
 Run `git log -1` for the exact final HEAD.
@@ -55,15 +49,19 @@ bounded, clears input in `finally`, caps HOME at one press, and requires a
 non-black capture before X/A. It still assumes the selected HOME tile is
 Sphaira; it is not tile identification.
 
+The HIL MCP host config lives at `out/hil/secrets/hil-config.json` (host-only,
+gitignored). If `switch_status` reports "Switch address not configured", the
+config was not restored on this host; use the CLI or ask the owner for the
+address. **Do not write the console address into tracked docs.**
+
 ## Artifact identity
 
 | Item | SHA-256 |
 |---|---|
-| final frame NRO | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` |
-| final runtime NRO | `8998809B08947A54EE80DB72268F7E1057A2100931CF918E9CFDDF604775CF8E` |
+| C7 frozen frame NRO | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` |
+| final runtime NRO (T05b) | `8998809B08947A54EE80DB72268F7E1057A2100931CF918E9CFDDF604775CF8E` |
 | platform patch | `4DA2F3161CA1EFFD56742091D0ECA4A9B72DAF7ECD3EF2B0576D288034D5226E` |
 | corrected decode SPIR-V | `8D153E665A868B57CB9FF0B927A22AEA56FBF2E69C354FFED9FDA1028CB68BED` |
-| historical two-frame NRO | `3AEFA93B869EB5C8DE7016B27AA161D6D88FD90CD8DBD5C7943376385B5FA4E9` |
 
 Frozen paths:
 
@@ -77,60 +75,51 @@ The fill-only NRO `CC0E8248…` remains lost.
 
 ## What changed this session
 
-1. Added `src/t05b_probe.{h,cpp}` and patched the actual RT64/plume call sites
-   for present, acquire, skip, swapchain, readback and uber pipeline events.
-2. Removed the app-thread swapchain `resize()` race; the present thread is the
-   sole swapchain owner and the prior duplicate creation is gone.
-3. Confirmed `presentWait = false` removes only a host throttle: acquire,
-   semaphores, fences, the present ring and the 3-image ring still bound the
-   queue.
-4. Implemented `SwitchRT64Context` from the pinned frontend `RT64Context`,
-   with MI_INTR/DPC storage, `get_vi_regs()` binding, deterministic config,
-   idempotent shutdown and fail-closed partial init.
-5. Added the Runtime adapter, full-dispatch and fail-init fixtures; defined the
-   three librecomp symbols and the two missing Switch thread hooks in a
-   fixture-only glue TU.
-6. Reused the exact synthetic F3DEX content through a shared
-   `synthetic_content.cpp`.
-7. Corrected CI8 terminology and updated the ADRs, milestone and T05b report.
-8. Ran ECC `architect` and `cpp-reviewer` reviews; fixed the MI_INTR null-write,
-   swapchain race, teardown order, acquire-index-on-failure, pipeline-probe
-   generation and dispatch pipeline-wait issues.
+1. Closed T05: wrote the closure record, recorded the owner's ~2–3 s panel
+   observation against run `t05c-panel-observe-20261211-2032` and artifact
+   `AC0742F5…`, and documented the capture/evidence limitations.
+2. Accepted the Vulkan-route exit-criterion amendment in the M03 milestone and
+   index; recorded C1–C8 disposition and every deferral.
+3. Activated T06 (T06a–T06e) under the owner-authorized integration-smoke scope
+   amendment; M04 stays PENDING.
 
 ## What is not done
 
-- **C7 physical panel** — one owner observation or a written waiver. In-app
-  capture returns `0xe0ce`; this is a capture limitation, not proof of no image.
-- **C4** — production driver choice/provenance/source build/licence consequence.
-- **C3** — production pipeline cache, byte-stability, thread-count comparison.
-- **C5** — order-A control and a reviewed regression fixture.
-- **C6** — YUV and 32-bit non-RGBA. (CI8 palette selection is withdrawn.)
-- **C8** — clocks, full F3DEX/S2D/S2DEX content, failing-artifact retention.
-- **Build hardening** — fail closed on a dirty RT64 tree/unexpected files, pin
-  DXC/NVK/55 shader hashes, `-ffile-prefix-map`.
-- **Readback hardening** — noncoherent readback memory is still not handled
-  explicitly; the readback extent now fails closed on a mismatch.
-- **HIL `--ensure`** — still assumes the selected HOME tile is Sphaira.
+- **T06a** — Horizon RDRAM allocation is not implemented. The pinned
+  `recomp.cpp:855` still uses the failing POSIX `mmap` shim. The plan is a
+  `__SWITCH__` branch: 64 MiB physically backed and zeroed (`aligned_alloc`),
+  runtime floor 16 MiB (`0x81000000`), ~48 MiB o1heap arena, 128 MiB only with
+  evidence. The desktop guard region cannot be preserved; document and add
+  targeted diagnostics.
+- **T06b** — the full application has not been linked. The 37 generated
+  `RecompiledFuncs/*.c`, `patches_bin.h`, RSP support, RT64/plume, volk and
+  Option P NVK are not yet in one ARM64 target.
+- **T06c/T06d** — the native bootstrap and real entrypoint have not been run.
+  `runtime_adapter.cpp` is still the T05b experiment, local-only pending a
+  licensing decision.
+- **T06e** — no real game graphics task or frame has been reached.
+- **Deferred:** C4 production driver/provenance; C3 production cache; C5
+  order-A; C6 YUV/32-bit non-RGBA; C8 clocks/full microcode content; full M04
+  runtime bring-up.
 - **Licensing (public-push gate)** — `runtime_adapter.cpp` is adapted from
   `RecompFrontend` (`recompui/src/renderer/rt64_render_context.cpp`), whose
   repository has no root licence file. The commits are local; **do not push
   this file publicly** until the owner records a licence decision or the
   adapter is rewritten clean-room. The platform hardware evidence is unaffected.
-- **T06/M04** — not started and not authorized. When authorized, the first
-  task is the Horizon RDRAM allocation branch in `recomp::start` (the current
-  `sys/mman.h` shim fails every mapping), then the production link, real ucode
-  hash match and first game display list. The T05b adapter is only a
-  feasibility base; see the T05b→T06 ownership note in
-  `docs/m03/t05b/runtime-renderer-context.md` §10.
+- **Build hardening** — fail closed on a dirty RT64 tree/unexpected files, pin
+  DXC/NVK/55 shader hashes, `-ffile-prefix-map`.
+- **Readback hardening** — noncoherent readback memory is still not handled
+  explicitly; the readback extent fails closed on a mismatch.
+- **HIL `--ensure`** — still assumes the selected HOME tile is Sphaira.
 
 ## Immediate next action
 
-**One action:** the owner observes the frozen **textured one-frame** artifact
-(`AC0742F5…`, `--textured --frames=1`) on the physical panel:
-red/green/blue/white quad on black at 1280×720, held during the ~10 s `+` exit
-window. Or record an explicit written waiver of the C7 panel predicate. No code
-change, no driver change, no ADR 0003B acceptance. T06/M04 requires a separate
-explicit owner authorization after that decision.
+**One action:** T06a — implement the `__SWITCH__` allocation/release branch in
+the pinned `recomp::start` (patch recorded under `docs/m03/patches/`), then
+exercise it through real `recomp::start()` execution and verify allocation,
+zero-initialisation, guest/host translation, heap initialisation, renderer/RSP
+sharing, failure handling and matching deallocation. No production driver, no
+ADR 0003B acceptance, no gameplay scope.
 
 ## Control-plane rules
 
@@ -152,5 +141,6 @@ explicit owner authorization after that decision.
 - Do not publish NROs, driver binaries, ROM data, console addresses or tokens.
 - Do not update CFW, firmware or bootloader. No new boot-affecting sysmodules.
 - Do not push. Local commits only.
+- No ROM, ROM-derived data, generated game code or NRO in git.
 - Option P is an experimental test dependency until 0003B is accepted. Public
   **source** only (D-14); `out/` is gitignored.

@@ -5,7 +5,7 @@
 - **Device:** NVIDIA Tegra X1 (NVK gm20b), Vulkan API 1.3.305
 - **Console:** FW 22.5.0 / Atmosphère 1.12.2, application mode via Sphaira NXLink
 - **Probe:** `switch/experiments/rt64-vk/`, artifact hashes in §9
-- **Status:** V03 PASS, V04 PASS except one oracle corrected by observation; see §5
+- **Status:** V03 PASS, V04 PASS for shader execution; the V04-5 dual-source attachment-1 oracle is **withdrawn** and reclassified (see §5 and [`v04-5-oracle-correction.md`](v04-5-oracle-correction.md))
 
 This file records what the hardware actually did. The static expectations it
 tests against are in [`v03/README.md`](v03/README.md) and
@@ -84,7 +84,7 @@ is a capacity, not 8,192 textures.
 | V04-2 | `FbWriteColorCS` | **PASS** | 16 RGBA8 texels round-trip byte-exact through a storage texel buffer + sampled image, `fmt=RGBA`, `siz=32b` |
 | V04-3 | `RSPProcessCS` | **PASS** | `dstPos=(0.7500,-0.7500,1.7500,1.0000)`, `dstTc=(0.2500,0.7500)`, `dstCol=(1.00000,0.50196,0.25098,1.00000)` — exact match to the analytic CPU reference |
 | V04-4 | `FullScreenVS` + `VideoInterfacePSRegular` | **PASS** | 4×4 output equals the source RGB with alpha forced to 1.0, gamma 1.0 |
-| V04-5 | `RasterVSSpecConstant` + `RasterPSSpecConstant` | **PASS** | pipeline created with 66 + 8192 + 8192 + 3 ranges; all 1024 pixels `(0,0,0,7)`; second attachment all `(255,255,255,255)` |
+| V04-5 | `RasterVSSpecConstant` + `RasterPSSpecConstant` | **PASS (attachment 0 only)** | pipeline created with 66 + 8192 + 8192 + 3 ranges; all 1024 pixels of attachment 0 `(0,0,0,7)`; attachment 1 sample logged as an observation, not an oracle |
 
 V04-5's expected colour is derived, not recorded: the `RenderParams` spec
 constants in the pinned blob carry `SpecId` 0–4 (PS) and 0/1/4 (VS) and default
@@ -96,12 +96,17 @@ coverage-destination CLAMP writes `min(8/255, 7/255) = 7/255`. The observed
 `(0,0,0,7)` is exactly that. **Runtime specialization was not varied**: the
 blobs are specializable, but this fixture only proves the default state.
 
-**Oracle corrected by observation (V04-5j).** The PS declares its two outputs as
-`Location 0 Index 0/1`. The first expectation was that index 1 is dual-source
-only and attachment 1 would stay at its clear value. Hardware wrote all 1,024
-pixels of attachment 1, i.e. this driver maps the second output to the second
-attachment, which is what RT64 intends. The assertion now requires
-`(255,255,255,255)`.
+**Dual-source oracle withdrawn (V04-5j).** The PS declares both outputs as
+`Location 0`, `Index 0/1`. In Vulkan, `Index` is the dual-source blend input for
+the corresponding `Location`, not a second attachment. Attachment 1 has no
+fragment output and must keep its clear value. The first hardware run wrote all
+1,024 pixels of attachment 1, which is **not valid Vulkan behaviour for this
+interface**; the previous report changed the oracle to match it and called that
+PASS. That oracle is wrong and is withdrawn. Attachment 0's `(0,0,0,7)` check is
+unchanged and valid; attachment 1 is now a driver-deviation observation. The
+corrected one-attachment dual-source fixture is `V06` in
+`switch/experiments/rt64-vk/v06.cpp`. See
+[`v04-5-oracle-correction.md`](v04-5-oracle-correction.md).
 
 **What this does not prove.** The all-zero state never executes the texture
 sampling path, so *dynamic indexing into the 8,192-entry sampled-image array at
@@ -245,8 +250,10 @@ Raw evidence: `out/hil/evidence/20261211-rt64-vk/` (both logs),
 
 - **V03: PASS** — every RT64 layout and pipeline layout is accepted; the
   8,192-entry texture set allocates, updates and partially binds.
-- **V04: PASS** — four genuine compute/graphics fixtures including the full
-  66-range raster path execute with byte- or value-exact results.
+- **V04: PASS for shader execution** — four genuine compute/graphics fixtures
+  including the full 66-range raster path execute with byte- or value-exact
+  results. The old V04-5j attachment-1 oracle is **withdrawn**; dual-source
+  mapping is a potential driver defect until V06 runs.
 - **V05: measured** — numbers above; pipeline creation dominates, submission
   and descriptor updates are cheap.
 
@@ -270,6 +277,9 @@ Remaining unverified:
 3. Pipeline caching and first-frame cost budget (570 ms per raster variant;
    no `VkPipelineCache` exists in the backend).
 4. The destruction-order driver defect above.
-5. Full game rendering: F3DEX, S2D and S2DEX coverage is **not inferred** from
+5. Dual-source blending mapping: the V04-5j attachment-1 result is not a valid
+   oracle; V06 (one attachment, dual-source blend factors) is prepared but not
+   yet executed.
+6. Full game rendering: F3DEX, S2D and S2DEX coverage is **not inferred** from
    these fixtures.
 

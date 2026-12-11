@@ -9,25 +9,30 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** · **V01/V02/V03/V04 `PASS`** · **V05 measured** |
-| **Last task** | 2026-12-11: RT64-on-NVK feasibility executed on hardware. V03 PASS (66-range common set, 21-range RSP set, 8192-entry texture set), V04 PASS (5 genuine shader fixtures, byte/value-exact), V05 measured (pipeline creation 570 ms dominates; submit 60 µs). Two runs, 90 checks / 0 failures each. See `docs/m03/t05/v03-v04-hardware-results.md` |
-| **Blocked by** | **Owner decision on ADR 0003** — the V01–V05 gate is satisfied, but acceptance, the driver provenance/licensing review and production integration are not authorized |
+| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL` (with control-plane caveats)** · **V01–V04 `PASS`** · **V05 measured** · **native nxlink cycle proven** · **V06 prepared, not run** |
+| **Last task** | 2026-12-11: native nxlink workflow enforced and proven (`-p`, `--args`, live RUN_ID, Application mode, clean exit, on-card hash); autonomous `/power/restart` added and executed; V04-5 dual-source oracle corrected; V06 dynamic-indexing fixture compiled; driver provenance reviewed. See `docs/m03/t05/v04-5-oracle-correction.md`, `driver-provenance.md`, `pipeline-cache-feasibility.md` |
+| **Blocked by** | **Sphaira 1.6.0 NXLink freeze + HOME sleep** block new hardware runs; **owner decision on ADR 0003** remains open. The V06 gate has not run |
 
 ## Next action
 
-> **One action only:** owner reviews `docs/m03/t05/v03-v04-hardware-results.md` and decides whether to
-> accept proposed ADR 0003 with Option P as the experimental production candidate (deko3d retained as
-> fallback), or to require a driver provenance/reproducibility review first. Do not start T06,
-> production RT64 integration, or M04 from this session.
+> **One action only:** restore a stable netloader and run the prepared V06
+> `DYNAMIC_RENDER_PARAMS` fixture (`out/rt64-vk-v06/rt64-vk.nro`,
+> SHA-256 `6C3F261C…` ) on hardware, then hand the corrected evidence to the
+> architect/owner for the ADR 0003 decision. The Sphaira NXLink freeze and HOME
+> sleep are the current operational blockers; see `docs/HIL.md` §11.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| ADR 0003 acceptance | M03 | user | V01–V05 evidence is complete; the decision is not made. Everything downstream (T05b, T06 target, renderer split) waits on it |
-| Driver provenance/licensing review | M03 | user | Option P is a prebuilt archive with published hashes but no reproducible build record in this tree. Required before production selection, not before further experiments |
-| Descriptor-array dynamic indexing | M03 | agent | NOT TESTED: the all-zero spec-constant raster state never samples the 8192-entry array. Needs a `DYNAMIC_RENDER_PARAMS` blob fixture |
-| Teardown ordering defect | M03 | agent | NVK hangs freeing a buffer after its descriptor pool was destroyed; destroy resources before the pool. Backend rule or driver fix required |
+| Sphaira NXLink freeze + HOME sleep | HIL | agent/owner | Sphaira 1.6.0 stops processing the launch event after "Verbunden"; a sleeping console needs a physical wake. Autonomous `/power/restart` works, but netloader recovery does not. See HIL §11 |
+| V06 dynamic indexing not run | M03 | agent | Fixture compiled (`out/rt64-vk-v06/rt64-vk.nro`, `6C3F261C…`); hardware run blocked by the HIL blocker |
+| Dual-source oracle | M03 | agent | V04-5j withdrawn; the observed attachment-1 write is a potential NVK defect. V06 one-attachment test is prepared, not run |
+| ADR 0003 acceptance | M03 | user | V01–V05 evidence is complete; V06/driver provenance are inputs. The decision is not made |
+| Driver provenance review | M03 | user | Reviewed in `driver-provenance.md`: integrity and lineage verified, deterministic rebuild not established. Production selection still requires a decision |
+| Pipeline-cache benefit | M03 | agent | Source path exists (NVK shader serialize/deserialize); cold/warm hardware measurement **NOT PERFORMED** |
+| Descriptor-array dynamic indexing | M03 | agent | V04-5 never sampled; V06 is the corrected fixture, prepared not run |
+| Teardown ordering defect | M03 | agent | Both orders legal; order A hang is a driver-defect candidate. Workaround: resources before pool |
 | RDRAM allocation | M04 | agent | 64 MiB hypothesis; host reference passes 78/78; hardware probe built. The gameplay pointer trace is still required per reassessment §9 |
 | License reply | M11 | user | **deferred by decision** — do not chase |
 
@@ -61,6 +66,9 @@
 | D-24 | **B00 PASS, hardware-verified by the owner.** The console boots with the restored baseline, so the failure is tied to the changed configuration; individual attribution still requires B01/B02. **B01 candidate selected: B** — sys-autopilot 1.6.0 with `INNER_HEAP_SIZE` 1 MiB and `INSTALL_CHUNK` 64 KiB, `.bss` **2,399,592** vs stock **6,528,360** (−63 %), NPDM byte-identical, rebuild byte-identical. Candidate A (upstream PR #30 head) is **1.5.0**-based and lacks the 1.6.0 keep-alive fix; B2 (512 KiB) is the fallback; candidate C (strip install/saves/titles/oauth) is deferred. **Not deployed.** Netloader is off and the probes lack `nxlinkStdio`, so hardware tests wait on the owner | 2026-12-11 |
 | D-25 | **B01 BOOT PASS and HIL is operational.** Candidate B was installed over Sphaira's FTP (no card removal) with the token rotated on card+host and `tokens.txt` absent; every write was verified by read-back. Port 4150 returns **401 unauthenticated / 200 authenticated**; screenshots, controller input, file read/write and scoped-path denials all work. **V01/V02 PASS** on both runs: V01 caps (API 1.3.305, descriptor indexing, 2.3 GiB heap) and V02 presentation (swapchain 3×1280×720 FIFO, acquire/submit/present all `VK_SUCCESS`, captured uniform clear frame RGB 12/89/229, clean exit via `+`). **HIL-002/003/004 PASS.** This is Option P only; ADR 0003 is **not** accepted, Option A is unchanged, and V03/V04 is not started | 2026-12-11 |
 | D-26 | **V03/V04 PASS and V05 measured on hardware (Option P).** Two consecutive runs of `rt64-vk.nro` (`0C95B58A…`, `D97F9838…`) completed **90 checks / 0 failures** each. V03: 23/23 limits and features; 66-range common set with 18 immutable samplers, 21-range RSP set, 3-range framebuffer set and 8192-entry variable/partial/update-after-bind texture set all create; 8192 descriptors update in **0.29 ms**; an 8192-slot pool allocates an 8192-count set. V04: `HistogramClearCS` byte-exact, `FbWriteColorCS` byte-exact through a storage texel buffer, `RSPProcessCS` exact against an analytic CPU reference, `VideoInterfacePSRegular` exact, and the full raster pipeline (sets 0–3, 2×8192 arrays) draws `(0,0,0,7)` colour and `(255,255,255,255)` coverage on all 1024 pixels. V05: pipeline creation dominates (**569.68 ms** for the raster pipeline) against a **0.060 ms** submit+fence and **5.6 µs** dispatch; 64 MiB host write 5177 MiB/s; 16 MiB device copy 3597 MiB/s; descriptor updates 0.1 µs each. Three probe defects were found and fixed (immutable-sampler indexing, a one-element image-info array for 8192 descriptors, and an SPIR-V opcode decode). **New driver finding:** destroying a descriptor pool before the buffers it referenced, then freeing them, hangs NVK; resources must be destroyed before the pool. ADR 0003 remains **proposed, not accepted**; deko3d G1/G2/G3 remain unresolved; no production integration | 2026-12-11 |
+| D-27 | **Native Switch tooling policy (owner-mandated).** nxlink is the primary NRO deploy/launch path, Sphaira's NXLink receiver the primary netloader, `nxlink -s` the primary live log, and the restricted HIL adapter the console observation/control path. File-browser deployment is last-resort only. Persisted in `AGENTS.md` and the `switch-hardware-testing` skill; harness records `deployment_method` | 2026-12-11 |
+| D-28 | **Autonomous recovery authorized.** Owner permits the agent to restart broken services and reboot the console on its own. Implemented as authenticated `POST /power/restart` (`reboot --confirm`), tested on hardware, plus an nxlink `spsmShutdown(true)` recovery NRO fallback. A sleeping OS still needs a physical wake. Sleep plans read back `Never` for handheld and console, but HOME idle sleep remains | 2026-12-11 |
+| D-29 | **V04-5j dual-source oracle withdrawn.** SPIR-V declares `Location 0 Index 0/1`; Vulkan says Index is the second blend input for Location 0, not attachment 1. The observed attachment-1 write is a potential NVK driver defect, not a PASS. V06 one-attachment dual-source fixture prepared. Driver provenance reviewed: published hashes match, lineage `nxvk switch-mesa-25.0.7` (branch head `96e6e7b`), deterministic rebuild not established; MIT/permissive for this lineage | 2026-12-11 |
 
 ## Session log
 
@@ -99,6 +107,7 @@
 | 2026-12-11 | HIL | **V01/V02 PASS:** NVK probe launched autonomously via injected input; V01 caps complete (API 1.3.305, descriptor indexing, 2.3 GiB heap); V02 swapchain 3×1280×720 FIFO, acquire/submit/present `VK_SUCCESS`, uniform clear frame RGB 12/89/229, clean `+` exit recorded. HIL-003/004 PASS. Option P only |
 | 2026-12-11 | M03 | **V03/V04 PASS, V05 measured (hardware, Option P):** `rt64-vk` probe, 90 checks / 0 failures twice. 66-range common set, 21-range RSP set, 8192-entry texture set all accepted and executed; 5 genuine shader fixtures byte/value-exact; raster pipeline 569.68 ms to create, submit 0.060 ms, dispatch 5.6 µs. Three probe defects fixed; one driver teardown-ordering defect recorded. ADR 0003 still proposed |
 | 2026-12-11 | HIL | **NXLink launch path established:** Sphaira's receiver starts NROs over `nxlink -s` without controller navigation; `sssvnx-rt64-vk` added to the writable prefixes and `/rt64-vk.log` to the readable files. Console recovered twice from hung probes via HOME → close, no reboot |
+| 2026-12-11 | gov | **D-27/D-28/D-29:** native tooling policy persisted in AGENTS.md + skill; autonomous restart implemented and tested; V04-5j withdrawn and driver provenance reviewed. HIL self-check 25/25. V06 fixture compiled (`6C3F261C…`), hardware run blocked by Sphaira NXLink freeze/HOME sleep |
 
 ---
 

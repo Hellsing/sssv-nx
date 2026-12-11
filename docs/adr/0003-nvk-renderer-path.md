@@ -173,3 +173,42 @@ rule or a driver fix, and (c) one fixture that exercises descriptor-array
 dynamic indexing. Option A's source-build prerequisites are no longer on the
 critical path for feasibility, but remain the fallback if the prebuilt driver's
 provenance is rejected.
+
+---
+
+## Evidence update — 2026-12-11 (later): oracle corrected, provenance reviewed
+
+Three corrections were made after the V03/V04 report:
+
+1. **V04-5j is withdrawn.** The pinned shader declares `Location 0, Index 0/1`.
+   Vulkan defines `Index` as the second dual-source blend input for that
+   `Location`, not a second attachment. The observed write to attachment 1 is
+   **not** a valid result for this interface and is recorded as a potential NVK
+   driver defect, not a PASS. The corrected one-attachment dual-source fixture
+   (`V06`) is prepared but **not yet run**. See
+   [`../m03/t05/v04-5-oracle-correction.md`](../m03/t05/v04-5-oracle-correction.md).
+2. **Driver provenance reviewed.** The tested archive is the published
+   `nvk-switch-mesa-25.0.7-r1` asset; both published SHA-256 values match. The
+   lineage is `nxvk` `switch-mesa-25.0.7` (branch head `96e6e7b…`) on Mesa
+   25.0.7, packaged by `jhuz0/nvk-switch` workflow `080a647…`. The container,
+   Rust nightly and several host packages are not pinned, so **deterministic
+   source-to-binary reproduction is not established**. Licensing for this
+   lineage is MIT/permissive (Mesa, nxvk, expat, packaging); the GPL-2.0 warning
+   applies to a different nxvk 26.x lineage. See
+   [`../m03/t05/driver-provenance.md`](../m03/t05/driver-provenance.md).
+3. **Pipeline-cache path is source-supported but unmeasured.** NVK shader
+   objects implement serialize/deserialize; the packaged shim disables Mesa's
+   disk cache, so an explicit `VkPipelineCache` is the only persistence route.
+   The cold/warm hardware experiment is **NOT PERFORMED**. See
+   [`../m03/t05/pipeline-cache-feasibility.md`](../m03/t05/pipeline-cache-feasibility.md).
+
+The teardown review was also expanded: both destruction orders are legal
+Vulkan; the order-A hang is a driver-defect candidate with an order-B
+workaround. See
+[`../m03/t05/descriptor-teardown-review.md`](../m03/t05/descriptor-teardown-review.md).
+
+**Revised recommendation:** the earlier "accept with conditions" is still the
+right *shape*, but condition (c) is **not yet satisfied** (V06 unrun) and the
+provenance condition is **traceable but not reproducible**. The owner should
+decide after V06 runs; if V06 exposes the same attachment-1 mapping, the driver
+defect and its workaround must be named explicitly in the acceptance conditions.

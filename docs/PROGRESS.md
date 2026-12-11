@@ -9,15 +9,15 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` · **M03 `ACTIVE`** (T05 awaiting V01/V02) · **HIL: B00 `PASS`**, **HIL-002 `PASS` (78/78)**, B01 candidate ready, not installed |
-| **Last task** | 2026-12-11: memory probe ran on hardware via Sphaira NXlink — **78 checks, 0 failures, PASS**, capacities identical to the host reference. NVK V01/V02 not yet run |
-| **Blocked by** | **NXlink restart (owner)** for the NVK probe; B01 install window (SD card) |
+| **State** | M02 `DONE` · **M03 `ACTIVE`** · **HIL `OPERATIONAL`** (B01 boot PASS, autonomy verified) · **V01/V02 PASS** |
+| **Last task** | 2026-12-11: B01 installed over FTP and boots; auth 401/200, screenshots, input, file access verified; NVK V01/V02 run twice (owner + autonomous) with visible clear and clean exit. HIL-002/003/004 PASS |
+| **Blocked by** | **Owner decision on the renderer gate** — V01/V02 cleared; V03/V04 and ADR 0003 acceptance are not authorized yet |
 
 ## Next action
 
-> **One action only:** on the console press `+` to exit the memory probe, relaunch **Sphaira via
-> title override** (hold `R` while opening a title), start **NXlink**, and say it is listening.
-> Then the 12 MB NVK V01/V02 probe can be deployed. Do not install B01 yet.
+> **One action only:** owner decides the next renderer step now that V01/V02 passed — authorise
+> V03/V04 hardware probes, or accept/defer proposed ADR 0003. Do not start production RT64
+> integration or approve Mesa Option A from this session.
 
 ## Open blockers
 
@@ -56,7 +56,8 @@
 | D-21 | **T05 execution: Option P acquired as a probe only.** Both published SHA-256 values verified (tarball `4AB244F9…`, `libvulkan.a` `FF65A74B…`). The archive is an ICD, not a loader; an original loaderless dispatch was written. V01/V02 NRO `936C3CFB…` and memory-probe NRO `1BD75530…` are built and hashed. **No hardware run; no production integration; ADR 0003 still proposed.** Option A is pinned but blocked on an explicit prerequisite approval | 2026-12-11 |
 | D-22 | **HIL console harness prepared on the owner's SD card** (authorized). sys-autopilot 1.6.0 installed (archive digest matches GitHub's published value) with bearer auth; Atmosphère standalone GDB stub enabled on TCP 22225 after verifying the key in the 1.12.2 source (the shipped template no longer documents it); frozen probes deployed under `/switch/sssvnx-*` with hashes re-verified on the card. SysDVR v6.3 verified and **staged, not installed**: firmware is unknown offline and a display-path mismatch risks the boot. Restricted 17-tool MCP adapter + rollback script are project-local. No firmware, bootloader, clock or save data changed. **Nothing is hardware-verified yet** | 2026-12-11 |
 | D-23 | **Boot incident `2001-0132 (0x10801)` in `am` on FW 22.5.0.** No test NRO ran. Evidence preserved under `out/hil/incidents/boot-2001-0132/`. `0x10801` verified as kernel **LimitReached**. Leading hypothesis: **System Memory Pool 2 starvation from sys-autopilot 1.6.0** (4 MiB inner heap + 1 MiB installer chunk + BSS; NPDM `pool_partition: 2`), matching upstream issues #30/#28. The GDB stub is a weak candidate (Atmosphère #2834 blames `enable_htc`, which stayed disabled). **B00** restores the pre-install baseline: boot2 flag quarantined, `system_settings.ini` byte-identical to its pre-install hash. New policy: boot-affecting changes are serialized one at a time with a physical boot check. No CFW, firmware, bootloader or sysmodule removed | 2026-12-11 |
-| D-24 | **B00 PASS, hardware-verified by the owner.** The console boots with the restored baseline, so the failure is tied to the changed configuration; individual attribution still requires B01/B02. **B01 candidate selected: B** — sys-autopilot 1.6.0 with `INNER_HEAP_SIZE` 1 MiB and `INSTALL_CHUNK` 64 KiB, `.bss` **2,399,592** vs stock **6,526,232** (−63 %), NPDM byte-identical, rebuild byte-identical. Candidate A (upstream PR #30 head) is **1.5.0**-based and lacks the 1.6.0 keep-alive fix; B2 (512 KiB) is the fallback; candidate C (strip install/saves/titles/oauth) is deferred. **Not deployed.** Netloader is off and the probes lack `nxlinkStdio`, so hardware tests wait on the owner | 2026-12-11 |
+| D-24 | **B00 PASS, hardware-verified by the owner.** The console boots with the restored baseline, so the failure is tied to the changed configuration; individual attribution still requires B01/B02. **B01 candidate selected: B** — sys-autopilot 1.6.0 with `INNER_HEAP_SIZE` 1 MiB and `INSTALL_CHUNK` 64 KiB, `.bss` **2,399,592** vs stock **6,528,360** (−63 %), NPDM byte-identical, rebuild byte-identical. Candidate A (upstream PR #30 head) is **1.5.0**-based and lacks the 1.6.0 keep-alive fix; B2 (512 KiB) is the fallback; candidate C (strip install/saves/titles/oauth) is deferred. **Not deployed.** Netloader is off and the probes lack `nxlinkStdio`, so hardware tests wait on the owner | 2026-12-11 |
+| D-25 | **B01 BOOT PASS and HIL is operational.** Candidate B was installed over Sphaira's FTP (no card removal) with the token rotated on card+host and `tokens.txt` absent; every write was verified by read-back. Port 4150 returns **401 unauthenticated / 200 authenticated**; screenshots, controller input, file read/write and scoped-path denials all work. **V01/V02 PASS** on both runs: V01 caps (API 1.3.305, descriptor indexing, 2.3 GiB heap) and V02 presentation (swapchain 3×1280×720 FIFO, acquire/submit/present all `VK_SUCCESS`, captured uniform clear frame RGB 12/89/229, clean exit via `+`). **HIL-002/003/004 PASS.** This is Option P only; ADR 0003 is **not** accepted, Option A is unchanged, and V03/V04 is not started | 2026-12-11 |
 
 ## Session log
 
@@ -91,6 +92,8 @@
 | 2026-12-11 | HIL | **Boot incident:** first boot fataled `2001-0132 (0x10801)` in `am` on FW 22.5.0 before any test NRO. Fatal + crash reports recovered; `0x10801` verified LimitReached; leading cause sys-autopilot Pool 2 demand (upstream #30). **B00** applied: boot2 flag quarantined, settings restored byte-identical (`DC87C2CC…`), all other sysmodules unchanged, NRO hashes unchanged. Awaiting physical boot |
 | 2026-12-11 | HIL | **B00 PASS** (owner). Netloader off; probes use `consoleInit` only (no `nxlinkStdio`). Built candidates from pinned 1.6.0: B (1 MiB heap/64 KiB chunk) `.bss` **2,399,592**; B2 (512 KiB) **1,875,304**; A (PR #30 head, 1.5.0 base) **1,839,672**; stock **6,528,360**. NPDM identical, rebuild deterministic. `Provision-B01.ps1` + rollback prepared; **not deployed** |
 | 2026-12-11 | HIL | **HIL-002 PASS on hardware:** memory probe via Sphaira NXlink, `checks=78 failures=0`, arena 50,331,488 B, 383/23 block counts — identical to the host reference. Evidence: owner photo; `sdmc:/mem_probe.log` pending. NVK V01/V02 not run |
+| 2026-12-11 | HIL | **B01 installed over Sphaira FTP and booted:** candidate B `1A25D243…`, token rotated card+host, `tokens.txt` absent, flag created last; every write read back. Port 4150 **401/200**, status Atmosphère 1.12.2 / FW 22.5.0. Screenshots, input, file hash/read/write and path denials verified |
+| 2026-12-11 | HIL | **V01/V02 PASS:** NVK probe launched autonomously via injected input; V01 caps complete (API 1.3.305, descriptor indexing, 2.3 GiB heap); V02 swapchain 3×1280×720 FIFO, acquire/submit/present `VK_SUCCESS`, uniform clear frame RGB 12/89/229, clean `+` exit recorded. HIL-003/004 PASS. Option P only |
 
 ---
 

@@ -1,10 +1,10 @@
 # HIL — hardware-in-the-loop console harness
 
-Status: **B00 PASS (hardware-verified) — B01 candidate prepared, not installed** (2026-12-11).
+Status: **OPERATIONAL — B01 boot PASS, hardware autonomy verified; V01/V02 PASS** (2026-12-11).
 
-The console booted successfully with the B00 baseline: the sys-autopilot startup flag removed and
-`system_settings.ini` restored byte-for-byte. The resource-reduced B01 candidate is built and
-measured but **not deployed**. See §8 and §9.
+The resource-reduced B01 build is installed and boots the console. Screenshots, controller input,
+file access and authenticated status all work from the host, and the frozen NVK probe was launched
+end-to-end without owner interaction. See §8–§10.
 
 This document is the durable record of the physical-console test setup. It holds
 no credentials, addresses or device identifiers; the bearer token lives in
@@ -461,6 +461,18 @@ hold minted tokens that a static-token rotation would not invalidate). It pins b
 hash and the current image hash, parses credentials only from `[server]`, and refuses if
 `system_settings.ini` is not at the B00 baseline hash.
 
+### B01 applied (2026-12-11)
+
+Installed over Sphaira's FTP, without removing the card: the stock `exefs.nsp` was backed up and
+replaced with candidate B (`1A25D243…EBC1`), the bearer token was rotated on card and host, the
+absent `tokens.txt` was confirmed, and `boot2.flag` was created last. Every write was verified by
+reading it back. Backup: `out/hil/sd-backups/20261211-091411-b01-ftp/`; manifest:
+`out/hil/manifests/20261211-091411-b01-ftp-install.json`.
+
+**Boot result: PASS.** Port 4150 opened, unauthenticated `GET /status` returned **401**,
+authenticated returned 200, and the console reports Atmosphère 1.12.2 / firmware 22.5.0. Stock
+1.6.0 (6.53 MB Pool 2) crashed this console at boot; B01 (2.40 MB) boots it.
+
 ## 10. Hardware results
 
 Kept separate from the HIL commissioning status above. A result is only listed
@@ -489,3 +501,42 @@ the renderer.
 
 Pending the next NXlink deployment. It requires application memory mode and the
 12 MB probe; classification will follow `switch/experiments/nvk-smoke/README.md`.
+
+### B01 — console control: **PASS** (2026-12-11)
+
+| Capability | Result | Evidence |
+|---|---|---|
+| C01 remote status | **PASS** | port 4150, `/status` reports Atmosphère 1.12.2, firmware 22.5.0, uptime, battery, SD free |
+| Auth | **PASS** | unauthenticated 401, authenticated 200; token rotated at install |
+| C02 screenshots | **PASS** | 1280×720 JPEG; HOME menu read correctly (Mario Kart, Sphaira, HATS Tools) |
+| C03 controller input | **PASS** | `RIGHT` moved the HOME selection to Sphaira; input cleared afterwards |
+| C04 file access | **PASS** | on-card `mem-probe.nro` and `nvk-smoke.nro` hashes match exactly; `/mem_probe.log` read; scoped write + read-back verified; denied paths rejected |
+| C05 nxlink | **NOT TESTED** | netloader was never used; deployment is via `/files`, which works |
+| C06 GDB | **NOT TESTED** | disabled by design in B01; not re-enabled |
+| C07 streaming | **DEFERRED** | SysDVR inactive |
+
+### HIL-003 — NVK V01/V02: **PASS** (2026-12-11)
+
+Artifact `out/nvk-smoke/nvk-smoke.nro`, 11,993,144 B, `936C3CFB…CAA4BAD`. Launched twice: once by
+the owner through Sphaira's NXlink receiver, once **autonomously** by the agent (Sphaira → file
+manager → `nvk-smoke.nro` → Start), entirely through injected input.
+
+**V01 — driver initialization: PASS.** `nvk-v01-caps.log` (1,858 B, `3EC2F8FE…`): API 1.3.305,
+vendor `0x10de`, `maxBoundDescriptorSets=32`, per-stage/descriptor-set storage buffers and sampled
+images `1048576`, push constants 256, 2304 MiB heap, one queue family with graphics/compute/
+transfer and 64-bit timestamps; `VK_KHR_swapchain`, `VK_EXT_descriptor_indexing`,
+`timeline_semaphore`, `present_id`, `present_wait`, `robustness2`, `buffer_device_address`,
+`dynamic_rendering`, `sample_locations` all present.
+
+**V02 — native presentation: PASS.** The console log shows the full sequence with `VK_SUCCESS`:
+swapchain 1280×720 FIFO with 3 images, image views, command pool/buffers, acquire `index=0`, clear
+submit, `vkQueuePresentKHR`, fence wait, `vkQueueWaitIdle`. A **visible clear colour** was captured
+as a uniform frame, mean RGB (12, 89, 229), `distinctColors=1` (`v02-clear-frame.jpg`,
+`5E83ACC8…`). Clean exit: the virtual `+` returned to Sphaira and
+`SmokeTest-trace-after-exit.log` (`979A097F…`) records `post wait_for_exit` for that run.
+
+**HIL-004 — repeatability: PASS.** Two independent runs produced fresh trace sequences, distinct
+observations and separate evidence; inputs were cleared after each; Sphaira remained usable.
+
+**Scope:** this is **Option P** (NVK 25.0.7) only. It does not verify Option A, it does not accept
+ADR 0003, and it does not open V03/V04.

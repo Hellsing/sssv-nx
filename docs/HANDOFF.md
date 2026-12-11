@@ -6,87 +6,67 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `DONE`**, **M01 `DONE`**, **M03 `ACTIVE`** (T05 at the V01/V02 hardware gate; ADR 0002
-accepted, ADR 0003 proposed). **HIL**: B00 **PASS** and **HIL-002 PASS on hardware** (memory probe,
-78/78). A resource-reduced **B01** candidate is built and measured but **not installed**. The NVK
-V01/V02 probe has not run yet.
+**M02 `DONE`**, **M01 `DONE`**, **M03 `ACTIVE`**. **HIL is OPERATIONAL**: the resource-reduced
+sys-autopilot (B01) is installed, boots the console, and gives the agent authenticated status,
+screenshots, controller input, and scoped file access. **V01/V02 PASS on hardware** (Option P),
+and the memory probe passes 78/78.
 
-Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`. This session started at
-`ebf3228`; the incident record is committed.
+Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`. Incident record began at
+`ebf3228`.
 
 ## The one thing to know
 
-**B00 passed on hardware.** The console boots with the sys-autopilot startup flag removed and
-`system_settings.ini` byte-identical to its pre-install hash. That establishes the failure is
-associated with the changed configuration — **not** which component caused it. Attribution still
-needs B01 (autopilot only) and B02 (GDB only).
+**The stock sys-autopilot build was the boot crash; the repaired one boots.** Stock 1.6.0 demanded
+6,528,360 B of System Pool 2 and fataled `am` with `2001-0132` at boot. B01 (same 1.6.0 source,
+1 MiB heap, 64 KiB install chunk, two `json_escape` guards) is 2,399,592 B and boots. Attribution
+is still not proven component-by-component — B01 differs from stock in the two constants and the
+guards — but the Pool 2 mechanism is strongly supported.
 
-The console is **running now**, reachable on the LAN, with TCP 4150 closed (sysmodule disabled).
-**Netloader is not running**, and the frozen probes call `consoleInit()` only — they do **not**
-call `nxlinkStdio()`, so `nxlink -s` cannot capture their output. Their results go to
-`sdmc:/mem_probe.log`, `sdmc:/SmokeTest-trace.log`, `sdmc:/nvk-v01-caps.log`.
+This session proved the agent can drive the console end-to-end: it launched `nvk-smoke.nro` from
+Sphaira through injected input, captured the V02 clear frame, and exited cleanly with `+`.
 
-## What changed this session
+## What changed
 
-1. **B00 recorded as hardware-verified PASS**; the boot incident, evidence and recovery remain in
-   `docs/HIL.md` §8 and `out/hil/incidents/boot-2001-0132/`.
-2. **nxlink audited**: console reachable, netloader absent, probes lack stdio redirection.
-3. **Candidates built and measured** from pinned 1.6.0 (devkitA64 GCC 16.1.0, libnx 4.12.0):
-
-   | Candidate | Base | `.bss` |
-   |---|---|---:|
-   | stock 1.6.0 | 1.6.0 | 6,528,360 |
-   | **B (recommended)** | 1.6.0 | **2,399,592** |
-   | B2 | 1.6.0 | 1,875,304 |
-   | A (PR #30 head) | 1.5.0 | 1,839,672 |
-
-   NPDM byte-identical; same-directory rebuild byte-identical. Candidate A predates the 1.6.0
-   HTTP keep-alive fix, which matters for the MCP transport.
-
-   The heap audit settled the heap size: the BSD transfer memory alone is **303,104 B**, and a
-   legal 32 KiB MCP `read_file` peaks near 230 KB, so **1 MiB is required** and 512 KiB is
-   arithmetically unusable. The audit also found two upstream `json_escape` overflow checks
-   missing; both are fixed in candidate B (4 lines, `.bss` unchanged). Final artifact:
-   `out/hil/build/candB/sys-autopilot.nsp`, SHA-256 `1A25D243…EBC1`, 259,136 B.
-4. **`tools/hil/Provision-B01.ps1`** prepared: fail-closed, backups, `files[]` manifest the
-   generic rollback can consume, dry-run default. **Not run.**
-5. Three specialist reviews completed (cpp resource/heap, security/auth, code/PS-5.1); all
-   actionable findings were fixed before the candidate was frozen.
-6. **HIL-002 PASS on hardware** via Sphaira NXlink: memory probe `checks=78 failures=0`, arena
-   50,331,488 B, 383/23 block counts — identical to the host reference. Evidence is the owner's
-   photograph; the raw `sdmc:/mem_probe.log` is pending the next card session.
+1. **B01 installed over Sphaira's FTP** (no card removal): exefs `1A25D243…`, token rotated on card
+   and host, `tokens.txt` absent, `boot2.flag` created last; every write verified by read-back.
+   Backup `out/hil/sd-backups/20261211-091411-b01-ftp/`, manifest
+   `out/hil/manifests/20261211-091411-b01-ftp-install.json`.
+2. **Capabilities verified:** 401/200 auth, `/status`, 1280×720 screenshots, `RIGHT` moved the
+   HOME selection, on-card NRO hashes match, log read, scoped write + read-back, denied paths.
+3. **V01/V02 PASS:** `nvk-v01-caps.log` complete; V02 swapchain 3×1280×720 FIFO with
+   acquire/submit/present all `VK_SUCCESS`; uniform clear frame RGB 12/89/229 captured; clean exit.
+4. **HIL-002 PASS** (78/78, capacities match the host reference) and **HIL-004** repeatability via
+   two independent NVK runs.
+5. Evidence in `out/hil/evidence/20261211-nvk/` and results in `out/hil/results/`.
 
 ## What is not done
 
-- **HIL-003 (NVK V01/V02)** — blocked on the next NXlink session. HIL-002 is done: PASS, 78/78.
-- **B01 install and boot test** — needs an SD-card session, and only after the probe runs if
-  possible.
-- **B02** (GDB isolation).
-- **Candidate C** (strip install/saves/titles/oauth) — analysis only, ~1.8–1.9 MB with 1 MiB heap.
-- Token rotation (needs the card; host and card tokens currently match).
-- All C01–C07 capability checks, because the control sysmodule is intentionally disabled.
+- **V03/V04** — not started; not authorized by this session.
+- **ADR 0003** — still proposed, **not accepted**.
+- **GDB** — disabled in B01; B02 (stub only) not attempted.
+- **SysDVR / streaming** — still deferred.
+- **C05 nxlink** — netloader was not used; deployment works through `/files` instead.
+- Token rotation happened during the FTP install; the old install-era token is dead.
 
 ## Immediate next action
 
-Owner, on the console: press `+` to exit the memory probe, relaunch **Sphaira via title override**
-(hold `R` while opening a title), start **NXlink**, and confirm it is listening. Then deploy the
-12 MB NVK V01/V02 probe. Do not install B01 while the card is in the console for these runs.
+Owner decision on the renderer gate: V01/V02 are cleared, so choose whether to authorise **V03/V04**
+(static fixtures already exist at `docs/m03/t05/v03/`) or accept/defer proposed **ADR 0003**. Do not
+start production RT64 integration or approve Mesa Option A from this session.
 
 ## Non-negotiables
 
-- Do **not** re-enable the stock sys-autopilot 1.6.0 to "reproduce" the crash.
-- Do **not** enable two boot-affecting components in one transition.
-- Do **not** remove pre-existing sysmodules without an evidence-backed proposal and owner approval.
-- Do **not** update CFW, firmware or bootloader.
-- Public **source** only (D-14). Never commit console addresses, volume serials, tokens, backups,
-  build outputs or crash dumps. `out/` is gitignored.
-- Do not start V03/V04, integrate RT64, or accept ADR 0003.
+- Option P is a probe, not a production dependency. **Option A is not verified.**
+- Do not update CFW, firmware or bootloader.
+- Do not install another boot-affecting sysmodule without the serialized process: one change,
+  resource assessment, backup, manifest, physical boot.
+- Public **source** only (D-14). Never commit console addresses, serials, tokens, backups, builds
+  or crash dumps. `out/` is gitignored.
+- Do not push.
 
-## B01 install procedure (when authorised)
+## Recovery if a future boot fails
 
-1. Mount the card; confirm the volume serial and the B00 settings hash (`DC87C2CC…`).
-2. `tools/hil/Provision-B01.ps1 -SdRoot D:\ -ExpectedVolumeSerial <serial>` (dry run first).
-3. `-Apply`; it backs up the current exefs, installs candidate B and creates the boot2 flag, and
-   writes a rollback-compatible manifest.
-4. Boot on hardware. If it crashes with `0x10801` again, roll back and try B2 (512 KiB) as the
-   next single change.
+Card reader: restore `exefs.nsp` from the B01 backup, delete
+`atmosphere/contents/4200000000004150/flags/boot2.flag`, restore `config.ini` from the backup if the
+token must return to the previous value. `tools/hil/Rollback-SwitchSd.ps1` can consume the B01
+manifest.

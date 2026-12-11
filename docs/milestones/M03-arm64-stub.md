@@ -307,7 +307,13 @@ primary candidate and Option P as a bounded probe. Starting checkpoint `7d16294`
 | Production integration | none; deko3d remains the fallback; ADR 0003 remains proposed |
 
 The first hardware gate is V01/V02 on `nvk-smoke.nro`; the memory probe is an independent second
-artifact and does not block V01/V02. Neither artifact has been run on a console.
+artifact and does not block V01/V02.
+
+**Hardware result 2026-12-11: V01 `PASS`, V02 `PASS`** (Option P, FW 22.5.0). V01 capability report
+complete (`nvk-v01-caps.log`); V02 swapchain 3×1280×720 FIFO with acquire/submit/present all
+`VK_SUCCESS`, a captured uniform clear frame (RGB 12/89/229), and a clean `+` exit. The memory probe
+also passed on hardware: 78/78. Evidence: `docs/HIL.md` §10, `out/hil/evidence/20261211-nvk/`.
+V03/V04 are **not** started and ADR 0003 is **not** accepted. Neither artifact has been run on a console.
 
 **Hardware harness (2026-12-11).** The owner authorized direct SD-card provisioning and made the
 console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
@@ -324,8 +330,8 @@ console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
 | Vision | model interpreted a synthetic target correctly (offline evidence) |
 | Boot with HIL additions | **FAIL** — `2001-0132 (0x10801)` in `am` on FW 22.5.0; evidence preserved, **B00** baseline restored |
 | B00 boot | **PASS** (hardware, 2026-12-11) |
-| B01 candidate | built and measured (`.bss` 2,399,592 vs 6,526,232 stock); **not installed** |
-| Hardware results | **HIL-002 memory probe PASS on hardware (78/78, capacities match the host reference)**; NVK V01/V02 remain AWAITING_HARDWARE |
+| B01 candidate | installed over FTP; **boot PASS**; `.bss` 2,399,592 vs 6,528,360 stock |
+| Hardware results | **HIL-002 PASS (78/78)**, **HIL-003 PASS**, **V01/V02 PASS** (Option P, FW 22.5.0); V03/V04 not started |
 
 **Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work
 into T05a (driver V01–V05 feasibility) and T05b (RT64/plume Vulkan platform integration), and change

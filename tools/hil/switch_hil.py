@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -52,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("nxlink-run"); s.add_argument("nro"); s.add_argument("--remote", required=True)
     s.add_argument("--args", default=""); s.add_argument("--marker", default="")
     s.add_argument("--log-path", default=""); s.add_argument("--timeout", type=int, default=120)
-    s.add_argument("--run-id", default=""); s.add_argument("--no-require-pass", action="store_true")
+    s.add_argument("--run-id", default="")
     s.add_argument("--sha256", default=""); s.add_argument("--foreground", choices=["normal", "sphaira"], default="normal")
     s = sub.add_parser("netloader"); s.add_argument("--restore", action="store_true")
     s = sub.add_parser("reboot"); s.add_argument("--confirm", action="store_true")
@@ -235,7 +236,6 @@ def main(argv=None) -> int:
                         client, local_nro=nro, remote_path=args.remote, args=args.args,
                         marker=marker, timeout_s=args.timeout,
                         log_path=args.log_path or None, run_id=run_id,
-                        require_pass=not args.no_require_pass,
                         expected_sha256=args.sha256 or None,
                         foreground=args.foreground,
                     )
@@ -264,19 +264,22 @@ def main(argv=None) -> int:
             if not args.confirm:
                 emit({"ok": False, "error": "reboot requires --confirm (owner-authorized recovery)"})
                 return 2
-            res = rec.restart_http(client, args.timeout)
+            with hil.device_lock("reboot", wait_seconds=30):
+                res = rec.restart_http(client, args.timeout)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "recover":
             cfg = hil.load_config()
             host = hil.valid_host(cfg.host or cfg.mdns)
-            res = rec.recover(client, host, allow_reboot=not args.no_reboot)
+            with hil.device_lock("recover", wait_seconds=30):
+                res = rec.recover(client, host, allow_reboot=not args.no_reboot)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "relaunch-sphaira":
             cfg = hil.load_config()
             host = hil.valid_host(cfg.host or cfg.mdns)
-            res = rec.restart_and_launch_sphaira(client, host)
+            with hil.device_lock("relaunch-sphaira", wait_seconds=30):
+                res = rec.restart_and_launch_sphaira(client, host)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "auth-check":
@@ -477,6 +480,23 @@ def hil_self_check() -> dict:
         if hil.LOCK_PATH.exists():
             raise AssertionError("lock not released")
     c("device_lock_owner_record", device_lock_owner_record)
+
+    def screenshot_guard():
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", 28280))
+            s.listen(1)
+        except OSError:
+            s.close()
+            return  # port already in use; cannot prove the guard here
+        try:
+            cfg = hil.HilConfig(host="127.0.0.1", token="offline")
+            client = hil.SwitchClient(cfg)
+            rejects(lambda: client.save_screenshot(force=False))
+        finally:
+            s.close()
+    c("screenshot_guard", screenshot_guard)
 
     def image_oracle():
         png = hil.OUT_ROOT / "vision-test" / "vision-target.png"

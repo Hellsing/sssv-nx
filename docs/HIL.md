@@ -621,8 +621,9 @@ wakes only the sysmodule, not the panel.
 
 ### 11.4 HIL tooling regression
 
-`python tools/hil/switch_hil.py self-check` is **25/25 PASS** (16 original +
-9 nxlink/recovery checks: default nxlink selection, destination policy,
+`python tools/hil/switch_hil.py self-check` is **26/26 PASS** (16 original +
+10 nxlink/guard/lock checks: default nxlink selection, destination policy,
 artifact identity, stale marker, fallback classification, process ownership,
-timeout, input cleanup, device-lock ownership). The MCP server code now exposes
-the new tools; the already-running MCP process must be restarted to pick them up.
+timeout, input cleanup, device-lock ownership, screenshot guard). There is no
+hardware recovery test in that set. The MCP server code exposes the new tools;
+the already-running MCP process must be restarted to pick them up.

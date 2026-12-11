@@ -66,7 +66,7 @@ Prepared but **not hardware-tested** as of 2026-12-11:
 | Artifact | Path | SHA-256 | Purpose |
 |---|---|---|---|
 | nxlink self-hash acceptance | `out/nxlink-accept/nxlink-accept.nro` | `33A3E26C…792260EF` | self-SHA-256 + hold |
-| V06 dynamic/dual-source | `out/rt64-vk-v06/rt64-vk.nro` | `9F3438BA…536163084` | genuine DYNAMIC_RENDER_PARAMS |
+| V06 dynamic/dual-source | `out/rt64-vk-v06/rt64-vk.nro` | `2E906661…E5E53023` | genuine DYNAMIC_RENDER_PARAMS |
 | recovery reboot | `out/reboot/reboot.nro` | `F38B14D0…F0C49F` | `spsmShutdown(true)` |
 
 ## Native deployment and launch — nxlink first
@@ -82,8 +82,11 @@ file browser and not the HIL upload API.
    `python -c "import socket;s=socket.socket();s.settimeout(3);print(s.connect_ex(('<host>',28280)))"`
    → `0`.
 2. The approved console-side root must exist, e.g.
-   `/switch/sssvnx-rt64-vk/`. The harness verifies this before upload.
-3. Take a screenshot and record it before any input or launch.
+   `/switch/sssvnx-rt64-vk/`. The on-card SHA-256 is the post-hoc artifact
+   identity; a directory precheck is recorded NOT PERFORMED while the netloader
+   is armed.
+3. Take the screen capture **before** arming the netloader. While TCP 28280 is
+   active, capture is refused (see the hazard below).
 
 ### Command form
 
@@ -114,12 +117,13 @@ python tools/hil/switch_hil.py nxlink-run out/experiments/x/x.nro \
 ```
 
 The harness verifies the local SHA-256, takes the device lock, verifies the
-netloader port and destination root, captures the pre-launch screen, spawns
-`nxlink` with an explicit argv, captures stdout/stderr to
+netloader port, spawns `nxlink` with an explicit argv, captures stdout/stderr to
 `out/hil/runs/<runId>/`, enforces a bounded timeout, requires the unique marker,
-re-hashes the on-card artifact, captures a post-launch screenshot, cleans up
-input, and records `deployment_method: nxlink` plus the nxlink PID in
-`result.json`.
+re-hashes the on-card artifact or uses the app's `SELF_SHA256`, cleans up input,
+and records `deployment_method: nxlink` plus the nxlink PID in `result.json`.
+Pre-launch, foreground and destination checks are recorded **NOT PERFORMED**
+while the netloader is active; they are not passed by deferral. A post-exit
+capture is attempted only if the netloader is gone.
 
 ### Fallback policy
 

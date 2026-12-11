@@ -28,6 +28,7 @@ import nxlink_runner as nxr  # noqa: E402
 
 REBOOT_NRO = hil.REPO_ROOT / "out" / "reboot" / "reboot.nro"
 REBOOT_REMOTE = "/switch/sssvnx-hil/reboot.nro"
+REBOOT_SHA256 = "F38B14D08056E1E4B64D7488147456BD3CC32256891E4E61EE13278979F0C49F"
 WAKE_BUTTONS = ("B", "HOME")
 LAST_WAKE_PATH = hil.OUT_ROOT / "state" / "last-wake.json"
 
@@ -62,20 +63,24 @@ def restart_http(client, timeout_s: int = 180) -> dict:
                         "error": str(exc), "physicalActionRequired": False})
     deadline = time.time() + timeout_s
     last = str(ack)
+    saw_down = False
     while time.time() < deadline:
         time.sleep(3.0)
         try:
             st = client.status()
         except hil.HilError as exc:
+            saw_down = True
             last = str(exc)
             continue
         uptime = st.get("uptimeSeconds")
-        if uptime is not None and (before is None or uptime < 120 or uptime < before):
+        fresh = (uptime is not None and uptime < 120
+                 and (before is None or uptime < before))
+        if saw_down and fresh:
             return _record({"ok": True, "method": "http-power-restart",
                             "ack": ack, "uptimeSeconds": uptime,
                             "firmware": st.get("firmware"),
                             "atmosphere": st.get("atmosphere")})
-        last = f"uptime={uptime}"
+        last = f"uptime={uptime} sawDown={saw_down}"
     return _record({"ok": False, "method": "http-power-restart",
                     "ack": ack, "error": f"service did not return in {timeout_s}s: {last}"})
 
@@ -89,32 +94,41 @@ def restart_via_nxlink(client, host: str, timeout_s: int = 180) -> dict:
         return _record({"ok": False, "method": "nxlink-reboot-nro",
                         "error": f"recovery NRO missing: {REBOOT_NRO}"})
     digest = hil.sha256_file(REBOOT_NRO)
+    if digest != REBOOT_SHA256:
+        return _record({"ok": False, "method": "nxlink-reboot-nro",
+                        "localSha256": digest,
+                        "error": f"recovery NRO hash mismatch: {digest} != {REBOOT_SHA256}"})
     argv = [nxr.resolve_nxlink(), "-a", host, "-p", REBOOT_REMOTE,
             str(REBOOT_NRO), "--args", "--confirm-reboot=owner-authorized"]
-    proc = subprocess.run(argv, capture_output=True, text=True,
-                          timeout=60)
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return _record({"ok": False, "method": "nxlink-reboot-nro",
+                        "localSha256": digest, "error": "nxlink timed out"})
     if proc.returncode != 0:
         return _record({"ok": False, "method": "nxlink-reboot-nro",
-                        "sha256": digest, "exit": proc.returncode,
+                        "localSha256": digest, "exit": proc.returncode,
                         "output": (proc.stdout + proc.stderr)[-2000:]})
     deadline = time.time() + timeout_s
     last = ""
+    saw_down = False
     while time.time() < deadline:
         time.sleep(3.0)
         try:
             st = client.status()
         except hil.HilError as exc:
+            saw_down = True
             last = str(exc)
             continue
         uptime = st.get("uptimeSeconds")
-        if uptime is not None and uptime < 120:
+        if saw_down and uptime is not None and uptime < 120:
             return _record({"ok": True, "method": "nxlink-reboot-nro",
-                            "sha256": digest, "uptimeSeconds": uptime,
+                            "localSha256": digest, "uptimeSeconds": uptime,
                             "firmware": st.get("firmware"),
                             "atmosphere": st.get("atmosphere")})
-        last = f"uptime={uptime}"
+        last = f"uptime={uptime} sawDown={saw_down}"
     return _record({"ok": False, "method": "nxlink-reboot-nro",
-                    "sha256": digest,
+                    "localSha256": digest,
                     "error": f"console did not return in {timeout_s}s: {last}"})
 
 
@@ -178,8 +192,13 @@ def wake_display(client) -> dict:
         time.sleep(2.0)
         try:
             shot = client.save_screenshot(label="wake-check")
-            return _record({"ok": True, "method": "wake-buttons",
-                            "attempts": attempts, "screenshot": shot})
+            stats = hil.image_stats(Path(shot["path"]))
+            if stats.get("distinctColors", 0) > 1 and stats.get("darkFraction", 1.0) < 0.98:
+                return _record({"ok": True, "method": "wake-buttons",
+                                "attempts": attempts, "screenshot": shot,
+                                "stats": stats})
+            attempts.append({"button": button, "capture": "black frame",
+                             "stats": stats})
         except hil.HilError as exc:
             attempts.append({"button": button, "captureError": str(exc)})
     return _record({"ok": False, "method": "wake-buttons", "attempts": attempts,
@@ -196,6 +215,13 @@ def recover(client, host: str, allow_reboot: bool = True) -> dict:
             return _record({"ok": True, "state": "healthy", "screenshot": shot,
                             "uptimeSeconds": st.get("uptimeSeconds")})
         except hil.HilError as exc:
+            if "refusing screenshot while" in str(exc):
+                if nxr.probe_netloader(host)["ready"]:
+                    return _record({"ok": True, "state": "netloader-ready",
+                                    "detail": "screenshot refused because the netloader is active",
+                                    "uptimeSeconds": st.get("uptimeSeconds")})
+                return _record({"ok": False, "state": "capture-refused",
+                                "error": str(exc)})
             if "0xe0ce" in str(exc):
                 woke = wake_display(client)
                 if woke.get("ok"):
@@ -205,13 +231,17 @@ def recover(client, host: str, allow_reboot: bool = True) -> dict:
                     return _record({"ok": False, "state": "display-off",
                                     "wake": woke,
                                     "physicalActionRequired": True})
-                return _record({"ok": True, "state": "restarting-after-display-off",
-                                "reboot": restart_http(client)})
+                reboot = restart_http(client)
+                return _record({"ok": bool(reboot.get("ok")),
+                                "state": "restarting-after-display-off",
+                                "reboot": reboot})
             return _record({"ok": False, "state": "http-error", "error": str(exc)})
     except hil.HilError as http_exc:
         if nxr.probe_netloader(host)["ready"]:
-            return _record({"ok": True, "state": "http-wedged-netloader-up",
-                            "reboot": restart_via_nxlink(client, host)})
+            reboot = restart_via_nxlink(client, host)
+            return _record({"ok": bool(reboot.get("ok")),
+                            "state": "http-wedged-netloader-up",
+                            "reboot": reboot})
         return _record({"ok": False, "state": "unreachable",
                         "error": str(http_exc),
                         "physicalActionRequired": True,

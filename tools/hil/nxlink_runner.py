@@ -89,7 +89,10 @@ def select_deployment_method(spec: dict | None) -> str:
 def validate_nxlink_destination(remote: str) -> str:
     if not isinstance(remote, str) or not remote:
         raise NxlinkError("invalid_destination", "empty console-side destination")
-    norm = hil.check_remote_write(remote)  # rejects traversal, backslash, denied paths
+    try:
+        norm = hil.check_remote_write(remote)  # rejects traversal/backslash/denied
+    except hil.HilError as exc:
+        raise NxlinkError("invalid_destination", str(exc)) from exc
     m = DEST_RE.fullmatch(norm)
     if not m:
         raise NxlinkError(
@@ -118,7 +121,10 @@ def validate_nxlink_args(args: str) -> str:
 
 
 def marker_is_stale(previous_text: str, marker: str) -> bool:
-    return bool(marker) and marker in (previous_text or "")
+    if not marker:
+        return False
+    return re.search(rf"(?<![A-Za-z0-9._-]){re.escape(marker)}(?![A-Za-z0-9._-])",
+                     previous_text or "") is not None
 
 
 def classify_failure(*, netloader_ready: bool, output: str, exit_code: int | None,
@@ -204,14 +210,18 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def _terminate_owned(proc: subprocess.Popen, grace: float = 5.0) -> None:
-    """Terminate only the process object owned by this run."""
+def _terminate_owned(proc: subprocess.Popen, grace: float = 5.0) -> bool:
+    """Terminate only the process object owned by this run.
+
+    Returns True when the process is gone (or was already gone), False when it
+    survived terminate+kill and must be reported as leaked.
+    """
     if proc is None or proc.poll() is not None:
-        return
+        return True
     try:
         proc.terminate()
         proc.wait(timeout=grace)
-        return
+        return True
     except subprocess.TimeoutExpired:
         pass
     if proc.poll() is None:
@@ -219,8 +229,8 @@ def _terminate_owned(proc: subprocess.Popen, grace: float = 5.0) -> None:
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            # Never touch a PID we no longer own; report via the caller.
-            pass
+            return False
+    return proc.poll() is not None
 
 
 def cleanup_input(client) -> bool:
@@ -261,12 +271,14 @@ def run_bounded(argv: list[str], timeout_s: int, stdout_path: Path,
 def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "",
                marker: str = "", timeout_s: int = 120, log_path: str | None = None,
                expected_sha256: str | None = None, run_id: str | None = None,
-               nxlink_exe: str | None = None, require_pass: bool = True,
+               nxlink_exe: str | None = None,
                run_dir: Path | None = None, foreground: str = "normal") -> dict:
     """Upload+launch one NRO over nxlink, capture live logs, verify identity.
 
-    Caller holds the device lock. All input cleanup happens here in a finally
-    block; the caller remains responsible for restoring the netloader.
+    Caller holds the device lock. The netloader must be active for any launch;
+    that same state makes a screenshot unsafe, so pre-launch/foreground captures
+    are recorded as NOT PERFORMED rather than passed. All input cleanup happens
+    here in a finally block; the caller restores the netloader afterwards.
     """
     run_id = run_id or hil.new_run_id("nxlink")
     run_dir = (run_dir or (hil.RUNS_DIR / run_id)).resolve()
@@ -276,23 +288,29 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
 
     local, local_hash = artifact_identity(Path(local_nro), expected_sha256)
     remote = validate_nxlink_destination(remote_path)
-    args = validate_nxlink_args(args)
     if not marker:
         marker = f"RUN_ID={run_id}"
     if not marker.startswith("RUN_ID="):
         raise NxlinkError("invalid_args", "marker must begin with RUN_ID=")
+    # The default marker is emitted by the app only when it receives --run-id.
+    if "--run-id=" not in (args or ""):
+        args = (args + " " if args else "") + f"--run-id={run_id}"
+    args = validate_nxlink_args(args)
     nxlink_exe = nxlink_exe or resolve_nxlink()
+    result_path = run_dir / "result.json"
 
     cfg = hil.load_config()
     host = hil.valid_host(cfg.host or cfg.mdns)
-    if not host:
-        raise NxlinkError("no_netloader", "console address is not configured")
 
     checks: list[dict] = []
 
     def check(name: str, passed: bool, detail="") -> bool:
         checks.append({"name": name, "passed": bool(passed), "detail": detail})
         return bool(passed)
+
+    def not_performed(name: str, detail: str) -> None:
+        checks.append({"name": name, "passed": None,
+                       "status": "NOT_PERFORMED", "detail": detail})
 
     result = {
         "runId": run_id,
@@ -309,89 +327,74 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         "foreground": foreground,
     }
 
+    def finish() -> None:
+        result["completedUtc"] = hil.utc_now()
+        result_path.write_text(json.dumps(result, indent=2, sort_keys=True),
+                               encoding="utf-8")
+        result["resultPath"] = str(result_path)
+
     netloader = probe_netloader(host)
     check("netloader_ready", netloader["ready"], json.dumps(netloader))
     if not netloader["ready"]:
         result["failureCategory"] = "no_netloader"
-        result["verdict"] = "FAIL"
-        (run_dir / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True),
-                                             encoding="utf-8")
+        finish()
         raise NxlinkError("no_netloader",
                           f"netloader is not accepting on TCP {NETLOADER_PORT}")
 
-    if foreground == "sphaira":
-        check("destination_approved", True,
-              "deferred to the probe's on-card self-hash (Sphaira HTTP hazard)")
-    else:
-        require_destination_root(client, remote, light=False)
-        check("destination_approved", True, remote)
-
-    if foreground == "sphaira":
-        result["preLaunchScreenshot"] = {
-            "skipped": "Sphaira foreground capture hazard; netloader TCP probe used instead"
-        }
-        check("pre_launch_screenshot", True, "deferred: Sphaira foreground")
-        check("foreground_screenshot", False,
-              "NOT PERFORMED: Sphaira foreground capture hazard")
-    else:
-        pre = client.save_screenshot(run_dir, label="pre-launch")
-        hil.record_capture(pre["path"])
-        result["preLaunchScreenshot"] = pre
-        check("pre_launch_screenshot", True, pre["path"])
-
-    if log_path and foreground != "sphaira":
-        try:
-            previous = client.read_file(log_path, max_bytes=65536).decode("utf-8", "replace")
-            stale = marker_is_stale(previous, marker)
-        except hil.HilError:
-            previous, stale = "", False
-        check("stale_marker_absent", not stale, f"marker already in {log_path}" if stale else "")
-        if stale:
-            result["failureCategory"] = "stale_marker"
-            (run_dir / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True),
-                                                 encoding="utf-8")
-            raise NxlinkError("stale_marker",
-                              f"marker {marker} is already present in {log_path}; refusing a stale pass")
-    elif log_path:
-        check("stale_marker_absent", True,
-              "deferred: unique run id plus on-card self-check (Sphaira HTTP hazard)")
+    # The netloader is necessarily active from here on. Do not capture: that
+    # state has wedged the HTTP thread. Verification is post-hoc (on-card
+    # SHA-256 and the app's own SELF_SHA256) instead of a pass-by-deferral.
+    not_performed("destination_approved",
+                  "netloader active (TCP 28280 capture/HTTP hazard); verified by on-card self-hash")
+    not_performed("pre_launch_screenshot",
+                  "netloader active (TCP 28280 capture hazard); capture before arming it")
+    not_performed("foreground_screenshot",
+                  "netloader active; the launched app replaces the netloader before a safe capture")
+    not_performed("stale_marker_absent",
+                  "netloader active; unique run id plus on-card self-check used instead")
 
     argv = [nxlink_exe, "-a", host, "-s", "-p", remote, local]
     if args:
         argv += ["--args", args]
     result["nxlink"]["argv"] = argv
     result["nxlink"]["host"] = host
+    result["nxlink"]["nxlinkExe"] = nxlink_exe
 
     stdout_path = run_dir / "nxlink.stdout.log"
     stderr_path = run_dir / "nxlink.stderr.log"
     started = time.monotonic()
     marker_seen = False
     result_line = None
-    output_bytes = 0
     proc = None
     timed_out = False
+    leaked = False
 
-    with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
-        try:
-            proc = subprocess.Popen(argv, stdout=out, stderr=err, stdin=subprocess.DEVNULL)
-            result["nxlink"]["pid"] = proc.pid
-            deadline = started + timeout_s
-            while time.monotonic() < deadline:
-                text = _read_text(stdout_path)
-                if len(text) > output_bytes:
-                    output_bytes = len(text)
+    try:
+        with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
+            try:
+                proc = subprocess.Popen(argv, stdout=out, stderr=err,
+                                        stdin=subprocess.DEVNULL)
+                result["nxlink"]["pid"] = proc.pid
+                deadline = started + timeout_s
+                while time.monotonic() < deadline:
+                    text = _read_text(stdout_path)
                     if marker in text:
                         marker_seen = True
-                if proc.poll() is not None:
-                    break
-                time.sleep(0.25)
-            timed_out = proc.poll() is None
-            if timed_out:
-                _terminate_owned(proc)
-        finally:
-            result["inputCleared"] = cleanup_input(client)
-            if not result["inputCleared"]:
-                result["inputClearError"] = "clear_input failed"
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.25)
+                timed_out = proc.poll() is None
+                if timed_out:
+                    leaked = not _terminate_owned(proc)
+            finally:
+                result["inputCleared"] = cleanup_input(client)
+                if not result["inputCleared"]:
+                    result["inputClearError"] = "clear_input failed"
+    except OSError as exc:
+        result["nxlink"]["spawnError"] = str(exc)
+        finish()
+        raise NxlinkError("process_error", f"nxlink could not be started: {exc}")
+
     elapsed = (time.monotonic() - started) * 1000.0
     time.sleep(0.5)  # let the log file settle after process exit
 
@@ -399,17 +402,16 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     stderr_text = _read_text(stderr_path)
     combined = stdout_text + "\n" + stderr_text
     marker_seen = marker in stdout_text
-    for line in stdout_text.splitlines():
-        if line.strip().startswith("RESULT:"):
+    result_re = re.compile(r"^RESULT:\s*(PASS|FAIL)\b")
+    for line in stdout_text.splitlines() + stderr_text.splitlines():
+        m = result_re.match(line.strip())
+        if m:
             result_line = line.strip()
-    if result_line is None:
-        for line in stderr_text.splitlines():
-            if line.strip().startswith("RESULT:"):
-                result_line = line.strip()
-
+    result["resultLine"] = result_line
     result["nxlink"].update({
         "exit": proc.returncode if proc else None,
         "timedOut": timed_out,
+        "processLeaked": leaked,
         "elapsedMs": round(elapsed, 2),
         "stdoutLog": str(stdout_path),
         "stderrLog": str(stderr_path),
@@ -417,8 +419,8 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     check("nxlink_exited", proc is not None and proc.poll() is not None,
           f"exit={proc.returncode if proc else None}")
     check("run_marker_seen", marker_seen, marker)
-    result["resultLine"] = result_line
-    passed_line = bool(result_line and "PASS" in result_line.upper())
+    passed_line = bool(result_line and result_re.match(result_line)
+                       and result_re.match(result_line).group(1) == "PASS")
     check("app_result_pass", passed_line, result_line or "no RESULT line")
 
     self_sha = ""
@@ -429,7 +431,6 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     if self_sha:
         check("self_hash_match", self_sha == local_hash, f"{self_sha} vs {local_hash}")
 
-    # On-card identity is independent of the host hash and of the launch.
     try:
         remote_hash = client.hash_file(remote).get("sha256", "").upper()
     except hil.HilError as exc:
@@ -446,7 +447,11 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         result["postExitScreenshot"] = post
         check("post_exit_screenshot", True, post["path"])
     except hil.HilError as exc:
-        check("post_exit_screenshot", False, str(exc))
+        if "refusing screenshot" in str(exc):
+            not_performed("post_exit_screenshot",
+                          "netloader still active after the run; capture unsafe")
+        else:
+            check("post_exit_screenshot", False, str(exc))
 
     category = classify_failure(
         netloader_ready=True,
@@ -457,24 +462,14 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         on_card_matches=on_card_matches,
     )
     result["failureCategory"] = category
-    required = [c for c in checks if c["name"] in {
-        "netloader_ready", "destination_approved", "pre_launch_screenshot",
-        "stale_marker_absent", "nxlink_exited", "run_marker_seen",
-        "app_result_pass", "on_card_identity",
-    }]
-    if foreground != "sphaira":
-        required += [c for c in checks if c["name"] == "post_exit_screenshot"]
+    required_names = {"netloader_ready", "nxlink_exited", "run_marker_seen",
+                      "app_result_pass", "on_card_identity"}
+    required = [c for c in checks if c["name"] in required_names]
     if any(c["name"] == "self_hash_match" for c in checks):
         required.append(next(c for c in checks if c["name"] == "self_hash_match"))
-    if require_pass:
-        ok = all(c["passed"] for c in required) and category == "ok"
-    else:
-        ok = marker_seen and on_card_matches and not timed_out
+    ok = all(c["passed"] is True for c in required) and category == "ok"
     result["verdict"] = "PASS" if ok else "FAIL"
-    result["completedUtc"] = hil.utc_now()
-    (run_dir / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True),
-                                         encoding="utf-8")
-    result["resultPath"] = str(run_dir / "result.json")
+    finish()
     return result
 
 

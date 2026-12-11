@@ -78,8 +78,6 @@ TOOLS = [
         "inputSchema": schema({
             "label": {"type": "string", "description": "filename label"},
             "include_image": {"type": "boolean", "default": False},
-            "force_sphaira": {"type": "boolean", "default": False,
-                              "description": "override the Sphaira netloader capture guard"},
         }),
     },
     {
@@ -146,7 +144,6 @@ TOOLS = [
             "marker": {"type": "string", "description": "must begin RUN_ID="},
             "log_path": {"type": "string", "description": "approved SD log for stale-marker check"},
             "timeout_s": {"type": "integer", "minimum": 10, "maximum": 300, "default": 120},
-            "require_pass": {"type": "boolean", "default": True},
             "expected_sha256": {"type": "string"},
             "foreground": {"type": "string", "enum": ["normal", "sphaira"], "default": "normal",
                             "description": "sphaira skips the pre-launch capture (known hazard)"},
@@ -324,8 +321,7 @@ def tool_status(_args):
 
 def _screenshot(args, frame_label="screen"):
     client = _client()
-    res = client.save_screenshot(label=frame_label,
-                                 force=bool(args.get("force_sphaira", False)))
+    res = client.save_screenshot(label=frame_label)
     _mark_capture(res["path"])
     stats = hil.image_stats(Path(res["path"]))
     payload = {
@@ -430,12 +426,14 @@ def tool_nxlink_run(args):
                 args=args.get("args", ""), marker=marker,
                 timeout_s=int(args.get("timeout_s", 120)),
                 log_path=args.get("log_path") or None, run_id=run_id,
-                require_pass=bool(args.get("require_pass", True)),
                 expected_sha256=args.get("expected_sha256") or None,
                 foreground=args.get("foreground", "normal"),
             )
     except nxr.NxlinkError as exc:
         return err_text(f"{exc.category}: {exc}")
+    except hil.HilError as exc:
+        return err_text(f"process_error: {exc}")
+    res["ok"] = res.get("verdict") == "PASS"
     return ok_text(res)
 
 
@@ -450,13 +448,15 @@ def tool_netloader_restore(_args):
     host = hil.valid_host(cfg.host or cfg.mdns)
     with hil.device_lock("netloader-restore"):
         res = nxr.restore_netloader(_client(), host)
+    res["ok"] = bool(res.get("ready"))
     return ok_text(res)
 
 
 def tool_recover(_args):
     cfg = hil.load_config()
     host = hil.valid_host(cfg.host or cfg.mdns)
-    res = rec.recover(_client(), host, allow_reboot=True)
+    with hil.device_lock("recover", wait_seconds=30):
+        res = rec.recover(_client(), host, allow_reboot=True)
     return ok_text(res)
 
 

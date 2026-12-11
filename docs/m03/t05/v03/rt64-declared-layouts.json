@@ -1,0 +1,1213 @@
+[
+  {
+    "name": "BicubicScalingDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "sampler",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1,
+      "storage_image": 1,
+      "sampler": 1
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "BoxFilterDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1,
+      "storage_image": 1
+    },
+    "ranges": 2,
+    "ranges_non_rt": 2,
+    "conditional_ranges": 0,
+    "descriptor_total": 2,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferClearChangesDescriptorSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_buffer": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 1,
+    "storage_class_total": 1,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferDrawChangesDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "sampled_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 3
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferReadChangesDescriptorBufferSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "uniform_texel_buffer": 2,
+      "storage_buffer": 1
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 3,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferReadChangesDescriptorChangesSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 1,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_image": 3
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferRendererDescriptorCommonSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "uniform_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 4,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 5,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 6,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 7,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 8,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 9,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 10,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 11,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 12,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 13,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 14,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 15,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 16,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 17,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 18,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 19,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 20,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 21,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 22,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 23,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 24,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 25,
+        "kind": "uniform_buffer",
+        "count": 1
+      },
+      {
+        "binding": 26,
+        "kind": "acceleration_structure",
+        "count": 1
+      },
+      {
+        "binding": 27,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 28,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 29,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 30,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 31,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 32,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 33,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 34,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 35,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 36,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 37,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 38,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 39,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 40,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 41,
+        "kind": "storage_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 42,
+        "kind": "storage_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 43,
+        "kind": "storage_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 44,
+        "kind": "storage_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 45,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 46,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 47,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 48,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 49,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 50,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 51,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 52,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 53,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 54,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 55,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 56,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 57,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 58,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 59,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 60,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 61,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 62,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 63,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 64,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 65,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 66,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 67,
+        "kind": "sampled_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "uniform_buffer": 2,
+      "storage_buffer": 19,
+      "sampler": 18,
+      "acceleration_structure": 1,
+      "storage_texel_buffer": 4,
+      "storage_image": 22,
+      "sampled_image": 1
+    },
+    "ranges": 67,
+    "ranges_non_rt": 66,
+    "conditional_ranges": 1,
+    "descriptor_total": 67,
+    "storage_class_total": 23,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferRendererDescriptorFramebufferSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "uniform_buffer",
+        "count": 1
+      },
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "sampled_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "uniform_buffer": 1,
+      "sampled_image": 2
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferRendererDescriptorTextureSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "sampled_image",
+        "count": 8192
+      }
+    ],
+    "counts": {
+      "sampled_image": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 8192,
+    "storage_class_total": 0,
+    "variable_count": true
+  },
+  {
+    "name": "FramebufferWriteDescriptorBufferSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "storage_texel_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_texel_buffer": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 1,
+    "storage_class_total": 1,
+    "variable_count": false
+  },
+  {
+    "name": "FramebufferWriteDescriptorTextureSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "sampled_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 1,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "GaussianFilterDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_image",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "sampler",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1,
+      "storage_image": 1,
+      "sampler": 1
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "HistogramAverageDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_buffer": 1,
+      "storage_image": 1
+    },
+    "ranges": 2,
+    "ranges_non_rt": 2,
+    "conditional_ranges": 0,
+    "descriptor_total": 2,
+    "storage_class_total": 1,
+    "variable_count": false
+  },
+  {
+    "name": "HistogramClearDescriptorSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_buffer": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 1,
+    "storage_class_total": 1,
+    "variable_count": false
+  },
+  {
+    "name": "HistogramSetDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "storage_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_image": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 1,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "LuminanceHistogramDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1,
+      "storage_buffer": 1
+    },
+    "ranges": 2,
+    "ranges_non_rt": 2,
+    "conditional_ranges": 0,
+    "descriptor_total": 2,
+    "storage_class_total": 1,
+    "variable_count": false
+  },
+  {
+    "name": "PostProcessDescriptorSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "uniform_buffer",
+        "count": 1
+      },
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 4,
+        "kind": "sampler",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "uniform_buffer": 1,
+      "sampled_image": 3,
+      "sampler": 1
+    },
+    "ranges": 5,
+    "ranges_non_rt": 5,
+    "conditional_ranges": 0,
+    "descriptor_total": 5,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "RSPModifyDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "uniform_texel_buffer": 1,
+      "storage_buffer": 1
+    },
+    "ranges": 2,
+    "ranges_non_rt": 2,
+    "conditional_ranges": 0,
+    "descriptor_total": 2,
+    "storage_class_total": 2,
+    "variable_count": false
+  },
+  {
+    "name": "RSPProcessDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 4,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 5,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 6,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 7,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 8,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 9,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 10,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 11,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 12,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 13,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 14,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 15,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 16,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 17,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 18,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 19,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 20,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 21,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "uniform_texel_buffer": 12,
+      "storage_buffer": 9
+    },
+    "ranges": 21,
+    "ranges_non_rt": 21,
+    "conditional_ranges": 0,
+    "descriptor_total": 21,
+    "storage_class_total": 21,
+    "variable_count": false
+  },
+  {
+    "name": "RSPSmoothNormalDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 4,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_buffer": 4
+    },
+    "ranges": 4,
+    "ranges_non_rt": 4,
+    "conditional_ranges": 0,
+    "descriptor_total": 4,
+    "storage_class_total": 4,
+    "variable_count": false
+  },
+  {
+    "name": "RSPVertexTestZDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "storage_buffer": 3
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 3,
+    "variable_count": false
+  },
+  {
+    "name": "RSPWorldDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 4,
+        "kind": "uniform_texel_buffer",
+        "count": 1
+      },
+      {
+        "binding": 5,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 6,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 7,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 8,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 9,
+        "kind": "storage_buffer",
+        "count": 1
+      },
+      {
+        "binding": 10,
+        "kind": "storage_buffer",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "uniform_texel_buffer": 4,
+      "storage_buffer": 6
+    },
+    "ranges": 10,
+    "ranges_non_rt": 10,
+    "conditional_ranges": 0,
+    "descriptor_total": 10,
+    "storage_class_total": 10,
+    "variable_count": false
+  },
+  {
+    "name": "RaytracingComposeDescriptorSet",
+    "bindings": [
+      {
+        "binding": 0,
+        "kind": "sampler",
+        "count": 1
+      },
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 4,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 5,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 6,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 7,
+        "kind": "sampled_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampler": 1,
+      "sampled_image": 7
+    },
+    "ranges": 8,
+    "ranges_non_rt": 8,
+    "conditional_ranges": 0,
+    "descriptor_total": 8,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "ReinterpretDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 3,
+        "kind": "storage_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 2,
+      "storage_image": 1
+    },
+    "ranges": 3,
+    "ranges_non_rt": 3,
+    "conditional_ranges": 0,
+    "descriptor_total": 3,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "RenderTargetCopyDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 1,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "TextureCopyDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1
+    },
+    "ranges": 1,
+    "ranges_non_rt": 1,
+    "conditional_ranges": 0,
+    "descriptor_total": 1,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "TextureDecodeDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "storage_image",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1,
+      "storage_image": 1
+    },
+    "ranges": 2,
+    "ranges_non_rt": 2,
+    "conditional_ranges": 0,
+    "descriptor_total": 2,
+    "storage_class_total": 0,
+    "variable_count": false
+  },
+  {
+    "name": "VideoInterfaceDescriptorSet",
+    "bindings": [
+      {
+        "binding": 1,
+        "kind": "sampled_image",
+        "count": 1
+      },
+      {
+        "binding": 2,
+        "kind": "sampler",
+        "count": 1
+      }
+    ],
+    "counts": {
+      "sampled_image": 1,
+      "sampler": 1
+    },
+    "ranges": 2,
+    "ranges_non_rt": 2,
+    "conditional_ranges": 0,
+    "descriptor_total": 2,
+    "storage_class_total": 0,
+    "variable_count": false
+  }
+]

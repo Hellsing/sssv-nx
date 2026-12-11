@@ -29,6 +29,9 @@
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_vi.h>
 
+/* SSSVRecomp-NX 2026-12-10: loaderless dispatch for the prebuilt NVK ICD. */
+#include "vk_dispatch.h"
+
 extern "C" {
 /**
  * Request application memory instead of the small applet heap.
@@ -322,8 +325,21 @@ create_instance(const std::vector<const char *> &enabled_exts,
     if (r != VK_SUCCESS)
         return false;
 
+    if (!sssv_load_instance(out->instance)) {
+        std::printf("[X] instance entry points incomplete\n");
+        if (vkDestroyInstance)
+            vkDestroyInstance(out->instance, nullptr);
+        out->instance = VK_NULL_HANDLE;
+        return false;
+    }
+
     if (!enable_debug_utils)
         return true;
+
+    if (!vkCreateDebugUtilsMessengerEXT) {
+        std::printf("[i] debug-utils entry point unavailable; continuing\n");
+        return true;
+    }
 
     VkDebugUtilsMessengerCreateInfoEXT dmci = {};
     dmci.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
@@ -346,7 +362,7 @@ static void
 destroy_instance(InstanceProbe *probe)
 {
     trace("pre DestroyDebugMessenger");
-    if (probe->debug_messenger) {
+    if (probe->debug_messenger && vkDestroyDebugUtilsMessengerEXT) {
         vkDestroyDebugUtilsMessengerEXT(probe->instance,
                                         probe->debug_messenger, nullptr);
         probe->debug_messenger = VK_NULL_HANDLE;
@@ -422,6 +438,13 @@ main(int argc, char *argv[])
 
     std::printf("=== NVK smoke test ===\n");
     refresh_console();
+
+    if (!sssv_load_global()) {
+        std::printf("[X] global Vulkan entry points unavailable\n");
+        wait_for_exit();
+        release_console();
+        return 1;
+    }
 
     const std::vector<VkExtensionProperties> instance_exts =
         enumerate_instance_extensions();
@@ -653,7 +676,16 @@ main(int argc, char *argv[])
                             "GPU exec/signal submission\n");
             }
 
+            bool device_ready = false;
             if (create_r == VK_SUCCESS) {
+                device_ready = sssv_load_device(device);
+                if (!device_ready) {
+                    std::printf("[X] device entry points incomplete; "
+                                "skipping device commands\n");
+                }
+            }
+
+            if (create_r == VK_SUCCESS && device_ready) {
                 std::printf("    note: vkCreateDevice succeeded with the "
                             "current Switch bring-up stubs; real GPU "
                             "submission/bind paths are still incomplete\n");
@@ -738,8 +770,16 @@ main(int argc, char *argv[])
             }
         }
 
-        if (device && has_swapchain_ext &&
-            !surface_formats.empty() && !present_modes.empty()) {
+        if (device && has_swapchain_ext && !surface_formats.empty() && !present_modes.empty()) {
+            const bool swapchain_entrypoints_ready =
+                vkCreateSwapchainKHR && vkGetSwapchainImagesKHR &&
+                vkAcquireNextImageKHR && vkQueuePresentKHR &&
+                vkDestroySwapchainKHR;
+            if (!swapchain_entrypoints_ready) {
+                std::printf("[X] VK_KHR_swapchain advertised but entry points "
+                            "missing\n");
+            }
+            else {
             uint32_t min_image_count = caps.minImageCount < 2 ? 2
                                                               : caps.minImageCount;
             if (caps.maxImageCount != 0 &&
@@ -1095,6 +1135,7 @@ main(int argc, char *argv[])
 
             if (swapchain_r == VK_SUCCESS && swapchain)
                 vkDestroySwapchainKHR(device, swapchain, nullptr);
+            }
         }
 
         if (swapchain_probe_attempted) {

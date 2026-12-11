@@ -1,0 +1,2550 @@
+[
+  {
+    "name": "ComposePS",
+    "path": "src/shaders/ComposePS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 6,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 7,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "DebugPS",
+    "path": "src/shaders/DebugPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 25,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 46,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 47,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 48,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 49,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 50,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 51,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 52,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 53,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 54,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 55,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 56,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 57,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 58,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 60,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 65,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 66,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbChangesDrawColorPS",
+    "path": "src/shaders/FbChangesDrawColorPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbChangesDrawDepthPS",
+    "path": "src/shaders/FbChangesDrawDepthPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "Im3DPS",
+    "path": "src/shaders/Im3DPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 5,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 25,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 60,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "InterfacePS",
+    "path": "shaders/InterfacePS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": [
+      {
+        "set": 1,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "LauncherModelPS",
+    "path": "shaders/LauncherModelPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 6,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "LauncherShadowPS",
+    "path": "shaders/LauncherShadowPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "PostBlendDitherNoiseAddPS",
+    "path": "src/shaders/PostBlendDitherNoiseAddPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "PostBlendDitherNoiseSubNegativePS",
+    "path": "src/shaders/PostBlendDitherNoiseSubNegativePS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "PostBlendDitherNoiseSubPS",
+    "path": "src/shaders/PostBlendDitherNoiseSubPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "PostProcessPS",
+    "path": "src/shaders/PostProcessPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterPSDynamic",
+    "path": "src/shaders/RasterPSDynamic.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 8,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 6,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 2,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterPSDynamicMS",
+    "path": "src/shaders/RasterPSDynamicMS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 8,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 6,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 2,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterPSSpecConstant",
+    "path": "src/shaders/RasterPSSpecConstant.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 6,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 2,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterPSSpecConstantFlat",
+    "path": "src/shaders/RasterPSSpecConstantFlat.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 7,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 2,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterPSSpecConstantFlatMS",
+    "path": "src/shaders/RasterPSSpecConstantFlatMS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 7,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 2,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterPSSpecConstantMS",
+    "path": "src/shaders/RasterPSSpecConstantMS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 6,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 2,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "8192"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyColorToDepth2XPS",
+    "path": "src/shaders/RtCopyColorToDepth2XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyColorToDepth4XPS",
+    "path": "src/shaders/RtCopyColorToDepth4XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyColorToDepth8XPS",
+    "path": "src/shaders/RtCopyColorToDepth8XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyColorToDepthPS",
+    "path": "src/shaders/RtCopyColorToDepthPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyDepthToColor2XPS",
+    "path": "src/shaders/RtCopyDepthToColor2XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyDepthToColor4XPS",
+    "path": "src/shaders/RtCopyDepthToColor4XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyDepthToColor8XPS",
+    "path": "src/shaders/RtCopyDepthToColor8XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RtCopyDepthToColorPS",
+    "path": "src/shaders/RtCopyDepthToColorPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "TextureCopyPS",
+    "path": "src/shaders/TextureCopyPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "TextureResolveSamples2XPS",
+    "path": "src/shaders/TextureResolveSamples2XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "TextureResolveSamples4XPS",
+    "path": "src/shaders/TextureResolveSamples4XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "TextureResolveSamples8XPS",
+    "path": "src/shaders/TextureResolveSamples8XPS.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "VideoInterfacePSPixel",
+    "path": "src/shaders/VideoInterfacePSPixel.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "VideoInterfacePSRegular",
+    "path": "src/shaders/VideoInterfacePSRegular.hlsl.spirv.c",
+    "stage": "Fragment",
+    "workgroup": "",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "BicubicScalingCS",
+    "path": "src/shaders/BicubicScalingCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "BoxFilterCS",
+    "path": "src/shaders/BoxFilterCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbChangesClearCS",
+    "path": "src/shaders/FbChangesClearCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "1x1x1",
+    "interface_vars": 1,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbReadAnyChangesCS",
+    "path": "src/shaders/FbReadAnyChangesCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbReadAnyFullCS",
+    "path": "src/shaders/FbReadAnyFullCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbReinterpretCS",
+    "path": "src/shaders/FbReinterpretCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbWriteColorCS",
+    "path": "src/shaders/FbWriteColorCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbWriteDepthCS",
+    "path": "src/shaders/FbWriteDepthCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FbWriteDepthCSMS",
+    "path": "src/shaders/FbWriteDepthCSMS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "StorageImage",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 0,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "GaussianFilterRGB3x3CS",
+    "path": "src/shaders/GaussianFilterRGB3x3CS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "HistogramAverageCS",
+    "path": "src/shaders/HistogramAverageCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "HistogramClearCS",
+    "path": "src/shaders/HistogramClearCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "HistogramSetCS",
+    "path": "src/shaders/HistogramSetCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "1x1x1",
+    "interface_vars": 1,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "IdleCS",
+    "path": "src/shaders/IdleCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "1x1x1",
+    "interface_vars": 1,
+    "descriptors": []
+  },
+  {
+    "name": "LuminanceHistogramCS",
+    "path": "src/shaders/LuminanceHistogramCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 3,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RSPModifyCS",
+    "path": "src/shaders/RSPModifyCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "64x1x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RSPProcessCS",
+    "path": "src/shaders/RSPProcessCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "64x1x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 6,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 7,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 8,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 9,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 10,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 11,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 12,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 13,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 14,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 15,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 16,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 17,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 18,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 19,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 20,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 21,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RSPSmoothNormalCS",
+    "path": "src/shaders/RSPSmoothNormalCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "64x1x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RSPVertexTestZCS",
+    "path": "src/shaders/RSPVertexTestZCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "1x1x1",
+    "interface_vars": 1,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RSPVertexTestZCSMS",
+    "path": "src/shaders/RSPVertexTestZCSMS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "1x1x1",
+    "interface_vars": 1,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 1,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "SampledImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RSPWorldCS",
+    "path": "src/shaders/RSPWorldCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "64x1x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 3,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 4,
+        "storage_class": "UniformConstant",
+        "pointee": "Buffer",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 6,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 7,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 8,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 9,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 10,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "TextureDecodeCS",
+    "path": "src/shaders/TextureDecodeCS.hlsl.spirv.c",
+    "stage": "GLCompute",
+    "workgroup": "8x8x1",
+    "interface_vars": 2,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 1,
+        "storage_class": "UniformConstant",
+        "pointee": "1D",
+        "kind": "SampledImage",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "UniformConstant",
+        "pointee": "2D",
+        "kind": "StorageImage",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "FullScreenVS",
+    "path": "src/shaders/FullScreenVS.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": []
+  },
+  {
+    "name": "Im3DVS",
+    "path": "src/shaders/Im3DVS.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 7,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 25,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "InterfaceVS",
+    "path": "shaders/InterfaceVS.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 7,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "LauncherModelVS",
+    "path": "shaders/LauncherModelVS.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 10,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "LauncherShadowVS",
+    "path": "shaders/LauncherShadowVS.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 4,
+    "descriptors": [
+      {
+        "set": 0,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterVSDynamic",
+    "path": "src/shaders/RasterVSDynamic.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 8,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 6,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterVSSpecConstant",
+    "path": "src/shaders/RasterVSSpecConstant.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 7,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "name": "RasterVSSpecConstantFlat",
+    "path": "src/shaders/RasterVSSpecConstantFlat.hlsl.spirv.c",
+    "stage": "Vertex",
+    "workgroup": "",
+    "interface_vars": 8,
+    "descriptors": [
+      {
+        "set": -1,
+        "binding": -1,
+        "storage_class": "PushConstant",
+        "pointee": "struct",
+        "kind": "PushConstant",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 2,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 0,
+        "binding": 5,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "StorageBuffer",
+        "count": "1"
+      },
+      {
+        "set": 3,
+        "binding": 0,
+        "storage_class": "Uniform",
+        "pointee": "struct",
+        "kind": "UniformBuffer",
+        "count": "1"
+      }
+    ]
+  }
+]

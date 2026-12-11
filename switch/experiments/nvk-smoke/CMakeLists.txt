@@ -18,6 +18,18 @@ if(NOT EXISTS "${SSSVNX_NVK_SDK}/include/vulkan/vulkan.h")
     message(FATAL_ERROR "SSSVNX_NVK_SDK does not contain include/vulkan/vulkan.h: '${SSSVNX_NVK_SDK}'")
 endif()
 
+# The jhuz0 25.0.7-r1 tarball ships include/vulkan but omits include/vk_video,
+# which its own vulkan_core.h (VK_HEADER_VERSION 305) includes unconditionally.
+# Point this at a version-matched Khronos vk_video overlay. The probe uses no
+# video extension; the include itself is not optional.
+set(SSSVNX_NVK_COMPAT_INCLUDE "" CACHE PATH "Optional include root that supplies vk_video/ for an incomplete SDK package")
+if(NOT EXISTS "${SSSVNX_NVK_SDK}/include/vk_video" AND NOT SSSVNX_NVK_COMPAT_INCLUDE)
+    message(FATAL_ERROR "SSSVNX_NVK_SDK omits include/vk_video; set SSSVNX_NVK_COMPAT_INCLUDE to a version-matched overlay")
+endif()
+if(SSSVNX_NVK_COMPAT_INCLUDE AND NOT EXISTS "${SSSVNX_NVK_COMPAT_INCLUDE}/vk_video")
+    message(FATAL_ERROR "SSSVNX_NVK_COMPAT_INCLUDE does not contain vk_video/: '${SSSVNX_NVK_COMPAT_INCLUDE}'")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -27,6 +39,7 @@ set(SSSVNX_ARCH_FLAGS -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPI
 add_executable(nvk-smoke
     SmokeTest.cpp
     v01_caps.cpp
+    vk_dispatch.cpp
 )
 
 target_compile_definitions(nvk-smoke PRIVATE
@@ -39,6 +52,9 @@ target_include_directories(nvk-smoke PRIVATE
     "${DEVKITPRO}/libnx/include"
     "${DEVKITPRO}/portlibs/switch/include"
 )
+if(SSSVNX_NVK_COMPAT_INCLUDE)
+    target_include_directories(nvk-smoke PRIVATE "${SSSVNX_NVK_COMPAT_INCLUDE}")
+endif()
 
 target_compile_options(nvk-smoke PRIVATE
     ${SSSVNX_ARCH_FLAGS}

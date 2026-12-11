@@ -36,6 +36,11 @@
 *.elf
 *.map
 
+# --- Generated analysis-tool bytecode ---
+# tools/m03/t05/*.py are tracked; running them must not dirty the tree.
+__pycache__/
+*.pyc
+
 # --- Shader caches and diagnostics ---
 *.dksh
 /shader-cache/

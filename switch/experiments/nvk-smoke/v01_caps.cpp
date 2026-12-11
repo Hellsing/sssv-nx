@@ -12,12 +12,15 @@
  */
 
 #include <cinttypes>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 
 #define VK_USE_PLATFORM_VI_NN 1
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_vi.h>
+
+#include "vk_dispatch.h"
 
 namespace {
 
@@ -44,14 +47,30 @@ const char *yes_no(bool value) {
     return value ? "yes" : "no";
 }
 
+std::FILE *g_caps_log = nullptr;
+
+/** Print to the console and, when open, to sdmc:/nvk-v01-caps.log. */
+void caps_printf(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    std::vprintf(format, args);
+    va_end(args);
+    if (g_caps_log != nullptr) {
+        va_start(args, format);
+        std::vfprintf(g_caps_log, format, args);
+        va_end(args);
+    }
+}
+
 } // namespace
 
 void sssv_dump_caps(VkPhysicalDevice pd) {
+    g_caps_log = std::fopen("sdmc:/nvk-v01-caps.log", "w");
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(pd, &props);
 
-    std::printf("        --- SSSV V01 capability report ---\n");
-    std::printf("        api=%u.%u.%u driver=0x%08x vendor=0x%04x device=0x%04x type=%d\n",
+    caps_printf("        --- SSSV V01 capability report ---\n");
+    caps_printf("        api=%u.%u.%u driver=0x%08x vendor=0x%04x device=0x%04x type=%d\n",
                 VK_API_VERSION_MAJOR(props.apiVersion),
                 VK_API_VERSION_MINOR(props.apiVersion),
                 VK_API_VERSION_PATCH(props.apiVersion),
@@ -59,23 +78,23 @@ void sssv_dump_caps(VkPhysicalDevice pd) {
                 int(props.deviceType));
 
     const VkPhysicalDeviceLimits &l = props.limits;
-    std::printf("        limits: maxBoundDescriptorSets=%u maxPerStageStorageBuffers=%u\n",
+    caps_printf("        limits: maxBoundDescriptorSets=%u maxPerStageStorageBuffers=%u\n",
                 l.maxBoundDescriptorSets, l.maxPerStageDescriptorStorageBuffers);
-    std::printf("        limits: maxDescriptorSetStorageBuffers=%u maxPerStageSampledImages=%u\n",
+    caps_printf("        limits: maxDescriptorSetStorageBuffers=%u maxPerStageSampledImages=%u\n",
                 l.maxDescriptorSetStorageBuffers, l.maxPerStageDescriptorSampledImages);
-    std::printf("        limits: maxDescriptorSetSampledImages=%u maxPerStageStorageImages=%u\n",
+    caps_printf("        limits: maxDescriptorSetSampledImages=%u maxPerStageStorageImages=%u\n",
                 l.maxDescriptorSetSampledImages, l.maxPerStageDescriptorStorageImages);
-    std::printf("        limits: maxDescriptorSetStorageImages=%u maxPushConstantsSize=%u\n",
+    caps_printf("        limits: maxDescriptorSetStorageImages=%u maxPushConstantsSize=%u\n",
                 l.maxDescriptorSetStorageImages, l.maxPushConstantsSize);
-    std::printf("        limits: maxPerStageSamplers=%u maxDescriptorSetSamplers=%u\n",
+    caps_printf("        limits: maxPerStageSamplers=%u maxDescriptorSetSamplers=%u\n",
                 l.maxPerStageDescriptorSamplers, l.maxDescriptorSetSamplers);
-    std::printf("        limits: maxPerStageUniformBuffers=%u maxDescriptorSetUniformBuffers=%u\n",
+    caps_printf("        limits: maxPerStageUniformBuffers=%u maxDescriptorSetUniformBuffers=%u\n",
                 l.maxPerStageDescriptorUniformBuffers, l.maxDescriptorSetUniformBuffers);
-    std::printf("        limits: maxStorageBufferRange=%" PRIu32 " maxImageDimension2D=%u\n",
+    caps_printf("        limits: maxStorageBufferRange=%" PRIu32 " maxImageDimension2D=%u\n",
                 l.maxStorageBufferRange, l.maxImageDimension2D);
-    std::printf("        limits: maxVertexInputAttributes=%u maxColorAttachments=%u\n",
+    caps_printf("        limits: maxVertexInputAttributes=%u maxColorAttachments=%u\n",
                 l.maxVertexInputAttributes, l.maxColorAttachments);
-    std::printf("        limits: maxComputeWorkGroupInvocations=%u maxComputeWorkGroupSize=%u,%u,%u\n",
+    caps_printf("        limits: maxComputeWorkGroupInvocations=%u maxComputeWorkGroupSize=%u,%u,%u\n",
                 l.maxComputeWorkGroupInvocations,
                 l.maxComputeWorkGroupSize[0], l.maxComputeWorkGroupSize[1],
                 l.maxComputeWorkGroupSize[2]);
@@ -88,43 +107,43 @@ void sssv_dump_caps(VkPhysicalDevice pd) {
     vkGetPhysicalDeviceFeatures2(pd, &features2);
     const VkPhysicalDeviceFeatures &f = features2.features;
 
-    std::printf("        features: geometryShader=%s fragmentStoresAndAtomics=%s\n",
+    caps_printf("        features: geometryShader=%s fragmentStoresAndAtomics=%s\n",
                 yes_no(f.geometryShader), yes_no(f.fragmentStoresAndAtomics));
-    std::printf("        features: storageImageWriteWithoutFormat=%s storageImageReadWithoutFormat=%s\n",
+    caps_printf("        features: storageImageWriteWithoutFormat=%s storageImageReadWithoutFormat=%s\n",
                 yes_no(f.shaderStorageImageWriteWithoutFormat),
                 yes_no(f.shaderStorageImageReadWithoutFormat));
-    std::printf("        features: shaderInt64=%s shaderInt16=%s independentBlend=%s dualSrcBlend=%s\n",
+    caps_printf("        features: shaderInt64=%s shaderInt16=%s independentBlend=%s dualSrcBlend=%s\n",
                 yes_no(f.shaderInt64), yes_no(f.shaderInt16),
                 yes_no(f.independentBlend), yes_no(f.dualSrcBlend));
-    std::printf("        indexing: runtimeDescriptorArray=%s partiallyBound=%s variableDescriptorCount=%s\n",
+    caps_printf("        indexing: runtimeDescriptorArray=%s partiallyBound=%s variableDescriptorCount=%s\n",
                 yes_no(indexing.runtimeDescriptorArray != VK_FALSE),
                 yes_no(indexing.descriptorBindingPartiallyBound != VK_FALSE),
                 yes_no(indexing.descriptorBindingVariableDescriptorCount != VK_FALSE));
-    std::printf("        indexing: sampledImageArrayNonUniform=%s storageBufferArrayNonUniform=%s\n",
+    caps_printf("        indexing: sampledImageArrayNonUniform=%s storageBufferArrayNonUniform=%s\n",
                 yes_no(indexing.shaderSampledImageArrayNonUniformIndexing != VK_FALSE),
                 yes_no(indexing.shaderStorageBufferArrayNonUniformIndexing != VK_FALSE));
 
     VkPhysicalDeviceMemoryProperties mem{};
     vkGetPhysicalDeviceMemoryProperties(pd, &mem);
-    std::printf("        memory: %u heaps, %u types\n", mem.memoryHeapCount, mem.memoryTypeCount);
+    caps_printf("        memory: %u heaps, %u types\n", mem.memoryHeapCount, mem.memoryTypeCount);
     for (uint32_t i = 0; i < mem.memoryHeapCount; ++i) {
-        std::printf("        heap[%u]: %" PRIu64 " MiB flags=0x%08x\n", i,
-                    mem.memoryHeaps[i].size / (1024ull * 1024ull),
+        caps_printf("        heap[%u]: %" PRIu64 " MiB flags=0x%08x\n", i,
+                    uint64_t(mem.memoryHeaps[i].size / (1024ull * 1024ull)),
                     uint32_t(mem.memoryHeaps[i].flags));
     }
     for (uint32_t i = 0; i < mem.memoryTypeCount; ++i) {
-        std::printf("        type[%u]: heap=%u flags=0x%08x\n", i,
+        caps_printf("        type[%u]: heap=%u flags=0x%08x\n", i,
                     mem.memoryTypes[i].heapIndex,
                     uint32_t(mem.memoryTypes[i].propertyFlags));
     }
 
     uint32_t qf_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, nullptr);
-    std::printf("        queues: %u family/families\n", qf_count);
+    caps_printf("        queues: %u family/families\n", qf_count);
     VkQueueFamilyProperties *qfs = new VkQueueFamilyProperties[qf_count];
     vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, qfs);
     for (uint32_t i = 0; i < qf_count; ++i) {
-        std::printf("        queue[%u]: count=%u flags=0x%08x timestampBits=%u\n", i,
+        caps_printf("        queue[%u]: count=%u flags=0x%08x timestampBits=%u\n", i,
                     qfs[i].queueCount, uint32_t(qfs[i].queueFlags),
                     qfs[i].timestampValidBits);
     }
@@ -142,7 +161,12 @@ void sssv_dump_caps(VkPhysicalDevice pd) {
         {VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME, has_extension(pd, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME)},
     };
     for (const auto &e : exts)
-        std::printf("        ext: %s=%s\n", e.name, yes_no(e.present));
+        caps_printf("        ext: %s=%s\n", e.name, yes_no(e.present));
 
-    std::printf("        --- end V01 report ---\n");
+    caps_printf("        --- end V01 report ---\n");
+
+    if (g_caps_log != nullptr) {
+        std::fclose(g_caps_log);
+        g_caps_log = nullptr;
+    }
 }

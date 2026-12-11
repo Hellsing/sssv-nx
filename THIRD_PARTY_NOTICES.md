@@ -58,9 +58,35 @@ The patch reproduces upstream context lines solely so it can be applied; it conv
 | Change | Added the `sssv_dump_caps()` declaration and call for the V01 device report (`v01_caps.cpp`), and set `VkApplicationInfo.apiVersion` to 1.2 (the RT64/Plume minimum). No other functional change |
 | Notice | The complete MIT text and copyright line are reproduced in `LICENSES/MIT-vulkan-smoke-test.txt`; this table records the modification. The file is an isolated feasibility probe, not part of the production build |
 
-`switch/experiments/nvk-smoke/CMakeLists.txt`, `v01_caps.cpp` and `README.md` are original
-SSSVRecomp-NX material. No ROM data, game assets or generated game code is present in that
-directory.
+`switch/experiments/nvk-smoke/CMakeLists.txt`, `v01_caps.cpp`, `vk_dispatch.h`,
+`vk_dispatch.cpp` and `README.md` are original SSSVRecomp-NX material. No ROM data, game
+assets or generated game code is present in that directory.
+
+### 1.4 `switch/experiments/mem-probe/vendor/o1heap/`
+
+| Field | Value |
+|---|---|
+| Upstream | [`N64Recomp/N64ModernRuntime`](https://github.com/N64Recomp/N64ModernRuntime) |
+| Pin | `ca568b6ad79b9029d14077f0c3ffa757727c5559` |
+| Path | `thirdparty/o1heap/o1heap/` |
+| License | **MIT**, Copyright (c) 2020 Pavel Kirienko — [`LICENSES/MIT.txt`](LICENSES/MIT.txt) |
+| Modified by | **No modifications.** Copied verbatim for the isolated memory probe |
+| Local identity | `o1heap.c` SHA-256 `3D165D5A…8ED65`; `o1heap.h` SHA-256 `6B17FF00…61ACC`; see `switch/experiments/mem-probe/vendor/o1heap/README.md` |
+| Scope | Probe only. The production runtime remains the external pinned dependency and is not vendored |
+
+### 1.5 External NVK driver SDK (not in this repository)
+
+The V01/V02 probe links an external, prebuilt `libvulkan.a`:
+
+| Field | Value |
+|---|---|
+| Source | `https://github.com/jhuz0/nvk-switch` release `nvk-switch-mesa-25.0.7-r1` |
+| Components | Mesa NVK/NIL/NAK (MIT), `PalindromicBreadLoaf/nxvk` Horizon backend (MIT), expat (MIT), packaging scripts (MIT) |
+| Published SHA-256 | tarball `4AB244F9…52AF86`; `libvulkan.a` `FF65A74B…737D26` — both verified locally before use |
+| In this repo? | **No.** Downloaded to project-local `C:\tools\sssv-m03\nvk-sdk\25.0.7-r1\`, untracked. Only the probe source is published |
+
+The SDK's `NOTICE.md` is the authoritative attribution when the archive is redistributed; this
+repository does not redistribute it.
 
 ---
 

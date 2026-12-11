@@ -257,8 +257,17 @@ bootloader changes, no public pushes. The Option P driver remains unmodified.
 8. **HIL `--ensure`:** still assumes the selected HOME tile is Sphaira; the
    capture-statistics gate is stronger than the old byte heuristic but is not
    tile identification.
-9. **Readback hardening:** derive the copy extent from the source texture and
-   handle noncoherent readback memory explicitly.
+9. **Readback hardening:** derive the copy extent from the source texture, fail
+   closed on a non-RGBA8 negotiated format, and handle noncoherent readback
+   memory explicitly. The current run was RGBA8 and host-visible.
+10. **Plume interface surface:** three copies exist (pinned RT64 16 KB, the
+    vendored 21 KB superset in `switch/thirdparty/plume`, and the backend copy).
+    The superset-only symbols are unused by this build, so consolidating to the
+    pinned interface is required before production to remove an avoidable
+    ABI/ODR surface. The current build is internally consistent.
+11. **NVK present-wait quirk:** `presentWait = false` is a driver-workaround, not
+    a permanent capability statement. Re-test if NVK fixes
+    `vkWaitForPresentKHR`; the workaround must stay dated and visible.
 
 ## 15. Final HEAD, working-tree status and cleanup
 

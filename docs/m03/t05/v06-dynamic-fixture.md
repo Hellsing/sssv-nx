@@ -158,3 +158,16 @@ honours `--auto-exit` so the server does not wait for a `+` press.
 | Production-shaped variable count 4 | **prepared; NOT PERFORMED** |
 | Dual-source one-attachment | **prepared; NOT PERFORMED** |
 | Full F3DEX/S2D/S2DEX | **not inferred** |
+
+## 8. Known limitations
+
+- The unused common-set storage images and framebuffer dummy images are bound but
+  their image layouts are not transitioned; this state never accesses them. A
+  future fixture that reads them must transition them first.
+- The `gTMEM` set is intentionally unbound (partially bound) because this state
+  does not decode TMEM. A TMEM fixture needs a real 1D `R32_UINT` view.
+- `V03-A04` requires `maxPerStageDescriptorSampledImages >= 16385`; the four-set
+  layout actually exposes 16387 (8192 + 8192 + 1 + 2). NVK reports 1,048,576, so
+  there is no functional gap, but the check text should be corrected.
+- Early-return failure paths in the probe do not destroy every object they had
+  created; this only affects failure-path triage, not a successful run.

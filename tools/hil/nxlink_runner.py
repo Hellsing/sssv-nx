@@ -293,7 +293,11 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     if not marker.startswith("RUN_ID="):
         raise NxlinkError("invalid_args", "marker must begin with RUN_ID=")
     # The default marker is emitted by the app only when it receives --run-id.
-    if "--run-id=" not in (args or ""):
+    supplied = re.search(r"--run-id=([A-Za-z0-9._-]{1,64})", args or "")
+    if supplied and supplied.group(1) != run_id:
+        raise NxlinkError("invalid_args",
+                          f"args carry --run-id={supplied.group(1)} but run_id is {run_id}")
+    if not supplied:
         args = (args + " " if args else "") + f"--run-id={run_id}"
     args = validate_nxlink_args(args)
     nxlink_exe = nxlink_exe or resolve_nxlink()

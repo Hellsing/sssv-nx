@@ -112,7 +112,7 @@ Verified semantics:
 
 ```
 python tools/hil/switch_hil.py nxlink-run out/experiments/x/x.nro \
-  --remote /switch/sssvnx-x/x.nro --args "--test=V06 --run-id=<id>" \
+  --remote /switch/sssvnx-x/x.nro --args "--test=V06 --run-id=<id> --auto-exit" \
   --marker "RUN_ID=<id>" --timeout 120
 ```
 

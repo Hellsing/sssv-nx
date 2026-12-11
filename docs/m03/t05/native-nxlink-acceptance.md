@@ -13,7 +13,7 @@
 - **Command:**
 
 ```
-nxlink -a 192.168.178.25 -s -p /switch/sssvnx-hil/nxlink-accept.nro \
+nxlink -a <configured-switch-address> -s -p /switch/sssvnx-hil/nxlink-accept.nro \
   out/nxlink-accept/nxlink-accept.nro \
   --args "--test=NX-002 --mode=accept --run-id=accept-20261211-113824"
 ```

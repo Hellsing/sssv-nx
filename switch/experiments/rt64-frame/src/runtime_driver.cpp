@@ -1,4 +1,4 @@
-// SSSVRecomp-NX 2026-12-11 (T05b) â€” Runtime renderer fixture.
+// SSSVRecomp-NX 2026-12-11 (T05b) — Runtime renderer fixture.
 //
 // Adapter mode enters RT64 through `ultramodern::renderer::create_render_context`
 // and `RendererContext::send_dl` on the caller thread. Dispatch mode additionally

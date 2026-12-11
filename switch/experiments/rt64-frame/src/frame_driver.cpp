@@ -1,4 +1,4 @@
-// SSSVRecomp-NX 2026-12-11 (T05b) â€” deterministic synthetic RT64 workload.
+// SSSVRecomp-NX 2026-12-11 (T05b) — deterministic synthetic RT64 workload.
 //
 // The frame goes through the genuine pinned RT64 application: Application,
 // Interpreter, the F3DEX GBI handler, RSP vertex processing, RDP fill/triangle

@@ -318,11 +318,12 @@ console's SD card available on the host. Setup record: [`../HIL.md`](../HIL.md).
 | sys-autopilot | 1.6.0 installed; archive SHA-256 matches GitHub's published digest; bearer auth on |
 | GDB stub | `enable_standalone_gdbstub = u8!0x1` merged; key verified in 1.12.2 source; TCP 22225; htc stays off |
 | Frozen probes | deployed to `/switch/sssvnx-*` and re-hashed on the card; not rebuilt |
-| Streaming | SysDVR v6.3 verified and staged, **not installed** (firmware unknown; boot risk) |
+| Streaming | SysDVR v6.3 verified and staged, **not installed** (firmware is 22.5.0; display-path risk) |
 | Rollback | dry-run **8 planned, 0 refused** |
 | Host harness | restricted 17-tool MCP adapter, CLI, deterministic image oracle, 16/16 self-checks |
 | Vision | model interpreted a synthetic target correctly (offline evidence) |
-| Hardware results | **none** — console not booted; V01/V02 remain AWAITING_HARDWARE |
+| Boot with HIL additions | **FAIL** — `2001-0132 (0x10801)` in `am` on FW 22.5.0; evidence preserved, **B00** baseline restored |
+| Hardware results | **none** — no test NRO has run; V01/V02 remain AWAITING_HARDWARE |
 
 **Proposed restructuring (not accepted).** If the owner accepts ADR 0003, split the renderer work
 into T05a (driver V01–V05 feasibility) and T05b (RT64/plume Vulkan platform integration), and change

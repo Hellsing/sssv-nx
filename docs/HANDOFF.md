@@ -6,91 +6,86 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M02 `DONE`**, **M01 `DONE`**, **M03 `ACTIVE`** — T01–T04 done, **ADR 0002 accepted** (D-16).
-T05 remains at the renderer/V01/V02 hardware gate. **ADR 0003 is proposed, not accepted.**
-Option A is pinned and **blocked on an explicit prerequisite approval**.
+**M02 `DONE`**, **M01 `DONE`**, **M03 `ACTIVE`** (T05 at the V01/V02 hardware gate; ADR 0002
+accepted, ADR 0003 proposed). **HIL is in INCIDENT state**: the first physical boot with the
+new harness failed, and **B00** (known-good baseline) is prepared and waiting for a boot test.
 
-New this session: the **HIL console harness is PREPARED — AWAITING_CONSOLE_BOOT** (D-22).
-The owner's Switch SD card was mounted at `D:` and provisioned; the console has not been booted.
-
-Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`, `origin` =
-`https://github.com/Hellsing/sssv-nx.git` (**public**, D-14). This session started at
-`d98e3850b5441299b39eddfff3106e5a28c8eecc`.
+Repository: `C:\Users\laris\OneDrive\Dokumente\SSSV`, branch `main`. This incident session
+started at `ebf3228`.
 
 ## The one thing to know
 
-**No hardware result exists yet.** The SD card is prepared and every file on it is hashed,
-including a full backup and a dry-run rollback. Nothing has run on the console. V01/V02,
-the memory probe, screenshots, input, nxlink, GDB and streaming are all unverified.
+**The console did not boot with the HIL additions.** Fatal **2001-0132 (`0x10801`)** in
+`am`, firmware **22.5.0**, Atmosphère **1.12.2-master-4e3f37038**, before either test NRO ran.
+`0x10801` is kernel **LimitReached**, not "out of RAM" and not proof that `am` is the culprit.
 
-Second: **firmware is unknown.** The card proves Atmosphère 1.12.2 (HATS 2026-11-17), not the
-Horizon version. Do not infer one from the other. `.100`/`/status` is the first real evidence.
+Leading hypothesis, from evidence rather than guesswork: **sys-autopilot 1.6.0 starves System
+Memory Pool 2**. Its NPDM sets `pool_partition: 2`; the pinned source reserves a 4 MiB inner
+heap (`source/main.c:19`) plus a 1 MiB installer chunk (`source/common/install.c:191,216`) and
+other static buffers. Upstream issue/PR **#30** documents this exact boot crash (`2001-0131/0132`,
+`0x10801`, `am`) on firmware 22.x with other sysmodules resident; **#28** reports the same code
+from the screenshot path. This console already ran sys-clk, sys-patch, ldn_mitm, SaltyNX,
+nx-ovlloader and MissionControl.
 
-Third: **SysDVR was deliberately not installed.** v6.3 is verified and staged in
-`out/hil/staging/`. Its display-path hooks are firmware-sensitive and the firmware is unknown,
-so activating it could cost a second SD extraction. Streaming is optional for HIL-001…004.
+The GDB stub is a **weak** candidate: Atmosphère #2834 has the same `am` offsets but blames
+`enable_htc = 1`, and htc stayed disabled here. It was still removed so B00 matches the last
+known-good state exactly. **None of this is proven yet** — B00/B01 are the discriminating
+experiments.
 
 ## What changed this session
 
-1. **SD card identified** as the Switch card by multiple indicators (USB reader, MBR, FAT32,
-   `atmosphere/`, `bootloader/`, `emuMMC/`, `HATS_VERSION.txt`), and by volume serial on every
-   write. Nothing outside the card and `out/hil/` was touched.
-2. **Backup + manifest + rollback.** Timestamped backup preserves relative paths. Manifest records
-   pre/post SHA-256 per file. Rollback dry-run: **8 planned, 0 refused**.
-3. **sys-autopilot 1.6.0 installed.** Archive SHA-256 matches GitHub's published digest. Installed
-   to title `4200000000004150` (collision-checked), with bearer auth, mDNS name `sssvnx-dev`,
-   logging on. **A token-line bug was caught and fixed** (a CRLF split the INI value, which would
-   have left auth off); the manifest records the broken and fixed hashes. The provisioning script
-   now hard-asserts the token line.
-4. **GDB stub enabled.** `enable_standalone_gdbstub = u8!0x1` merged into
-   `atmosphere/config/system_settings.ini`, CRLF and no-BOM preserved. The key is absent from the
-   1.12.2 template but present in 1.12.2 source (`dmnt2_main.cpp:31-34`) and selects TCP 22225
-   (`dmnt2_transport_layer.cpp:29`). `enable_htc` stays off, so the precondition holds.
-5. **Frozen probes deployed** to `/switch/sssvnx-{nvk-smoke,mem-probe,smoke}/` and re-hashed on
-   the card. Not rebuilt.
-6. **Harness built** (project-local, no new dependencies): `tools/hil/` client library, CLI,
-   deterministic image oracle, restricted 17-tool MCP adapter (`hil_switch_*`), rollback.
-7. **Vision verified on the model**, not assumed: a synthetic red/green/blue PNG was generated,
-   delivered through OpenCode and interpreted correctly. Deterministic pixel assertions exist as
-   the model-independent oracle.
-8. **ECC**: project skill `switch-hardware-testing` and subagent `switch-hardware-tester` created
-   under `.opencode/`; both are discovered (the skill appears in the session's skill list).
+1. **Evidence preserved** in `out/hil/incidents/boot-2001-0132/`: the fatal report, the 99 KB
+   `am` crash report, sys-autopilot's log, dns.mitm startup log, a redacted config, and snapshots
+   of the relevant upstream issues. Originals were left on the card.
+2. **B00 applied.** `atmosphere/contents/4200000000004150/flags/boot2.flag` removed and
+   quarantined host-side; `atmosphere/config/system_settings.ini` restored by targeted removal
+   and verified **byte-identical** to its pre-install hash `DC87C2CC…` (`git diff` exit 0).
+3. **Incident backup** `out/hil/sd-backups/20261211-081644-incident/`; manifest
+   `out/hil/manifests/20261211-081644-b00-recovery.json`.
+4. **Skill updated** with the boot-change serialization lesson and the `0x10801` interpretation.
+5. **Security follow-up applied**: stale installer retired (it had targeted the OneDrive
+   path), `Restore-B00.ps1` added as the hash-verified inverse of B00, rollback manifest
+   `backupPath` confined, and the boot2 inventory corrected to **seven** sysmodules
+   (emuiibo and MissionControl were missed because their title IDs start with `0100`).
+6. **Token rotation is DEFERRED — REQUIRES_CARD.** The owner removed the SD card during
+   this step; the rotation aborted before writing, so host and card tokens still match.
+   Rotate both together before B01.
+
+ECC `cpp-reviewer` (sysmodule resource audit) and `security-reviewer` (recovery safety)
+were run; findings are applied or recorded.
 
 ## What is not done
 
-- **C01–C07** — every post-boot capability check.
-- **hbmenu navigation specs** — none recorded; the sysmodule cannot start NROs, so launch is
-  screenshot-guided navigation plus log-growth proof.
-- **HIL-001…004** — definitions exist under `tools/hil/testdefs/`; none has run.
-- **V01/V02** — unchanged, awaiting hardware.
-- **Streaming** — staged only.
-- **Option A** — blocked on approval.
+- **B00 hardware result** — the gate.
+- **B01** (autopilot only) and **B02** (GDB only) isolation — not prepared, deliberately.
+- All C01–C07 capability checks, HIL-001…004, V01/V02.
+- SysDVR stays staged and inactive.
 
 ## Immediate next action
 
-Owner: safely eject the SD card, insert it into the Switch, boot the existing Atmosphère
-environment, connect it to the trusted development network, and confirm it is up.
+Owner: safely eject the card, insert it, boot Atmosphère normally, and report **booted** /
+**same fatal** / **different fatal**. Then resume the incident workflow from B00.
 
-Then: populate the private console address, run `C01` (`switch_status`), and proceed through
-`docs/HIL.md` §7.
+## Non-negotiables
 
-## Constraints to carry forward
+- Do **not** re-enable sys-autopilot or the GDB stub before B00 is known.
+- Do **not** enable two boot-affecting components in one transition again.
+- Do **not** remove pre-existing sysmodules without a specific evidence-backed proposal and
+  owner approval.
+- Do **not** update CFW, firmware or bootloader as a speculative fix.
+- Public **source** only (D-14): no binaries, ROM data, ROM-derived files, `SSSV_Recomp` code,
+  GLideN64. Never commit console addresses, volume serials, tokens, backups or crash dumps.
+- Do not start V03/V04 or integrate RT64 while T05 is at the hardware gate.
 
-- Build tree stays in OneDrive (D-1); the OneDrive client is not running (D-12).
-- Public **source** only (D-14). Never commit binaries/`.nro`/`.nsp`, ROM data, ROM-derived files,
-  `SSSV_Recomp` code or GLideN64.
-- Never commit console addresses, volume serials, device identifiers, bearer tokens, SD backups,
-  private manifests or raw crash dumps. `out/` is gitignored for exactly this reason.
-- `L:` is a network backup share; no build tree there.
-- Do not re-add `C:\devkitPro\msys2\usr\bin` to the global PATH.
-- Global `make` is Embarcadero; use GNU make by absolute path.
-- Atmosphere 1.12.2 is C++17 for RT64: do not measure it at C++20.
-- The HIL harness must never become a production dependency.
+## If the console does not boot with B00
 
-## If the console does not boot
+Re-inspect the recovery diff before changing anything else. The baseline is exact: the settings
+file hashes to its pre-install value and no other file was modified. If the same fatal recurs
+with no HIL components active, the cause is not this installation; collect the new report and
+compare process, result code and module offsets against the preserved evidence.
 
-The prepared configuration is reversible. Restore the single modified file from
-`out/hil/sd-backups/<timestamp>/` and delete the seven added files, or run
-`tools/hil/Rollback-SwitchSd.ps1 -Manifest <manifest> -Apply`. The GDB key and the
-sys-autopilot sysmodule are the only boot-affecting changes; neither touches bootloader,
-firmware, emuMMC configuration or save data.
+## Re-enabling later
+
+Copy the quarantined flag back only after the B01 decision. A slimmer sys-autopilot build
+(upstream PR #30: 512 KiB heap, 64 KiB chunk) would be a new artifact needing its own review and
+hash. It is not installed.

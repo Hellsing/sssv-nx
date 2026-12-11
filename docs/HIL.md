@@ -1,6 +1,10 @@
 # HIL — hardware-in-the-loop console harness
 
-Status: **PREPARED — AWAITING_CONSOLE_BOOT** (2026-12-11).
+Status: **INCIDENT — B00 PREPARED, AWAITING_BOOT** (2026-12-11).
+
+The first physical boot with the HIL additions failed: fatal **2001-0132 (0x10801)** in
+`am`, firmware 22.5.0. Both new boot-affecting components are now disabled and the
+pre-install configuration is restored byte-for-byte. See §8 before any further change.
 
 This document is the durable record of the physical-console test setup. It holds
 no credentials, addresses or device identifiers; the bearer token lives in
@@ -39,15 +43,20 @@ and documented, and it is not reachable through the MCP surface.
 | CFW pack | HATS 2026-11-17 (`HATS_VERSION.txt`) | card file |
 | Atmosphère | **1.12.2** | HATS pack metadata |
 | Hekatos | 6.5.5 | HATS pack metadata |
-| Firmware | **unknown offline** | established at first `/status` |
+| Firmware | **22.5.0** | fatal report `2001-0132`, 2026-12-11 |
 | Boot mode | emuMMC present (`emuMMC/emummc.ini`) | card layout |
 
-Firmware is deliberately recorded as unknown: the card proves the CFW version,
-not the Horizon version. Do not infer one from the other.
+Firmware was unknown during the offline preparation; the boot incident established
+it as **22.5.0** from the console's own fatal report.
 
 ## 3. Installed for HIL
 
 ### 3.1 sys-autopilot 1.6.0
+
+> **Disabled after a boot failure.** `boot2.flag` was removed on 2026-12-11 and the
+> file is quarantined host-side. The sysmodule and its authenticated config remain
+> installed but inert. See §8 for the evidence and the upstream resource issue that
+> makes a boot-time start unsafe on firmware 22.x.
 
 - Source: `TooTallNate/sys-autopilot`, release `1.6.0`.
 - Archive SHA-256 `F14CECB9E596557ADF15E981FE61BC86CFB61F1AFCEFC4F918F8903BCFDF9BCD`
@@ -55,7 +64,8 @@ not the Horizon version. Do not infer one from the other.
 - Installed files:
   - `atmosphere/contents/4200000000004150/exefs.nsp` (258,110 B,
     SHA-256 `4AD31368B74E6CA3858DD515CD9A72FEC5599D58476730A396EDB2469080A789`)
-  - `atmosphere/contents/4200000000004150/flags/boot2.flag` (0 B)
+  - `atmosphere/contents/4200000000004150/flags/boot2.flag` — **removed** after the
+    boot incident and quarantined host-side; the sysmodule is now inert
 - Config `config/sys-autopilot/config.ini` (SHA-256
   `283DF1DEA324DE9B1042743ECE0DD0E90FA335C7268C4E06815CBF8615B057D9`):
   port 4150, bearer-token auth, mDNS hostname `sssvnx-dev`, file logging on.
@@ -109,7 +119,7 @@ momentary and add no resident module. Record both when performance numbers are
 taken, and never compare a capture-active run with a capture-free one.
 
 Unrelated pre-existing sysmodules (`sys-clk`, `sys-patch`, `ldn_mitm`,
-`SaltyNX`, `nx-ovlloader`, MissionControl) were left untouched. No clock,
+`SaltyNX`, `nx-ovlloader`, MissionControl, `emuiibo`) were left untouched. No clock,
 voltage or bootloader setting was changed.
 
 ## 4. SD-card paths
@@ -161,6 +171,7 @@ rebuilt; their hashes match the recorded values byte-for-byte.
 
 | Capability | Status |
 |---|---|
+| Boot with HIL additions | **FAIL** — 2001-0132 (0x10801) in `am`; see §8 |
 | Console reachability / status | NOT PERFORMED — console offline |
 | Screenshot acquisition | NOT PERFORMED — console offline |
 | Model vision | **PASS** (offline: synthetic target interpreted correctly) |
@@ -170,22 +181,151 @@ rebuilt; their hashes match the recorded values byte-for-byte.
 | nxlink deployment | NOT PERFORMED — console offline |
 | GDB stub | NOT TESTED — requires live attach |
 | Streaming / audio | DEFERRED — see §3.3 |
-| Crash collection | NOT PERFORMED — console offline |
+| Crash collection | **PASS offline** (fatal + crash reports recovered and preserved) |
 
 ## 7. Post-boot continuation
 
-1. Owner returns the SD card, boots Atmosphère, joins the trusted dev network.
-2. Fill `%LOCALAPPDATA%\sssvnx-hil\hil-config.json` with the console address (or
+**Current gate: B00 boot test.** Do not commission capabilities until the console
+boots with the restored configuration.
+
+1. Owner safely ejects the SD card, inserts it, boots normally, and confirms the
+   result (booted / same fatal / different fatal).
+2. If B00 passes: prepare **B01** (sys-autopilot auto-start only, GDB off), but
+   see the Pool 2 warning in §8 first — stock 1.6.0 is the likely trigger.
+3. Fill `%LOCALAPPDATA%\sssvnx-hil\hil-config.json` with the console address (or
    use `sssvnx-dev.local` if mDNS resolves).
-3. Run `python tools/hil/switch_hil.py auth-check`. **401 unauthenticated + 200
+4. Run `python tools/hil/switch_hil.py auth-check`. **401 unauthenticated + 200
    authenticated is mandatory**; if the service answers 200 without a token,
    stop and fix auth before any test.
-4. Read `/config/sys-autopilot/log.txt` and confirm it does not contain the
+5. Read `/config/sys-autopilot/log.txt` and confirm it does not contain the
    bearer token. If it does, remove that path from `READ_FILES` before
    continuing and report it.
-5. Run C01–C07 in order; record each verdict separately.
-6. Record an hbmenu navigation spec in `out/hil/apps/` using screenshots.
-7. Run HIL-001 → HIL-002 → HIL-003, then repeat one test for HIL-004.
-8. Update this document and `docs/PROGRESS.md` with real results.
+6. Run C01–C07 in order; record each verdict separately.
+7. Record an hbmenu navigation spec in `out/hil/apps/` using screenshots.
+8. Run HIL-001 → HIL-002 → HIL-003, then repeat one test for HIL-004.
+9. Update this document and `docs/PROGRESS.md` with real results.
 
 Do not mark any capability operational before its own check passes.
+
+## 8. Incident — boot fatal 2001-0132 (2026-12-11)
+
+### Observed
+
+| Field | Value |
+|---|---|
+| Displayed error | `2001-0132` |
+| Raw result | `0x10801` — kernel **LimitReached** (verified on switchbrew) |
+| Process | `am` (`0100000000000023`), exception type **User Break** |
+| Firmware / CFW | 22.5.0 / Atmosphère 1.12.2-master-4e3f37038 |
+| Crash offsets | PC `+0x390b4`, LR `+0x34034` from module start |
+| Timing | Before either project test NRO ran |
+
+Evidence copied to `out/hil/incidents/boot-2001-0132/` (fatal report, `am`
+crash report, sys-autopilot log, dns.mitm startup log, redacted config,
+upstream issue snapshots). Originals were left on the card.
+
+**The sysmodule did not crash.** Its own log records a successful start
+(config load, listener on 4150, mDNS advertisement). The process that died was
+`am`, the applet manager.
+
+### Result-code interpretation
+
+`0x10801` is module 1 (Kernel), description 132, `LimitReached`. It is a
+generic kernel resource limit, **not** a synonym for out-of-RAM. Candidates are
+process slots, threads, handles, and pool memory. The crash being in `am` does
+not mean `am` caused it; `am` is one of the first processes that must create
+other processes, so it is a common victim of an exhausted limit.
+
+### Leading hypothesis (evidence-supported, not yet proven by isolation)
+
+**System Memory Pool 2 starvation caused by sys-autopilot 1.6.0.**
+
+- Its NPDM (`sys-autopilot.json`) sets `pool_partition: 2`.
+- Pinned 1.6.0 source allocates `INNER_HEAP_SIZE 0x400000` (4 MiB,
+  `source/main.c:19`) plus `static u8 g_chunk[0x100000]` (1 MiB,
+  `source/common/install.c:191,216`) plus other static buffers.
+- Upstream issue/PR **#30** describes this exact boot crash (`2001-0131/0132`,
+  `0x10801`, `am`) and attributes it to Pool 2 exhaustion on firmware 22.x when
+  other standard sysmodules are present. **#28** reports the same code from the
+  screenshot path on 22.1.0. **#27** reports a boot crash on another program id.
+- This console already runs **seven** boot-time sysmodules — sys-clk, sys-patch,
+  ldn_mitm, SaltyNX, nx-ovlloader, MissionControl (`010000000000bd00`) and
+  emuiibo (`0100000000000352`) — so Pool 2 was already partly committed. Earlier
+  drafts of this section said "five" and omitted emuiibo/MissionControl because
+  their title IDs share the `0100` prefix with game mods; the B00 manifest now
+  records all seven with their flags.
+
+`0x10801` in a different process is a known pattern: ldn_mitm issue #249 reports
+the same code on 22.5.0 with `hid` instead of `am`.
+
+### GDB stub assessment
+
+Atmosphère issue #2834 documents an `am` crash at the **same module offsets**
+(`+0x390b4` / `+0x34034`), but with result `0x25A0B` and `enable_htc = 1`.
+Atmosphère maintainers state htc is the non-functional part and that the
+standalone gdbstub itself is supported. Here `enable_htc` stayed disabled, so
+the GDB stub is a **weak** candidate, not the leading one. It was removed anyway
+so the boot baseline matches the last known-good state exactly.
+
+### Alternative hypotheses
+
+1. A pre-existing latent limit (e.g. ldn_mitm on 22.5.0) surfaced by any
+   additional module — consistent with sys-botbase #103's "random program"
+   symptom. Discriminated by B00.
+2. A dmnt.gen2/GDB-stub interaction that only appears at boot. Discriminated by
+   B01 (autopilot only) versus B02 (GDB only).
+3. A sys-autopilot service-initialization fault (e.g. `audctl`, `ns:ro`) rather
+   than memory. Its log shows init completed, so this is not supported for the
+   HTTP path.
+
+### B00 recovery (performed)
+
+| Change | Before | After |
+|---|---|---|
+| `atmosphere/contents/4200000000004150/flags/boot2.flag` | present | **removed** (quarantined host-side) |
+| `atmosphere/config/system_settings.ini` | `D9FDE7AA…` | `DC87C2CC…` = **byte-identical to pre-install** |
+
+The sysmodule `exefs.nsp` and its authenticated config stay in place but are
+inert without the startup flag. The three frozen NROs, the HIL directory and
+every pre-existing sysmodule are unchanged. `enable_htc` remains commented out.
+Incident backup: `out/hil/sd-backups/20261211-081644-incident/`.
+Manifest: `out/hil/manifests/20261211-081644-b00-recovery.json`.
+
+### Re-enabling later
+
+Copy the quarantined `boot2.flag` back to
+`atmosphere/contents/4200000000004150/flags/` — and only after the B01 decision,
+because stock 1.6.0 is the leading suspect. A slimmer build (upstream PR #30
+reduces the heap to 512 KiB and the chunk to 64 KiB) would need its own review
+and a new artifact identity; it is not installed.
+
+### Lesson applied
+
+Boot-affecting sysmodules and system configuration must be introduced **one at a
+time**, each followed by a physical boot check, with a known-good baseline and a
+recorded rollback. Enabling a new sysmodule and a debug stub in the same
+transition destroyed the ability to attribute the failure without a second boot
+cycle.
+
+### Post-recovery security follow-up
+
+The security review found that the install-era bearer token was briefly written to
+`out/hil/secrets` (inside the OneDrive sync root) before being moved to
+`%LOCALAPPDATA%\sssvnx-hil` at 08:05. The OneDrive client is not running on this
+host (D-12), so no sync is known to have occurred, but the token should still be
+rotated before the sysmodule is re-enabled.
+
+**Rotation is DEFERRED — REQUIRES_CARD.** The SD card was physically removed
+during the rotation step and the operation aborted before writing anything, so
+the host token and the card's `config.ini` still match. Rotate both together when
+the card is next mounted, then confirm with `switch_hil.py auth-check`.
+
+The stale installer that wrote the token to the synced path was retired to
+`out/hil/incidents/boot-2001-0132/retired-install-sd.ps1`; the tracked
+`tools/hil/Provision-SwitchSd.ps1` writes to `%LOCALAPPDATA%` only.
+
+**Inventory correction.** Earlier verification excluded every `0100…` content
+directory as a "game mod". Two of those are system modules — MissionControl
+(`010000000000bd00`) and emuiibo (`0100000000000352`) — so the pre-existing
+boot2 set is **seven**, not five. All seven flags were present and untouched;
+the B00 manifest records the full list.

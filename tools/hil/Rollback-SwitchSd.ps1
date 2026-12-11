@@ -34,6 +34,11 @@ foreach ($marker in @('atmosphere\package3', 'HATS_VERSION.txt', 'switch')) {
     }
 }
 
+$backupRoot = $null
+if (($m.PSObject.Properties.Name -contains 'backupDir') -and $m.backupDir) {
+    $backupRoot = [System.IO.Path]::GetFullPath($m.backupDir).TrimEnd('\') + '\'
+}
+
 function Resolve-SdPath([string]$relative) {
     if ($relative -match '\.\.' -or $relative.StartsWith('\') -or $relative.StartsWith('/')) {
         throw "unsafe relative path in manifest: $relative"
@@ -76,11 +81,22 @@ foreach ($f in @($m.files)) {
         $refusals.Add("$rel has no backup path; cannot restore")
         continue
     }
-    if (-not (Test-Path -LiteralPath $f.backupPath)) {
-        $refusals.Add("$rel backup missing on host: $($f.backupPath)")
+    # A manifest is data: confine backupPath to the recorded backup root and
+    # reject UNC paths so a tampered manifest cannot copy an arbitrary file.
+    if ($f.backupPath -like '\\*') {
+        $refusals.Add("$rel backup path is a UNC path; refusing")
         continue
     }
-    $backupHash = (Get-FileHash -LiteralPath $f.backupPath -Algorithm SHA256).Hash
+    $resolvedBackup = [System.IO.Path]::GetFullPath($f.backupPath)
+    if ($backupRoot -and -not $resolvedBackup.StartsWith($backupRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $refusals.Add("$rel backup path escapes the recorded backup root; refusing")
+        continue
+    }
+    if (-not (Test-Path -LiteralPath $resolvedBackup)) {
+        $refusals.Add("$rel backup missing on host: $resolvedBackup")
+        continue
+    }
+    $backupHash = (Get-FileHash -LiteralPath $resolvedBackup -Algorithm SHA256).Hash
     if ($f.oldSha256 -and $backupHash -ne $f.oldSha256) {
         $refusals.Add("$rel backup hash mismatch: $backupHash != $($f.oldSha256)")
         continue
@@ -89,7 +105,7 @@ foreach ($f in @($m.files)) {
         $refusals.Add("$rel changed after install; refusing to restore over it (use -Force)")
         continue
     }
-    $plan.Add([pscustomobject]@{ Path = $rel; Action = 'restore'; Detail = $f.backupPath; OldSha256 = $f.oldSha256 })
+    $plan.Add([pscustomobject]@{ Path = $rel; Action = 'restore'; Detail = $resolvedBackup; OldSha256 = $f.oldSha256 })
 }
 
 Write-Host "mode: $(if ($DryRun) { 'DRY RUN (pass -Apply to execute)' } else { 'APPLY' })"

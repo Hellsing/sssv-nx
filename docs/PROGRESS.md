@@ -9,22 +9,21 @@
 | Field | Value |
 |---|---|
 | **Milestone** | `M03` — ARM64 compile (stub entrypoint) |
-| **State** | M02 `DONE` (accepted 2026-12-10) · **M03 `ACTIVE`** (T01–T04 done; **T05 awaiting console boot**) · **HIL harness `PREPARED — AWAITING_CONSOLE_BOOT`** |
-| **Last task** | HIL setup 2026-12-11: SD card identified and provisioned, sys-autopilot 1.6.0 installed, GDB stub enabled, frozen probes deployed, restricted MCP adapter + harness + rollback written. **No hardware run** |
-| **Blocked by** | **Console boot with the prepared SD card (owner)**; Option A prerequisites (approval); RDRAM allocation (M04) |
+| **State** | M02 `DONE` · **M03 `ACTIVE`** (T05 awaiting hardware) · **HIL `INCIDENT` — B00 prepared, awaiting boot** |
+| **Last task** | Boot incident 2026-12-11: first boot with the HIL additions fataled `2001-0132 (0x10801)` in `am` on FW 22.5.0. Evidence preserved; both new boot-affecting components disabled; pre-install config restored byte-for-byte. **No test NRO ran** |
+| **Blocked by** | **B00 physical boot test (owner)**; then B01 isolation decision |
 
 ## Next action
 
-> **One action only:** owner safely ejects the SD card, inserts it into the Switch, boots the
-> existing Atmosphère environment, connects to the trusted dev network, and confirms the console
-> is up. Then resume `docs/HIL.md` §7 (C01 first). Do not open V03/V04 or integrate RT64 before
-> V01/V02 passes.
+> **One action only:** owner safely ejects the SD card, inserts it, boots Atmosphère normally and
+> reports the result (boots / same fatal / different fatal). This is the **B00** gate. Do not
+> re-enable sys-autopilot or the GDB stub before that result. See `docs/HIL.md` §8.
 
 ## Open blockers
 
 | Blocker | Affects | Owner | Note |
 |---|---|---|---|
-| Console boot + network | M03 | user | SD prepared 2026-12-11; HIL harness ready. Resume at `docs/HIL.md` §7 |
+| B00 boot test | HIL | user | Both new boot components disabled; pre-install settings restored. See `docs/HIL.md` §8 |
 | Option A prerequisites | M03 | user | MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd. Exact request in `docs/m03/t05/option-a-requirements.md` |
 | RDRAM allocation | M04 | agent | 64 MiB hypothesis; host reference passes 78/78; hardware probe built. The gameplay pointer trace is still required per reassessment §9 |
 | License reply | M11 | user | **deferred by decision** — do not chase |
@@ -55,6 +54,7 @@
 | D-20 | **T05 recovery: NVK-first investigation.** Owner direction: reassess RT64 → Vulkan → Mesa NVK against the WaveRace RT64/NVK evidence; retain deko3d as fallback; no source-port migration; no M00–M02 reopening; no master-plan rewrite. Investigation recorded in [`renderer-reassessment.md`](m03/t05/renderer-reassessment.md); ADR 0003 is **proposed, not accepted**. G3 corrected to a deko3d-only limit; **no hardware test run**; driver dependency approval is the next gate | 2026-12-10 |
 | D-21 | **T05 execution: Option P acquired as a probe only.** Both published SHA-256 values verified (tarball `4AB244F9…`, `libvulkan.a` `FF65A74B…`). The archive is an ICD, not a loader; an original loaderless dispatch was written. V01/V02 NRO `936C3CFB…` and memory-probe NRO `1BD75530…` are built and hashed. **No hardware run; no production integration; ADR 0003 still proposed.** Option A is pinned but blocked on an explicit prerequisite approval | 2026-12-11 |
 | D-22 | **HIL console harness prepared on the owner's SD card** (authorized). sys-autopilot 1.6.0 installed (archive digest matches GitHub's published value) with bearer auth; Atmosphère standalone GDB stub enabled on TCP 22225 after verifying the key in the 1.12.2 source (the shipped template no longer documents it); frozen probes deployed under `/switch/sssvnx-*` with hashes re-verified on the card. SysDVR v6.3 verified and **staged, not installed**: firmware is unknown offline and a display-path mismatch risks the boot. Restricted 17-tool MCP adapter + rollback script are project-local. No firmware, bootloader, clock or save data changed. **Nothing is hardware-verified yet** | 2026-12-11 |
+| D-23 | **Boot incident `2001-0132 (0x10801)` in `am` on FW 22.5.0.** No test NRO ran. Evidence preserved under `out/hil/incidents/boot-2001-0132/`. `0x10801` verified as kernel **LimitReached**. Leading hypothesis: **System Memory Pool 2 starvation from sys-autopilot 1.6.0** (4 MiB inner heap + 1 MiB installer chunk + BSS; NPDM `pool_partition: 2`), matching upstream issues #30/#28. The GDB stub is a weak candidate (Atmosphère #2834 blames `enable_htc`, which stayed disabled). **B00** restores the pre-install baseline: boot2 flag quarantined, `system_settings.ini` byte-identical to its pre-install hash. New policy: boot-affecting changes are serialized one at a time with a physical boot check. No CFW, firmware, bootloader or sysmodule removed | 2026-12-11 |
 
 ## Session log
 
@@ -86,6 +86,7 @@
 | 2026-12-11 | M03 | **V03/V04 fixtures:** 62 SPIR-V blobs and 28 declared descriptor sets parsed; 23 raster / 21 RSP storage-class ranges reproduced; 8,192-image array confirmed. Static only; hardware gated on V01/V02 |
 | 2026-12-11 | M03 | **ECC review:** `architect`, `cpp-reviewer`, `code-reviewer`; fixed a hardware-fatal `padUpdate(0)` call, a latent device-load null path, instance teardown, swapchain guards and memory-probe assertion quality |
 | 2026-12-11 | HIL | **Console harness prepared:** SD card identified (`D:`, FAT32) and provisioned after backup; sys-autopilot 1.6.0 installed (auth on); standalone GDB stub enabled on 22225 from 1.12.2 source evidence; three frozen probes deployed and hashed on-card; SysDVR v6.3 staged but deferred. Added restricted MCP adapter (`hil_switch_*`, 17 tools), CLI, deterministic image oracle, rollback dry-run 8/0, project skill + hardware-tester agent. **No hardware result** |
+| 2026-12-11 | HIL | **Boot incident:** first boot fataled `2001-0132 (0x10801)` in `am` on FW 22.5.0 before any test NRO. Fatal + crash reports recovered; `0x10801` verified LimitReached; leading cause sys-autopilot Pool 2 demand (upstream #30). **B00** applied: boot2 flag quarantined, settings restored byte-identical (`DC87C2CC…`), all other sysmodules unchanged, NRO hashes unchanged. Awaiting physical boot |
 
 ---
 

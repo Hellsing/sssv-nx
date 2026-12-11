@@ -116,6 +116,36 @@ attach → backtrace → detach succeeds.
 
 Attach only to project-owned test processes. Do not leave an app suspended.
 
+## Boot-affecting changes are serialized
+
+A sysmodule with `flags/boot2.flag` or a new `[atmosphere]` key changes the boot
+path. Never introduce two such changes in one transition: if the console fails,
+you cannot attribute the failure without another physical boot cycle.
+
+Required sequence for any new boot-time component:
+
+1. Record a known-good boot checkpoint (exact file hashes + a rollback).
+2. Assess resources before installing: NPDM `pool_partition`, heap size, large
+   `static` buffers, requested services, thread count. On firmware 22.x,
+   **System Memory Pool 2** is tight once several sysmodules are resident.
+3. Enable **one** component. Reboot physically. Record the result.
+4. Only then consider the next component.
+
+Interpreting a boot fatal:
+
+- `0x10801` / `2001-0132` is kernel **LimitReached**, not "out of RAM", and not
+  proof that the named process is the culprit. `am` and `hid` are common victims
+  because they create processes early.
+- Same module offsets across reports mean the same abort path, not necessarily
+  the same cause (compare Atmosphere #2834).
+- The sysmodule's own log surviving while another process fataled is evidence
+  that the sysmodule initialized, not that it is innocent: resource exhaustion
+  kills its neighbours.
+
+Recovery baseline: remove the startup flag (quarantine it, do not delete it),
+restore the settings file to its pre-install hash, verify byte-identity, and keep
+the installed files inert until the isolation experiment is decided.
+
 ## Evaluate
 
 Classify per capability, never in aggregate: status, screenshot, input, files,

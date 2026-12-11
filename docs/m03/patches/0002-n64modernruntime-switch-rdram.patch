@@ -1,0 +1,178 @@
+Modified source notice - GPL-3.0 section 5(a)
+=============================================
+
+This patch modifies N64ModernRuntime,
+https://github.com/N64Recomp/N64ModernRuntime, pinned at
+ca568b6ad79b9029d14077f0c3ffa757727c5559, which is licensed under the GNU
+General Public License, version 3. See LICENSES/GPL-3.0.txt.
+
+Modified by the SSSVRecomp-NX project, https://github.com/Hellsing/sssv-nx,
+on 2026-12-11. Changes: a Horizon-native RDRAM backing store (64 MiB
+physical, 16 MiB runtime floor, 48 MiB o1heap arena), the __SWITCH__ mem_size
+constant, explicit Horizon thread hooks, a renderer-initialisation exception
+path on the game-start thread, and joinable() guards for partial event-thread
+initialisation. The desktop branches are unchanged.
+
+Apply from the root of the pinned N64ModernRuntime checkout with:
+    git apply docs/m03/patches/0002-n64modernruntime-switch-rdram.patch
+diff --git a/librecomp/include/librecomp/addresses.hpp b/librecomp/include/librecomp/addresses.hpp
+index b1b50cb..ca27522 100644
+--- a/librecomp/include/librecomp/addresses.hpp
++++ b/librecomp/include/librecomp/addresses.hpp
+@@ -6,8 +6,18 @@
+ #include "recomp.h"
+ 
+ namespace recomp {
++#ifdef __SWITCH__
++    // Horizon build: the runtime is physically backed by a 64 MiB allocation
++    // (the hardware-validated T05a memory hypothesis). The guest still runs
++    // with the real 8 MiB RDRAM; the extra space covers the PI handles, the
++    // patch region and the recomp heap at 0x81000000 (~48 MiB arena).
++    // The desktop 512 MiB KSEG0 window and its 4 GiB guard reservation are not
++    // reproduced here; see docs/m03/t06/rdram-allocation.md.
++    constexpr size_t mem_size = 64ULL * 1024ULL * 1024ULL;
++#else
+     // 512GB (kseg0 size)
+     constexpr size_t mem_size = 512ULL * 1024ULL * 1024ULL;
++#endif
+     // 4GB (the full address space)
+     constexpr size_t allocation_size = 4096ULL * 1024ULL * 1024ULL;
+     // We need a place in rdram to hold the PI handles, so pick an address in extended rdram
+diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
+index 1200f77..002cf7d 100644
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -3,6 +3,7 @@
+ #include <cstring>
+ #include <memory>
+ #include <cmath>
++#include <exception>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <fstream>
+@@ -32,6 +33,12 @@
+ #    include <sys/mman.h>
+ #endif
+ 
++#if defined(__SWITCH__)
++// Project-owned Horizon RDRAM backing store (docs/m03/t06/rdram-allocation.md).
++extern "C" uint8_t* sssvnx_rdram_allocate(size_t size);
++extern "C" int sssvnx_rdram_release(uint8_t* ptr);
++#endif
++
+ #if defined(_WIN32)
+ #define PATHFMT "%ls"
+ #else
+@@ -707,6 +714,13 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
+             {
+                 if (!recomp::load_stored_rom(current_game.value())) {
+                     ultramodern::error_handling::message_box("Error opening stored ROM! Please restart this program.");
++#if defined(__SWITCH__)
++                    // The boot DMA dereferences the ROM vector unconditionally.
++                    // Fail closed instead of continuing into init() with an
++                    // empty image (T06 safety fix; desktop behaviour unchanged).
++                    game_status.store(GameStatus::None);
++                    return false;
++#endif
+                 }
+ 
+                 auto find_it = game_roms.find(current_game.value());
+@@ -840,7 +854,16 @@ void recomp::start(
+     // that initializes to zero. Protect the region above the memory size to catch accesses to invalid addresses.
+     uint8_t* rdram;
+     bool alloc_failed;
+-#ifdef _WIN32
++#if defined(__SWITCH__)
++    // Horizon has no mmap/mprotect. The project-owned allocator returns a
++    // physically backed, 4096-aligned, zeroed region of `mem_size` bytes.
++    // The desktop path reserves 4 GiB of address space and leaves everything
++    // above `mem_size` inaccessible; Horizon cannot reserve that guard range,
++    // so invalid guest addresses are diagnosed at the integration boundaries
++    // instead of faulting. See docs/m03/t06/rdram-allocation.md.
++    rdram = sssvnx_rdram_allocate(mem_size);
++    alloc_failed = (rdram == nullptr);
++#elif defined(_WIN32)
+     rdram = reinterpret_cast<uint8_t*>(VirtualAlloc(nullptr, allocation_size, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS));
+     DWORD old_protect = 0;
+     alloc_failed = (rdram == nullptr);
+@@ -877,7 +900,22 @@ void recomp::start(
+ 
+         ultramodern::set_native_thread_name("Game Start Thread");
+ 
++#if defined(__SWITCH__)
++        // init_events throws when the renderer fails to initialize. On Horizon
++        // an uncaught exception in this thread is a process abort, so report
++        // it through the normal exit path instead (the caller joins the event
++        // threads and frees RDRAM).
++        try {
++            ultramodern::preinit(rdram, window_handle);
++        }
++        catch (const std::exception& e) {
++            fprintf(stderr, "[Recomp] game start thread failed: %s\n", e.what());
++            exited.store(true);
++            return;
++        }
++#else
+         ultramodern::preinit(rdram, window_handle);
++#endif
+ 
+         recomp_context context{};
+ 
+@@ -901,7 +939,9 @@ void recomp::start(
+     
+     // Free rdram.
+     bool free_failed;
+-#ifdef _WIN32
++#if defined(__SWITCH__)
++    free_failed = (sssvnx_rdram_release(rdram) != 0);
++#elif defined(_WIN32)
+     // VirtualFree returns zero on failure.
+     free_failed = (VirtualFree(rdram, 0, MEM_RELEASE) == 0);
+ #else
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+index 090cc42..351c171 100644
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -618,10 +618,16 @@ void ultramodern::init_events(RDRAM_ARG ultramodern::renderer::WindowHandle wind
+ }
+ 
+ void ultramodern::join_event_threads() {
+-    events_context.sp.gfx_thread.join();
+-    events_context.vi.thread.join();
++    if (events_context.sp.gfx_thread.joinable()) {
++        events_context.sp.gfx_thread.join();
++    }
++    if (events_context.vi.thread.joinable()) {
++        events_context.vi.thread.join();
++    }
+ 
+     // Send a null RSP task to indicate that the RSP task thread should exit.
+     events_context.sp_task_queue.enqueue(nullptr);
+-    events_context.sp.task_thread.join();
++    if (events_context.sp.task_thread.joinable()) {
++        events_context.sp.task_thread.join();
++    }
+ }
+diff --git a/ultramodern/src/threads.cpp b/ultramodern/src/threads.cpp
+index 812c556..137ef88 100644
+--- a/ultramodern/src/threads.cpp
++++ b/ultramodern/src/threads.cpp
+@@ -133,6 +133,18 @@ void ultramodern::set_native_thread_priority(ThreadPriority pri) {
+     //         break;
+     // }
+ }
++#elif defined(__SWITCH__)
++// Horizon homebrew has no per-thread naming API and this port does not change
++// thread priorities or core affinity. Keep both hooks as explicit no-ops so
++// the Runtime's thread contract links and the policy (no clock/scheduler
++// changes) is visible in source.
++void ultramodern::set_native_thread_name(const std::string& name) {
++    (void)name;
++}
++
++void ultramodern::set_native_thread_priority(ThreadPriority pri) {
++    (void)pri;
++}
+ #elif defined(__APPLE__)
+ void ultramodern::set_native_thread_name(const std::string& name) {
+     if (name.length() > 15) {

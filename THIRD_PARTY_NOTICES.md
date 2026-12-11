@@ -3,7 +3,7 @@
 - **Status:** M0-3 record, created 2026-12-10
 - **Applies to:** `https://github.com/Hellsing/sssv-nx` at the commit that adds this file
 
-This repository publishes **original project material**, **two source patches**, and **one
+This repository publishes **original project material**, **four source patches**, and **one
 isolated MIT-licensed Vulkan test harness**. It contains no third-party game source tree. Nothing
 is copied from `SSSV_Recomp`, and no binary is published.
 
@@ -34,6 +34,30 @@ GPL-3.0:
 
 The patch reproduces upstream context lines solely so it can be applied; it conveys no
 `SSSV_Recomp` code.
+
+### 1.1a `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch`
+
+| Field | Value |
+|---|---|
+| Upstream | [`N64Recomp/N64ModernRuntime`](https://github.com/N64Recomp/N64ModernRuntime) |
+| Pin | `ca568b6ad79b9029d14077f0c3ffa757727c5559` (see [`docs/deps.lock.md`](docs/deps.lock.md) §2) |
+| License | **GPL-3.0** – [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt) |
+| Copyright | N64ModernRuntime contributors |
+| Modified by | SSSVRecomp-NX, **2026-12-11** |
+| Change | Horizon-native RDRAM allocation and `mem_size`, `__SWITCH__` thread hooks, a renderer-initialisation exception path, joinable guards, and a fail-closed stored-ROM load |
+| Notice | Carried in the patch header, per GPL-3.0 §5(a) |
+
+### 1.1b `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch`
+
+| Field | Value |
+|---|---|
+| Upstream | Nested `N64Recomp` tool copy inside N64ModernRuntime, [`N64Recomp/N64Recomp`](https://github.com/N64Recomp/N64Recomp) |
+| Pin | `2b6f05688de2abc7d86da5b4a89b84c2c6acbabe` |
+| License | **GPL-3.0** – [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt) |
+| Copyright | N64Recomp contributors |
+| Modified by | SSSVRecomp-NX, **2026-12-11** |
+| Change | `RECOMP_FUNC` is weak for GCC on `__SWITCH__` so recompiled patch functions interpose on the base functions; the non-Switch definition is unchanged. Only headers are used; the tool is not built |
+| Notice | Carried in the patch header, per GPL-3.0 §5(a) |
 
 ### 1.2 `docs/m02/0001-sdl-m-prefetch-clang22.patch`
 

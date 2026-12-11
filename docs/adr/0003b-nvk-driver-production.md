@@ -10,6 +10,13 @@
   [teardown review](../m03/t05/descriptor-teardown-review.md) ·
   [architect review](../m03/t05/adr-0003-architect-review.md)
 
+> **Post-closure status (2026-12-11, later the same day).** C7 is **CLOSED**
+> by the owner's physical-panel observation, and T05 is **CLOSED**; see
+> [`../m03/t05/closure-20261211.md`](../m03/t05/closure-20261211.md). The C7
+> row and the "T05 remains OPEN" wording below are historical. **This ADR
+> itself remains PROPOSED / not accepted**; C4 and every production gate listed
+> here are unchanged.
+
 ---
 
 ## Decision status

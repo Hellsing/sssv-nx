@@ -122,6 +122,9 @@ set(SSSVNX_LIBRECOMP_SRC
     "${SSSVNX_N64_RUNTIME}/thirdparty/miniz/miniz_tdef.c"
     "${SSSVNX_N64_RUNTIME}/thirdparty/miniz/miniz_tinfl.c"
     "${SSSVNX_N64_RUNTIME}/thirdparty/miniz/miniz_zip.c"
+    # Project-owned Horizon RDRAM backing store (T06a). recomp::start takes its
+    # __SWITCH__ branch and calls these functions instead of mmap/mprotect.
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/nx_rdram.cpp"
 )
 
 # miniz's upstream build generates this with GenerateExportHeader.
@@ -147,6 +150,8 @@ target_include_directories(sssvnx_librecomp PUBLIC
     "${SSSVNX_N64_RUNTIME}/N64Recomp/lib/fmt/include"
     "${SSSVNX_N64_RUNTIME}/N64Recomp/lib/tomlplusplus/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/compat"
+    "${DEVKITPRO}/libnx/include"
+    "${DEVKITPRO}/portlibs/switch/include"
 )
 target_compile_definitions(sssvnx_librecomp PRIVATE __SWITCH__ _GNU_SOURCE)
 target_compile_options(sssvnx_librecomp PRIVATE ${SSSVNX_ARCH_FLAGS} -O2 -g -Wno-unused-parameter)
@@ -170,3 +175,13 @@ add_custom_command(TARGET sssvnx-stub POST_BUILD
     COMMENT "Creating SSSVRecomp-NX NRO"
     VERBATIM
 )
+
+# -----------------------------------------------------------------------------
+# M03-T06: native SSSV application (local experimental artifact).
+# Enabled explicitly because it needs the staged RT64 tree, NVK SDK and the
+# locally generated game code.
+# -----------------------------------------------------------------------------
+option(SSSVNX_BUILD_GAME "Build the native SSSV game application (T06)" OFF)
+if(SSSVNX_BUILD_GAME)
+    add_subdirectory(game)
+endif()

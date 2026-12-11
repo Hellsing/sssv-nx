@@ -36,6 +36,23 @@ Every pin below was resolved by cloning the repository and reading the actual gi
 
 `lib/CellenseresSDK` is a launcher-only library (3D launcher, cgltf, launcher music, ~2,233 LOC). It is **not needed** by the Switch port.
 
+### 2.1 Local patches applied to the pinned runtime
+
+The pins above are unchanged. The Switch build compiles the pinned
+`N64ModernRuntime` checkout with three recorded project patches (the sibling
+checkout is the build source; the patches are the authoritative diff):
+
+| Patch | SHA-256 | Scope |
+|---|---|---|
+| `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` | `0D573EDB842E170AED99A13035240932B4CA53811DEF7AECF372D0AD155FEC72` | `WindowHandle`, POSIX semaphore branch, `_Exit` |
+| `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` | `24A10DEB1054DA1CF588C326D1422251D49F5E576B7FB6905288F331307E7A75` | Horizon RDRAM allocation, `mem_size` (64 MiB under `__SWITCH__`), thread hooks, renderer-failure join guards |
+| `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch` | `386F094D90B547D0CAC2DDD0F03EAFCE30FCA2B7F06B0ADABB2D14551D4C76E6` | `RECOMP_FUNC` weak on `__SWITCH__` so recompiled patch functions can interpose on the base functions (applies inside the nested `N64Recomp` tool copy; its headers are used, the tool is not built) |
+
+`0002` is required for T06; see
+[`m03/t06/rdram-allocation.md`](m03/t06/rdram-allocation.md). The desktop
+behaviour is unchanged: every new branch is either `__SWITCH__`-only or a
+`joinable()` guard that is true on desktop.
+
 ---
 
 ## 3. The RT64 fork — the pin that does not exist upstream

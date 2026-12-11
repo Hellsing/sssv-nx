@@ -89,16 +89,23 @@ scope the policy rather than remove it. Content audit of `42e8913`:
 - No `.z64` in any commit; top level is `docs/`, `rom/README.md`, `switch/`, `tools/`.
 - `switch/` and `tools/` are original code written for this project, with one
   recorded exception: the T05b Runtime adapter
-  (`switch/experiments/rt64-frame/src/runtime_adapter.cpp`) is adapted from
-  `RecompFrontend`'s `recompui/src/renderer/rt64_render_context.cpp`, whose root
-  licence is unrecorded. It is local experimental code; **do not push it
-  publicly** until the owner records a licence decision or the adapter is
-  rewritten clean-room against the GPL-3.0 Runtime interface and the MIT RT64
-  API.
-- Two upstream-derived artifacts, both recorded patches:
+  (`switch/experiments/rt64-frame/src/runtime_adapter.cpp`) and its T06
+  production-side copy (`switch/game/src/runtime_adapter.{h,cpp}`) are adapted
+  from `RecompFrontend`'s `recompui/src/renderer/rt64_render_context.cpp`,
+  whose root licence is unrecorded. They are local experimental code; **do not
+  push them publicly** until the owner records a licence decision or the
+  adapter is rewritten clean-room against the GPL-3.0 Runtime interface and the
+  MIT RT64 API.
+- Four upstream-derived artifacts, all recorded patches:
   `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` (3,170 B) against
-  **`N64ModernRuntime`, GPL-3.0**; and `docs/m02/0001-sdl-m-prefetch-clang22.patch` (1,246 B)
-  against **SDL2 2.26.3 headers, zlib**. Both are distributable under their upstream terms.
+  **`N64ModernRuntime`, GPL-3.0**;
+  `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` against the same
+  runtime (Horizon RDRAM allocation and safety guards);
+  `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch` against the
+  nested **`N64Recomp`, GPL-3.0** header copy; and
+  `docs/m02/0001-sdl-m-prefetch-clang22.patch` (1,246 B) against **SDL2 2.26.3
+  headers, zlib**. All are distributable under their upstream terms; headers
+  carry the dated modification notices.
 - No releases exist; GitHub detects no licence, which is correct: no licence has been granted for
   the original project material yet.
 
@@ -110,7 +117,7 @@ notices those licences require. Corrected as follows:
 | Obligation | Instrument |
 |---|---|
 | GPL-3.0 §4/§6 — recipients receive the licence text | [`LICENSES/GPL-3.0.txt`](../../LICENSES/GPL-3.0.txt) |
-| GPL-3.0 §5(a) — prominent modification notice with date | Header of `docs/m03/patches/0001-n64modernruntime-switch-guards.patch` |
+| GPL-3.0 §5(a) — prominent modification notice with date | Headers of `docs/m03/patches/0001-n64modernruntime-switch-guards.patch`, `0002-n64modernruntime-switch-rdram.patch` and `0003-n64recomp-switch-weak-functions.patch` |
 | zlib clause 2 — altered versions plainly marked | Headers of both patch files |
 | zlib clause 3 — notice not removed | [`LICENSES/Zlib.txt`](../../LICENSES/Zlib.txt), reproduced verbatim |
 | Component-level accuracy | [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) |

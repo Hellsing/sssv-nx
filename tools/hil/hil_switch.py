@@ -68,9 +68,12 @@ WRITE_PREFIXES = (
     "/switch/sssvnx-rt64-vk/",
     "/switch/sssvnx-perf/",
     "/switch/sssvnx-t05b/",
+    "/switch/sssvnx-game/",
 )
 
-READ_PREFIXES = WRITE_PREFIXES + (
+READ_PREFIXES = tuple(
+    prefix for prefix in WRITE_PREFIXES if prefix != "/switch/sssvnx-game/"
+) + (
     "/atmosphere/crash_reports/",
     "/atmosphere/fatal_reports/",
     "/atmosphere/fatal_errors/",
@@ -88,7 +91,15 @@ READ_FILES = (
     "/config/sys-autopilot/log.txt",
     "/config/sphaira/log.txt",
     "/config/sphaira/config.ini",
+    # T06 game folder: the run log and the NRO identity are readable; the ROM
+    # copy and save data are deliberately not (they are write-only).
+    "/switch/sssvnx-game/boot.log",
+    "/switch/sssvnx-game/sssvnx-game.nro",
 )
+
+# Never readable even under an approved prefix: ROM images and save data.
+DENY_READ_SUFFIXES = (".z64",)
+DENY_READ_PREFIXES = ("/switch/sssvnx-game/saves/",)
 
 # Never readable: the sysmodule config contains the bearer token.
 DENY_FILES = ("/config/sys-autopilot/config.ini", "/config/sys-autopilot/tokens.txt")
@@ -187,6 +198,10 @@ def check_remote_write(path: str) -> str:
 
 def check_remote_read(path: str) -> str:
     norm = _normalize_remote(path)
+    if norm.endswith(DENY_READ_SUFFIXES) or any(
+        norm.startswith(prefix) for prefix in DENY_READ_PREFIXES
+    ):
+        raise HilError(f"path is write-only (ROM or save data): {norm}")
     if norm in READ_FILES:
         return norm
     if any(norm.startswith(pfx) for pfx in READ_PREFIXES):
@@ -596,7 +611,9 @@ class SwitchClient:
         return data
 
     def hash_file(self, path: str, expected: str | None = None) -> dict:
-        norm = check_remote_read(path)
+        # A hash is metadata, not content. Allow it on any approved write path
+        # so an uploaded ROM can be verified without making its bytes readable.
+        norm = check_remote_write(path)
         q = "/files/hash?path=" + urllib.parse.quote(norm, safe="/")
         if expected:
             q += "&expected=" + urllib.parse.quote(expected)

@@ -22,6 +22,15 @@
   rewritten. deko3d stays as the contingency. This supersession does not extend
   to driver provenance, distribution or production readiness.
 
+> **Post-closure status (2026-12-11, later the same day).** T05 is **CLOSED**.
+> C7 was satisfied by the owner's physical-panel observation of the frozen
+> textured artifact `AC0742F5…` (approximately 2-3 seconds, run
+> `t05c-panel-observe-20261211-2032`). The C7 rows, the acceptance paragraph
+> and the "C7 remains PARTIAL / T05 OPEN" wording below record the state **at
+> acceptance time** and are retained as history. They are superseded by
+> [`../m03/t05/closure-20261211.md`](../m03/t05/closure-20261211.md). The
+> acceptance predicate and the route decision are unchanged.
+
 ---
 
 ## Context

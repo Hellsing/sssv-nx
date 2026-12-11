@@ -1,0 +1,36 @@
+Modified source notice - GPL-3.0 section 5(a)
+=============================================
+
+This patch modifies the nested N64Recomp tool copy inside N64ModernRuntime,
+https://github.com/N64Recomp/N64Recomp, pinned at
+2b6f05688de2abc7d86da5b4a89b84c2c6acbabe (GPL-3.0). Only its headers are used
+by the runtime build; the tool itself is not built for Horizon.
+
+Modified by the SSSVRecomp-NX project, https://github.com/Hellsing/sssv-nx,
+on 2026-12-11. Changes: make RECOMP_FUNC weak for GCC on __SWITCH__ so the
+recompiled SSSV patch functions can interpose on the base functions, matching
+the clang desktop build's weak attribute. The non-Switch definition is
+unchanged.
+
+Apply from the root of the nested N64Recomp checkout with:
+    git apply docs/m03/patches/0003-n64recomp-switch-weak-functions.patch
+diff --git a/include/recomp.h b/include/recomp.h
+index 73f3e73..4e1f996 100644
+--- a/include/recomp.h
++++ b/include/recomp.h
+@@ -27,7 +27,15 @@
+     // Use GCC's attribute for disabling inter-procedural optimizations. Also enable the rounding-math compiler flag to disable
+     // constant folding so that arithmetic respects the floating point environment. This is needed because gcc doesn't implement
+     // any FENV_ACCESS pragma.
++#if defined(__SWITCH__)
++    // Horizon: generated base functions and their recompiled patch replacements
++    // are linked into one program. The patch versions must be able to
++    // interpose, exactly as the weak RECOMP_FUNC does for the clang desktop
++    // build. The patch archive is linked first so its definition is selected.
++    #define RECOMP_FUNC __attribute__((noipa, optimize("rounding-math"), weak))
++#else
+     #define RECOMP_FUNC __attribute__((noipa, optimize("rounding-math")))
++#endif
+ 
+     // There's no FENV_ACCESS pragma in gcc, so this can be empty.
+     #define SET_FENV_ACCESS()

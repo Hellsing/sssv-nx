@@ -1,0 +1,499 @@
+// SSSVRecomp-NX 2026-12-11 (T06c) - Horizon RendererContext implementation.
+// See runtime_adapter.h for the provenance/publication gate.
+
+#include "runtime_adapter.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+
+#include "gbi/rt64_gbi_f3dex.h"
+#include "gbi/rt64_gbi_rdp.h"
+#include "gbi/rt64_gbi_s2d.h"
+#include "gbi/rt64_gbi_s2dex.h"
+#include "hle/rt64_application.h"
+#include "hle/rt64_interpreter.h"
+#include "render/rt64_raster_shader_cache.h"
+#include "shared/rt64_f3d_defines.h"
+
+// After the RT64 headers: switch.h pulls sys/select.h, which would shadow
+// hlslpp's select in shared/rt64_hlsl.h.
+#include <switch.h>
+
+#include "ultramodern/config.hpp"
+#include "ultramodern/ultramodern.hpp"
+
+extern "C" void sssvnx_log(const char *format, ...);
+
+// T06 stage markers implemented by main.cpp. The renderer calls these from
+// real construction and display-list call sites.
+extern "C" void sssvnx_stage(const char *name);
+extern "C" void sssvnx_stage_failure(const char *name);
+
+namespace sssvnx {
+    namespace {
+        constexpr const char *kConfigPath = "sdmc:/switch/sssvnx-game";
+
+        uint8_t g_dmem[0x1000];
+        uint8_t g_imem[0x1000];
+
+        // RT64's State writes MI_INTR and stores the DPC register addresses.
+        // They are renderer-private at this pin; no Runtime symbol provides
+        // them. Stable storage is mandatory: State::spInterrupt does a null
+        // write otherwise.
+        uint32_t g_miIntr = 0;
+        uint32_t g_dpcStart = 0;
+        uint32_t g_dpcEnd = 0;
+        uint32_t g_dpcCurrent = 0;
+        uint32_t g_dpcStatus = 0;
+        uint32_t g_dpcClock = 0;
+        uint32_t g_dpcBufBusy = 0;
+        uint32_t g_dpcPipeBusy = 0;
+        uint32_t g_dpcTmem = 0;
+
+        // Upstream RT64Context passes a no-op here too. Completion in the real
+        // Runtime contract is delivered by events.cpp around send_dl, not by
+        // this poll.
+        void RuntimeCheckInterrupts() {
+        }
+
+        // Game-specific unknown-ucode policy from the pinned SSSV frontend
+        // (src/main/main.cpp RT64CompatContext). SSSV's real graphics tasks can
+        // carry a ucode image RT64's hash table does not recognize; the
+        // frontend defaults that path to F3DEX and selects S2D/S2DEX when the
+        // embedded ucode name says so. This is not the T05b synthetic GBI
+        // fixture and it is not a user-selectable override.
+        enum class UnknownGBIFallback { None, F3DEX, S2D, S2DEX };
+
+        const char *FallbackName(UnknownGBIFallback fallback) {
+            switch (fallback) {
+                case UnknownGBIFallback::F3DEX: return "F3DEX";
+                case UnknownGBIFallback::S2D: return "S2D";
+                case UnknownGBIFallback::S2DEX: return "S2DEX";
+                default: return "None";
+            }
+        }
+
+        std::string ReadUcodeName(uint8_t *rdram, uint32_t data_address) {
+            if (rdram == nullptr) {
+                return {};
+            }
+
+            constexpr uint32_t kRdramMask = 0x7FFFFF;
+            constexpr size_t kReadSize = 0x800;
+            std::array<uint8_t, kReadSize> segment{};
+            for (size_t i = 0; i < kReadSize; i++) {
+                const uint32_t address = (data_address + static_cast<uint32_t>(i)) & kRdramMask;
+                segment[i] = rdram[address ^ 0x3];
+            }
+
+            static const uint8_t kPattern[] = "RSP";
+            auto *begin = segment.data();
+            auto *end = begin + segment.size();
+            auto *found = std::search(begin, end, kPattern, kPattern + sizeof(kPattern) - 1);
+            if (found == end) {
+                return {};
+            }
+
+            size_t length = 0;
+            while ((found + length) < end) {
+                const uint8_t c = found[length];
+                if (c <= 0x0A || c > 0x7E) {
+                    break;
+                }
+                length++;
+            }
+            if (length == 0) {
+                return {};
+            }
+            return std::string(reinterpret_cast<const char *>(found), length);
+        }
+
+        UnknownGBIFallback GetUnknownGbiFallback(uint8_t *rdram, const OSTask *task) {
+            if ((task == nullptr) || (task->t.type != M_GFXTASK)) {
+                return UnknownGBIFallback::None;
+            }
+
+            const std::string ucode_name = ReadUcodeName(rdram, task->t.ucode_data & 0x3FFFFFF);
+            if (ucode_name.find("F3DTEX/A") != std::string::npos) {
+                return UnknownGBIFallback::F3DEX;
+            }
+            if ((ucode_name.find("F3DEX") != std::string::npos) ||
+                (ucode_name.find("F3D") != std::string::npos)) {
+                return UnknownGBIFallback::F3DEX;
+            }
+            if ((ucode_name.find("S2D") != std::string::npos) &&
+                (ucode_name.find("S2DEX") == std::string::npos)) {
+                return UnknownGBIFallback::S2D;
+            }
+            if (ucode_name.find("S2DEX") != std::string::npos) {
+                return UnknownGBIFallback::S2DEX;
+            }
+            return UnknownGBIFallback::None;
+        }
+
+        void ApplyUnknownGbiFallback(RT64::Application *app, UnknownGBIFallback fallback) {
+            if ((app == nullptr) || (app->interpreter == nullptr)) {
+                return;
+            }
+
+            auto &unknown_gbi = app->interpreter->gbiManager.gbiCache[static_cast<uint32_t>(RT64::GBIUCode::Unknown)];
+            unknown_gbi = RT64::GBI{};
+
+            switch (fallback) {
+                case UnknownGBIFallback::F3DEX:
+                    unknown_gbi.ucode = RT64::GBIUCode::F3DEX;
+                    RT64::GBI_RDP::setup(&unknown_gbi, true);
+                    RT64::GBI_F3DEX::setup(&unknown_gbi);
+                    break;
+                case UnknownGBIFallback::S2D:
+                    unknown_gbi.ucode = RT64::GBIUCode::S2D;
+                    RT64::GBI_RDP::setup(&unknown_gbi, true);
+                    RT64::GBI_S2D::setup(&unknown_gbi);
+                    break;
+                case UnknownGBIFallback::S2DEX:
+                    unknown_gbi.ucode = RT64::GBIUCode::S2DEX;
+                    RT64::GBI_RDP::setup(&unknown_gbi, true);
+                    RT64::GBI_S2DEX::setup(&unknown_gbi);
+                    break;
+                case UnknownGBIFallback::None:
+                default:
+                    break;
+            }
+        }
+
+        RT64::UserConfiguration::AspectRatio toRt64(ultramodern::renderer::AspectRatio option) {
+            switch (option) {
+                case ultramodern::renderer::AspectRatio::Original: return RT64::UserConfiguration::AspectRatio::Original;
+                case ultramodern::renderer::AspectRatio::Expand: return RT64::UserConfiguration::AspectRatio::Expand;
+                case ultramodern::renderer::AspectRatio::Manual: return RT64::UserConfiguration::AspectRatio::Manual;
+                default: return RT64::UserConfiguration::AspectRatio::Original;
+            }
+        }
+
+        RT64::UserConfiguration::Antialiasing toRt64(ultramodern::renderer::Antialiasing option) {
+            switch (option) {
+                case ultramodern::renderer::Antialiasing::None: return RT64::UserConfiguration::Antialiasing::None;
+                case ultramodern::renderer::Antialiasing::MSAA2X: return RT64::UserConfiguration::Antialiasing::MSAA2X;
+                case ultramodern::renderer::Antialiasing::MSAA4X: return RT64::UserConfiguration::Antialiasing::MSAA4X;
+                case ultramodern::renderer::Antialiasing::MSAA8X: return RT64::UserConfiguration::Antialiasing::MSAA8X;
+                default: return RT64::UserConfiguration::Antialiasing::None;
+            }
+        }
+
+        RT64::UserConfiguration::RefreshRate toRt64(ultramodern::renderer::RefreshRate option) {
+            switch (option) {
+                case ultramodern::renderer::RefreshRate::Original: return RT64::UserConfiguration::RefreshRate::Original;
+                case ultramodern::renderer::RefreshRate::Display: return RT64::UserConfiguration::RefreshRate::Display;
+                case ultramodern::renderer::RefreshRate::Manual: return RT64::UserConfiguration::RefreshRate::Manual;
+                default: return RT64::UserConfiguration::RefreshRate::Original;
+            }
+        }
+
+        RT64::UserConfiguration::InternalColorFormat toRt64(ultramodern::renderer::HighPrecisionFramebuffer option) {
+            switch (option) {
+                case ultramodern::renderer::HighPrecisionFramebuffer::Off: return RT64::UserConfiguration::InternalColorFormat::Standard;
+                case ultramodern::renderer::HighPrecisionFramebuffer::On: return RT64::UserConfiguration::InternalColorFormat::High;
+                case ultramodern::renderer::HighPrecisionFramebuffer::Auto: return RT64::UserConfiguration::InternalColorFormat::Automatic;
+                default: return RT64::UserConfiguration::InternalColorFormat::Standard;
+            }
+        }
+
+        ultramodern::renderer::SetupResult mapSetupResult(RT64::Application::SetupResult result) {
+            switch (result) {
+                case RT64::Application::SetupResult::Success: return ultramodern::renderer::SetupResult::Success;
+                case RT64::Application::SetupResult::DynamicLibrariesNotFound: return ultramodern::renderer::SetupResult::DynamicLibrariesNotFound;
+                case RT64::Application::SetupResult::InvalidGraphicsAPI: return ultramodern::renderer::SetupResult::InvalidGraphicsAPI;
+                case RT64::Application::SetupResult::GraphicsAPINotFound: return ultramodern::renderer::SetupResult::GraphicsAPINotFound;
+                case RT64::Application::SetupResult::GraphicsDeviceNotFound: return ultramodern::renderer::SetupResult::GraphicsDeviceNotFound;
+            }
+            return ultramodern::renderer::SetupResult::GraphicsDeviceNotFound;
+        }
+
+        ultramodern::renderer::GraphicsApi mapGraphicsApi(RT64::UserConfiguration::GraphicsAPI api) {
+            switch (api) {
+                case RT64::UserConfiguration::GraphicsAPI::D3D12: return ultramodern::renderer::GraphicsApi::D3D12;
+                case RT64::UserConfiguration::GraphicsAPI::Vulkan: return ultramodern::renderer::GraphicsApi::Vulkan;
+                case RT64::UserConfiguration::GraphicsAPI::Metal: return ultramodern::renderer::GraphicsApi::Metal;
+                default: return ultramodern::renderer::GraphicsApi::Auto;
+            }
+        }
+
+        void setApplicationUserConfig(RT64::Application *application, const ultramodern::renderer::GraphicsConfig &config) {
+            switch (config.res_option) {
+                default:
+                case ultramodern::renderer::Resolution::Auto:
+                    application->userConfig.resolution = RT64::UserConfiguration::Resolution::WindowIntegerScale;
+                    application->userConfig.downsampleMultiplier = 1;
+                    break;
+                case ultramodern::renderer::Resolution::Original:
+                    application->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
+                    application->userConfig.resolutionMultiplier = (config.ds_option > 1) ? config.ds_option : 1;
+                    application->userConfig.downsampleMultiplier = (config.ds_option > 1) ? config.ds_option : 1;
+                    break;
+                case ultramodern::renderer::Resolution::Original2x:
+                    application->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
+                    application->userConfig.resolutionMultiplier = 2.0 * ((config.ds_option > 1) ? config.ds_option : 1);
+                    application->userConfig.downsampleMultiplier = (config.ds_option > 1) ? config.ds_option : 1;
+                    break;
+            }
+
+            switch (config.hr_option) {
+                default:
+                case ultramodern::renderer::HUDRatioMode::Original:
+                    application->userConfig.extAspectRatio = RT64::UserConfiguration::AspectRatio::Original;
+                    break;
+                case ultramodern::renderer::HUDRatioMode::Clamp16x9:
+                    application->userConfig.extAspectRatio = RT64::UserConfiguration::AspectRatio::Manual;
+                    application->userConfig.extAspectTarget = 16.0 / 9.0;
+                    break;
+                case ultramodern::renderer::HUDRatioMode::Full:
+                    application->userConfig.extAspectRatio = RT64::UserConfiguration::AspectRatio::Expand;
+                    break;
+            }
+
+            application->userConfig.aspectRatio = toRt64(config.ar_option);
+            application->userConfig.antialiasing = toRt64(config.msaa_option);
+            application->userConfig.refreshRate = toRt64(config.rr_option);
+            application->userConfig.refreshRateTarget = config.rr_manual_value;
+            application->userConfig.internalColorFormat = toRt64(config.hpfb_option);
+            application->userConfig.displayBuffering = RT64::UserConfiguration::DisplayBuffering::Triple;
+        }
+    }
+
+    SwitchRT64Context::SwitchRT64Context(uint8_t *rdram_, ultramodern::renderer::WindowHandle windowHandle,
+                                         bool developerMode)
+        : rdram(rdram_) {
+        static uint8_t dummyRomHeader[0x40] = {};
+
+        RT64::Application::Core appCore = {};
+        appCore.window = (windowHandle.window != nullptr) ? static_cast<NWindow *>(windowHandle.window) : nwindowGetDefault();
+        appCore.checkInterrupts = RuntimeCheckInterrupts;
+        appCore.HEADER = dummyRomHeader;
+        appCore.RDRAM = rdram_;
+        appCore.DMEM = g_dmem;
+        appCore.IMEM = g_imem;
+        appCore.MI_INTR_REG = &g_miIntr;
+        appCore.DPC_START_REG = &g_dpcStart;
+        appCore.DPC_END_REG = &g_dpcEnd;
+        appCore.DPC_CURRENT_REG = &g_dpcCurrent;
+        appCore.DPC_STATUS_REG = &g_dpcStatus;
+        appCore.DPC_CLOCK_REG = &g_dpcClock;
+        appCore.DPC_BUFBUSY_REG = &g_dpcBufBusy;
+        appCore.DPC_PIPEBUSY_REG = &g_dpcPipeBusy;
+        appCore.DPC_TMEM_REG = &g_dpcTmem;
+
+        // The Runtime owns these registers; the renderer binds to them.
+        ultramodern::renderer::ViRegs *vi = ultramodern::renderer::get_vi_regs();
+        appCore.VI_STATUS_REG = &vi->VI_STATUS_REG;
+        appCore.VI_ORIGIN_REG = &vi->VI_ORIGIN_REG;
+        appCore.VI_WIDTH_REG = &vi->VI_WIDTH_REG;
+        appCore.VI_INTR_REG = &vi->VI_INTR_REG;
+        appCore.VI_V_CURRENT_LINE_REG = &vi->VI_V_CURRENT_LINE_REG;
+        appCore.VI_TIMING_REG = &vi->VI_TIMING_REG;
+        appCore.VI_V_SYNC_REG = &vi->VI_V_SYNC_REG;
+        appCore.VI_H_SYNC_REG = &vi->VI_H_SYNC_REG;
+        appCore.VI_LEAP_REG = &vi->VI_LEAP_REG;
+        appCore.VI_H_START_REG = &vi->VI_H_START_REG;
+        appCore.VI_V_START_REG = &vi->VI_V_START_REG;
+        appCore.VI_V_BURST_REG = &vi->VI_V_BURST_REG;
+        appCore.VI_X_SCALE_REG = &vi->VI_X_SCALE_REG;
+        appCore.VI_Y_SCALE_REG = &vi->VI_Y_SCALE_REG;
+
+        RT64::ApplicationConfiguration appConfig;
+        appConfig.detectDataPath = false;
+        appConfig.dataPath = kConfigPath;
+        appConfig.useConfigurationFile = false;
+
+        sssvnx_log("[renderer] constructing RT64::Application");
+        app = std::make_unique<RT64::Application>(appCore, appConfig);
+        sssvnx_log("[renderer] RT64::Application constructed; setup begin");
+
+        const ultramodern::renderer::GraphicsConfig &config = ultramodern::renderer::get_graphics_config();
+        setApplicationUserConfig(app.get(), config);
+        app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Vulkan;
+        app->userConfig.developerMode = developerMode;
+        app->userConfig.filtering = RT64::UserConfiguration::Filtering::Nearest;
+        // Deterministic baseline: Original scale, Standard colour, no MSAA.
+        // Inheriting the runtime config's enum zero values would select
+        // Automatic colour instead.
+        app->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
+        app->userConfig.resolutionMultiplier = 1;
+        app->userConfig.downsampleMultiplier = 1;
+        app->userConfig.antialiasing = RT64::UserConfiguration::Antialiasing::None;
+        app->userConfig.internalColorFormat = RT64::UserConfiguration::InternalColorFormat::Standard;
+        app->userConfig.displayBuffering = RT64::UserConfiguration::DisplayBuffering::Triple;
+        // Same two RT64 HLE baseline switches the pinned frontend sets for every
+        // launch (not user-facing enhancements).
+        app->enhancementConfig.f3dex.forceBranch = true;
+        app->enhancementConfig.textureLOD.scale = true;
+
+        sssvnx_log("[renderer] create RendererContext window=%p developer=%d api=%d",
+            (void *)windowHandle.window, developerMode ? 1 : 0, int(app->userConfig.graphicsAPI));
+
+        sssvnx_log("[renderer] Application::setup begin");
+        setup_result = mapSetupResult(app->setup(0));
+        chosen_api = mapGraphicsApi(app->chosenGraphicsAPI);
+        sssvnx_log("[renderer] Application::setup result=%d api=%d app=%p device=%p swapchain=%p",
+            int(setup_result), int(chosen_api), (void *)app.get(), (void *)app->device.get(), (void *)app->swapChain.get());
+
+        if (setup_result != ultramodern::renderer::SetupResult::Success) {
+            sssvnx_stage_failure("renderer-setup");
+            app->end();
+            app.reset();
+            return;
+        }
+
+        sssvnx_stage("renderer-ready");
+        app->setFullScreen(true);
+    }
+
+    SwitchRT64Context::~SwitchRT64Context() {
+        shutdown();
+    }
+
+    bool SwitchRT64Context::valid() {
+        return app != nullptr;
+    }
+
+    ultramodern::renderer::SetupResult SwitchRT64Context::get_setup_result() const {
+        return setup_result;
+    }
+
+    ultramodern::renderer::GraphicsApi SwitchRT64Context::get_chosen_api() const {
+        return chosen_api;
+    }
+
+    bool SwitchRT64Context::update_config(const ultramodern::renderer::GraphicsConfig &old_config,
+                                          const ultramodern::renderer::GraphicsConfig &new_config) {
+        if (old_config == new_config) {
+            return false;
+        }
+        if (app == nullptr) {
+            return false;
+        }
+
+        setApplicationUserConfig(app.get(), new_config);
+        const bool resolutionChanged = new_config.res_option != old_config.res_option;
+        const bool aspectChanged = new_config.ar_option != old_config.ar_option;
+        const bool downsampleChanged = new_config.ds_option != old_config.ds_option;
+        const bool msaaChanged = new_config.msaa_option != old_config.msaa_option;
+        app->updateUserConfig(resolutionChanged || aspectChanged || downsampleChanged || msaaChanged);
+        if (msaaChanged) {
+            app->updateMultisampling();
+        }
+        return true;
+    }
+
+    void SwitchRT64Context::enable_instant_present() {
+        if (app == nullptr) {
+            return;
+        }
+        app->enhancementConfig.presentation.mode = RT64::EnhancementConfiguration::Presentation::Mode::PresentEarly;
+        app->updateEnhancementConfig();
+    }
+
+    void SwitchRT64Context::send_dl(const OSTask *task) {
+        if ((app == nullptr) || (task == nullptr)) {
+            taskFailures++;
+            sssvnx_stage_failure("send-dl-without-app-or-task");
+            sssvnx_log("[renderer] FAIL: send_dl without app or task");
+            return;
+        }
+
+        static std::atomic<bool> first_task{true};
+        if (first_task.exchange(false)) {
+            sssvnx_stage("first-send-dl");
+        }
+
+        const uint32_t ucode = uint32_t(task->t.ucode & 0x3FFFFFF);
+        const uint32_t ucodeData = uint32_t(task->t.ucode_data & 0x3FFFFFF);
+        const uint32_t dataPointer = uint32_t(task->t.data_ptr & 0x3FFFFFF);
+        sssvnx_log("[renderer] send_dl type=%u ucode=%08X ucode_data=%08X data=%08X size=%u cached=%08X/%08X gbi=%p",
+            uint32_t(task->t.type), ucode, ucodeData, dataPointer, uint32_t(task->t.data_size),
+            app->interpreter->UCode.textAddress, app->interpreter->UCode.dataAddress, (void *)app->interpreter->hleGBI);
+
+        if (task->t.type == M_GFXTASK) {
+            UnknownGBIFallback fallback = GetUnknownGbiFallback(rdram, task);
+            if (fallback == UnknownGBIFallback::None) {
+                // SSSV's desktop frontend defaults the Unknown ucode path to
+                // F3DEX; preserve that game-specific policy.
+                fallback = UnknownGBIFallback::F3DEX;
+            }
+            if (static_cast<uint32_t>(fallback) != activeFallback) {
+                ApplyUnknownGbiFallback(app.get(), fallback);
+                activeFallback = static_cast<uint32_t>(fallback);
+                sssvnx_log("[ucode] unknown-ucode compatibility fallback -> %s", FallbackName(fallback));
+            }
+        }
+
+        app->state->rsp->reset();
+        app->interpreter->loadUCodeGBI(ucode, ucodeData, true);
+        if (app->interpreter->hleGBI == nullptr) {
+            taskFailures++;
+            sssvnx_stage_failure("microcode-not-found");
+            sssvnx_log("[renderer] FAIL: microcode selection produced no HLE GBI");
+            return;
+        }
+
+        app->processDisplayLists(app->core.RDRAM, dataPointer, 0, true);
+    }
+
+    void SwitchRT64Context::send_dummy_workload(uint32_t fb_address) {
+        if (app == nullptr) {
+            return;
+        }
+        app->state->listProcessBegin();
+        app->state->rdp->setColorImage(G_IM_FMT_RGBA, G_IM_SIZ_16b, 320, fb_address);
+        app->state->rdp->setOtherMode(0x382C30, 0);
+        app->state->rdp->fillRect(0, 0, 320 << 2, 240 << 2);
+        app->state->fullSync();
+        app->state->listProcessEnd();
+    }
+
+    void SwitchRT64Context::update_screen() {
+        if (app == nullptr) {
+            return;
+        }
+        app->updateScreen();
+    }
+
+    void SwitchRT64Context::shutdown() {
+        if (app != nullptr) {
+            sssvnx_log("[renderer] shutdown begin app=%p", (void *)app.get());
+            app->end();
+            app.reset();
+            sssvnx_log("[renderer] shutdown end");
+        }
+    }
+
+    uint32_t SwitchRT64Context::get_display_framerate() const {
+        if ((app == nullptr) || (app->presentQueue == nullptr)) {
+            return 60;
+        }
+        return app->presentQueue->ext.sharedResources->swapChainRate;
+    }
+
+    float SwitchRT64Context::get_resolution_scale() const {
+        constexpr int ReferenceHeight = 240;
+        if ((app == nullptr) || (app->sharedQueueResources == nullptr)) {
+            return 1.0f;
+        }
+        switch (app->userConfig.resolution) {
+            case RT64::UserConfiguration::Resolution::WindowIntegerScale:
+                if (app->sharedQueueResources->swapChainHeight > 0) {
+                    return std::max(float((app->sharedQueueResources->swapChainHeight + ReferenceHeight - 1) / ReferenceHeight), 1.0f);
+                }
+                return 1.0f;
+            case RT64::UserConfiguration::Resolution::Manual:
+                return float(app->userConfig.resolutionMultiplier);
+            case RT64::UserConfiguration::Resolution::Original:
+            default:
+                return 1.0f;
+        }
+    }
+}

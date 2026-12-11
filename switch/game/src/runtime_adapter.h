@@ -1,0 +1,55 @@
+// SSSVRecomp-NX 2026-12-11 (T06c) - Horizon RendererContext.
+//
+// Adapts the pinned upstream RendererContext implementation
+// (RecompFrontend/recompui/src/renderer/rt64_render_context.cpp) to Horizon and
+// to the native SSSV bootstrap. RecompUI, CellenseresSDK, the launcher, texture
+// packs and the T05b fixture accessors are removed. The object is created and
+// destroyed on the Runtime graphics thread and never owns RDRAM.
+//
+// Publication gate: the implementation is adapted from a repository with no
+// root licence file. All commits stay local until the owner records a licence
+// decision or this file is rewritten clean-room.
+
+#pragma once
+
+#include <cstdint>
+#include <memory>
+
+#include "ultramodern/renderer_context.hpp"
+
+namespace RT64 {
+    struct Application;
+}
+
+namespace sssvnx {
+    class SwitchRT64Context final : public ultramodern::renderer::RendererContext {
+        public:
+            SwitchRT64Context(uint8_t *rdram, ultramodern::renderer::WindowHandle windowHandle,
+                              bool developerMode);
+            ~SwitchRT64Context() override;
+
+            bool valid() override;
+            ultramodern::renderer::SetupResult get_setup_result() const override;
+            ultramodern::renderer::GraphicsApi get_chosen_api() const override;
+
+            bool update_config(const ultramodern::renderer::GraphicsConfig &old_config,
+                               const ultramodern::renderer::GraphicsConfig &new_config) override;
+
+            void enable_instant_present() override;
+            void send_dl(const OSTask *task) override;
+            void send_dummy_workload(uint32_t fb_address) override;
+            void update_screen() override;
+            void shutdown() override;
+            uint32_t get_display_framerate() const override;
+            float get_resolution_scale() const override;
+
+            // Diagnostics only; the Runtime contract never calls these.
+            uint32_t task_failures() const { return taskFailures; }
+
+        private:
+            std::unique_ptr<RT64::Application> app;
+            uint8_t *rdram = nullptr;
+            uint32_t taskFailures = 0;
+            uint32_t activeFallback = 0; // 0=None, 1=F3DEX, 2=S2D, 3=S2DEX
+    };
+}

@@ -1,7 +1,7 @@
 # M03 — ARM64 compile with a stub entrypoint
 
 - **State:** `ACTIVE` — T05 **CLOSED 2026-12-11**; **T06 ACTIVE** (scope amended for the native game integration smoke test)
-- **Gate type:** cross-compile + link map + symbol audit (no execution)
+- **Gate type:** cross-compile + link map + symbol audit for T02–T05. **T06 adds an owner-authorized integration smoke test** (T06-D1..D4): the real generated entrypoint executes on hardware, bounded to the startup path. This is not full execution/M04 acceptance.
 - **Owner:** agent for T01–T06; user for T04 decision and T07 acceptance
 
 ---
@@ -13,7 +13,11 @@ compile and **link for aarch64**, with a stub entrypoint, before any attempt to 
 Execution is M04. This is the cheapest place to discover that a library assumes Windows, a
 renderer backend is missing, or a symbol cannot be overridden.
 
-M03 touches **no game code**. It produces a linkable Switch binary whose entrypoint is a stub.
+M03 originally touched **no game code**. The owner's 2026-12-11 T06 scope amendment
+(T06-D1..D4, PROGRESS D-48) carves out a bounded **integration smoke test**:
+link the real locally generated SSSV functions, execute the real entrypoint, and
+attempt the first game-generated graphics task/frame. Full gameplay, M04
+bring-up and M05 renderer comparison remain out of scope and `PENDING`.
 
 ---
 
@@ -89,7 +93,7 @@ SSSVRecompiled.nro / .elf
 | T03 | `ultramodern` + `librecomp` compile for aarch64 | T02 | **done** |
 | T04 | RT64 × `plume_deko3d` interface decision | T01/T03 | **done** — ADR 0002 accepted (D-16) |
 | T05 | Renderer feasibility gate (Vulkan route) | T04 | **DONE / CLOSED 2026-12-11** — [closure record](../m03/t05/closure-20261211.md) |
-| T06 | Full native application: link, bootstrap, game entrypoint, first game frame | T03/T05 | **ACTIVE 2026-12-11** — scope amended by owner; T06a-T06e below |
+| T06 | Integration smoke test: link, bootstrap, real entrypoint, first graphics-task/frame attempt | T03/T05 | **ACTIVE 2026-12-11** — scope amended by owner; T06a-T06e below |
 | T07 | Docs, corrections, closure | all | user accepts |
 
 ---
@@ -486,15 +490,17 @@ or performance work, and M04 remains `PENDING`.
 | T06b | Full application link | Locally generated SSSV functions + `librecomp` + `ultramodern` + RSP support + `SwitchRT64Context` + pinned RT64/Plume + loaderless volk + Option P NVK; real symbols in the final ARM64 ELF |
 | T06c | Native bootstrap | Minimal libnx application-mode bootstrap: config path, ROM registration/validation/load, Runtime callbacks, VI readiness, `recomp::start` + `start_game`, controlled shutdown. Isolated project save path; no user save overwrite |
 | T06d | Execute the real entrypoint | nxlink deploy with trace points at real call sites: Runtime init, RDRAM allocation, ROM validation, game registration, overlay/section init, `start_game`, generated entrypoint entry, first game thread progression |
-| T06e | First game graphics task and frame attempt | Real `OSTask` through the Runtime/RT64 path; real microcode identification; display-list processing; present/readback; first game-generated frame attempt against the desktop baseline |
+| T06e | First game graphics task and frame attempt | Real `OSTask` through the Runtime/RT64 path; real microcode identification; display-list processing; present/readback; first game-generated frame **attempt**. Desktop-baseline renderer comparison is M05, not T06 |
 
 **Acceptance (amended).** The real generated SSSV functions are present in the
 final ARM64 ELF; the native NRO starts in application mode and reaches
 `recomp::start`; the RDRAM allocation succeeds and its invariants are verified;
 the real ROM is validated locally and loaded; the real generated entrypoint
 executes; and the earliest achieved stage among "first game graphics task" and
-"first game frame" is recorded with the exact earliest blocker if not reached.
-No execution result is claimed without a live log or a named human observation.
+"first game-frame attempt" is recorded with the exact earliest blocker if not
+reached. No execution result is claimed without a live log or a named human
+observation. A game-generated frame is **not** compared against the desktop
+baseline here; that is M05.
 
 **Stage classification (T06).** A: T05 closed (done). B: Runtime allocation
 integrated and executed. C: full link with real game functions. D: NRO starts
@@ -536,6 +542,13 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 > silent weakening of T05: the C1–C8 matrix is unchanged and C7 was closed by
 > the owner's panel observation, not waived.
 
+> **T06 exit-criterion amendment (owner scope amendment T06-D1..D4).** The
+> "stub entrypoint" clause above covers T02-T05. T06 adds a bounded
+> **integration smoke test**: the real locally generated SSSV functions are in
+> the final ARM64 ELF, the real entrypoint executes, and a first game graphics
+> task/frame is attempted. Full execution is still M04; the desktop-baseline
+> renderer comparison is M05. T06 does not close M04 or M05.
+
 - [x] Link graph and gap analysis recorded (T01)
 - [x] `switch/CMakeLists.txt` builds a libnx stub NRO (T02)
 - [x] `ultramodern` + `librecomp` compile for aarch64 (T03)
@@ -547,7 +560,7 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [ ] Horizon RDRAM allocation integrated and executed through `recomp::start` (T06a/C)
 - [ ] Native bootstrap and real game entrypoint execution (T06c/T06d)
 - [ ] First game graphics task / first game-frame attempt (T06e)
-- [x] `RECOMP_FUNC_WEAK` resolved or documented (T03)
+- [x] `RECOMP_FUNC_WEAK` resolved or documented (T03; **superseded at T06** by patch `0003`, which makes `RECOMP_FUNC` weak on `__SWITCH__` so the recompiled patch functions interpose)
 - [ ] Docs updated; governance tree clean (T07)
 - [ ] User accepts M03
 

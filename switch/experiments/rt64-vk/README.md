@@ -1,4 +1,4 @@
-# RT64-on-NVK V03/V04 feasibility probe (isolated)
+# RT64-on-NVK V03/V04/V06 feasibility probe (isolated)
 
 Answers one question: do RT64's **declared descriptor layouts, pipeline
 layouts, and genuine shaders** work on the Option P NVK driver on the physical
@@ -28,7 +28,8 @@ presentation path.
 | V04-2 | `FbWriteColorCS` | storage texel buffer + sampled image + push constants | output bytes equal the RGBA8 input texels |
 | V04-3 | `RSPProcessCS` | 12 uniform texel + 9 SSBO + push constants | `dstPos/dstTc/dstCol` against an analytic CPU reference (identity transforms, no fog/light) |
 | V04-4 | `FullScreenVS` + `VideoInterfacePSRegular` | sampled image + sampler + push constants | output = input RGB, alpha forced to 1.0, gamma 1.0 |
-| V04-5 | `RasterVSSpecConstant` + `RasterPSSpecConstant` | 4 sets: 66-range common (19 SSBO, 4 storage texel, 22 storage image, 18 immutable samplers), 2x8192 sampled images, 3-range framebuffer | every pixel `(0,0,0,7)`; second attachment stays at its clear value |
+| V04-5 | `RasterVSSpecConstant` + `RasterPSSpecConstant` | 4 sets: 66-range common (19 SSBO, 4 storage texel, 22 storage image, 18 immutable samplers), 2x8192 sampled images, 3-range framebuffer | attachment 0 every pixel `(0,0,0,7)`; attachment 1 is an observation, **not** an oracle (Index 1 is dual-source, not attachment 1) |
+| V06 | `RasterVSDynamic` + `RasterPSDynamic` | 4 sets, runtime `GPUTile.textureIndex` into `gTextures[8192]`, sparse writes at 0–3 and 8191 | each index returns the selected 1×1 texture RGB with coverage alpha 7; one-attachment dual-source control |
 
 The raster state is fixed by the blob's compiled defaults: `RenderParams` spec
 constants (`SpecId` 0–4 in the PS, 0/1/4 in the VS) all default to zero, so

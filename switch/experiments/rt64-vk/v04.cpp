@@ -1075,8 +1075,10 @@ v04_video_interface(const V03Layouts *L)
  *   combinerColor = (0,0,0,0); Blender with zero otherMode returns rgb=0 and
  *   alpha=1; resultCvg = (8/255) * 1; cvgDst=CLAMP sets
  *   resultColor.a = min(8/255, 7/255) = 7/255. resultAlpha stays (1,1,1,1).
- * The second fragment output is Location 0 Index 1 (dual-source), which is not
- * a second attachment; attachment 1 must therefore stay at its clear value.
+ * The second fragment output is Location 0 Index 1. In Vulkan that is the
+ * second source for dual-source blending on attachment 0, NOT attachment 1.
+ * Attachment 1 has no fragment output and must stay at its clear value. The
+ * dual-source correctness test is V06; this fixture only asserts attachment 0.
  */
 void
 v04_raster(const V03Layouts *L)
@@ -1451,33 +1453,25 @@ v04_raster(const V03Layouts *L)
         if (!read_ok) {
             check("V04-5i", false, "readback failed");
         } else {
-            int color_bad = 0, coverage_bad = 0;
+            int color_bad = 0;
             for (int i = 0; i < 32 * 32; i++) {
                 const uint8_t *p = color + i * 4;
                 if (!(p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 7))
                     color_bad++;
-                const uint8_t *c = coverage + i * 4;
-                if (!(c[0] == 255 && c[1] == 255 && c[2] == 255 && c[3] == 255))
-                    coverage_bad++;
             }
 
-            /* The first hardware run showed attachment 1 fully written, i.e.
-             * this driver maps the PS's Location 0 Index 1 output to the second
-             * attachment rather than treating it as dual-source only. RT64's
-             * intent is a coverage target of 1.0, so that is the oracle. */
+            /* Index 1 is the second dual-source blend input for attachment 0,
+             * not attachment 1. Attachment 1 has no fragment output; the V06
+             * one-attachment dual-source fixture is the corrected test. The
+             * old V04-5j expectation (attachment 1 fully written) was wrong and
+             * is recorded as a driver-deviation observation, not a pass. */
             check("V04-5i", color_bad == 0,
                   "attachment0 all 1024 pixels = (0,0,0,7); mismatches=%d "
                   "(sample rgba=%02x,%02x,%02x,%02x)",
                   color_bad, color[0], color[1], color[2], color[3]);
-            check("V04-5j", coverage_bad == 0,
-                  "attachment1 all 1024 pixels = (255,255,255,255); mismatches=%d "
-                  "(sample rgba=%02x,%02x,%02x,%02x)",
-                  coverage_bad, coverage[0], coverage[1], coverage[2],
-                  coverage[3]);
-            note("V04-5 raster pixel evidence: color=(%u,%u,%u,%u) "
-                 "coverage=(%u,%u,%u,%u)",
-                 color[0], color[1], color[2], color[3], coverage[0],
-                 coverage[1], coverage[2], coverage[3]);
+            note("V04-5 observation: attachment1 sample=(%u,%u,%u,%u); "
+                 "Index 1 is dual-source, not a second attachment",
+                 coverage[0], coverage[1], coverage[2], coverage[3]);
         }
     }
 

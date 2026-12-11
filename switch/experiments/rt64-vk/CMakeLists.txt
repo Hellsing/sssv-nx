@@ -48,6 +48,8 @@ set(SSSVNX_SHADERS
     FullScreenVS
     RasterVSSpecConstant
     RasterPSSpecConstant
+    RasterVSDynamic
+    RasterPSDynamic
 )
 
 set(SSSVNX_SHADER_SOURCES "")
@@ -66,6 +68,7 @@ add_executable(rt64-vk
     v03.cpp
     v04.cpp
     v05.cpp
+    v06.cpp
     vk_loader.cpp
     ${SSSVNX_SHADER_SOURCES}
 )

@@ -33,6 +33,7 @@ void v03_destroy();
 void v04_run_all();
 void v04_run_raster();
 void v05_run();
+void v06_run();
 
 static bool g_console = false;
 
@@ -78,6 +79,8 @@ main(int argc, char *argv[])
         v03_run_texture_worst_case();
         if (raster_ready)
             v04_run_raster();
+        if (raster_ready)
+            v06_run();
 
         /* V05 measures the same driver only when V03/V04 produced no failures;
          * a performance number on a broken execution path is not actionable. */

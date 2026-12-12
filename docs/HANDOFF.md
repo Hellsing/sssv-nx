@@ -11,13 +11,12 @@ Overwritten each handoff. Not a log.
 
 M03 is formally closed: the native SSSV game renders and presents on the
 Switch, the save write succeeds, and the owner accepted the demonstrated
-integration scope. M04 is now runtime bring-up. The first task is native
-controller input: SSSV caches its controller bitmap at its one `osContInit`, so
-the adapter must be ready before `recomp::start` and player one must be present
-at that query. The implementation is in `switch/game/src/native_input.{h,cpp}`
-plus the pure mapping header; the host mapping fixture passes 46/46. Hardware
-detection, button/analog delivery, opening-screen progression, menu interaction
-and the first-level attempt remain.
+integration scope. M04 is now runtime bring-up. Native controller input is
+integrated and hardware-proven: the game accepted port 0, and the full digital
+and analog matrix appeared in `gControllerPads[0]`. The game reaches its title
+and attract demo (`overlay 1<->2`, `level 0->36`) but has not entered the
+game-select menu (`gOverlayState=4`) or a player-controlled level. That
+title-to-menu gate is the current blocker.
 
 ## Final persistence artifact
 
@@ -60,8 +59,9 @@ reconciliation note is section 22.
 | Mapping | A/B, ZL->Z, Plus->Start, L/R, D-Pad, left stick, right stick C-buttons (0.5), `Pak::None` |
 | App exit | Minus+ZR held 20 game polls; both unmapped as game controls |
 | Guest diagnostic | read-only `gControllerConnected` `0x802912D8`, `gControllerPads[0]` `0x802910E8`, and game-state symbols (no writes) |
-| Hardware status | **BLOCKED** - console slept at HOME with no controller; wake + controller needed |
+| Hardware status | **PARTIAL** - detection, digital and analog PASS; title/menu/level blocked. 10 runs all `RESULT: PASS`/`failures=0`/clean, 0 Vulkan errors |
 | Frozen host/build evidence | `out/frozen/m04-t01-20261212/` (source `e849341`, `SHA256SUMS.txt`) |
+| Frozen hardware evidence | `out/frozen/m04-t01-20261212-hardware/` (10 runs, plans, `SHA256SUMS.txt`) |
 | Known limit | SSSV caches controller presence at its one `osContInit`; hotplug recovery not claimed |
 
 ## The one thing to know
@@ -103,6 +103,10 @@ are rejected. Do not weaken this.
 
 Frozen paths:
 
+- `out/frozen/m04-t01-20261212/` - M04 host/build evidence (artifact,
+  fixture, build log, failed hardware attempts, `SHA256SUMS.txt`).
+- `out/frozen/m04-t01-20261212-hardware/` - M04 ten hardware runs, plans,
+  logs, screenshots, `SHA256SUMS.txt`.
 - `out/frozen/m03-t06-save-20261212/` - current persistence artifact, patch,
   four runs, extracts, host fixture, `SHA256SUMS.txt`.
 - `out/frozen/m03-t06-20261212/` - T06 rendering/presentation history.
@@ -122,17 +126,25 @@ Frozen paths:
    the matching decomp controller flow.
 4. Implemented the minimal native input adapter and host mapping fixture. The
    fixture passes 46/46. The production adapter is initialized before
-   `recomp::start`, owns one `PadState`, and is the only post-startup
-   `padUpdate` caller (game thread).
-5. Started the `m04-input-1` build. Hardware evidence is not yet recorded.
+   `recomp::start`, owns one `PadState`, and the thread-6 callbacks are
+   serialized by its mutex.
+5. Built `m04-input-1` and ran ten hardware sessions on the same artifact:
+   native detection, guest `gControllerConnected=1`, full digital matrix and
+   analog cardinal/diagonal/release PASS; all runs clean with 0 Vulkan errors.
+   The game still does not enter the game-select menu or a player-controlled
+   level. Frozen both host/build and hardware evidence.
 
 ## What is not done
 
-- **M04-T01 hardware evidence** - controller detection, digital/analog
-  delivery, opening-screen progression, menu interaction and first-level
-  attempt are pending.
-- **M04-T02** - official 60 s stability and clean `nxlink` log on the new
-  artifact are pending.
+- **M04-T01 menu/level** - `gOverlayState=4`, a confirmed menu action, level
+  entry and player control are not achieved. Start/A reach the guest pad; the
+  title/attract state cycles and guest polling stops after some transitions.
+  The exact gate is not localized and no state was patched.
+- **Physical-controller observation** - all injected input came through the HIL
+  virtual FullKey pad; a named owner observation is required for a physical
+  claim. The console also reported an active handheld source.
+- **M04-T02** - the 60 s/threads/VI/timers/clean-log evidence is strong
+  (including 240 s runs), but M04 is not closed and the owner has not accepted.
 - **Hotplug** - SSSV caches its controller bitmap once; no recovery is claimed.
 - **Game-progress persistence** - not demonstrated; only the disposable Runtime
   round trip and game save creation/load are proven.
@@ -147,17 +159,12 @@ Frozen paths:
 
 ## Immediate next action
 
-**One action:** deploy the `m04-input-1` NRO with native `nxlink` and run
-Phase A on hardware - verify a real controller source is detected before the
-game's single `osContInit`, the Runtime reports port 0 connected, and the
-"CONTROLLER NOT CONNECTED" overlay is gone. Then continue with button, analog,
-opening-screen, menu and first-level evidence in the same task.
-
-**Hardware is blocked by the console state:** after the authorized restart it
-slept at HOME with no controller (`controllerAttached=false`, `ssid=null`,
-`0xe0ce` captures). Injected input cannot wake a sleeping panel. A physical wake
-and controller connection are required before Phase A. No game run occurred;
-no controller/analog/progression claim is made.
+**One action:** add read-only `gIntroSceneState` (`0x80299DFC`),
+`gIntroTransitionPending` (`0x80299E24`) and the existing `gOverlayState`
+transition detail to the guest diagnostic, rebuild a new artifact, and run a
+bounded 300 s session with a Start press after the title is confirmed. Use the
+resulting sequence to localize why `gOverlayState=4` is never reached. Do not
+force progression.
 
 ## Control-plane rules
 

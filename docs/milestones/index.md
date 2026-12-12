@@ -16,7 +16,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 | M01 | Toolchain smoke test | `DONE` | — | T01–T07 ✅ · 8/8 hardware PASS (image waiver) · NRO `dc28e399…` · reproducible builds |
 | M02 | Desktop baseline | `DONE` | — | Desktop build + title screen ✅ · reproducible codegen ✅ · histogram measured (artifact withdrawn, D-15) · accepted 2026-12-10 with two waivers |
 | M03 | ARM64 compile + native game integration | `DONE` | — | Owner accepted 2026-12-12. Stub NRO ok; runtime libs ok; ADR 0002; RT64 matrix; V01-V06 hardware PASS; T05 CLOSED; **T06 COMPLETE 2026-12-12**: real link, memory 78/78, real entrypoint, real F3DEX tasks, VI presents, owner panel observation, clean shutdowns; **save persistence FIXED 2026-12-12** (patch 0004, artifact `7D754719...`). M04 opened |
-| M04 | Runtime bring-up | `ACTIVE` | M03 + M02 | Official: boots past `recomp_entrypoint`, threads/VI/timers stable >=60 s, clean `nxlink` log. T01 native controller input active; T02 stability/log evidence pending. See [M04](M04-runtime-bringup.md) |
+| M04 | Runtime bring-up | `ACTIVE` | M03 + M02 | Official: boots past `recomp_entrypoint`, threads/VI/timers stable >=60 s, clean `nxlink` log. T01 native input: detection/digital/analog **PASS** on 10 clean runs; menu/level **PARTIAL/BLOCKED**. T02 stability evidence strong but not accepted. See [M04](M04-runtime-bringup.md) |
 | M05 | **Renderer PoC (gate)** | `PENDING` | M04 | On-device frames vs desktop reference + frame times |
 | M06 | First playable | `PENDING` | M05 | Human level-completion record |
 | M07 | Persistence & lifecycle | `PENDING` | M06 | Power-cycle test record |
@@ -39,7 +39,7 @@ A milestone reaches `DONE` only with the evidence its definition of done require
 |---|---|---|
 | No license reply | M11 | user (deferred by decision) |
 | **None for T05** — C7 closed by owner observation 2026-12-11; C4 production driver decision deferred by owner for the experimental integration | — | — |
-| **M04 T01** - native controller input: implementation built (NRO `EC066951...`); **hardware Phase A blocked by a sleeping console with no controller** - physical wake/controller needed | M04 | agent/user |
+| **M04 T01** - native input detection/digital/analog **PASS** on `EC066951...`; **menu/level progression blocked** (`gOverlayState=4` never reached); next: intro-state diagnostics | M04 | agent/user |
 | **M04 T02** - official 60 s stability and clean `nxlink` log on the new artifact | M04 | agent |
 | **C4 production driver** — Option P is experimental; production provenance/source build remains open. Deferred to a later gate, does not block M04 | M03 → release | user |
 | **Option A prerequisites** — MSYS2 clang64/LLVM, meson/ninja/flex/bison, Rust `aarch64-unknown-linux-gnu`, Switch zlib/expat/zstd; exact request recorded | M03 production candidate | **user** |

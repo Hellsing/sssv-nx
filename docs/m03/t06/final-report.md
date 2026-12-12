@@ -826,9 +826,10 @@ classification was a scope exclusion, not a waiver.
   is a new criterion, not a retroactive waiver.
 - **G-present:** the 569/569 and 1181/1181 counters belong to the instrumented
   counter artifacts `FFA1B1B3...` and `C300E76C...`, not to the final
-  uninstrumented `F14EEB73...`/`7D754719...`. The final persistence artifact's
-  presentation evidence is the unchanged game VI path plus the owner panel
-  observation; `first-send-dl` proves task submission, not presentation. The
+  uninstrumented `F14EEB73...`/`7D754719...`. `7D754719...` was **not**
+  panel-observed; its rendering/presentation is carried by the unchanged
+  source-identical VI path from the panel artifacts, with no independent
+  present count. `first-send-dl` proves task submission, not presentation. The
   panel observation remains associated with `2C2A4CA2...` and was confirmed on
   `F14EEB73...`.
 - **H:** clean shutdown and repeatability pass independently of the prior HIL

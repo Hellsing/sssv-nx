@@ -247,7 +247,10 @@ def main(argv=None) -> int:
                 plan_path = Path(args.input_plan).resolve()
                 if not plan_path.is_relative_to(hil.REPO_ROOT.resolve()):
                     raise hil.HilError("input plan must stay inside the repository")
-                input_plan = json.loads(plan_path.read_text(encoding="utf-8-sig"))
+                try:
+                    input_plan = json.loads(plan_path.read_text(encoding="utf-8-sig"))
+                except (OSError, ValueError) as exc:
+                    raise hil.HilError(f"input plan could not be read: {exc}") from exc
             try:
                 with hil.device_lock("nxlink-run"):
                     res = nxr.run_nxlink(
@@ -652,6 +655,8 @@ def hil_self_check() -> dict:
         bad_cases = [
             "not-a-list",
             [{"afterMs": "nope", "tap": ["A"]}],
+            [{"afterMs": "1000", "tap": ["A"]}],
+            [{"afterMs": 1.9, "tap": ["A"]}],
             [{"afterMs": 0}],
             [{"afterMs": 0, "tap": ["A"], "stick": {"side": "left", "x": 0, "y": 0}}],
             [{"afterMs": 0, "tap": ["NOPE"]}],

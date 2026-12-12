@@ -1,6 +1,8 @@
 # M04-T01 - native controller input integration
 
-- **State:** implementation complete; hardware evidence in progress (2026-12-12).
+- **State:** implementation complete; hardware detection, digital and analog
+  delivery **PASS** on artifact `EC066951...`; title/menu/level progression
+  **PARTIAL/BLOCKED** (2026-12-12).
 - **Scope:** replace the `Device::None` stub and the Plus-only `UpdateGfx`
   exit with a minimal libnx `PadState` adapter behind the pinned Runtime's
   existing `osCont*` controller services.
@@ -206,13 +208,13 @@ decompilation `mkst/sssv` `e02cd903` (`include/structs.h`,
 | Symbol | Guest address | Width / field | Source |
 |---|---|---|---|
 | `gControllerConnected` | `0x802912D8` | `s16` | datasyms |
-| `gControllerPads[0]` | `0x802910E8` | `u16`/`s8`/`s8`/`u8` (6-byte pad) | datasyms + `OSContPad` |
+| `gControllerPads[0]` | `0x802910E8` | `u16`/`s8`/`s8`/`u8` (6-byte pad) | datasyms `D_802910E8` + `mkst/sssv` `symbol_addrs.us.txt:703` + `OSContPad` |
 | `gUiFlowState.unk0` | `0x803F2D10` | `s8` | `structs.h` `UiFlowState` |
 | `gOverlayState` | `0x80204284` | `s16` | `variables.us.h:240` |
 | `gAttractModeState` | `0x80204288` | `s8` | `variables.us.h:241` |
 | `gInputMode` | `0x803E1BC0` | `s16` | `variables.us.h:487` |
-| `gGameState.level` | `0x803F2D38` | `s16` at struct offset 8 | `structs.h:110-121` |
-| `gGameState.unk4` | `0x803F2D34` | `s16` at struct offset 4 | `structs.h:110-121` |
+| `gGameState.level` | `0x803F2D38` | `s16` at struct offset 8 | `structs.h:113-121` |
+| `gGameState.unk4` | `0x803F2D34` | `s16` at struct offset 4 | `structs.h:113-121` |
 | `gCurrentAnimalIndex` | `0x803D5534` | `s16` | `variables.us.h:447` |
 
 These reads are read-only. They **record raw values**; a correlation with a
@@ -253,8 +255,8 @@ exercised only by the runtime/hardware runs.
 | Item | Value |
 |---|---|
 | Build ID | `m04-input-1` |
-| Build directory | `out/m04-input-build` |
-| Source HEAD at build | `79285e1` + working-tree M04 changes |
+| Source HEAD at build | `e849341f8bb842fe07a2976b285112125dd31374` (production code) |
+| Build directory | `out/m04-input-build` (tested NRO restored from the freeze) |
 | NRO | 18,985,016 B, SHA-256 `EC06695170430466892EBB167028E3AD3129C225D660CCBD393EC6C13C538E92` |
 | ELF | `35B5E816642CFB829C5AED973A5C34DC9EE7576FC216C48297BC18E0E65DBA7A` |
 | Map | `288F8291BAA305269D770316BC32687E6A59D92A7E57B10E0C5BA01CD1B208E7` |
@@ -262,35 +264,118 @@ exercised only by the runtime/hardware runs.
 | Runtime pin | `ca568b6` + patches `0001`-`0004` |
 | RT64 / driver | `9166076` / Option P `FF65A74B...` |
 
-### 8.2 Hardware state at the first attempt (2026-12-12)
+### 8.2 Hardware setup and recovery
 
-- Console was reachable (`status` healthy) at hbmenu.
-- `ensure_netloader` failed with `no_netloader`; the console stayed at hbmenu.
-- HOME showed the Sphaira tile selected as the active title, but injected A
-  returned to hbmenu. The receiver never answered.
-- `relaunch-sphaira` restarted the console (owner-authorized autonomous
-  recovery). It did not bring the netloader up; the console subsequently
-  reported `controllerAttached=false`, `ssid=null` and `0xe0ce` capture
-  failures, consistent with it sleeping at HOME with no physical controller.
-  Injected input cannot wake a sleeping panel.
-- A direct `nxlink` transaction (no pre-probe) failed with `connect_failed`
-  (`out/hil/runs/m04-detect-20261212-2/result.json`; nxlink stderr is 37 bytes
-  and reports the connection failure). This is the second justified recovery
-  attempt; no file-browser launch or alternate input path was used. A further
-  HTTP restart then failed (console unreachable), so a physical wake is
-  required. The earlier `ensure_netloader` failure is recorded in
-  `out/hil/runs/m04-detect-20261212-1/result.json` (`no_netloader`).
-- No game run occurred. No hardware claim is made in this section.
+The first two nxlink attempts failed before any game run: `ensure_netloader`
+returned `no_netloader` (`out/hil/runs/m04-detect-20261212-1/result.json`) and a
+direct transaction returned `connect_failed`
+(`out/hil/runs/m04-detect-20261212-2/result.json`). After an owner-authorized
+restart and the existing Sphaira/NXLink recovery path, the receiver answered
+and the actual transaction ran. Ten game runs completed. No file-browser launch
+or alternate input path was used.
 
-**Blocking physical action:** wake the console, reach HOME/Sphaira, and connect
-the intended physical controller (or confirm that the HIL virtual FullKey pad is
-the only available source for this session). Then the detection/button/analog
-runs can proceed.
+### 8.3 Controller detection and guest acceptance
 
-Required fields once unblocked: artifact identity, controller source/style,
-`osContInit` result, button/axis samples, guest pad samples, opening screen,
-menu action, level entry, player movement, Vulkan/save status, exit accounting,
-HIL verdict.
+Every run logged:
+
+```text
+[input] native adapter initialized: connected=1 source=handheld+npad1 style=0x00000003 attr=0x00000003 handheld=1 npad1=1
+[input] connected_device_info controller=0 -> Controller pak=None (ports 1-3 unassigned)
+[input] guest controller: connected=1 pad0 button=0x0000 stick=(0,0) err=0
+```
+
+`style=0x3` is `NpadFullKey | NpadHandheld`. The console had a physical handheld
+source and the sys-autopilot `hiddbg` virtual FullKey pad on No1; the injected
+test input came through the virtual pad. No owner-observed physical button
+press is claimed. The game's own `gControllerConnected` read as 1, so the
+one-shot `osContInit` accepted the controller.
+
+### 8.4 Digital delivery
+
+Each press was produced by the HIL virtual pad and read back from the guest
+`gControllerPads[0]`:
+
+| Input | HID mask | N64 mask | Guest button |
+|---|---|---|---|
+| A | `0x0000000000000001` | `0x8000` | `0x8000` |
+| B | `0x0000000000000002` | `0x4000` | `0x4000` |
+| Z (ZL) | `0x0000000000000100` | `0x2000` | `0x2000` |
+| Start (Plus) | `0x0000000000000400` | `0x1000` | `0x1000` |
+| L | `0x0000000000000040` | `0x0020` | `0x0020` |
+| R | `0x0000000000000080` | `0x0010` | `0x0010` |
+| D-Pad Up | `0x0000000000002000` | `0x0800` | `0x0800` |
+| D-Pad Down | `0x0000000000008000` | `0x0400` | `0x0400` |
+| D-Pad Left | `0x0000000000001000` | `0x0200` | `0x0200` |
+| D-Pad Right | `0x0000000000004000` | `0x0100` | `0x0100` |
+| C-Up | right stick `+y` | `0x0008` | `0x0008` |
+| C-Down | right stick `-y` | `0x0004` | `0x0004` |
+| C-Left | right stick `-x` | `0x0002` | `0x0002` |
+| C-Right | right stick `+x` | `0x0001` | `0x0001` |
+
+Every press also logged the release back to `0x0000`. Plus/Start did not exit
+the application.
+
+### 8.5 Analog delivery
+
+| Input | Raw left stick | Normalized | N64 stick | Guest stick |
+|---|---|---|---|---|
+| Full right | `(26213, 0)` | `(0.7826, 0)` | `(64, 0)` | `(64, 0)` |
+| Full left | `(-26213, 0)` | `(-0.7826, 0)` | `(-64, 0)` | `(-64, 0)` |
+| Full up | `(0, 26213)` | `(0, 0.7826)` | `(0, 64)` | `(0, 64)` |
+| Full down | `(0, -26213)` | `(0, -0.7826)` | `(0, -64)` | `(0, -64)` |
+| Diagonal up-right | `(19660, 19660)` | `(0.5652, 0.5652)` | `(55, 55)` | `(55, 55)` |
+| Released | `(0, 0)` | `(0, 0)` | `(0, 0)` | `(0, 0)` |
+
+These values come from the Runtime's existing `convert_to_n64_range()`; no
+separate conversion was applied. The right-stick C-buttons used the documented
+0.5 threshold.
+
+### 8.6 Game-state progression
+
+The read-only guest state moved under genuine input:
+
+```text
+initial:    overlay=1 attract=0  level=0  animal=0
+after demo: overlay=2 attract=10 level=36 animal=0
+after Start/A sequence: overlay=2 attract=10 level=36 animal=9
+then:       overlay=1 attract=0  level=36 animal=9
+```
+
+Start and A were delivered to the guest pad in every case. The attract demo
+loaded level 36 and ran; the game returned to the title/overlay 1. The
+game-select overlay (`gOverlayState=4`) was never observed, no confirmed menu
+action was recorded, and no original level was entered under player control.
+
+### 8.7 Earliest remaining blocker
+
+After returning to `overlay=1`, repeated Start/A presses reached the guest pad
+but did not produce `gOverlayState=4`. In the longest runs, guest input polling
+also stopped after a transition (no later `guest controller` samples),
+consistent with a loading/transition gate that outlasted the run. The exact
+cause is **not localized**. Candidates are the intro-state gate
+(`gIntroSceneState` / `gIntroTransitionPending`), the EEPROM/save state, or a
+transition longer than the run window. No gameplay state was patched and no
+progression was forced.
+
+### 8.8 Run table
+
+| Run | Seconds | Input plan | Result |
+|---|---|---|---|
+| `m04-detect-20261212-3` | 60 | neutral attach | PASS; detection + guest acceptance |
+| `m04-start-20261212-2` | 60 | Start @30 s | PASS; Start in guest pad; state 1->2 |
+| `m04-menu-20261212-1` | 100 | Start @45/55, A @60/65 | PASS; state 2->1; no menu |
+| `m04-menu-20261212-2` | 110 | Start @60/70, A @75/80, Start @85 | PASS; state 2->1; no menu |
+| `m04-menu-20261212-3` | 150 | Start @100/115, A @120/125, Start @135 | PASS; later inputs not guest-sampled |
+| `m04-analog-20261212-1` | 70 | right/up/C-Up/C-Right | PASS; guest stick/buttons exact |
+| `m04-analog-20261212-2` | 60 | left/down/diagonal | PASS; guest stick exact |
+| `m04-buttons-20261212-1` | 65 | B/Z/L/R/D-Pad/C-Down/C-Left | PASS; guest masks exact |
+| `m04-level-20261212-1` | 240 | Start @60/80, A @90/100 | PASS; no menu/level beyond attract/title |
+| `m04-startrep-20261212-1` | 240 | Start @60/100/140/180, A @200 | PASS; inputs delivered; no `overlay=4` |
+
+All ten runs: `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`,
+`APP_EXIT=clean`, zero Vulkan/device-loss matches, save primary 512 B with no
+new write. Full logs and screenshots:
+`out/frozen/m04-t01-20261212-hardware/`.
 
 Known limitation: SSSV caches presence once; a pad absent at the first
 `osContInit` is not recoverable in-session and hotplug is not claimed.

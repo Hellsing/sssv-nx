@@ -300,10 +300,10 @@ def normalize_input_plan(input_plan, timeout_s: int) -> list[dict]:
         if has_tap == has_stick:
             raise NxlinkError("invalid_args",
                               "input_plan entry must contain exactly one of tap/stick")
-        try:
-            after_ms = int(entry.get("afterMs", 0))
-        except (TypeError, ValueError) as exc:
-            raise NxlinkError("invalid_args", "input_plan afterMs must be an integer") from exc
+        raw_after = entry.get("afterMs", 0)
+        if type(raw_after) is not int:
+            raise NxlinkError("invalid_args", "input_plan afterMs must be an integer")
+        after_ms = raw_after
         if after_ms < 0 or after_ms > max(60_000, timeout_s * 1000):
             raise NxlinkError("invalid_args", "input_plan afterMs out of range")
         duration_ms = None

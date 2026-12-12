@@ -40,7 +40,7 @@ and log predicates still have to be measured on the accepted artifact.
 | Controller state at M03 | `GetConnectedDeviceInfo` returned `None`; the game drew "CONTROLLER NOT CONNECTED" |
 | M04-T01 implementation | `switch/game/src/native_input.{h,cpp}` + pure map header; host fixture 46/46 |
 | M04-T01 artifact | NRO `EC066951...8E92`, ELF `35B5E816...BA7A`, map `288F8291...08E7` |
-| M04-T01 hardware | **BLOCKED 2026-12-12** - console slept at HOME with no controller; physical wake/controller needed. No game run |
+| M04-T01 hardware | **PARTIAL 2026-12-12** - native detection, guest acceptance, digital and analog delivery PASS; title/menu/level progression blocked. 10 runs, all `RESULT: PASS`/`failures=0`/clean, 0 Vulkan errors |
 
 ---
 
@@ -48,7 +48,7 @@ and log predicates still have to be measured on the accepted artifact.
 
 | ID | Task | Depends on | Autonomy |
 |---|---|---|---|
-| T01 | Native controller input through the existing Runtime callbacks | M03 | **ACTIVE** - owner-authorized gameplay-enabling prerequisite |
+| T01 | Native controller input through the existing Runtime callbacks | M03 | **PARTIAL** - detection, digital and analog PASS; menu/level blocker remains |
 | T02 | Official 60 s stability + threads/VI/timers evidence + clean `nxlink` log | T01 | agent, hardware |
 | T03 | M04 closure record and owner acceptance | T01/T02 | user accepts |
 
@@ -67,15 +67,19 @@ one; ports 1-3 stay unassigned. The Runtime's own `osCont*` services and
 `convert_to_n64_range()` remain the only controller/N64 conversion path.
 
 **Acceptance.**
-- Controller present at the one `osContInit` SSSV performs is reported as
-  `Device::Controller`; absent is `Device::None`.
-- Digital buttons, D-Pad, and C-buttons reach the real game.
-- Left-stick normalized axes use libnx's x+right / y+up range and the Runtime's
-  existing N64 conversion, with no double scaling.
-- Plus is N64 Start; it no longer exits the application. The documented exit
-  shortcut is Minus+ZR held; both are unmapped as game controls.
-- `Pak::None` is reported; no unsupported accessory is advertised.
-- No new controller polling thread and no SDL2/libultraship dependency.
+- **PASS** - Controller present at the one `osContInit` SSSV performs is
+  reported as `Device::Controller`; absent is `Device::None`.
+- **PASS** - Digital buttons, D-Pad, and C-buttons reach the real game.
+- **PASS** - Left-stick normalized axes use libnx's x+right / y+up range and the
+  Runtime's existing N64 conversion, with no double scaling.
+- **PASS** - Plus is N64 Start; it does not exit the application. The documented
+  exit shortcut is Minus+ZR held; both are unmapped as game controls.
+- **PASS** - `Pak::None` is reported; no unsupported accessory is advertised.
+- **PASS** - No new controller polling thread and no SDL2/libultraship
+  dependency.
+- **PARTIAL** - Opening-screen/menu progression: genuine Start/A reach the
+  guest, but `gOverlayState=4` and a confirmed menu action are not observed.
+- **BLOCKED** - Actual level entry and player control.
 
 **Evidence.** Host mapping fixture; hardware logs with controller source,
 style, HID/N64 masks and normalized axes; screenshots/owner observation of the
@@ -85,11 +89,30 @@ opening transition; guest-path source evidence (`thread6.c` caching,
 **Frozen evidence (host/build, 2026-12-12).** Source commit `e849341f...`;
 artifact NRO `EC066951...`; `out/frozen/m04-t01-20261212/` contains the
 NRO/ELF/map/NACP, host fixture and output, build log, failed hardware run
-records and `SHA256SUMS.txt`. **No game run / hardware PASS is contained in
-it.**
+records and `SHA256SUMS.txt`.
+
+**Hardware result (2026-12-12).** `out/frozen/m04-t01-20261212-hardware/`
+contains ten runs on the same artifact. Detection: `source=handheld+npad1`,
+style `0x3`, Runtime port 0 `Controller`, guest `gControllerConnected=1`.
+Digital matrix: A/B/Z/Start/L/R/D-Pad/C-Up/C-Down/C-Left/C-Right all appeared in
+`gControllerPads[0]` with the expected masks and released to zero. Analog matrix:
+left/right/up/down/diagonal/release produced the expected N64 and guest stick
+bytes through `convert_to_n64_range()`. Plus remained Start and did not exit.
+All runs: `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`,
+`APP_EXIT=clean`, zero Vulkan/device-loss matches, save primary 512 B with no
+new write.
+
+**Not achieved:** a confirmed game-select menu (`gOverlayState=4`) or an
+original level under player control. After the attract demo returns to
+`overlay=1`, further Start/A presses reach the guest pad but do not advance the
+overlay; in the longest runs guest input polling stops after a transition. The
+exact cause is not localized; candidates are the intro-state gate, the
+EEPROM/save state, or a transition longer than the run. No state was patched and
+no progression was forced.
 
 **Known limitation.** SSSV caches its controller bitmap once in
-`init_controllers()` (`src.us/core/thread6.c`), and only calls
+`init_controllers()` (defined in `src.us/core/thread9.c`, called from the
+thread-6 boot at `thread6.c:222`), and only calls
 `osContStartReadData` when `gControllerConnected != 0`. A controller connected
 after that first query cannot be guaranteed to recover the game session; hotplug
 recovery is therefore **not claimed** in T01. The pad must be awake and
@@ -115,6 +138,13 @@ driver, save baseline and controller path for the official window. Record:
 **Acceptance.** The official M04 definition of done is met on the named
 artifact, or the earliest blocker is recorded precisely with evidence. A
 forced or grace exit is not a pass. A controller-only result is not a pass.
+
+**Evidence collected 2026-12-12.** Ten runs on `EC066951...`, including 60 s,
+65 s, 70 s, 100 s, 110 s, 150 s and 240 s sessions: every one
+`RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`, `APP_EXIT=clean`, zero
+Vulkan/device-loss matches, save primary 512 B with no new write. This is strong
+evidence for the official 60 s/threads/VI/timers/clean-log predicate. M04 is not
+closed and the owner has not accepted; the title-to-menu blocker remains.
 
 ---
 

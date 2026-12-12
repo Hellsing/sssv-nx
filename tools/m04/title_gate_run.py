@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""State-guided M04 title-gate run.
+
+This runner exists because the title transition must be exercised while the
+original PRESS START gate is actually open. A fixed-time Start plan is not
+evidence: the intro scene is long and the original game ignores Start in the
+states before the title on a not-yet-completed save.
+
+The script uses only the existing HIL client and nxlink runner:
+
+  * the same exclusive device lock as every other console operation;
+  * the same native nxlink deployment and live stdout capture;
+  * the same /input client for the Start taps.
+
+It watches the application's own corrected TITLE_DIAG log and taps Start on
+two state transitions:
+
+  INTRO_SKIP_READY  (intro 0, scene >= 300, EEPROM unk8 low bit clear)
+  TITLE_GATE_OPEN   (intro 3, D_8029A00C == 0, D_8029A020 == 0)
+
+A disposable save identity may be uploaded first. The remote path is required
+to live under /switch/sssvnx-game/saves/m04-*/; the production save path is
+rejected before any write.
+
+The application is left to its own bounded watchdog for a controlled quit.
+Every action is recorded in <run>/title_gate_summary.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[1]
+HIL_DIR = REPO_ROOT / "tools" / "hil"
+sys.path.insert(0, str(HIL_DIR))
+
+import hil_switch as hil  # noqa: E402
+import nxlink_runner  # noqa: E402
+
+SAVE_SIZE = 512
+PRODUCTION_SAVE_SUFFIX = "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin"
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest().upper()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nro", required=True, help="local diagnostic NRO")
+    parser.add_argument("--remote", required=True,
+                        help="console-side NRO path under /switch/sssvnx-*")
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--seconds", type=int, default=480,
+                        help="application watchdog seconds")
+    parser.add_argument("--timeout", type=int, default=540,
+                        help="host nxlink transaction timeout seconds")
+    parser.add_argument("--save-local", help="disposable 512-byte save to upload")
+    parser.add_argument("--save-remote", help="isolated remote save path")
+    parser.add_argument("--save-folder", help="application --save-folder value")
+    parser.add_argument("--expected-nro-sha256")
+    parser.add_argument("--no-netloader-restore", action="store_true")
+    args = parser.parse_args()
+
+    nro = Path(args.nro).resolve()
+    if not nro.is_file():
+        raise SystemExit(f"NRO missing: {nro}")
+    nro_sha = sha256_file(nro)
+    if args.expected_nro_sha256 and nro_sha != args.expected_nro_sha256.upper():
+        raise SystemExit(
+            f"NRO SHA-256 mismatch: local={nro_sha} expected={args.expected_nro_sha256.upper()}"
+        )
+    if args.seconds < 60 or args.seconds > 600:
+        raise SystemExit("--seconds must be 60..600")
+    if args.timeout < args.seconds:
+        raise SystemExit("--timeout must be >= --seconds")
+
+    save_data = None
+    save_sha = None
+    if args.save_local:
+        save_path = Path(args.save_local).resolve()
+        if not save_path.is_file():
+            raise SystemExit(f"save missing: {save_path}")
+        save_data = save_path.read_bytes()
+        if len(save_data) != SAVE_SIZE:
+            raise SystemExit(f"save must be exactly {SAVE_SIZE} bytes, got {len(save_data)}")
+        save_sha = hashlib.sha256(save_data).hexdigest().upper()
+        if not args.save_remote or not args.save_folder:
+            raise SystemExit("--save-local requires --save-remote and --save-folder")
+        remote = args.save_remote.replace("\\", "/")
+        if not remote.startswith("/switch/sssvnx-game/saves/m04-"):
+            raise SystemExit(
+                "isolated save must live under /switch/sssvnx-game/saves/m04-*/"
+            )
+        if remote == PRODUCTION_SAVE_SUFFIX:
+            raise SystemExit("refusing to write the production save path")
+        expected = f"/switch/sssvnx-game/saves/{args.save_folder}/sssv.n64.us.1.0.bin"
+        if remote != expected:
+            raise SystemExit(
+                f"remote save must match the application folder: expected {expected}"
+            )
+    elif args.save_remote or args.save_folder:
+        raise SystemExit("--save-remote/--save-folder require --save-local")
+
+    run_args = f"--seconds={args.seconds}"
+    if args.save_folder:
+        run_args += f" --save-folder={args.save_folder}"
+    print(f"run_id={args.run_id} nro={nro.name} sha256={nro_sha}")
+    print(f"args={run_args}")
+
+    config = hil.load_config()
+    host = hil.valid_host(config.host or config.mdns)
+    client = hil.SwitchClient(config)
+
+    actions: list[dict] = []
+    phases = {"skip": False, "title": False, "menu": False, "menu_action": False}
+    marks = {"skip_ms": None, "menu_seen_ms": None}
+    summary = {
+        "runId": args.run_id,
+        "nro": str(nro),
+        "nroSha256": nro_sha,
+        "args": run_args,
+        "saveRemote": args.save_remote,
+        "saveSha256": save_sha,
+        "actions": actions,
+        "result": None,
+        "netloaderRestored": None,
+        "inputCleared": None,
+    }
+
+    def conditional(c, text: str, elapsed_ms: float, marker_seen: bool) -> None:
+        if not marker_seen:
+            return
+
+        # First Start: only on the completed-intro save and only after the
+        # first newsflash gate (scene >= 300). The original game ignores Start
+        # earlier than that.
+        if not phases["skip"] and "INTRO_SKIP_READY" in text:
+            phases["skip"] = True
+            c.tap(["PLUS"], 600)
+            marks["skip_ms"] = elapsed_ms
+            actions.append({
+                "phase": "intro-skip",
+                "atMs": round(elapsed_ms, 1),
+                "tap": ["PLUS"],
+                "durationMs": 600,
+                "marker": "INTRO_SKIP_READY",
+            })
+
+        # Decisive Start: only while the genuine title gate is open. Wait for
+        # the skip tap to be released and the logo-spin transition to finish
+        # before the second press, so the two events stay distinct.
+        if not phases["title"] and "TITLE_GATE_OPEN" in text:
+            skip_ms = marks["skip_ms"]
+            if skip_ms is None or (elapsed_ms - skip_ms) >= 8000:
+                phases["title"] = True
+                c.tap(["PLUS"], 600)
+                actions.append({
+                    "phase": "title-start",
+                    "atMs": round(elapsed_ms, 1),
+                    "tap": ["PLUS"],
+                    "durationMs": 600,
+                    "marker": "TITLE_GATE_OPEN",
+                })
+
+        if not phases["menu"] and "MENU_ENTERED" in text:
+            phases["menu"] = True
+            marks["menu_seen_ms"] = elapsed_ms
+            actions.append({
+                "phase": "menu-entered",
+                "atMs": round(elapsed_ms, 1),
+                "marker": "MENU_ENTERED",
+            })
+
+        # One bounded menu action after the menu has had time to initialise.
+        menu_ms = marks["menu_seen_ms"]
+        if (phases["menu"] and not phases["menu_action"] and menu_ms is not None
+                and (elapsed_ms - menu_ms) >= 6000):
+            phases["menu_action"] = True
+            c.tap(["A"], 300)
+            actions.append({
+                "phase": "menu-select",
+                "atMs": round(elapsed_ms, 1),
+                "tap": ["A"],
+                "durationMs": 300,
+                "marker": "MENU_ENTERED+6s",
+            })
+
+    try:
+        with hil.device_lock("m04-title-gate"):
+            if save_data is not None:
+                uploaded = client.upload_bytes(save_data, args.save_remote, save_sha)
+                summary["saveUpload"] = uploaded
+                print(f"save_upload={uploaded}")
+
+            result = nxlink_runner.run_nxlink(
+                client,
+                local_nro=nro,
+                remote_path=args.remote,
+                args=run_args,
+                timeout_s=args.timeout,
+                run_id=args.run_id,
+                expected_sha256=nro_sha,
+                ensure=True,
+                conditional=conditional,
+            )
+            summary["result"] = {
+                "verdict": result.get("verdict"),
+                "failureCategory": result.get("failureCategory"),
+                "resultPath": result.get("resultPath"),
+                "inputsApplied": result.get("inputsApplied"),
+                "inputCleared": result.get("inputCleared"),
+            }
+            print(f"verdict={result.get('verdict')} "
+                  f"category={result.get('failureCategory')} "
+                  f"result={result.get('resultPath')}")
+
+            if not args.no_netloader_restore:
+                try:
+                    restored = nxlink_runner.ensure_netloader(client, host, timeout_s=90)
+                    summary["netloaderRestored"] = restored
+                    print(f"netloader_restore={restored}")
+                except hil.HilError as exc:
+                    summary["netloaderRestored"] = {"ready": False, "error": str(exc)}
+                    print(f"netloader_restore_error={exc}")
+    finally:
+        try:
+            summary["inputCleared"] = client.clear_input()
+        except Exception as exc:  # cleanup must never mask the run result
+            summary["inputCleared"] = {"cleared": False, "error": str(exc)}
+        run_dir = hil.RUNS_DIR / args.run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        summary_path = run_dir / "title_gate_summary.json"
+        summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True),
+                                encoding="utf-8")
+        print(f"summary={summary_path}")
+
+    return 0 if (summary.get("result") or {}).get("verdict") == "PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

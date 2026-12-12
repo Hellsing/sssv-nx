@@ -88,6 +88,11 @@ namespace {
     std::atomic<bool> g_first_vi{false};
     std::atomic<uint64_t> g_first_task_ns{0};
     std::atomic<bool> g_grace_triggered{false};
+    std::atomic<uint32_t> g_poll_count{0};
+    std::atomic<uint32_t> g_vi_count{0};
+    std::atomic<uint32_t> g_gfx_ticks{0};
+    std::u8string g_game_id = u8"sssv.n64.us.1.0";
+    std::string g_isolated_save_folder;
 
     std::string ArgValue(int argc, char **argv, const char *prefix) {
         const size_t length = std::strlen(prefix);
@@ -214,6 +219,7 @@ namespace {
     }
 
     void OnVi() {
+        g_vi_count.fetch_add(1, std::memory_order_relaxed);
         if (!g_first_vi.exchange(true, std::memory_order_acq_rel)) {
             sssvnx_stage("first-vi");
         }
@@ -241,6 +247,36 @@ namespace {
     // nothing is written and no gameplay state is patched.
     constexpr uint32_t kGuestControllerConnected = 0x802912D8;
     constexpr uint32_t kGuestControllerPads = 0x802910E8;
+
+    // Overlay-owned guest state. These addresses are verified against the
+    // pinned matching decompilation (mkst/sssv e02cd903) and the US 1.0
+    // datasyms. The intro variables belong to overlay1 data
+    // (0x80299730..0x80302D20); the game/menu variables belong to overlay2 BSS
+    // (0x803C0420..0x803FDEC0). A read is only meaningful while that overlay is
+    // the loaded one, so every read below is gated on the active overlay.
+    // Reading either set after the other overlay replaced it yields stale or
+    // unrelated bytes, which is exactly the error the previous diagnostic made.
+    constexpr uint32_t kGuestIntroSceneState = 0x80299DFC;        // u8
+    constexpr uint32_t kGuestIntroSceneFrame = 0x80299E08;        // u16
+    constexpr uint32_t kGuestIntroTitleTimer = 0x80299E1C;        // u16
+    constexpr uint32_t kGuestIntroReentryGuard = 0x80299E04;      // u8
+    constexpr uint32_t kGuestIntroLogoSkip = 0x80299FF8;          // s8
+    constexpr uint32_t kGuestIntroTransitionPending = 0x80299E24; // s8
+    constexpr uint32_t kGuestIntroTransitionCountdown = 0x8029A00C; // u8
+    constexpr uint32_t kGuestIntroBootSpin = 0x8029A020;          // u8
+    constexpr uint32_t kGuestOverlayState = 0x80204284;           // s16 (main)
+    constexpr uint32_t kGuestAttractModeState = 0x80204288;       // s8 (main)
+    constexpr uint32_t kGuestCurrentOverlay = 0x80152E90;         // s8 (main)
+    constexpr uint32_t kGuestTransitionTimer = 0x80152E9C;        // s16 (main)
+    constexpr uint32_t kGuestPendingFrames = 0x80152EBC;          // u16 (main)
+    constexpr uint32_t kGuestEepromGlobal = 0x8023F2A0;           // main
+    constexpr uint32_t kGuestMenuState = 0x803F6680;              // overlay2 BSS
+    constexpr uint32_t kGuestInitialisationState = 0x803C0422;    // u8 overlay2
+    constexpr uint32_t kGuestMenuTransition = 0x803C0426;         // s16 overlay2
+    constexpr uint32_t kGuestMenuTransitionAlt = 0x803C042A;      // s16 overlay2
+    constexpr uint32_t kGuestInputMode = 0x803E1BC0;              // s16 overlay2
+    constexpr uint32_t kGuestGameState = 0x803F2D30;              // overlay2
+    constexpr uint32_t kGuestUiFlowState = 0x803F2D10;            // overlay2
 
     uint16_t GuestReadU16(uint8_t *rdram, uint32_t address) {
         const gpr reg = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(address)));
@@ -305,69 +341,178 @@ namespace {
                    unsigned(err));
     }
 
+    // Corrected title-state oracle. The previous diagnostic read the u8
+    // gIntroSceneState as an s16 and treated gOverlayState==4 as the menu
+    // signal. Both are wrong:
+    //   * gIntroSceneState is u8; state 3 is the PRESS START title scene.
+    //   * thread6_loop consumes gOverlayState==4 in the same iteration and
+    //     rewrites it to 2, so 4 is normally unobservable from outside.
+    //   * the overlay request is D_80152E90, and the title-exit sequence is
+    //     intro 3 -> 10 -> gIntroTransitionPending -> D_80152E90=0.
+    // The original Start gate (overlay1_6384F0.c, render_title_screen_frame)
+    // requires START, intro==3, D_8029A00C==0 and D_8029A020==0. The gate flag
+    // below is that predicate without the button, so the host can press Start
+    // while the gate is genuinely open.
+    void LogTitleDiagnostics(uint8_t *rdram) {
+        static uint64_t start_ns = 0;
+        static uint32_t log_count = 0;
+        static bool last_gate_open = false;
+        static bool skip_ready_logged = false;
+        static bool menu_entered_logged = false;
+        static int last_intro = -2;
+        static int last_countdown = -2;
+        static int last_spin = -2;
+        static int last_reentry = -2;
+        static int last_skip = -2;
+        static int last_pending = -2;
+        static int last_overlay = -2;
+        static int last_current = -2;
+        static int last_attract = -2;
+        static int last_pad = -2;
+        static int last_gate = -2;
+        static int last_menu0 = -2;
+        static int last_init = -2;
+        static int last_d426 = -2;
+        static int last_level = -2;
+        static int last_connected = -2;
+
+        if (start_ns == 0) {
+            start_ns = armTicksToNs(armGetSystemTick());
+        }
+        const uint64_t t_ms = (armTicksToNs(armGetSystemTick()) - start_ns) / 1'000'000ULL;
+        const uint32_t polls = g_poll_count.load(std::memory_order_relaxed);
+        const uint32_t vis = g_vi_count.load(std::memory_order_relaxed);
+
+        const int16_t overlay = GuestReadS16(rdram, kGuestOverlayState);
+        const int8_t current = GuestReadS8(rdram, kGuestCurrentOverlay);
+        const int16_t transition = GuestReadS16(rdram, kGuestTransitionTimer);
+        const int8_t attract = GuestReadS8(rdram, kGuestAttractModeState);
+        const uint16_t pending_frames = GuestReadU16(rdram, kGuestPendingFrames);
+        const int16_t connected = GuestReadS16(rdram, kGuestControllerConnected);
+        const uint16_t pad = GuestReadU16(rdram, kGuestControllerPads);
+        const int32_t eeprom_unk8 = GuestReadS32(rdram, kGuestEepromGlobal + 8);
+        const int8_t language = GuestReadS8(rdram, kGuestEepromGlobal + 0x0E);
+
+        const bool running = ((overlay == 1) || (overlay == 2) ||
+                              (overlay == 5) || (overlay == 8)) &&
+                             (transition == 0);
+        const bool intro_valid = running && (current == 1);
+        const bool menu_valid = running && (current == 0);
+
+        const int intro = intro_valid ? GuestReadU8(rdram, kGuestIntroSceneState) : -1;
+        const int scene = intro_valid ? GuestReadU16(rdram, kGuestIntroSceneFrame) : -1;
+        const int title = intro_valid ? GuestReadU16(rdram, kGuestIntroTitleTimer) : -1;
+        const int reentry = intro_valid ? GuestReadU8(rdram, kGuestIntroReentryGuard) : -1;
+        const int skip = intro_valid ? GuestReadS8(rdram, kGuestIntroLogoSkip) : -1;
+        const int pending = intro_valid ? GuestReadS8(rdram, kGuestIntroTransitionPending) : -1;
+        const int countdown = intro_valid ? GuestReadU8(rdram, kGuestIntroTransitionCountdown) : -1;
+        const int spin = intro_valid ? GuestReadU8(rdram, kGuestIntroBootSpin) : -1;
+
+        const bool gate = intro_valid && (intro == 3) && (countdown == 0) &&
+                          (spin == 0) && (connected != 0);
+
+        const int menu0 = menu_valid ? GuestReadU8(rdram, kGuestMenuState) : -1;
+        const int menu26 = menu_valid ? GuestReadU8(rdram, kGuestMenuState + 0x26) : -1;
+        const int menu2d = menu_valid ? GuestReadU8(rdram, kGuestMenuState + 0x2D) : -1;
+        const int init = menu_valid ? GuestReadU8(rdram, kGuestInitialisationState) : -1;
+        const int d426 = menu_valid ? GuestReadS16(rdram, kGuestMenuTransition) : -1;
+        const int d42a = menu_valid ? GuestReadS16(rdram, kGuestMenuTransitionAlt) : -1;
+        const int input_mode = menu_valid ? GuestReadS16(rdram, kGuestInputMode) : -1;
+        const int level = menu_valid ? GuestReadS16(rdram, kGuestGameState + 8) : -1;
+        const int unk4 = menu_valid ? GuestReadS16(rdram, kGuestGameState + 4) : -1;
+        const int ui0 = menu_valid ? GuestReadS8(rdram, kGuestUiFlowState) : -1;
+
+        const bool changed =
+            (intro != last_intro) || (countdown != last_countdown) ||
+            (spin != last_spin) || (reentry != last_reentry) ||
+            (skip != last_skip) || (pending != last_pending) ||
+            (overlay != last_overlay) || (current != last_current) ||
+            (attract != last_attract) || (pad != last_pad) ||
+            (gate != last_gate) || (menu0 != last_menu0) ||
+            (init != last_init) || (d426 != last_d426) ||
+            (level != last_level) || (connected != last_connected);
+        const bool heartbeat = (polls % 60U) == 0U;
+
+        if ((changed || heartbeat) && (log_count < 1200)) {
+            log_count++;
+            sssvnx_log("TITLE_DIAG: t_ms=%llu polls=%u vi=%u ov=%d cur=%d tr=%d ebc=%u "
+                       "intro=%d scene=%d title=%d count=%d spin=%d reentry=%d skip=%d "
+                       "pend=%d pad=%04X gate=%d conn=%d menu=%d m26=%d m2d=%d init=%d "
+                       "d426=%d d42a=%d imode=%d level=%d unk4=%d ui0=%d unk8=%d lang=%d",
+                static_cast<unsigned long long>(t_ms), polls, vis,
+                int(overlay), int(current), int(transition), unsigned(pending_frames),
+                intro, scene, title, countdown, spin, reentry, skip,
+                pending, unsigned(pad), gate ? 1 : 0, int(connected),
+                menu0, menu26, menu2d, init, d426, d42a, input_mode, level, unk4, ui0,
+                int(eeprom_unk8), int(language));
+        }
+
+        if (gate && !last_gate_open) {
+            sssvnx_log("TITLE_GATE_OPEN: t_ms=%llu polls=%u intro=%d count=%d spin=%d "
+                       "conn=%d pad=%04X title=%d",
+                static_cast<unsigned long long>(t_ms), polls, intro, countdown, spin,
+                int(connected), unsigned(pad), title);
+        }
+        last_gate_open = gate;
+
+        if (intro_valid && (intro == 0) && (scene >= 300) &&
+            ((eeprom_unk8 & 1) == 0) && !skip_ready_logged) {
+            skip_ready_logged = true;
+            sssvnx_log("INTRO_SKIP_READY: t_ms=%llu polls=%u intro=%d scene=%d unk8=%d",
+                static_cast<unsigned long long>(t_ms), polls, intro, scene,
+                int(eeprom_unk8));
+        }
+
+        if (intro_valid && (intro != last_intro) && (last_intro >= 0)) {
+            sssvnx_log("INTRO_SCENE: t_ms=%llu polls=%u %d -> %d scene=%d title=%d count=%d "
+                       "spin=%d reentry=%d skip=%d",
+                static_cast<unsigned long long>(t_ms), polls, last_intro, intro, scene,
+                title, countdown, spin, reentry, skip);
+        }
+        if (pending > 0 && last_pending <= 0) {
+            sssvnx_log("TITLE_EXIT_PENDING: t_ms=%llu polls=%u intro=%d count=%d scene=%d",
+                static_cast<unsigned long long>(t_ms), polls, intro, countdown, scene);
+        }
+        if (current != last_current) {
+            sssvnx_log("TITLE_OVERLAY: t_ms=%llu polls=%u cur=%d ov=%d tr=%d ebc=%u "
+                       "pending=%d intro=%d gate=%d",
+                static_cast<unsigned long long>(t_ms), polls, int(current), int(overlay),
+                int(transition), unsigned(pending_frames), pending, intro, gate ? 1 : 0);
+        }
+        if (menu_valid && (menu0 != 0) && !menu_entered_logged) {
+            menu_entered_logged = true;
+            sssvnx_log("MENU_ENTERED: t_ms=%llu polls=%u menu=%d m26=%d m2d=%d init=%d "
+                       "d426=%d imode=%d level=%d",
+                static_cast<unsigned long long>(t_ms), polls, menu0, menu26, menu2d, init,
+                d426, input_mode, level);
+        }
+
+        last_intro = intro;
+        last_countdown = countdown;
+        last_spin = spin;
+        last_reentry = reentry;
+        last_skip = skip;
+        last_pending = pending;
+        last_overlay = overlay;
+        last_current = current;
+        last_attract = attract;
+        last_pad = pad;
+        last_gate = gate;
+        last_menu0 = menu0;
+        last_init = init;
+        last_d426 = d426;
+        last_level = level;
+        last_connected = connected;
+    }
+
     void PollInput() {
+        g_poll_count.fetch_add(1, std::memory_order_relaxed);
         sssvnx::input::Poll();
         LogGuestControllerSample();
 
-        // Read-only game-state transition evidence. These symbols are from the
-        // US 1.0 datasyms; the values are logged only when they change.
-        static uint32_t state_logs = 0;
-        static int16_t last_ui0 = 0x7FFF;
-        static int16_t last_overlay = 0x7FFF;
-        static int16_t last_attract = 0x7FFF;
-        static int16_t last_input_mode = 0x7FFF;
-        static int16_t last_level = 0x7FFF;
-        static int16_t last_animal = 0x7FFF;
-        static int16_t last_unk4 = 0x7FFF;
-        static int16_t last_intro = 0x7FFF;
-        static int16_t last_trans = 0x7FFF;
-        static int32_t last_eeprom_unk8 = 0x7FFFFFFF;
-        static int16_t last_lang = 0x7FFF;
-
         uint8_t *rdram = g_rdram.load(std::memory_order_acquire);
         if (rdram != nullptr) {
-            static uint32_t poll_count = 0;
-            if ((++poll_count % 30U) == 0U) {
-                const int16_t ui0 = GuestReadS8(rdram, 0x803F2D10);
-                const int16_t overlay = GuestReadS16(rdram, 0x80204284);
-                const int16_t attract = GuestReadS8(rdram, 0x80204288);
-                const int16_t input_mode = GuestReadS16(rdram, 0x803E1BC0);
-                const int16_t level = GuestReadS16(rdram, 0x803F2D38);
-                const int16_t animal = GuestReadS16(rdram, 0x803D5534);
-                const int16_t unk4 = GuestReadS16(rdram, 0x803F2D34);
-                const int16_t intro = GuestReadS16(rdram, 0x80299DFC);
-                const int16_t trans = GuestReadS16(rdram, 0x80299E24);
-                const int32_t eeprom_unk8 = GuestReadS32(rdram, 0x8023F2A8);
-                const int16_t lang = GuestReadS8(rdram, 0x8023F2AE);
-                if (ui0 != last_ui0 || overlay != last_overlay ||
-                    attract != last_attract || input_mode != last_input_mode ||
-                    level != last_level || animal != last_animal ||
-                    unk4 != last_unk4 || intro != last_intro ||
-                    trans != last_trans || eeprom_unk8 != last_eeprom_unk8 ||
-                    lang != last_lang) {
-                    if (state_logs < 120) {
-                        state_logs++;
-                        last_ui0 = ui0;
-                        last_overlay = overlay;
-                        last_attract = attract;
-                        last_input_mode = input_mode;
-                        last_level = level;
-                        last_animal = animal;
-                        last_unk4 = unk4;
-                        last_intro = intro;
-                        last_trans = trans;
-                        last_eeprom_unk8 = eeprom_unk8;
-                        last_lang = lang;
-                        sssvnx_log("[input] guest game: ui0=%d overlay=%d attract=%d "
-                                   "input_mode=%d level=%d animal=%d unk4=%d "
-                                   "intro=%d trans=%d eeprom_unk8=%d lang=%d",
-                                   int(ui0), int(overlay), int(attract),
-                                   int(input_mode), int(level), int(animal),
-                                   int(unk4), int(intro), int(trans),
-                                   int(eeprom_unk8), int(lang));
-                    }
-                }
-            }
+            LogTitleDiagnostics(rdram);
         }
     }
 
@@ -426,6 +571,27 @@ namespace {
             return;
         }
 
+        g_gfx_ticks.fetch_add(1, std::memory_order_relaxed);
+
+        // Host-side liveness heartbeat. It reads only atomics, so it remains
+        // valid when the guest input callback has stopped being called. A
+        // frozen `polls` with a growing `vi`/`gfx` is the signature of a
+        // blocked guest game thread rather than a stopped application.
+        static uint64_t host_start_ns = 0;
+        static uint64_t last_beat_ns = 0;
+        const uint64_t now_ns = armTicksToNs(armGetSystemTick());
+        if (host_start_ns == 0) {
+            host_start_ns = now_ns;
+        }
+        if ((last_beat_ns == 0) || ((now_ns - last_beat_ns) >= 5'000'000'000ULL)) {
+            last_beat_ns = now_ns;
+            sssvnx_log("[diag] host t_ms=%llu polls=%u vi=%u gfx=%u",
+                static_cast<unsigned long long>((now_ns - host_start_ns) / 1'000'000ULL),
+                g_poll_count.load(std::memory_order_relaxed),
+                g_vi_count.load(std::memory_order_relaxed),
+                g_gfx_ticks.load(std::memory_order_relaxed));
+        }
+
         if (sssvnx::input::ConsumeQuitRequest()) {
             sssvnx_log("[input] app exit combo accepted; requesting quit");
             ultramodern::quit();
@@ -453,6 +619,28 @@ namespace {
         sssvnx_stage("entrypoint");
         g_rdram.store(rdram, std::memory_order_release);
         g_entrypoint_seen.store(true, std::memory_order_release);
+
+        // Diagnostic isolation: switch the Runtime save path before the game's
+        // single EEPROM read. Without --save-folder this is a no-op and the
+        // production save is used exactly as before. With it, all reads and
+        // writes go to saves/<folder>/ and the owner save is never touched.
+        if (!g_isolated_save_folder.empty()) {
+            static bool applied = false;
+            if (!applied) {
+                applied = true;
+                std::error_code ec;
+                const std::filesystem::path folder_path =
+                    std::filesystem::path(kConfigPath) / "saves" / g_isolated_save_folder;
+                std::filesystem::create_directories(folder_path, ec);
+                const std::u8string folder_u8(g_isolated_save_folder.begin(),
+                                              g_isolated_save_folder.end());
+                ultramodern::change_save_file(folder_u8, g_game_id);
+                sssvnx_log("[save] isolated folder=%s path=%s create_ec=%d",
+                    g_isolated_save_folder.c_str(),
+                    ultramodern::get_save_file_path().string().c_str(), ec.value());
+            }
+        }
+
         recomp_entrypoint(rdram, ctx);
         sssvnx_stage("entrypoint-return");
     }
@@ -1047,6 +1235,34 @@ int main(int argc, char **argv) {
             save_diag.c_str(), g_save_diag_folder.c_str());
     }
 
+    // Diagnostic isolation for a disposable save identity. The currently
+    // verified progress save is the owner's; this option never changes it.
+    g_isolated_save_folder = ArgValue(argc, argv, "--save-folder=");
+    if (!g_isolated_save_folder.empty()) {
+        if (g_save_diag_phase != SaveDiagPhase::None) {
+            sssvnx_log("[save] --save-folder is incompatible with --save-diag; refusing to continue");
+            sssvnx::log_close();
+            if (socket_ready) {
+                socketExit();
+            }
+            appletSetAutoSleepDisabled(false);
+            return EXIT_FAILURE;
+        }
+        if (!IsValidRunId(g_isolated_save_folder) ||
+            g_isolated_save_folder.size() > 64 ||
+            g_isolated_save_folder == "." || g_isolated_save_folder == "..") {
+            sssvnx_log("[save] invalid --save-folder (expected [A-Za-z0-9._-]{1,64}, not . or ..); refusing to continue");
+            sssvnx::log_close();
+            if (socket_ready) {
+                socketExit();
+            }
+            appletSetAutoSleepDisabled(false);
+            return EXIT_FAILURE;
+        }
+        sssvnx_log("[save] isolated save folder=%s (production save untouched)",
+            g_isolated_save_folder.c_str());
+    }
+
     const bool no_readback = HasFlag(argc, argv, "--no-readback");
     const bool readback = HasFlag(argc, argv, "--readback");
     if (readback && !no_readback) {
@@ -1114,7 +1330,7 @@ int main(int argc, char **argv) {
     // select_rom() requires the game id to be registered first (it returns
     // OtherError for an unknown id). Register the real game entry before ROM
     // validation, exactly as the pinned frontend does.
-    std::u8string game_id = u8"sssv.n64.us.1.0";
+    std::u8string &game_id = g_game_id;
 
     recomp::GameEntry game{};
     game.rom_hash = 0x912A068AADB0D0C5ULL;

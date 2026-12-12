@@ -347,7 +347,8 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                run_dir: Path | None = None, foreground: str = "normal",
                require_capture: bool = False, wait_ready_s: int = 0,
                ensure: bool = False,
-               input_plan: list[dict] | None = None) -> dict:
+               input_plan: list[dict] | None = None,
+               conditional=None) -> dict:
     """Upload+launch one NRO over nxlink, capture live logs, verify identity.
 
     Caller holds the device lock. Readiness is the bounded nxlink transaction
@@ -586,6 +587,18 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                             not_performed("in_run_screenshot", last_err)
                         else:
                             check("in_run_screenshot", False, last_err)
+                    if conditional is not None:
+                        # Optional state-triggered input hook for a bounded run.
+                        # The callback observes the same live log text and may
+                        # call the same client input methods; it runs inside the
+                        # runner's loop and therefore inside the exclusive
+                        # device lock. It must be idempotent and bounded.
+                        try:
+                            conditional(client, text,
+                                        (time.monotonic() - started) * 1000.0,
+                                        marker_seen)
+                        except hil.HilError as exc:
+                            plan_errors.append(f"conditional: {exc}")
                     if proc.poll() is not None:
                         break
                     time.sleep(0.25)

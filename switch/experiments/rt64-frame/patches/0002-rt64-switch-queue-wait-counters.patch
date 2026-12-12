@@ -1,0 +1,84 @@
+diff --git a/hle/rt64_present_queue.cpp b/hle/rt64_present_queue.cpp
+--- a/hle/rt64_present_queue.cpp
++++ b/hle/rt64_present_queue.cpp
+@@ -9,6 +9,19 @@
+ #include "rhi/rt64_render_hooks.h"
+ 
+ #include "rt64_workload_queue.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++
++// SSSVRecomp-NX M04 diagnostic (2026-12-12): total nanoseconds spent spinning
++// on the present-ring barrier. Measurement only; no ordering, wake-up or
++// synchronization change.
++static std::atomic<uint64_t> g_sssvnx_present_wait_ns{0};
++
++extern "C" uint64_t sssvnx_rt64_present_wait_ns_exchange() {
++    return g_sssvnx_present_wait_ns.exchange(0, std::memory_order_relaxed);
++}
+ 
+ namespace RT64 {
+     // PresentQueue
+@@ -41,10 +54,18 @@
+ 
+         // Stall the thread until the barrier is lifted if we're trying to write on a present being used by the GPU.
+         bool waitForBarrier;
++        bool waited = false;
++        const auto waitStart = std::chrono::steady_clock::now();
+         do {
+             const std::scoped_lock lock(cursorMutex);
+             waitForBarrier = (nextWriteCursor == barrierCursor);
++            waited = waited || waitForBarrier;
+         } while (waitForBarrier);
++        if (waited) {
++            const auto waitNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                std::chrono::steady_clock::now() - waitStart).count();
++            g_sssvnx_present_wait_ns.fetch_add(uint64_t(waitNs), std::memory_order_relaxed);
++        }
+ 
+         // Modify the cursor and notify anything waiting on the queue.
+         {
+diff --git a/hle/rt64_workload_queue.cpp b/hle/rt64_workload_queue.cpp
+--- a/hle/rt64_workload_queue.cpp
++++ b/hle/rt64_workload_queue.cpp
+@@ -7,6 +7,19 @@
+ #include "common/rt64_thread.h"
+ 
+ #include "rt64_present_queue.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++
++// SSSVRecomp-NX M04 diagnostic (2026-12-12): total nanoseconds spent spinning
++// on the workload-ring barrier. Measurement only; no ordering, wake-up or
++// synchronization change.
++static std::atomic<uint64_t> g_sssvnx_workload_wait_ns{0};
++
++extern "C" uint64_t sssvnx_rt64_workload_wait_ns_exchange() {
++    return g_sssvnx_workload_wait_ns.exchange(0, std::memory_order_relaxed);
++}
+ 
+ #define ENABLE_HIGH_RESOLUTION_RENDERER 1
+ 
+@@ -52,10 +65,18 @@
+ 
+         // Stall the thread until the barrier is lifted if we're trying to write on a workload being used by the GPU.
+         bool waitForBarrier;
++        bool waited = false;
++        const auto waitStart = std::chrono::steady_clock::now();
+         do {
+             const std::scoped_lock lock(cursorMutex);
+             waitForBarrier = (nextWriteCursor == barrierCursor);
++            waited = waited || waitForBarrier;
+         } while (waitForBarrier);
++        if (waited) {
++            const auto waitNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                std::chrono::steady_clock::now() - waitStart).count();
++            g_sssvnx_workload_wait_ns.fetch_add(uint64_t(waitNs), std::memory_order_relaxed);
++        }
+ 
+         // Modify the cursor and notify anything waiting on the queue.
+         {

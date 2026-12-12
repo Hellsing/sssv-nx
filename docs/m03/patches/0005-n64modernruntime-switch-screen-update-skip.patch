@@ -1,3 +1,29 @@
+Modified source notice - GPL-3.0 section 5(a)
+=============================================
+
+This patch modifies N64ModernRuntime,
+https://github.com/N64Recomp/N64ModernRuntime, pinned at
+ca568b6ad79b9029d14077f0c3ffa757727c5559, which is licensed under the GNU
+General Public License, version 3. See LICENSES/GPL-3.0.txt.
+
+Modified by the SSSVRecomp-NX project, https://github.com/Hellsing/sssv-nx,
+on 2026-12-12. Changes: an atomic count of ScreenUpdateActions that have been
+enqueued but not yet consumed by the single gfx thread, and an optional skip of
+a stale ScreenUpdateAction when a newer one is already queued behind it. The
+skip defaults off. The game enables it with --perf-screen-skip=on for a
+same-artifact A/B measurement. No SpTaskAction, VI/AI message, SP/DP completion
+or framebuffer operation is skipped; the newest screen update still calls
+renderer_context->update_screen() and carries the final VI register state.
+
+The backlog-management pattern was established by MegaMan64Recomp-NX
+(3970135e4e3707cee59920c6cd1974fd9bb9ffc7, switch/patches/runtime-switch.patch)
+and DK64Recomp-NX (c8d12fe20ff1ab2f1136948b36f0a9a197feb3a9,
+switch/patches/n64modernruntime.patch). Both are GPL-3.0 projects; only the
+small pending-counter/skip algorithm is adapted, with no other code imported.
+RT64's updateScreen has additional responsibilities, so the skip is opt-in and
+must not be enabled until the pending counter shows a real backlog on hardware.
+
+Apply from the N64ModernRuntime root with `git apply`.
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp

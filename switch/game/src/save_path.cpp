@@ -44,12 +44,20 @@ namespace sssvnx {
 
         std::error_code dir_ec;
         if (!std::filesystem::is_directory(folder, dir_ec) || dir_ec) {
+            out_ec = dir_ec;
             return SaveFolderResult::NotDirectory;
         }
 
+        // Accepted residual (security review F3, 2026-12-12): is_directory
+        // follows symlinks. Horizon's fs service exposes no symlink creation
+        // and FAT stores none, the configured root is fixed, and the folder
+        // name rejects separators/`.`/`..`; there is no attacker-controlled
+        // writer on target. A host fixture with symlinks is out of scope.
+
         // A directory that exists is not necessarily writable (read-only mount,
         // full card, path replaced by a file). Prove it with a probe before the
-        // Runtime is allowed to point at it.
+        // Runtime is allowed to point at it. Check close() as well: a delayed
+        // ENOSPC can surface only when the stream is closed.
         const std::filesystem::path probe = folder / ".sssvnx-write-probe";
         {
             std::ofstream file(probe, std::ios::binary | std::ios::trunc);
@@ -58,10 +66,11 @@ namespace sssvnx {
             }
             file.put('x');
             file.flush();
+            file.close();
             if (!file.good()) {
-                file.close();
                 std::error_code ignored;
                 std::filesystem::remove(probe, ignored);
+                out_ec = std::make_error_code(std::errc::io_error);
                 return SaveFolderResult::NotWritable;
             }
         }
@@ -69,6 +78,7 @@ namespace sssvnx {
         std::error_code remove_ec;
         std::filesystem::remove(probe, remove_ec);
         if (remove_ec) {
+            out_ec = remove_ec;
             return SaveFolderResult::NotWritable;
         }
 

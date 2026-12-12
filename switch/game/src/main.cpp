@@ -69,6 +69,13 @@ extern RspUcodeFunc aspMain;
 extern std::atomic_bool exited;
 gpr get_entrypoint_address();
 
+// Runtime patch 0005 counters; the host heartbeat keeps reporting them even if
+// the guest stops polling, so a freeze still leaves a queue snapshot.
+extern "C" int sssvnx_runtime_pending_screen_updates();
+extern "C" int sssvnx_runtime_dropped_screen_updates();
+extern "C" int sssvnx_runtime_max_pending_screen_updates();
+extern "C" bool sssvnx_runtime_screen_update_skip_enabled();
+
 namespace sssv {
     void register_overlays();
     void register_patches();
@@ -109,6 +116,36 @@ namespace {
             }
         }
         return {};
+    }
+
+    // Read-only thread-placement evidence. No priority or affinity is changed:
+    // this records what libnx/Horizon actually selected for the named role.
+    // libnx 4.12.0 creates pthreads at priority 0x3B and allows the process
+    // core mask (nx/source/runtime/newlib.c __syscall_thread_create), so the
+    // observation is the input to any later scheduling decision.
+    void LogThreadPlacement(const char *role) {
+        static std::atomic<uint32_t> loggedMask{0};
+        const char *roles[] = {"vi", "guest", "timer", "gfx"};
+        uint32_t bit = 0;
+        for (uint32_t i = 0; i < 4; i++) {
+            if (std::strcmp(role, roles[i]) == 0) {
+                bit = 1U << i;
+                break;
+            }
+        }
+        if (bit != 0 && (loggedMask.fetch_or(bit, std::memory_order_acq_rel) & bit) != 0) {
+            return;
+        }
+
+        u64 mask = 0;
+        s32 ideal = -1;
+        s32 priority = -1;
+        const Result mask_rc = svcGetThreadCoreMask(&ideal, &mask, CUR_THREAD_HANDLE);
+        const Result prio_rc = svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+        sssvnx_log("[thread] role=%s cpu=%d mask=0x%llX ideal=%d prio=%d rc=%08X/%08X",
+            role, int(svcGetCurrentProcessorNumber()),
+            static_cast<unsigned long long>(mask), int(ideal), int(priority),
+            uint32_t(mask_rc), uint32_t(prio_rc));
     }
 
     uint64_t ParseSeconds(const std::string &text) {
@@ -235,6 +272,7 @@ namespace {
 
     void OnVi() {
         g_vi_count.fetch_add(1, std::memory_order_relaxed);
+        LogThreadPlacement("vi");
         if (!g_first_vi.exchange(true, std::memory_order_acq_rel)) {
             sssvnx_stage("first-vi");
         }
@@ -522,6 +560,7 @@ namespace {
 
     void PollInput() {
         g_poll_count.fetch_add(1, std::memory_order_relaxed);
+        LogThreadPlacement("guest");
         sssvnx::input::Poll();
         LogGuestControllerSample();
 
@@ -587,6 +626,7 @@ namespace {
         }
 
         g_gfx_ticks.fetch_add(1, std::memory_order_relaxed);
+        LogThreadPlacement("timer");
 
         // Host-side liveness heartbeat. It reads only atomics, so it remains
         // valid when the guest input callback has stopped being called. A
@@ -600,11 +640,15 @@ namespace {
         }
         if ((last_beat_ns == 0) || ((now_ns - last_beat_ns) >= 5'000'000'000ULL)) {
             last_beat_ns = now_ns;
-            sssvnx_log("[diag] host t_ms=%llu polls=%u vi=%u gfx=%u",
+            sssvnx_log("[diag] host t_ms=%llu polls=%u vi=%u gfx=%u pend=%d pmax_t=%d drop_t=%d skip=%d",
                 static_cast<unsigned long long>((now_ns - host_start_ns) / 1'000'000ULL),
                 g_poll_count.load(std::memory_order_relaxed),
                 g_vi_count.load(std::memory_order_relaxed),
-                g_gfx_ticks.load(std::memory_order_relaxed));
+                g_gfx_ticks.load(std::memory_order_relaxed),
+                sssvnx_runtime_pending_screen_updates(),
+                sssvnx_runtime_max_pending_screen_updates(),
+                sssvnx_runtime_dropped_screen_updates(),
+                sssvnx_runtime_screen_update_skip_enabled() ? 1 : 0);
         }
 
         if (sssvnx::input::ConsumeQuitRequest()) {
@@ -658,17 +702,20 @@ namespace {
                     actual.parent_path().lexically_normal() ==
                     g_isolated_save_folder_path.lexically_normal();
                 const bool name_ok = actual.filename().u8string() == expected_name;
-                sssvnx_log("[save] isolated folder=%s path=%s size=%llu xxh3=%016llX check=%d",
-                    g_isolated_save_folder.c_str(), actual.string().c_str(),
-                    static_cast<unsigned long long>(DiagFileSize(actual)),
-                    static_cast<unsigned long long>(DiagFileHash(actual)),
-                    (path_ok && name_ok) ? 1 : 0);
                 if (!path_ok || !name_ok) {
+                    // Do not hash a path that failed the check: a mismatch must
+                    // not read the production save even for metadata.
+                    sssvnx_log("[save] FAIL isolated path mismatch actual=%s expected_dir=%s; not entering the game",
+                        actual.string().c_str(),
+                        g_isolated_save_folder_path.string().c_str());
                     sssvnx_stage_failure("isolated-save-path-mismatch");
-                    sssvnx_log("[save] FAIL isolated path mismatch; not entering the game");
                     ultramodern::quit();
                     return;
                 }
+                sssvnx_log("[save] isolated folder=%s path=%s size=%llu xxh3=%016llX",
+                    g_isolated_save_folder.c_str(), actual.string().c_str(),
+                    static_cast<unsigned long long>(DiagFileSize(actual)),
+                    static_cast<unsigned long long>(DiagFileHash(actual)));
             }
         }
 
@@ -1174,6 +1221,10 @@ namespace {
     }
 }
 
+extern "C" void sssvnx_log_thread_placement(const char *role) {
+    LogThreadPlacement(role != nullptr ? role : "unknown");
+}
+
 extern "C" void sssvnx_stage(const char *name) {
     g_checks.fetch_add(1, std::memory_order_acq_rel);
     if (name != nullptr) {
@@ -1202,6 +1253,14 @@ int main(int argc, char **argv) {
     mkdir("sdmc:/switch/sssvnx-game/saves", 0777);
     if (!sssvnx::log_open(kLogPath)) {
         sssvnx_log("[log] durable log unavailable; live nxlink only");
+    }
+
+    {
+        u64 process_mask = 0;
+        const Result mask_rc = svcGetInfo(&process_mask, InfoType_CoreMask,
+                                          CUR_PROCESS_HANDLE, 0);
+        sssvnx_log("[thread] process core mask=0x%llX rc=%08X",
+            static_cast<unsigned long long>(process_mask), uint32_t(mask_rc));
     }
 
     const std::string run_id = ArgValue(argc, argv, "--run-id=");

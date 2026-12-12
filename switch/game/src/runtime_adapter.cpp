@@ -6,9 +6,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "gbi/rt64_gbi_f3dex.h"
@@ -45,6 +47,15 @@ extern "C" bool sssvnx_runtime_screen_update_skip_enabled();
 extern "C" int sssvnx_runtime_pending_screen_updates();
 extern "C" int sssvnx_runtime_dropped_screen_updates();
 extern "C" int sssvnx_runtime_max_pending_screen_updates();
+
+// RT64 patch 0002 wait-spin accumulators (staged out/rt64-frame-perf). Each
+// exchange returns the nanoseconds spent in that queue barrier since the
+// previous publish.
+extern "C" uint64_t sssvnx_rt64_workload_wait_ns_exchange();
+extern "C" uint64_t sssvnx_rt64_present_wait_ns_exchange();
+
+// Read-only placement logging implemented by main.cpp. No scheduler change.
+extern "C" void sssvnx_log_thread_placement(const char *role);
 
 namespace sssvnx {
     namespace {
@@ -251,12 +262,18 @@ namespace sssvnx {
             const uint64_t now_ns = PerfNowNs();
             uint64_t window_start = g_perf.windowStartNs.load(std::memory_order_acquire);
             if (window_start == 0) {
-                uint64_t expected = 0;
-                if (g_perf.windowStartNs.compare_exchange_strong(expected, now_ns,
-                        std::memory_order_acq_rel, std::memory_order_acquire)) {
-                    return;
+                if (!force) {
+                    uint64_t expected = 0;
+                    if (g_perf.windowStartNs.compare_exchange_strong(expected, now_ns,
+                            std::memory_order_acq_rel, std::memory_order_acquire)) {
+                        return;
+                    }
                 }
                 window_start = g_perf.windowStartNs.load(std::memory_order_acquire);
+                if (window_start == 0) {
+                    window_start = now_ns;
+                    g_perf.windowStartNs.store(now_ns, std::memory_order_release);
+                }
             }
             if (!force && ((now_ns - window_start) < 1'000'000'000ULL)) {
                 return;
@@ -284,31 +301,71 @@ namespace sssvnx {
             const double screenMs = screenCount > 0 ? double(screenNs) / (1'000'000.0 * double(screenCount)) : 0.0;
             const double dlMaxMs = double(dlMaxNs) / 1'000'000.0;
             const double screenMaxMs = double(screenMaxNs) / 1'000'000.0;
+            const uint64_t workloadWaitNs = sssvnx_rt64_workload_wait_ns_exchange();
+            const uint64_t presentWaitNs = sssvnx_rt64_present_wait_ns_exchange();
+            const double wlWaitMs = dlCount > 0
+                ? double(workloadWaitNs) / (1'000'000.0 * double(dlCount)) : 0.0;
+            const double prWaitMs = screenCount > 0
+                ? double(presentWaitNs) / (1'000'000.0 * double(screenCount)) : 0.0;
+            const double elapsedSeconds = elapsedMs / 1000.0;
 
+            static uint64_t lastDroppedTotal = 0;
+            static uint64_t lastPresentId = 0;
+            static bool haveLastPresent = false;
+            const uint64_t droppedTotal = uint64_t(sssvnx_runtime_dropped_screen_updates());
+            const uint64_t dropWindow = (droppedTotal >= lastDroppedTotal)
+                ? (droppedTotal - lastDroppedTotal) : 0;
+            lastDroppedTotal = droppedTotal;
+
+            // Diagnostic-only reads. writeCursor and the State ids are advanced
+            // on this same gfx thread; barrierCursor and the swapchain fields
+            // are written by the present/workload threads, so take their
+            // owning mutex rather than racing a log line.
             const uint64_t workloadId = (app != nullptr && app->state != nullptr) ? app->state->workloadId : 0;
             const uint64_t presentId = (app != nullptr && app->state != nullptr) ? app->state->presentId : 0;
-            const int presentWrite = (app != nullptr && app->presentQueue != nullptr) ? app->presentQueue->writeCursor : -1;
-            const int presentBarrier = (app != nullptr && app->presentQueue != nullptr) ? app->presentQueue->barrierCursor : -1;
-            const int workloadWrite = (app != nullptr && app->workloadQueue != nullptr) ? app->workloadQueue->writeCursor : -1;
-            const int workloadBarrier = (app != nullptr && app->workloadQueue != nullptr) ? app->workloadQueue->barrierCursor : -1;
-            const uint32_t swapRate = (app != nullptr && app->sharedQueueResources != nullptr) ? app->sharedQueueResources->swapChainRate : 0;
-            const uint32_t swapWidth = (app != nullptr && app->sharedQueueResources != nullptr) ? app->sharedQueueResources->swapChainWidth : 0;
-            const uint32_t swapHeight = (app != nullptr && app->sharedQueueResources != nullptr) ? app->sharedQueueResources->swapChainHeight : 0;
+            int presentWrite = -1;
+            int presentBarrier = -1;
+            if (app != nullptr && app->presentQueue != nullptr) {
+                const std::scoped_lock cursorLock(app->presentQueue->cursorMutex);
+                presentWrite = app->presentQueue->writeCursor;
+                presentBarrier = app->presentQueue->barrierCursor;
+            }
+            int workloadWrite = -1;
+            int workloadBarrier = -1;
+            if (app != nullptr && app->workloadQueue != nullptr) {
+                const std::scoped_lock cursorLock(app->workloadQueue->cursorMutex);
+                workloadWrite = app->workloadQueue->writeCursor;
+                workloadBarrier = app->workloadQueue->barrierCursor;
+            }
+            uint32_t swapRate = 0;
+            uint32_t swapWidth = 0;
+            uint32_t swapHeight = 0;
+            if (app != nullptr && app->sharedQueueResources != nullptr) {
+                const std::scoped_lock configLock(app->sharedQueueResources->configurationMutex);
+                swapRate = app->sharedQueueResources->swapChainRate;
+                swapWidth = app->sharedQueueResources->swapChainWidth;
+                swapHeight = app->sharedQueueResources->swapChainHeight;
+            }
             const uint32_t shaderCount = (app != nullptr && app->rasterShaderCache != nullptr) ? app->rasterShaderCache->shaderCount() : 0;
             const double resScale = (app != nullptr) ? app->userConfig.resolutionMultiplier : 0.0;
             const bool skip = sssvnx_runtime_screen_update_skip_enabled();
+            const double presentRate = haveLastPresent && elapsedSeconds > 0.0
+                ? double(presentId - lastPresentId) / elapsedSeconds : 0.0;
+            lastPresentId = presentId;
+            haveLastPresent = true;
 
-            sssvnx_log("[perf] win_ms=%.0f dl_n=%llu dl_ms=%.2f dl_max_ms=%.2f "
-                       "screen_n=%llu screen_ms=%.2f screen_max_ms=%.2f "
-                       "pend=%d pmax=%d drop=%d skip=%d "
+            sssvnx_log("[perf] win_ms=%.0f dl_n=%llu dl_ms=%.2f dl_max_ms=%.2f wl_wait_ms=%.2f "
+                       "screen_n=%llu screen_ms=%.2f screen_max_ms=%.2f pr_wait_ms=%.2f "
+                       "pend=%d pmax_t=%d drop_n=%llu drop_t=%d skip=%d pr_rate=%.2f "
                        "wl=%llu/%d/%d pr=%llu/%d/%d swap=%ux%u@%u "
                        "res=%.2f shaders=%u ucode=%llu/%llu fail=%llu",
-                elapsedMs, static_cast<unsigned long long>(dlCount), dlMs, dlMaxMs,
-                static_cast<unsigned long long>(screenCount), screenMs, screenMaxMs,
+                elapsedMs, static_cast<unsigned long long>(dlCount), dlMs, dlMaxMs, wlWaitMs,
+                static_cast<unsigned long long>(screenCount), screenMs, screenMaxMs, prWaitMs,
                 sssvnx_runtime_pending_screen_updates(),
                 sssvnx_runtime_max_pending_screen_updates(),
+                static_cast<unsigned long long>(dropWindow),
                 sssvnx_runtime_dropped_screen_updates(),
-                skip ? 1 : 0,
+                skip ? 1 : 0, presentRate,
                 static_cast<unsigned long long>(workloadId), workloadWrite, workloadBarrier,
                 static_cast<unsigned long long>(presentId), presentWrite, presentBarrier,
                 swapWidth, swapHeight, swapRate,
@@ -592,6 +649,11 @@ namespace sssvnx {
 
     void SwitchRT64Context::send_dl(const OSTask *task) {
         const uint64_t perfStartNs = PerfNowNs();
+        static bool placementLogged = false;
+        if (!placementLogged) {
+            placementLogged = true;
+            sssvnx_log_thread_placement("gfx");
+        }
         if ((app == nullptr) || (task == nullptr)) {
             taskFailures++;
             g_perf.taskFailures.fetch_add(1, std::memory_order_relaxed);
@@ -610,6 +672,7 @@ namespace sssvnx {
         const bool detail = detailSends.fetch_add(1, std::memory_order_relaxed) < 4;
         auto finish = [&](bool ok) {
             if (!ok) {
+                taskFailures++;
                 g_perf.taskFailures.fetch_add(1, std::memory_order_relaxed);
             }
             PerfRecordDuration(g_perf.dlNs, g_perf.dlCount, g_perf.dlMaxNs,
@@ -640,7 +703,6 @@ namespace sssvnx {
         if ((dataPointer >= 0x800000U) ||
             (uint32_t(task->t.data_size) > 0x800000U) ||
             (dataPointer + uint32_t(task->t.data_size) > 0x800000U)) {
-            taskFailures++;
             sssvnx_stage_failure("display-list-outside-rdram");
             sssvnx_log("[renderer] FAIL: display list outside 8 MiB RDRAM data=%08X size=%u",
                 dataPointer, uint32_t(task->t.data_size));
@@ -649,7 +711,6 @@ namespace sssvnx {
         }
 
         if ((ucode >= 0x800000U) || (ucodeData >= 0x800000U)) {
-            taskFailures++;
             sssvnx_stage_failure("ucode-outside-rdram");
             sssvnx_log("[renderer] FAIL: ucode outside 8 MiB RDRAM text=%08X data=%08X",
                 ucode, ucodeData);
@@ -696,7 +757,6 @@ namespace sssvnx {
         app->state->rsp->reset();
         app->interpreter->loadUCodeGBI(ucode, ucodeData, true);
         if (app->interpreter->hleGBI == nullptr) {
-            taskFailures++;
             sssvnx_stage_failure("microcode-not-found");
             sssvnx_log("[renderer] FAIL: microcode selection produced no HLE GBI");
             finish(false);

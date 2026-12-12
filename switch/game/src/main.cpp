@@ -262,6 +262,11 @@ namespace {
         return static_cast<int16_t>(MEM_HU(0, reg));
     }
 
+    int32_t GuestReadS32(uint8_t *rdram, uint32_t address) {
+        const gpr reg = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(address)));
+        return MEM_W(0, reg);
+    }
+
     void LogGuestControllerSample() {
         static uint32_t guest_logs = 0;
         static uint16_t last_connected = 0xFFFF;
@@ -314,6 +319,10 @@ namespace {
         static int16_t last_level = 0x7FFF;
         static int16_t last_animal = 0x7FFF;
         static int16_t last_unk4 = 0x7FFF;
+        static int16_t last_intro = 0x7FFF;
+        static int16_t last_trans = 0x7FFF;
+        static int32_t last_eeprom_unk8 = 0x7FFFFFFF;
+        static int16_t last_lang = 0x7FFF;
 
         uint8_t *rdram = g_rdram.load(std::memory_order_acquire);
         if (rdram != nullptr) {
@@ -326,10 +335,16 @@ namespace {
                 const int16_t level = GuestReadS16(rdram, 0x803F2D38);
                 const int16_t animal = GuestReadS16(rdram, 0x803D5534);
                 const int16_t unk4 = GuestReadS16(rdram, 0x803F2D34);
+                const int16_t intro = GuestReadS16(rdram, 0x80299DFC);
+                const int16_t trans = GuestReadS16(rdram, 0x80299E24);
+                const int32_t eeprom_unk8 = GuestReadS32(rdram, 0x8023F2A8);
+                const int16_t lang = GuestReadS8(rdram, 0x8023F2AE);
                 if (ui0 != last_ui0 || overlay != last_overlay ||
                     attract != last_attract || input_mode != last_input_mode ||
                     level != last_level || animal != last_animal ||
-                    unk4 != last_unk4) {
+                    unk4 != last_unk4 || intro != last_intro ||
+                    trans != last_trans || eeprom_unk8 != last_eeprom_unk8 ||
+                    lang != last_lang) {
                     if (state_logs < 120) {
                         state_logs++;
                         last_ui0 = ui0;
@@ -339,11 +354,17 @@ namespace {
                         last_level = level;
                         last_animal = animal;
                         last_unk4 = unk4;
+                        last_intro = intro;
+                        last_trans = trans;
+                        last_eeprom_unk8 = eeprom_unk8;
+                        last_lang = lang;
                         sssvnx_log("[input] guest game: ui0=%d overlay=%d attract=%d "
-                                   "input_mode=%d level=%d animal=%d unk4=%d",
+                                   "input_mode=%d level=%d animal=%d unk4=%d "
+                                   "intro=%d trans=%d eeprom_unk8=%d lang=%d",
                                    int(ui0), int(overlay), int(attract),
                                    int(input_mode), int(level), int(animal),
-                                   int(unk4));
+                                   int(unk4), int(intro), int(trans),
+                                   int(eeprom_unk8), int(lang));
                     }
                 }
             }

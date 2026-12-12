@@ -110,6 +110,15 @@ exact cause is not localized; candidates are the intro-state gate, the
 EEPROM/save state, or a transition longer than the run. No state was patched and
 no progression was forced.
 
+**Diagnostic follow-up (2026-12-12).** Artifact `974E7359...` added read-only
+`gIntroSceneState`, `gIntroTransitionPending` and `gEepromGlobal.unk8` reads.
+One 300 s run: `RESULT: PASS`, clean, 0 Vulkan errors; `eeprom_unk8=1`,
+`lang=2` (EEPROM initialized); raw intro/trans values changed after Start
+(`0 -> -21431/25 -> 256/0 -> 512/0`) but their symbol widths/semantics are not
+verified; `gOverlayState=4` was still not reached. Frozen
+`out/frozen/m04-t01-20261212-diag/`. Next: verify the symbol layout and inspect
+the title transition condition.
+
 **Known limitation.** SSSV caches its controller bitmap once in
 `init_controllers()` (defined in `src.us/core/thread9.c`, called from the
 thread-6 boot at `thread6.c:222`), and only calls

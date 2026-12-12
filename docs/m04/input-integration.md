@@ -357,6 +357,15 @@ cause is **not localized**. Candidates are the intro-state gate
 transition longer than the run window. No gameplay state was patched and no
 progression was forced.
 
+A follow-up diagnostic artifact `974E7359...` added read-only
+`gIntroSceneState`, `gIntroTransitionPending` and `gEepromGlobal.unk8` reads.
+One 300 s run (`m04-diag-20261212-1`) was `RESULT: PASS`, clean, 0 Vulkan
+errors. It read `eeprom_unk8=1`, `lang=2` (EEPROM initialized), and raw
+intro/trans values `0/0 -> -21431/25 -> 256/0 -> 512/0` after Start; the symbol
+widths/semantics are **not verified**, so these values are exploratory only.
+`gOverlayState=4` was still not reached. Frozen
+`out/frozen/m04-t01-20261212-diag/`.
+
 ### 8.8 Run table
 
 | Run | Seconds | Input plan | Result |
@@ -371,11 +380,13 @@ progression was forced.
 | `m04-buttons-20261212-1` | 65 | B/Z/L/R/D-Pad/C-Down/C-Left | PASS; guest masks exact |
 | `m04-level-20261212-1` | 240 | Start @60/80, A @90/100 | PASS; no menu/level beyond attract/title |
 | `m04-startrep-20261212-1` | 240 | Start @60/100/140/180, A @200 | PASS; inputs delivered; no `overlay=4` |
+| `m04-diag-20261212-1` | 300 | Start @120/180/240, A @200 | PASS on `974E7359...`; EEPROM initialized; intro raw changes; no menu |
 
-All ten runs: `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`,
+All ten `EC066951...` runs: `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`,
 `APP_EXIT=clean`, zero Vulkan/device-loss matches, save primary 512 B with no
-new write. Full logs and screenshots:
-`out/frozen/m04-t01-20261212-hardware/`.
+new write. The `974E7359...` diagnostic run has the same clean result. Full logs
+and screenshots: `out/frozen/m04-t01-20261212-hardware/` and
+`out/frozen/m04-t01-20261212-diag/`.
 
 Known limitation: SSSV caches presence once; a pad absent at the first
 `osContInit` is not recoverable in-session and hotplug is not claimed.

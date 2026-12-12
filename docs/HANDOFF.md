@@ -62,6 +62,7 @@ reconciliation note is section 22.
 | Hardware status | **PARTIAL** - detection, digital and analog PASS; title/menu/level blocked. 10 runs all `RESULT: PASS`/`failures=0`/clean, 0 Vulkan errors |
 | Frozen host/build evidence | `out/frozen/m04-t01-20261212/` (source `e849341`, `SHA256SUMS.txt`) |
 | Frozen hardware evidence | `out/frozen/m04-t01-20261212-hardware/` (10 runs, plans, `SHA256SUMS.txt`) |
+| Diagnostic artifact | `974E7359...` (intro/EEPROM detail); one 300 s PASS run, no menu; `out/frozen/m04-t01-20261212-diag/` |
 | Known limit | SSSV caches controller presence at its one `osContInit`; hotplug recovery not claimed |
 
 ## The one thing to know
@@ -107,6 +108,8 @@ Frozen paths:
   fixture, build log, failed hardware attempts, `SHA256SUMS.txt`).
 - `out/frozen/m04-t01-20261212-hardware/` - M04 ten hardware runs, plans,
   logs, screenshots, `SHA256SUMS.txt`.
+- `out/frozen/m04-t01-20261212-diag/` - intro/EEPROM diagnostic artifact and
+  one 300 s run, `SHA256SUMS.txt`.
 - `out/frozen/m03-t06-save-20261212/` - current persistence artifact, patch,
   four runs, extracts, host fixture, `SHA256SUMS.txt`.
 - `out/frozen/m03-t06-20261212/` - T06 rendering/presentation history.
@@ -133,6 +136,11 @@ Frozen paths:
    analog cardinal/diagonal/release PASS; all runs clean with 0 Vulkan errors.
    The game still does not enter the game-select menu or a player-controlled
    level. Frozen both host/build and hardware evidence.
+6. Built diagnostic artifact `974E7359...` with `gIntroSceneState`,
+   `gIntroTransitionPending` and `gEepromGlobal.unk8` reads. One 300 s run:
+   EEPROM is initialized (`unk8=1`, lang=2), intro raw values change after
+   Start, but no `gOverlayState=4`. The symbol semantics are not yet verified;
+   frozen `out/frozen/m04-t01-20261212-diag/`.
 
 ## What is not done
 
@@ -159,12 +167,11 @@ Frozen paths:
 
 ## Immediate next action
 
-**One action:** add read-only `gIntroSceneState` (`0x80299DFC`),
-`gIntroTransitionPending` (`0x80299E24`) and the existing `gOverlayState`
-transition detail to the guest diagnostic, rebuild a new artifact, and run a
-bounded 300 s session with a Start press after the title is confirmed. Use the
-resulting sequence to localize why `gOverlayState=4` is never reached. Do not
-force progression.
+**One action:** verify the `gIntroSceneState`/`gIntroTransitionPending` symbol
+locations and widths against the pinned decompilation and the title scene state
+machine, then use the frozen `974E7359...` diagnostic artifact on one bounded
+300 s run to localize why `gOverlayState=4` is never reached. Do not patch game
+state or force progression.
 
 ## Control-plane rules
 

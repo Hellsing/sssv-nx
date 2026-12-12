@@ -108,9 +108,25 @@ def main() -> int:
     elif args.save_remote or args.save_folder:
         raise SystemExit("--save-remote/--save-folder require --save-local")
 
-    run_args = f"--seconds={args.seconds}"
+    # Match every frozen M03/M04 run: no diagnostic readback, and no
+    # first-task grace. The grace is a 15 s gate that can force-exit while the
+    # first RT64 pipeline compile is still running (observed in
+    # m04-title-gate-20261212-1: VI/gfx threads alive, guest polls frozen,
+    # forced=1 grace=1). The watchdog still bounds the whole run.
+    run_args = f"--seconds={args.seconds} --no-readback --task-grace=0"
     if args.save_folder:
         run_args += f" --save-folder={args.save_folder}"
+
+    # The frozen M04 plans start with a neutral stick at t=0. That call creates
+    # the sys-autopilot hiddbg virtual FullKey pad before the game reaches its
+    # single osContInit, so detection does not depend on a physical handheld
+    # source being attached. It is also the only input the plan applies; the
+    # state-guided taps remain in the conditional callback.
+    input_plan = [{
+        "afterMs": 0,
+        "stick": {"side": "left", "x": 0.0, "y": 0.0},
+        "durationMs": 100,
+    }]
     print(f"run_id={args.run_id} nro={nro.name} sha256={nro_sha}")
     print(f"args={run_args}")
 
@@ -209,6 +225,8 @@ def main() -> int:
                 expected_sha256=nro_sha,
                 ensure=True,
                 conditional=conditional,
+                post_capture=False,
+                input_plan=input_plan,
             )
             summary["result"] = {
                 "verdict": result.get("verdict"),

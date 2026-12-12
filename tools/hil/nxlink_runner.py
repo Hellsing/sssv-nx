@@ -348,7 +348,8 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                require_capture: bool = False, wait_ready_s: int = 0,
                ensure: bool = False,
                input_plan: list[dict] | None = None,
-               conditional=None) -> dict:
+               conditional=None,
+               post_capture: bool = True) -> dict:
     """Upload+launch one NRO over nxlink, capture live logs, verify identity.
 
     Caller holds the device lock. Readiness is the bounded nxlink transaction
@@ -674,25 +675,31 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
 
     post = None
     post_err = ""
-    for attempt in range(8):
-        try:
-            post = client.save_screenshot(run_dir, label="post-exit")
-            break
-        except hil.HilError as exc:
-            post_err = str(exc)
-            if "refusing screenshot" in post_err:
+    if not post_capture:
+        not_performed("post_exit_screenshot",
+                      "post-capture disabled by caller (diagnostic gate run)")
+    else:
+        for attempt in range(8):
+            try:
+                post = client.save_screenshot(run_dir, label="post-exit")
                 break
-            if attempt == 2:
-                # The app has closed its socket; nudge the HOME menu render so
-                # the capture service can recover from the app transition.
-                try:
-                    client.tap(["HOME"], 80)
-                except hil.HilError:
-                    pass
-            time.sleep(0.5)
+            except hil.HilError as exc:
+                post_err = str(exc)
+                if "refusing screenshot" in post_err:
+                    break
+                if attempt == 2:
+                    # The app has closed its socket; nudge the HOME menu render so
+                    # the capture service can recover from the app transition.
+                    try:
+                        client.tap(["HOME"], 80)
+                    except hil.HilError:
+                        pass
+                time.sleep(0.5)
     if post is not None:
         result["postExitScreenshot"] = post
         check("post_exit_screenshot", True, post["path"])
+    elif not post_capture:
+        pass  # recorded as NOT_PERFORMED above
     elif "refusing screenshot" in post_err:
         not_performed("post_exit_screenshot",
                       "netloader still active after the run; capture unsafe")

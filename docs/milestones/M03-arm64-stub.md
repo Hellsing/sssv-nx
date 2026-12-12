@@ -557,9 +557,12 @@ architecture), `cpp-reviewer` (PadState lifetime, races, callback semantics),
 `code-reviewer` (evidence/consistency/regression). Material findings applied:
 neutral-on-disconnect guest write, Minus+ZR exit (Plus remains Start), locked
 diagnostic state, pinned decomp/provenance and symbol widths, corrected
-M03 counter/artifact attribution, and HIL input-plan validation. Remaining
-findings are limited to hardware evidence that the console sleep blocks; no
-unreconciled HIGH/MEDIUM software finding remains.
+M03 counter/artifact attribution, and HIL input-plan validation. No
+unreconciled HIGH software finding remains. The `main.cpp` comment keeps the
+shorthand "thread6 init_controllers" to preserve the exact tested artifact
+binary; the precise attribution (defined in `thread9.c`, called from
+`thread6.c:222`) is recorded in `docs/m04/input-integration.md` and the M04
+milestone. Remaining findings are limited to hardware/progression evidence.
 
 **Governance state at acceptance.** ADR 0003A remains **ACCEPTED route-only**;
 ADR 0003B remains **PROPOSED**; Option P remains the experimental integration

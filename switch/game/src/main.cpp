@@ -1314,11 +1314,12 @@ int main(int argc, char **argv) {
     }
 
     // Reference-derived ScreenUpdateAction backlog control (Runtime patch 0005,
-    // MegaMan64Recomp-NX 3970135). Default on. `--perf-screen-skip=off` runs the
-    // same artifact without the skip for the controlled A/B baseline; it does
-    // not skip display lists, VI/AI messages or SP/DP completions.
+    // MegaMan64Recomp-NX 3970135). Disabled by default: --perf-screen-skip=on
+    // runs the same artifact with the stale-update skip, so the baseline and the
+    // candidate differ by exactly one controlled variable. It never skips
+    // display lists, VI/AI messages or SP/DP completions.
     const std::string screen_skip_text = ArgValue(argc, argv, "--perf-screen-skip=");
-    const bool screen_skip = !((screen_skip_text == "off") || (screen_skip_text == "0"));
+    const bool screen_skip = (screen_skip_text == "on") || (screen_skip_text == "1");
     sssvnx::SetScreenUpdateSkipEnabled(screen_skip);
 
     const bool no_readback = HasFlag(argc, argv, "--no-readback");

@@ -6,22 +6,18 @@ Overwritten each handoff. Not a log.
 
 ## Where we are
 
-**M01 `DONE`**, **M02 `DONE`**, **M03 `ACTIVE`** - T05 `CLOSED`,
-T06 `COMPLETE (official A-H)`, **save persistence `FIXED` (2026-12-12)**,
-**M04 `PENDING`**, **HIL `OPERATIONAL`**.
+**M01 `DONE`**, **M02 `DONE`**, **M03 `DONE` (owner accepted 2026-12-12)**,
+**M04 `ACTIVE`**, **HIL `OPERATIONAL`**.
 
-**The native SSSV game renders and presents on the Switch, and the save write
-now succeeds.** T06's continuation correction remains the empty
-`send_dummy_workload` (reference `RaceWave46-Switch`, branch `switch-port`,
-revision `d55ef4b`). The save failure was `std::filesystem::copy_file`
-returning `EEXIST` (17) before copying: libnx 4.12.0 `fsdev_fstat` leaves
-`st_dev`/`st_ino` zero, so libstdc++ `equiv_files` treats distinct files as the
-same. `fchmod` also reports `ENOSYS` (errno 88), but the observed `copy_file`
-failure happens before it. Patch
-`docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch` replaces
-`copy_file` with the Switch rename rotation, validates the temp/primary size,
-preserves the last valid backup, adds a short-read backup fallback, and fixes
-write/flush/close propagation plus the saving-thread shutdown drain.
+M03 is formally closed: the native SSSV game renders and presents on the
+Switch, the save write succeeds, and the owner accepted the demonstrated
+integration scope. M04 is now runtime bring-up. The first task is native
+controller input: SSSV caches its controller bitmap at its one `osContInit`, so
+the adapter must be ready before `recomp::start` and player one must be present
+at that query. The implementation is in `switch/game/src/native_input.{h,cpp}`
+plus the pure mapping header; the host mapping fixture passes 46/46. Hardware
+detection, button/analog delivery, opening-screen progression, menu interaction
+and the first-level attempt remain.
 
 ## Final persistence artifact
 
@@ -50,6 +46,22 @@ host fixture, four runs, extracts, `SHA256SUMS.txt`). Full record:
 [`m03/t06/persistence.md`](m03/t06/persistence.md). T06 A-H history remains
 [`m03/t06/final-report.md`](m03/t06/final-report.md) section 21; the new
 reconciliation note is section 22.
+
+## M04 input artifact (in progress)
+
+| Item | Value |
+|---|---|
+| Build ID | `m04-input-1` |
+| Build directory | `out/m04-input-build` |
+| NRO | `EC06695170430466892EBB167028E3AD3129C225D660CCBD393EC6C13C538E92` (18,985,016 B) |
+| ELF / map / NACP | `35B5E816...BA7A` / `288F8291...08E7` / `A06EFB7D...37E6` |
+| Host mapping fixture | `tools/m04/input_map_test.cpp`, 46/46 PASS |
+| Runtime callbacks | `poll_input`, `get_input`, `get_connected_device_info` |
+| Mapping | A/B, ZL->Z, Plus->Start, L/R, D-Pad, left stick, right stick C-buttons (0.5), `Pak::None` |
+| App exit | Minus+ZR held 20 game polls; both unmapped as game controls |
+| Guest diagnostic | read-only `gControllerConnected` `0x802912D8`, `gControllerPads[0]` `0x802910E8`, and game-state symbols (no writes) |
+| Hardware status | **BLOCKED** - console slept at HOME with no controller; wake + controller needed |
+| Known limit | SSSV caches controller presence at its one `osContInit`; hotplug recovery not claimed |
 
 ## The one thing to know
 
@@ -98,58 +110,53 @@ Frozen paths:
 
 ## What changed this session
 
-1. Blind-resumed at `39f6e391cd4979c7c511278029d93a14463e434e`, clean tree.
-2. Resolved the exact save failure with a disposable hardware diagnostic:
-   `copy_file` `EEXIST` (17), destination unchanged; `chmod`/`fchmod`
-   `ENOSYS` (88); rename-with-existing-destination `EEXIST` with both files
-   intact. This refined the reference hypothesis: libnx's zero `st_dev`/
-   `st_ino` triggers `equiv_files` before `fchmod` is reached.
-3. Adapted the smallest proven Switch solution (DK64Recomp-NX /
-   MegaMan64Recomp-NX rename rotation; BM64 stdio copy rejected) into patch
-   `0004`, adding primary-size validation, last-valid-backup preservation,
-   short-read backup fallback, write/flush/close propagation and the
-   saving-thread drain.
-4. Built the final `t06-save-1` artifact and verified it on hardware:
-   Runtime first/verify PASS, cross-process payload C load, two native game
-   runs PASS with `failures=0` and clean shutdown.
-5. Ran the mandated ECC reviews (architect, cpp-reviewer, security-reviewer,
-   code-reviewer); applied the justified findings, including the
-   primary-validity check, short-read read fallback, throwing-`exists` fix,
-   dot-folder rejection, diagnostic-only observation classification, and the
-   host fixture coverage of the backup-removal path.
-6. Froze the evidence and recorded the exact reference revisions, toolchain
-   behavior, patch identity and run/artifact correlation.
+1. Blind-resumed at `79285e107d63903ee6897fb03d3a01f7273768be`, clean tree.
+2. Closed M03-T07 with the owner's explicit acceptance. Recorded the accepted
+   scope and exclusions, the absence of a mandatory readback predicate, and the
+   unchanged ADR 0003A/0003B/Option P state. Opened M04 with its official
+   `MASTER_PLAN` criterion preserved.
+3. Reference-first input analysis: pinned Runtime input callbacks and `osCont*`
+   path, libnx `pad.h`/`pad.c`, RaceWave46-Switch `src/wr64_input.cpp`,
+   BM64Switch `src/game/input.cpp`, and the original SSSV desktop mapping plus
+   the matching decomp controller flow.
+4. Implemented the minimal native input adapter and host mapping fixture. The
+   fixture passes 46/46. The production adapter is initialized before
+   `recomp::start`, owns one `PadState`, and is the only post-startup
+   `padUpdate` caller (game thread).
+5. Started the `m04-input-1` build. Hardware evidence is not yet recorded.
 
 ## What is not done
 
-- **Controller input / game progress** - not integrated. The game reaches its
-  opening rendering; actual input-driven progress and game-progress save/reload
-  are M04+.
-- **GPU readback** - not used; the 3.52 MiB buffer hangs teardown. G-render
-  evidence is the earlier owner panel observation plus successful game VI
-  presents.
-- **Desktop save regression** - NOT PERFORMED. The desktop `#else` branch is
-  source-unchanged and the `expected_size` default preserves callers, but no
-  desktop save/config/mods smoke test was built.
-- **KSEG1/KSEG2 alias analysis** - NOT PERFORMED; the 64 MiB layout is
-  unchanged.
+- **M04-T01 hardware evidence** - controller detection, digital/analog
+  delivery, opening-screen progression, menu interaction and first-level
+  attempt are pending.
+- **M04-T02** - official 60 s stability and clean `nxlink` log on the new
+  artifact are pending.
+- **Hotplug** - SSSV caches its controller bitmap once; no recovery is claimed.
+- **Game-progress persistence** - not demonstrated; only the disposable Runtime
+  round trip and game save creation/load are proven.
+- **GPU readback** - not used; the 3.52 MiB buffer hangs teardown.
+- **Desktop save regression** - NOT PERFORMED.
+- **KSEG1/KSEG2 alias analysis** - NOT PERFORMED; the 64 MiB layout is unchanged.
 - **Build provenance** - inputs are existence-checked, not hash-checked.
 - **C4/C3/C6/C8 production items** - deferred; ADR 0003B stays PROPOSED.
 - **Adapter publication gate** - `runtime_adapter.{h,cpp}` adapted from
   RecompFrontend (no root licence). Local-only; do not push.
-- **M04/M05** - PENDING; no gameplay, performance or visual-equivalence claim.
+- **Audio, performance, M05/M06** - not started.
 
 ## Immediate next action
 
-**One action:** close **M03-T07** - record the final reviews, verify the
-governance tree and frozen evidence, and present the M03 acceptance record to
-the owner. Do not start M04/M05. After owner acceptance, the first
-gameplay-advancing task is **M04 controller-input integration**: replace the
-`GetConnectedDeviceInfo` `None` return and the Plus-only `UpdateGfx` with a real
-libnx pad mapping through the Runtime input callbacks, starting from the final
-persistence artifact and using the upstream desktop input mapping (and a
-Switch recompilation port such as `RaceWave46-Switch` for libnx specifics) as
-references. No new renderer fixture is needed for that task.
+**One action:** deploy the `m04-input-1` NRO with native `nxlink` and run
+Phase A on hardware - verify a real controller source is detected before the
+game's single `osContInit`, the Runtime reports port 0 connected, and the
+"CONTROLLER NOT CONNECTED" overlay is gone. Then continue with button, analog,
+opening-screen, menu and first-level evidence in the same task.
+
+**Hardware is blocked by the console state:** after the authorized restart it
+slept at HOME with no controller (`controllerAttached=false`, `ssid=null`,
+`0xe0ce` captures). Injected input cannot wake a sleeping panel. A physical wake
+and controller connection are required before Phase A. No game run occurred;
+no controller/analog/progression claim is made.
 
 ## Control-plane rules
 

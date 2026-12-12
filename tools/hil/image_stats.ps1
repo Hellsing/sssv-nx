@@ -11,6 +11,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# PowerShell 5.1 can fail to auto-load Microsoft.PowerShell.Utility when the
+# parent process inherits a PowerShell 7 PSModulePath (Get-FileHash otherwise
+# reports CommandNotFound). Importing explicitly makes the host oracle robust.
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 Add-Type -AssemblyName System.Drawing
 
 # PowerShell 5.1 writes stdout in the OEM code page; force UTF-8 so non-ASCII

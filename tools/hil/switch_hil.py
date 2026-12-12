@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--wait-ready", type=int, default=0)
     s.add_argument("--ensure", action="store_true",
                    help="bring Sphaira's NXLink receiver up from any capturable state")
+    s.add_argument("--input-plan", default="",
+                   help="JSON list of scheduled {afterMs,tap|stick,durationMs} entries applied after RUN_ID")
     s = sub.add_parser("netloader"); s.add_argument("--restore", action="store_true")
     s = sub.add_parser("reboot"); s.add_argument("--confirm", action="store_true")
     s.add_argument("--timeout", type=int, default=180)
@@ -240,6 +242,12 @@ def main(argv=None) -> int:
                 raise hil.HilError("only .nro artifacts may be launched")
             run_id = args.run_id or hil.new_run_id("nxlink")
             marker = args.marker or f"RUN_ID={run_id}"
+            input_plan = None
+            if args.input_plan:
+                plan_path = Path(args.input_plan).resolve()
+                if not plan_path.is_relative_to(hil.REPO_ROOT.resolve()):
+                    raise hil.HilError("input plan must stay inside the repository")
+                input_plan = json.loads(plan_path.read_text(encoding="utf-8-sig"))
             try:
                 with hil.device_lock("nxlink-run"):
                     res = nxr.run_nxlink(
@@ -251,6 +259,7 @@ def main(argv=None) -> int:
                         require_capture=args.require_capture,
                         wait_ready_s=args.wait_ready,
                         ensure=args.ensure,
+                        input_plan=input_plan,
                     )
             except nxr.NxlinkError as exc:
                 emit({"ok": False, "runId": run_id, "deploymentMethod": "nxlink",
@@ -632,6 +641,32 @@ def hil_self_check() -> dict:
         assert left["r"] > 180 and left["b"] < 80, left
         assert right["b"] > 180 and right["r"] < 80, right
     c("image_oracle", image_oracle)
+
+    def input_plan_validation():
+        good = nxr.normalize_input_plan([
+            {"afterMs": 0, "stick": {"side": "left", "x": 0.0, "y": 0.0}},
+            {"afterMs": 1000, "tap": ["A"], "durationMs": 100},
+        ], 120)
+        assert [x["afterMs"] for x in good] == [0, 1000]
+        assert good[0]["stick"]["side"] == "left"
+        bad_cases = [
+            "not-a-list",
+            [{"afterMs": "nope", "tap": ["A"]}],
+            [{"afterMs": 0}],
+            [{"afterMs": 0, "tap": ["A"], "stick": {"side": "left", "x": 0, "y": 0}}],
+            [{"afterMs": 0, "tap": ["NOPE"]}],
+            [{"afterMs": 0, "stick": {"side": "left", "x": 2.0, "y": 0}}],
+            [{"afterMs": 0, "tap": ["A"], "extra": 1}],
+            [{"afterMs": 0, "tap": ["A"]}] * 17,
+        ]
+        for bad in bad_cases:
+            try:
+                nxr.normalize_input_plan(bad, 120)
+            except nxr.NxlinkError:
+                pass
+            else:
+                raise AssertionError(f"input plan accepted malformed entry: {bad!r}")
+    c("input_plan_validation", input_plan_validation)
 
     return {"checks": checks, "passed": all(x["passed"] for x in checks),
             "count": len(checks)}

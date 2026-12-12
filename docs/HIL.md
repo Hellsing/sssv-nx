@@ -645,3 +645,38 @@ artifact identity, stale marker, fallback classification, process ownership,
 timeout, input cleanup, device-lock ownership, screenshot guard). There is no
 hardware recovery test in that set. The MCP server code exposes the new tools;
 the already-running MCP process must be restarted to pick them up.
+
+### 11.5 M04 native-input preflight (2026-12-12)
+
+The sys-autopilot `/input/*` routes attach the `hiddbg` virtual FullKey pad
+**lazily** on the first input call. The app's libnx `padInitializeDefault()`
+reads the No1 + Handheld sources, so a HIL-only game launch must attach the
+virtual pad before the NRO reaches its one `osContInit`:
+
+1. Take a screenshot and verify the HOME/hbmenu state.
+2. Release any prior input (`clear`).
+3. Attach with a neutral left-stick call, e.g.
+   `python tools/hil/switch_hil.py stick left 0 0 --ms 100`.
+   This must not press a button or move a menu selection.
+4. Launch the NRO with native `nxlink` and read the live log for
+   `[input] native adapter initialized` / `connected=1` and the source/style.
+5. Only then inject the actual test inputs. Always `clear` afterwards.
+
+Do not inject a button before the app is running just to force attachment; a
+button at HOME navigates the menu. `status.controllerAttached` reports a
+controller state but is not proof that the app saw the intended source. Record
+the actual source (`handheld`, `npad1`, `handheld+npad1`) and style set from
+the app's own log. The virtual pad is not a physical controller; a physical
+claim still needs a named owner observation on that exact artifact.
+
+`nxlink-run --input-plan <file>` applies bounded `{afterMs,tap|stick,durationMs}`
+entries only after the app's `RUN_ID` marker, under the same exclusive device
+lock and through the same `/input/*` client. Input failures fail the run
+verdict; they are never silently skipped. `input_plan_applied` proves the HIL
+client accepted and sent the calls, **not** that the guest consumed them; guest
+consumption is evidenced separately by the app's `[input] guest controller` and
+`[input] guest game` log lines. `image_stats.ps1` explicitly imports
+`Microsoft.PowerShell.Utility` because PowerShell 5.1 can fail to auto-load
+`Get-FileHash` under an inherited PowerShell 7 `PSModulePath`. Self-check is
+**30/30 PASS** after that fix (including pure validation of malformed input
+plans).

@@ -277,13 +277,77 @@ def run_bounded(argv: list[str], timeout_s: int, stdout_path: Path,
 
 # --------------------------------------------------------------------------- runner
 
+def normalize_input_plan(input_plan, timeout_s: int) -> list[dict]:
+    """Validate and normalize the bounded nxlink input plan.
+
+    Pure host-side validation so the self-check can exercise it without
+    hardware. Raises NxlinkError for every malformed field.
+    """
+    if input_plan is None:
+        return []
+    if not isinstance(input_plan, list) or len(input_plan) > 16:
+        raise NxlinkError("invalid_args", "input_plan must be a list of <=16 entries")
+    plan: list[dict] = []
+    for entry in input_plan:
+        if not isinstance(entry, dict):
+            raise NxlinkError("invalid_args", "input_plan entries must be objects")
+        unknown = set(entry) - {"afterMs", "tap", "stick", "durationMs"}
+        if unknown:
+            raise NxlinkError("invalid_args",
+                              f"input_plan entry has unknown keys: {sorted(unknown)}")
+        has_tap = "tap" in entry
+        has_stick = "stick" in entry
+        if has_tap == has_stick:
+            raise NxlinkError("invalid_args",
+                              "input_plan entry must contain exactly one of tap/stick")
+        try:
+            after_ms = int(entry.get("afterMs", 0))
+        except (TypeError, ValueError) as exc:
+            raise NxlinkError("invalid_args", "input_plan afterMs must be an integer") from exc
+        if after_ms < 0 or after_ms > max(60_000, timeout_s * 1000):
+            raise NxlinkError("invalid_args", "input_plan afterMs out of range")
+        duration_ms = None
+        if "durationMs" in entry:
+            try:
+                duration_ms = hil.clamp_duration(entry["durationMs"])
+            except hil.HilError as exc:
+                raise NxlinkError("invalid_args", str(exc)) from exc
+        if has_tap:
+            if not isinstance(entry["tap"], list) or not entry["tap"]:
+                raise NxlinkError("invalid_args", "input_plan tap must be a non-empty list")
+            try:
+                hil.validate_buttons(entry["tap"])
+            except hil.HilError as exc:
+                raise NxlinkError("invalid_args", str(exc)) from exc
+        else:
+            stick = entry["stick"]
+            if not isinstance(stick, dict):
+                raise NxlinkError("invalid_args", "input_plan stick must be an object")
+            if stick.get("side") not in ("left", "right"):
+                raise NxlinkError("invalid_args", "input_plan stick side invalid")
+            for axis in ("x", "y"):
+                value = stick.get(axis)
+                if not isinstance(value, (int, float)) or not -1.0 <= float(value) <= 1.0:
+                    raise NxlinkError("invalid_args", "input_plan stick axes must be -1..1")
+        normalized = {
+            "afterMs": after_ms,
+            **({"tap": list(entry["tap"])} if has_tap else {"stick": dict(entry["stick"])}),
+        }
+        if duration_ms is not None:
+            normalized["durationMs"] = duration_ms
+        plan.append(normalized)
+    plan.sort(key=lambda item: item["afterMs"])
+    return plan
+
+
 def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "",
                marker: str = "", timeout_s: int = 120, log_path: str | None = None,
                expected_sha256: str | None = None, run_id: str | None = None,
                nxlink_exe: str | None = None,
                run_dir: Path | None = None, foreground: str = "normal",
                require_capture: bool = False, wait_ready_s: int = 0,
-               ensure: bool = False) -> dict:
+               ensure: bool = False,
+               input_plan: list[dict] | None = None) -> dict:
     """Upload+launch one NRO over nxlink, capture live logs, verify identity.
 
     Caller holds the device lock. Readiness is the bounded nxlink transaction
@@ -318,6 +382,12 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     nxlink_exe = nxlink_exe or resolve_nxlink()
     result_path = run_dir / "result.json"
 
+    # Optional scheduled game input. This reuses the same /input/* client and
+    # the same exclusive device lock as every other HIL operation; it is not a
+    # second hardware path. Entries are applied only after the app's RUN_ID
+    # marker is seen, so nothing is injected into the netloader or a dialog.
+    plan = normalize_input_plan(input_plan, timeout_s)
+
     cfg = hil.load_config()
     host = hil.valid_host(cfg.host or cfg.mdns)
 
@@ -340,6 +410,8 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         "localSha256": local_hash,
         "remotePath": remote,
         "runMarker": marker,
+        "inputPlan": plan,
+        "inputsApplied": [],
         "checks": checks,
         "verdict": "FAIL",
         "nxlink": {},
@@ -458,6 +530,9 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
             finish()
             raise NxlinkError("process_error", f"nxlink could not be started: {exc}")
         result["nxlink"]["pid"] = proc.pid
+        plan_index = 0
+        plan_started = None
+        plan_errors: list[str] = []
         try:
             try:
                 deadline = started + timeout_s
@@ -465,6 +540,29 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                     text = _read_text(stdout_path)
                     if marker in text:
                         marker_seen = True
+                        if plan_started is None:
+                            plan_started = time.monotonic()
+                    if plan_started is not None:
+                        elapsed_ms = (time.monotonic() - plan_started) * 1000.0
+                        while plan_index < len(plan) and elapsed_ms >= plan[plan_index]["afterMs"]:
+                            entry = plan[plan_index]
+                            try:
+                                if "tap" in entry:
+                                    applied = client.tap(entry["tap"], entry.get("durationMs", 100))
+                                else:
+                                    stick = entry["stick"]
+                                    applied = client.stick(
+                                        stick["side"], float(stick["x"]), float(stick["y"]),
+                                        entry.get("durationMs", stick.get("durationMs", 250)))
+                                result["inputsApplied"].append({
+                                    "afterMs": entry["afterMs"],
+                                    "entry": entry,
+                                    "response": applied,
+                                })
+                            except hil.HilError as exc:
+                                plan_errors.append(
+                                    f"afterMs={entry['afterMs']}: {exc}")
+                            plan_index += 1
                     if not hold_seen and "HOLD_START=" in text:
                         # The launched app is foreground and has replaced the
                         # netloader, so this capture is not the Sphaira hazard.
@@ -597,11 +695,18 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         on_card_matches=identity_ok,
     )
     result["failureCategory"] = category
+    if plan:
+        result["inputPlanErrors"] = plan_errors
+        check("input_plan_applied",
+              plan_index == len(plan) and not plan_errors,
+              f"applied={plan_index}/{len(plan)} errors={plan_errors}")
     check("input_cleared", result.get("inputCleared") is True,
           "clear_input after the run")
     required_names = {"netloader_ready", "nxlink_exited", "run_marker_seen",
                       "app_result_pass", "app_exit_clean", "on_card_identity",
                       "input_cleared"}
+    if plan:
+        required_names.add("input_plan_applied")
     if require_capture:
         # The post-exit HOME frame is the required fresh-screenshot evidence.
         # An in-run capture of a console-framebuffer app is attempted and

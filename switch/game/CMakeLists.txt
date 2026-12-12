@@ -307,6 +307,7 @@ target_compile_options(sssvnx_game_patches PRIVATE
 # --- Native executable -----------------------------------------------------
 add_executable(sssvnx-game
     src/main.cpp
+    src/native_input.cpp
     src/nx_log.cpp
     src/recompui_shim.cpp
     src/runtime_adapter.cpp

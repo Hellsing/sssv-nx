@@ -49,6 +49,7 @@
 #endif
 
 #include "mem_probe_core.h"
+#include "native_input.h"
 #include "nx_log.h"
 #include "nx_stage.h"
 #include "runtime_adapter.h"
@@ -81,6 +82,7 @@ namespace {
 
     std::atomic<uint32_t> g_checks{0};
     std::atomic<uint32_t> g_failures{0};
+    std::atomic<uint8_t *> g_rdram{nullptr};
     std::atomic<bool> g_entrypoint_seen{false};
     std::atomic<bool> g_runtime_returned{false};
     std::atomic<bool> g_first_vi{false};
@@ -230,13 +232,126 @@ namespace {
     }
 
     ultramodern::input::connected_device_info_t GetConnectedDeviceInfo(int controller_num) {
-        (void)controller_num;
-        // Input is not part of the startup scope. Report no controller rather
-        // than fabricating button data.
-        return ultramodern::input::connected_device_info_t{
-            .connected_device = ultramodern::input::Device::None,
-            .connected_pak = ultramodern::input::Pak::None,
-        };
+        return sssvnx::input::GetConnectedDeviceInfo(controller_num);
+    }
+
+    // Narrow, read-only guest diagnostic. These are the actual US 1.0 symbols
+    // from SSSVRecompSyms (gControllerConnected 0x802912D8, gControllerPads
+    // 0x802910E8). The MEM_* macros apply the Runtime's big-endian guest layout;
+    // nothing is written and no gameplay state is patched.
+    constexpr uint32_t kGuestControllerConnected = 0x802912D8;
+    constexpr uint32_t kGuestControllerPads = 0x802910E8;
+
+    uint16_t GuestReadU16(uint8_t *rdram, uint32_t address) {
+        const gpr reg = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(address)));
+        return MEM_HU(0, reg);
+    }
+
+    uint8_t GuestReadU8(uint8_t *rdram, uint32_t address) {
+        const gpr reg = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(address)));
+        return MEM_BU(0, reg);
+    }
+
+    int8_t GuestReadS8(uint8_t *rdram, uint32_t address) {
+        const gpr reg = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(address)));
+        return MEM_B(0, reg);
+    }
+
+    int16_t GuestReadS16(uint8_t *rdram, uint32_t address) {
+        const gpr reg = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(address)));
+        return static_cast<int16_t>(MEM_HU(0, reg));
+    }
+
+    void LogGuestControllerSample() {
+        static uint32_t guest_logs = 0;
+        static uint16_t last_connected = 0xFFFF;
+        static uint16_t last_button = 0xFFFF;
+        static int8_t last_x = 0;
+        static int8_t last_y = 0;
+        static uint8_t last_err = 0xFF;
+
+        uint8_t *rdram = g_rdram.load(std::memory_order_acquire);
+        if (rdram == nullptr) {
+            return;
+        }
+
+        const uint16_t connected = GuestReadU16(rdram, kGuestControllerConnected);
+        const uint16_t button = GuestReadU16(rdram, kGuestControllerPads);
+        const int8_t x = GuestReadS8(rdram, kGuestControllerPads + 2);
+        const int8_t y = GuestReadS8(rdram, kGuestControllerPads + 3);
+        const uint8_t err = GuestReadU8(rdram, kGuestControllerPads + 4);
+
+        if (connected == last_connected && button == last_button &&
+            x == last_x && y == last_y && err == last_err) {
+            return;
+        }
+        if (guest_logs >= 160) {
+            return;
+        }
+        guest_logs++;
+        last_connected = connected;
+        last_button = button;
+        last_x = x;
+        last_y = y;
+        last_err = err;
+        sssvnx_log("[input] guest controller: connected=%u pad0 button=0x%04X "
+                   "stick=(%d,%d) err=%u",
+                   unsigned(connected), unsigned(button), int(x), int(y),
+                   unsigned(err));
+    }
+
+    void PollInput() {
+        sssvnx::input::Poll();
+        LogGuestControllerSample();
+
+        // Read-only game-state transition evidence. These symbols are from the
+        // US 1.0 datasyms; the values are logged only when they change.
+        static uint32_t state_logs = 0;
+        static int16_t last_ui0 = 0x7FFF;
+        static int16_t last_overlay = 0x7FFF;
+        static int16_t last_attract = 0x7FFF;
+        static int16_t last_input_mode = 0x7FFF;
+        static int16_t last_level = 0x7FFF;
+        static int16_t last_animal = 0x7FFF;
+        static int16_t last_unk4 = 0x7FFF;
+
+        uint8_t *rdram = g_rdram.load(std::memory_order_acquire);
+        if (rdram != nullptr) {
+            static uint32_t poll_count = 0;
+            if ((++poll_count % 30U) == 0U) {
+                const int16_t ui0 = GuestReadS8(rdram, 0x803F2D10);
+                const int16_t overlay = GuestReadS16(rdram, 0x80204284);
+                const int16_t attract = GuestReadS8(rdram, 0x80204288);
+                const int16_t input_mode = GuestReadS16(rdram, 0x803E1BC0);
+                const int16_t level = GuestReadS16(rdram, 0x803F2D38);
+                const int16_t animal = GuestReadS16(rdram, 0x803D5534);
+                const int16_t unk4 = GuestReadS16(rdram, 0x803F2D34);
+                if (ui0 != last_ui0 || overlay != last_overlay ||
+                    attract != last_attract || input_mode != last_input_mode ||
+                    level != last_level || animal != last_animal ||
+                    unk4 != last_unk4) {
+                    if (state_logs < 120) {
+                        state_logs++;
+                        last_ui0 = ui0;
+                        last_overlay = overlay;
+                        last_attract = attract;
+                        last_input_mode = input_mode;
+                        last_level = level;
+                        last_animal = animal;
+                        last_unk4 = unk4;
+                        sssvnx_log("[input] guest game: ui0=%d overlay=%d attract=%d "
+                                   "input_mode=%d level=%d animal=%d unk4=%d",
+                                   int(ui0), int(overlay), int(attract),
+                                   int(input_mode), int(level), int(animal),
+                                   int(unk4));
+                    }
+                }
+            }
+        }
+    }
+
+    bool GetInput(int controller_num, uint16_t *buttons, float *x, float *y) {
+        return sssvnx::input::GetInput(controller_num, buttons, x, y);
     }
 
     // Returned when the real adapter throws before it can signal its own
@@ -281,24 +396,17 @@ namespace {
     }
 
     void UpdateGfx(void *) {
-        static PadState pad{};
-        static bool pad_ready = false;
         static uint32_t tick = 0;
 
-        if (!pad_ready) {
-            padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-            padInitializeDefault(&pad);
-            pad_ready = true;
-        }
-
-        // Poll at roughly 16 ms instead of on every 1 ms Runtime tick.
+        // Poll at roughly 16 ms instead of on every 1 ms Runtime tick. The
+        // PadState is owned and updated by the game-thread input callbacks;
+        // this thread only consumes the published quit request.
         if ((++tick % 16U) != 0U) {
             return;
         }
 
-        padUpdate(&pad);
-        if ((padGetButtonsDown(&pad) & HidNpadButton_Plus) != 0) {
-            sssvnx_log("[input] plus pressed; requesting quit");
+        if (sssvnx::input::ConsumeQuitRequest()) {
+            sssvnx_log("[input] app exit combo accepted; requesting quit");
             ultramodern::quit();
             return;
         }
@@ -322,6 +430,7 @@ namespace {
 
     void EntrypointWithStage(uint8_t *rdram, recomp_context *ctx) {
         sssvnx_stage("entrypoint");
+        g_rdram.store(rdram, std::memory_order_release);
         g_entrypoint_seen.store(true, std::memory_order_release);
         recomp_entrypoint(rdram, ctx);
         sssvnx_stage("entrypoint-return");
@@ -1077,6 +1186,13 @@ int main(int argc, char **argv) {
     }
     sssvnx_log("[rom] stored copy verified");
 
+    // HID + PadState must be ready before the game thread reaches its single
+    // osContInit. SSSV caches the controller bitmap there (thread6
+    // init_controllers), so a controller present at this point is required for
+    // any later osContStartReadData. libnx aborts on a HID configuration
+    // failure, so there is no recoverable false path here.
+    sssvnx::input::Initialize();
+
     recomp::rsp::callbacks_t rsp_callbacks{};
     rsp_callbacks.get_rsp_microcode = GetRspMicrocode;
 
@@ -1089,6 +1205,8 @@ int main(int argc, char **argv) {
     // null (the Runtime still records the rate). Nothing reports success.
 
     ultramodern::input::callbacks_t input_callbacks{};
+    input_callbacks.poll_input = PollInput;
+    input_callbacks.get_input = GetInput;
     input_callbacks.get_connected_device_info = GetConnectedDeviceInfo;
 
     ultramodern::gfx_callbacks_t gfx_callbacks{};
@@ -1218,6 +1336,8 @@ int main(int argc, char **argv) {
 
     lifecycle.join();
     watchdog.join();
+
+    sssvnx::input::Shutdown();
 
     SaveDiagAfterRuntime();
 

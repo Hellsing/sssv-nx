@@ -7,7 +7,12 @@
 // to an SD-card file. The log is explicitly flushing so a hang still leaves the
 // last reached milestone on the card.
 
+#if defined(__GNUC__)
+extern "C" void sssvnx_log(const char *format, ...)
+    __attribute__((format(printf, 1, 2)));
+#else
 extern "C" void sssvnx_log(const char *format, ...);
+#endif
 
 namespace sssvnx {
     bool log_open(const char *path);

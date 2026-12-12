@@ -1,6 +1,6 @@
 # M03 — ARM64 compile with a stub entrypoint
 
-- **State:** `ACTIVE` - T05 **CLOSED 2026-12-11**; **T06 COMPLETE 2026-12-12** (official A-H matrix; rendering, VI presentation, panel observation, clean shutdown and repeatability). M03 remains ACTIVE for T07 docs/user acceptance.
+- **State:** `DONE` - owner accepted M03-T07 on 2026-12-12. T05 **CLOSED 2026-12-11**; **T06 COMPLETE 2026-12-12** (official A-H matrix; rendering, VI presentation, panel observation, clean shutdown and repeatability); save persistence consolidated and verified 2026-12-12. M04 opened 2026-12-12.
 - **Gate type:** cross-compile + link map + symbol audit for T02–T05. **T06 adds an owner-authorized integration smoke test** (T06-D1..D4): the real generated entrypoint executes on hardware, bounded to the startup path. This is not full execution/M04 acceptance.
 - **Owner:** agent for T01–T06; user for T04 decision and T07 acceptance
 
@@ -516,12 +516,44 @@ game-function link and symbol audit are carried by T06b.
 
 ---
 
-### T07 — Docs and closure
+### T07 — Docs and closure (DONE 2026-12-12)
 
 **Scope.** Record the final link graph, patches, versions, artifact hashes, and any deviations;
 update `index.md`, `PROGRESS.md`, `HANDOFF.md`; write the retrospective.
 
 **Acceptance.** Every exit criterion proven; `git status` clean; user accepts.
+
+**Owner acceptance record (2026-12-12).** The Project Owner explicitly accepted
+M03 and authorized M04. The acceptance covers the demonstrated M03 native
+Runtime and renderer integration:
+
+- native ARM64 game-code execution;
+- native RDRAM allocation within the tested scope;
+- full generated game-code linkage;
+- genuine Runtime initialization;
+- real SSSV entrypoint execution;
+- genuine F3DEX graphics-task processing;
+- successful game VI presentation;
+- physical owner-observed game rendering;
+- controlled application shutdown and repeatability;
+- the subsequently verified persistence-consolidation baseline.
+
+The acceptance is limited to that demonstrated scope. It is **not** a claim of
+valid GPU readback, pixel-perfect rendering, full desktop visual equivalence,
+complete gameplay compatibility, complete guest-memory correctness, complete
+thread-resource cleanup, production Vulkan driver readiness, full-speed
+execution, or publication authorization.
+
+**GPU readback is not a missing waiver.** The official G-render wording
+("first game frame rendered/presented") permits a named human observation and
+does not mandate GPU readback; `final-report.md` §22.5 records that reading.
+Readback remains unsafe/default-off (the 3.52 MiB buffer hung
+`Application::end()`), and no readback predicate is created retroactively.
+
+**Governance state at acceptance.** ADR 0003A remains **ACCEPTED route-only**;
+ADR 0003B remains **PROPOSED**; Option P remains the experimental integration
+driver; all previously recorded technical debt is preserved. M03 is `DONE` and
+M04 is `ACTIVE` in [`M04-runtime-bringup.md`](M04-runtime-bringup.md).
 
 ---
 
@@ -561,13 +593,13 @@ Definition of done, quoted from `MASTER_PLAN.md:73`:
 - [x] Native bootstrap and real game entrypoint execution (T06c/T06d)
 - [x] First real game graphics task **submitted** (T06e) — F3DEX hash hit, display list `0x162B38`, 2,440 B
 - [x] Real F3DEX task GPU execution - **PASS**; 428-1297 real `send_dl` tasks per run, F3DEX `detected_id=6`, no fallback, no device loss after the empty-dummy correction
-- [x] First game-generated frame rendered - **PASS (panel-observed)**; game framebuffers `0x400`/`0x25C00`, 569/569 and 1181/1181 VI presents; GPU readback not used (3.52 MiB buffer hangs teardown)
-- [x] First game-generated frame **presented** - **PASS**; owner observed native game rendering in `t06-panel-observe-20261212-2212`
+- [x] First game-generated frame rendered - **PASS (panel-observed)** on `2C2A4CA2...` and confirmed on `F14EEB73...`; game framebuffers `0x400`/`0x25C00`. The `569/569` and `1181/1181` VI-present counters belong to the separate counter artifacts `FFA1B1B3...` and `C300E76C...`, not to the panel artifacts; GPU readback not used (3.52 MiB buffer hangs teardown)
+- [x] First game-generated frame **presented** - **PASS**; owner observed native game rendering in `t06-panel-observe-20261212-2212` on `2C2A4CA2...` and confirmed the same behavior on `F14EEB73...`; no present counter was re-measured on the final artifact (source-identical presentation path)
 - [x] Clean shutdown after a frame (stage H) - **PASS**; seven runs (`2C2A4CA2...` three, `F14EEB73...` four), `SHUTDOWN: clean`/`APP_EXIT=clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit; save failure remains separate
 - [x] Save persistence consolidation (separate task, outside official A-H) - **PASS 2026-12-12**; patch `0004`, final artifact `7D754719...`, Runtime first/verify (23/0, 13/0, cross-process C hash match), two native game runs `RESULT: PASS`/`failures=0`, clean shutdown, HIL PASS; game-progress reload not claimed. [`../m03/t06/persistence.md`](../m03/t06/persistence.md)
 - [x] `RECOMP_FUNC_WEAK` resolved or documented (T03; **superseded at T06** by patch `0003`, which makes `RECOMP_FUNC` weak on `__SWITCH__` so the recompiled patch functions interpose)
-- [ ] Docs updated; governance tree clean (T07)
-- [ ] User accepts M03
+- [x] Docs updated; governance tree clean (T07)
+- [x] User accepts M03 - **owner acceptance recorded 2026-12-12**
 
 **T06 evidence (2026-12-11, historical).** The first native integration proved
 the real entrypoint, F3DEX hash hit and first display-list submission, but the

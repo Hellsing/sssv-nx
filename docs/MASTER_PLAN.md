@@ -1,7 +1,7 @@
 # Master plan — roadmap M00→M11
 
 - **Status:** living document
-- **Current state:** M02 `DONE` (accepted 2026-12-10). M03 `ACTIVE` — link graph recorded. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
+- **Current state:** M01/M02/M03 `DONE` (M03 accepted 2026-12-12). M04 `ACTIVE` - runtime bring-up and native controller input. See [PROGRESS.md](PROGRESS.md) for the authoritative pointer.
 
 ---
 
@@ -29,8 +29,8 @@ Every milestone has exactly one state:
 | M00 | Bootstrap & governance | Documents + verification records | `DONE` |
 | M01 | Toolchain smoke test | Cross-compile a `sssvnx-smoke.nro` | `DONE` |
 | M02 | Desktop baseline | Reproduce upstream build with ROM | `DONE` |
-| M03 | ARM64 compile, stub entrypoint | ELF links against real runtime | `ACTIVE` |
-| M04 | Runtime bring-up | Boots on hardware, 60 s stable | `PENDING` |
+| M03 | ARM64 compile, stub entrypoint | ELF links against real runtime | `DONE` (accepted 2026-12-12; exit criterion amended in T05 closure) |
+| M04 | Runtime bring-up | Boots on hardware, 60 s stable | `ACTIVE` |
 | M05 | **Renderer PoC** | F3DEX + S2DEX correct on device | `PENDING` — **project gate** |
 | M06 | First playable | One level completed by a human | `PENDING` |
 | M07 | Persistence & lifecycle | Save survives power cycle | `PENDING` |
@@ -91,7 +91,9 @@ Detailed task breakdowns are written **just-in-time** at each milestone's planni
 | M00 | [milestones/M00-bootstrap.md](milestones/M00-bootstrap.md) |
 | M01 | [milestones/M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md) |
 | M02 | [milestones/M02-desktop-baseline.md](milestones/M02-desktop-baseline.md) |
-| M03…M11 | Written when the milestone becomes `ACTIVE` |
+| M03 | [milestones/M03-arm64-stub.md](milestones/M03-arm64-stub.md) |
+| M04 | [milestones/M04-runtime-bringup.md](milestones/M04-runtime-bringup.md) |
+| M05…M11 | Written when the milestone becomes `ACTIVE` |
 
 This is deliberate: a task list for work two months out is fiction that has to be rewritten.
 
@@ -111,3 +113,34 @@ Any of these reopens a decision rather than patching around it:
    ADR 0001 is an owner decision.
 4. `RECOMP_FUNC_WEAK` cannot be solved without forking the runtime → new ADR.
 5. License reply forbids distribution → M10/M11 scope changes.
+
+---
+
+## Deferred technology evaluation - libultraship (recorded 2026-12-12)
+
+This is **not** a milestone and does **not** change the accepted renderer. It
+records the owner/Technical Lead disposition so a future session does not
+re-discover it or mistake it for authorization.
+
+- **Active renderer:** RT64 → plume Vulkan → volk → NVK → Maxwell. ADR 0003A is
+  accepted route-only; ADR 0003B (production driver) is still proposed.
+- **Deferred fallback:** libultraship / Fast3D / Switch OpenGL.
+- **Deferred fallback:** libultraship-nx / Fast3D / deko3d.
+- **Deferred host components:** ControlDeck, configuration services, audio
+  output and ImGui interfaces. None is validated for SSSV.
+- **Reference integration:** BM64Switch pairs N64ModernRuntime with a
+  libultraship `RendererContext`, a guest display-list translator, Fast3D and
+  Switch host glue (`src/lus/lus_render_context.cpp`, `src/lus/dl_translator.cpp`,
+  `src/lus/lus_controldeck.cpp`, `src/lus/lus_menu.cpp`, `src/game/input.cpp`,
+  `lib-patches/libultraship-switch.patch`). It is a reference only.
+- **Constraints for any future evaluation:** exact dependency pins; renderer
+  independence of host components; N64ModernRuntime ABI compatibility; guest
+  display-list translation; SSSV microcode and framebuffer semantics;
+  header/type collisions; resource lifetime; memory budget; licensing; and
+  measured SSSV performance.
+- **Not authorized by this note:** replacing RT64 or N64ModernRuntime, adding a
+  libultraship dependency, building a second renderer, duplicating libultra
+  services, or importing optional SSSV gameplay/visual modifications. The only
+  identified source for future SSSV enhancements remains
+  `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort`, and that work is
+  deferred until the original game is playable and stable.

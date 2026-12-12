@@ -686,17 +686,19 @@ remains **NOT PERFORMED**; the 64 MiB RDRAM layout is unchanged.
 | D | NRO starts, reaches Runtime init | **PASS** | final runs; renderer setup/VI |
 | E | Real game entrypoint executes | **PASS** | `STAGE: entrypoint`; game continues |
 | F | Genuine game graphics task reaches RT64 | **PASS** | 428-1297 real `send_dl`, F3DEX `detected_id=6`, no fallback, after the fix no device loss |
-| G-VI | Genuine game VI presentation | **PASS** | game framebuffers `0x400`/`0x25C00` in the present paths, 569/569 and 1181/1181 presents, owner panel |
+| G-VI | Genuine game VI presentation | **PASS** | game framebuffers `0x400`/`0x25C00` in the present paths; the `569/569` and `1181/1181` presents were measured on the separate counter artifacts `FFA1B1B3...`/`C300E76C...`; owner panel on `2C2A4CA2...`/`F14EEB73...` |
 | G-render | Genuine game-frame rendering | **PASS (panel-observed only)** | display lists processed and presented; the owner panel shows game rendering on `2C2A4CA2...` and confirms the same behavior on `F14EEB73...`; no GPU readback, frame capture or image (buffer unsafe) |
-| G-present | Genuine game-frame presentation | **PASS** | actual `vkQueuePresentKHR` success; game-frame association; owner panel on `2C2A4CA2...` and `F14EEB73...` |
+| G-present | Genuine game-frame presentation | **PASS** | actual `vkQueuePresentKHR` success on the counter artifacts; owner panel observation is the presentation evidence for `2C2A4CA2...` and `F14EEB73...`; no present counter was re-measured on those panel artifacts |
 | H | Controlled shutdown + repeatability | **PASS** | seven runs (three `2C2A4CA2...`, four `F14EEB73...`), `SHUTDOWN: clean`, `APP_EXIT: clean`, `forced=0`, `grace=0`; the 120 s run-bound requested quit and the app returned naturally; save failure remains separate |
 
 **T06 is COMPLETE for the official A-H matrix.** The save-file write failure
 is an open persistence issue outside the rendering/shutdown predicates and is
 **not** claimed fixed. G-render's evidence is the owner panel observation plus
-the successful game VI presents, not a GPU readback. Readback remains
-unavailable under the current memory budget. M04 remains `PENDING`; no
-production driver, ADR 0003B, M05 or gameplay claim follows.
+the source-identical game VI path; the `569/569` and `1181/1181` presents belong
+to the counter artifacts, not a GPU readback on the panel artifact. Readback
+remains unavailable under the current memory budget. M04 remains `PENDING` at
+the time of this continuation section; it was opened later on 2026-12-12 by the
+owner's M03 acceptance (see §22.5 and the M03 milestone).
 
 ### 21.9 ECC specialist reviews
 
@@ -825,9 +827,10 @@ classification was a scope exclusion, not a waiver.
 - **G-present:** the 569/569 and 1181/1181 counters belong to the instrumented
   counter artifacts `FFA1B1B3...` and `C300E76C...`, not to the final
   uninstrumented `F14EEB73...`/`7D754719...`. The final persistence artifact's
-  presentation evidence is the unchanged game VI path plus `first-send-dl`; the
-  owner panel observation remains associated with `2C2A4CA2...` and was
-  confirmed on `F14EEB73...`.
+  presentation evidence is the unchanged game VI path plus the owner panel
+  observation; `first-send-dl` proves task submission, not presentation. The
+  panel observation remains associated with `2C2A4CA2...` and was confirmed on
+  `F14EEB73...`.
 - **H:** clean shutdown and repeatability pass independently of the prior HIL
   aggregate verdict. The prior HIL `FAIL` came from `app_result_pass`
   consuming `RESULT: FAIL` due to the save error; `app_exit_clean` passed. The
@@ -838,7 +841,10 @@ classification was a scope exclusion, not a waiver.
   Runtime data and for game-generated save creation; actual game-progress
   reload is not demonstrated.
 
-M04 remains `PENDING`. This section does not close M03-T07, M04 or M05.
+M04 remains `PENDING` in this historical continuation record. **Superseded
+2026-12-12:** M03-T07 was closed by owner acceptance and M04 was opened; see the
+M03 milestone T07 record and `docs/milestones/M04-runtime-bringup.md`. This
+section does not close M04 or M05.
 
 ### 22.6 Evidence timestamps
 

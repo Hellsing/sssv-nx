@@ -125,6 +125,7 @@ Switch package versions above were recorded 2026-12-10 from `pacman -Q` inside `
 | Repository | Resolved commit | License | Verdict |
 |---|---|---|---|
 | `Cellenseres/SSSV_Recomp` | `a4dbfe4` | **none** | Private investigation only |
+| `mkst/sssv` | `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (`master`, 2026-12-11) | **CC0-1.0** | Reference only (matching decompilation; US 1.0 symbols/struct offsets). No decomp code is copied into the artifact |
 | `Cellenseres/rt64` | `9166076` | MIT | âœ… Use this pin |
 | `rt64/rt64` | `d9817c68` | MIT | âš ï¸ Different S2DEX â€” do not substitute |
 | `N64Recomp/N64ModernRuntime` | `ca568b6` | GPL-3.0 | âœ… Copyleft |
@@ -134,6 +135,12 @@ Switch package versions above were recorded 2026-12-10 from `pacman -Q` inside `
 | `adumah/MegaMan64Recomp-NX` | `3970135e` | GPL-3.0 | âš ï¸ Same |
 | `DomazinUS/RaceWave46-Switch` | `81ff926f` | none | âŒ **README only, no source** |
 | `1weell/RaceWave46-Switch` | `d55ef4b9691529d694fe7357a4e8508e1b4e204e` (branch `switch-port`) | repo `LICENSE`/`COPYING` present; not copied | âœ… **Behavior reference only.** The empty `send_dummy_workload` behavior was adopted with a source pointer; no RaceWave code or binary is copied or linked |
+| `paulodiasred/BM64Switch` | `41ae3937a72963cc666fb9661bf82d9d7efe88a6` | no root licence file at this pin; lineage not established | **Behavior reference only** for M04 native input (Runtime callback integration, host controller state, button/axis patterns). No BM64 code, SDL2 or frontend is copied/linked |
+| `Kenix3/libultraship` | not pinned | MIT (LICENSE read 2026-12-12) | **Deferred** renderer/host-component reference; not a dependency |
+| `HarbourMasters/libultraship-switch` | not pinned | not audited | **Deferred** Switch host reference; not a dependency |
+| `PalindromicBreadLoaf/libultraship-switch` | not pinned | not audited | **Deferred** Switch host reference; not a dependency |
+| `MintCarasique/libultraship-nx` | not pinned | not audited | **Deferred** Fast3D/deko3d reference; not a dependency |
+| `MintCarasique/Shipwright-NX` | not pinned | not audited | **Deferred** build/reference only; not a dependency |
 | `devkitPro/pacman-packages` | â€” | MIT / zlib | âœ… Package source of truth |
 | `ChanseyIsTheBest/sa2-nx` | `56ecc20d` | GPL-3.0 repo, **MIT** for `plume_deko3d*` | âœ… The deko3d enabler |
 | `masterspike52/reNut` | `fd58b995` | **no license file** | âŒ Do not reuse |

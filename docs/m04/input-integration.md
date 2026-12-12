@@ -1,8 +1,9 @@
 # M04-T01 - native controller input integration
 
 - **State:** implementation complete; hardware detection, digital and analog
-  delivery **PASS** on artifact `EC066951...`; title/menu/level progression
-  **PARTIAL/BLOCKED** (2026-12-12).
+  delivery **PASS** on artifact `EC066951...`; title/menu/level progression was
+  **reached 2026-12-12** (see §9 and `title-transition.md`); the post-input
+  guest freeze is open.
 - **Scope:** replace the `Device::None` stub and the Plus-only `UpdateGfx`
   exit with a minimal libnx `PadState` adapter behind the pinned Runtime's
   existing `osCont*` controller services.
@@ -366,6 +367,11 @@ widths/semantics are **not verified**, so these values are exploratory only.
 `gOverlayState=4` was still not reached. Frozen
 `out/frozen/m04-t01-20261212-diag/`.
 
+> **Superseded 2026-12-12:** the title/menu/level blocker is closed by §9 and
+> `title-transition.md`. The old `gOverlayState=4` oracle and the unverified
+> s16 intro reads are withdrawn; `gIntroSceneState` is u8 and scene 3 is the
+> title. The remaining blocker is the post-input guest freeze.
+
 ### 8.8 Run table
 
 | Run | Seconds | Input plan | Result |
@@ -390,3 +396,22 @@ and screenshots: `out/frozen/m04-t01-20261212-hardware/` and
 
 Known limitation: SSSV caches presence once; a pad absent at the first
 `osContInit` is not recoverable in-session and hotplug is not claimed.
+
+---
+
+## 9. Continuation - title transition and first gameplay (2026-12-12)
+
+The title-to-menu blocker is **closed as a blocker**. `gIntroSceneState` is u8
+at `0x80299DFC`, scene 3 is the title, and `gOverlayState=4` is consumed by
+thread6 immediately; the old oracle was wrong. Bounded run
+`m04-title-gate-20261212-4` recorded the genuine title gate at 104.7 s, Start
+acceptance, `intro 3 -> 10`, overlay0 load at 107.5 s, owner A/B menu input,
+`level 0 -> 1`, `INPUT_MODE_USER` and a clean `RESULT: PASS`/`forced=0`/
+`grace=0`/`APP_EXIT=clean` exit. Owner-supervised run
+`m04-title-play-20261212-1` reached the title gate by the owner's physical
+A+Start, loaded overlay0/level 1, and the owner controlled the main character
+for a few seconds before the guest froze (polls stop at 14079 while host VI/gfx
+continue; no `APP_EXIT`). The freeze root cause is not localized. Full record:
+[`title-transition.md`](title-transition.md). Frozen evidence:
+`out/frozen/m04-t01-title-20261212/`. The owner stopped console testing; the
+next step is host-only freeze analysis.

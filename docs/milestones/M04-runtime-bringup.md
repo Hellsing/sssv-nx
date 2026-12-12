@@ -48,7 +48,7 @@ and log predicates still have to be measured on the accepted artifact.
 
 | ID | Task | Depends on | Autonomy |
 |---|---|---|---|
-| T01 | Native controller input through the existing Runtime callbacks | M03 | **PARTIAL** - detection, digital and analog PASS; menu/level blocker remains |
+| T01 | Native controller input through the existing Runtime callbacks | M03 | **PARTIAL** - detection, digital and analog PASS; title gate/exit, menu/level and a few seconds of owner-controlled movement reached; post-input freeze remains |
 | T02 | Official 60 s stability + threads/VI/timers evidence + clean `nxlink` log | T01 | agent, hardware |
 | T03 | M04 closure record and owner acceptance | T01/T02 | user accepts |
 
@@ -77,9 +77,13 @@ one; ports 1-3 stay unassigned. The Runtime's own `osCont*` services and
 - **PASS** - `Pak::None` is reported; no unsupported accessory is advertised.
 - **PASS** - No new controller polling thread and no SDL2/libultraship
   dependency.
-- **PARTIAL** - Opening-screen/menu progression: genuine Start/A reach the
-  guest, but `gOverlayState=4` and a confirmed menu action are not observed.
-- **BLOCKED** - Actual level entry and player control.
+- **PASS** - Opening-screen/menu progression: the genuine title gate is reached,
+  Start is accepted, `intro 3 -> 10` runs, overlay0 loads, and an
+  owner-selected first save/level is observed.
+- **PARTIAL** - Actual level entry and player control: level 1 initializes under
+  `INPUT_MODE_USER` and the owner controlled the main character for a few
+  seconds; the session then froze. Stable playable gameplay is **not**
+  established.
 
 **Evidence.** Host mapping fixture; hardware logs with controller source,
 style, HID/N64 masks and normalized axes; screenshots/owner observation of the
@@ -102,13 +106,11 @@ All runs: `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`,
 `APP_EXIT=clean`, zero Vulkan/device-loss matches, save primary 512 B with no
 new write.
 
-**Not achieved:** a confirmed game-select menu (`gOverlayState=4`) or an
-original level under player control. After the attract demo returns to
-`overlay=1`, further Start/A presses reach the guest pad but do not advance the
-overlay; in the longest runs guest input polling stops after a transition. The
-exact cause is not localized; candidates are the intro-state gate, the
-EEPROM/save state, or a transition longer than the run. No state was patched and
-no progression was forced.
+**Not achieved (superseded 2026-12-12).** At the time of the ten-run input
+campaign, a confirmed game-select menu or an original level under player control
+was not observed. The continuation result below reached both; the old
+`gOverlayState=4` oracle was wrong. The remaining blocker is the post-input
+guest freeze, not the title/menu gate.
 
 **Diagnostic follow-up (2026-12-12).** Artifact `974E7359...` added read-only
 `gIntroSceneState`, `gIntroTransitionPending` and `gEepromGlobal.unk8` reads.
@@ -116,8 +118,8 @@ One 300 s run: `RESULT: PASS`, clean, 0 Vulkan errors; `eeprom_unk8=1`,
 `lang=2` (EEPROM initialized); raw intro/trans values changed after Start
 (`0 -> -21431/25 -> 256/0 -> 512/0`) but their symbol widths/semantics are not
 verified; `gOverlayState=4` was still not reached. Frozen
-`out/frozen/m04-t01-20261212-diag/`. Next: verify the symbol layout and inspect
-the title transition condition.
+`out/frozen/m04-t01-20261212-diag/`. Historical; the continuation result below
+verifies the symbol layout and the title transition. Do not patch state.
 
 **Known limitation.** SSSV caches its controller bitmap once in
 `init_controllers()` (defined in `src.us/core/thread9.c`, called from the
@@ -128,6 +130,30 @@ recovery is therefore **not claimed** in T01. The pad must be awake and
 connected before the game's title boot. If the game cached "disconnected",
 `poll_input` never runs, so the Minus+ZR exit shortcut is also unavailable in
 that session; the watchdog/HOME path remains.
+
+**Continuation result (2026-12-12).** The title oracle was corrected:
+`gIntroSceneState` is u8 at `0x80299DFC`, scene 3 is the title, and
+`gOverlayState=4` is consumed by thread6 at the next loop top
+(`thread6.c:279-281`; it is not a menu oracle). Overlay-owned reads are gated on
+`D_80152E90` and the running state. Bounded run `m04-title-gate-20261212-4` (NRO `4AE6948D...`, 480 s,
+isolated completed-intro save) recorded `TITLE_GATE_OPEN` at 104.7 s, Start
+acceptance, `intro 3 -> 10` with countdown 32, overlay0 at 107.5 s, owner A/B
+input at 233/256.8 s, `level 0 -> 1`, `INPUT_MODE_USER`, and a clean
+`RESULT: PASS`/`failures=0`/`forced=0`/`grace=0`/`APP_EXIT=clean` exit with zero
+Vulkan errors. The run's ELF/map were overwritten by the next build; the NRO
+hash and logs remain. Owner-supervised run `m04-title-play-20261212-1`
+(NRO `F0D463FD...`, `--seconds=0`) reached the title gate at 1037.6 s; the
+owner's A at 1065.7 s was incidental; Start at 1066.9 s triggered `3 -> 10`;
+overlay0 was first observed at 1069.2 s; the owner's A at 1072.5 s gave the
+first `level=1` at 1072.7 s and `m2d=0` at 1073.1 s; the owner controlled the
+main character for a few seconds. The level remained active for ~645 s; guest
+polls then froze at 1717.5 s (`polls=14079`, `level=1`, `imode=0`, `m2d=1`,
+last pad A) while host VI/gfx continued; there is no `APP_EXIT`. The owner took a
+screenshot of the frozen screen (owner-held, not inspected by the agent) and
+stopped console testing. The freeze root cause is **not localized**;
+`func_8012A400` remains a candidate only. Frozen evidence:
+`out/frozen/m04-t01-title-20261212/`. Full record:
+[`../m04/title-transition.md`](../m04/title-transition.md).
 
 ---
 
@@ -153,7 +179,11 @@ forced or grace exit is not a pass. A controller-only result is not a pass.
 `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`, `APP_EXIT=clean`, zero
 Vulkan/device-loss matches, save primary 512 B with no new write. This is strong
 evidence for the official 60 s/threads/VI/timers/clean-log predicate. M04 is not
-closed and the owner has not accepted; the title-to-menu blocker remains.
+closed and the owner has not accepted. The title-to-menu blocker is now closed:
+bounded run `m04-title-gate-20261212-4` is clean (`RESULT: PASS`, `forced=0`,
+`grace=0`, `APP_EXIT=clean`, zero Vulkan errors) after the genuine title exit and
+overlay load. The new M04-T01 blocker is the **post-input guest freeze** in
+`m04-title-play-20261212-1`, which has no `APP_EXIT` and is not a stability pass.
 
 ---
 

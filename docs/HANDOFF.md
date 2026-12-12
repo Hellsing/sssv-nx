@@ -7,18 +7,37 @@ Overwritten each handoff. Not a log.
 ## Where we are
 
 **M01 `DONE`**, **M02 `DONE`**, **M03 `DONE` (owner accepted 2026-12-12)**,
-**M04 `ACTIVE`**, **HIL `OPERATIONAL`**.
+**M04 `ACTIVE`**, **HIL `OPERATIONAL` but owner-directed testing STOPPED**.
 
-M03 is formally closed: the native SSSV game renders and presents on the
-Switch, the save write succeeds, and the owner accepted the demonstrated
-integration scope. M04 is now runtime bring-up. Native controller input is
-integrated and hardware-proven: the game accepted port 0, and the full digital
-and analog matrix appeared in `gControllerPads[0]`. The game reaches its title
-and attract demo (`overlay 1<->2`, `level 0->36`) but has not entered the
-game-select menu (`gOverlayState=4`) or a player-controlled level. That
-title-to-menu gate is the current blocker.
+M03 is formally closed. M04 is runtime bring-up. The title-to-menu blocker is
+now **closed as a blocker**: the genuine title gate, title exit, game-overlay
+load, first owner-selected save/level and a few seconds of owner-controlled
+player movement are proven. The remaining M04-T01 blocker is a **post-input
+guest freeze** in the owner-supervised run. The official M04 stability/log
+predicate is strong but not owner-accepted.
 
-## Final persistence artifact
+## Current M04-T01 state
+
+| Item | Value |
+|---|---|
+| Bounded title/menu run | `m04-title-gate-20261212-4`, NRO `4AE6948DE4CBCA46B062353F39906A3E0EE074CDD2771CF4E3791321D67A1672` |
+| That run's result | `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`, `APP_EXIT=clean`, 0 Vulkan errors |
+| Title gate | `TITLE_GATE_OPEN t_ms=104724`, `intro=3`, `count=0`, `spin=0`, `conn=1` |
+| Title exit | Start `pad=1000`, `intro 3->10`, count 32 at 105148 ms; overlay0 first observed at 107541 ms; `level=1` at 257823 ms |
+| First menu action | Owner A/B at 233/256.8 s; `level 0->1` at 257.8 s; `imode=0` (`INPUT_MODE_USER`) |
+| Owner-supervised run | `m04-title-play-20261212-1`, NRO `F0D463FDE9FC98F99C902AE548F7AC814DF667FF01933D1018BB401EBCFD1073` |
+| Owner-supervised result | Gate opened at 1037591 ms; A at 1065723 ms was incidental; Start at 1066866 ms triggered `intro 3->10`; overlay0 first observed at 1069241 ms; owner A at 1072507 ms; first `level=1` at 1072708 ms and `m2d=0` at 1073075 ms. The owner controlled the main character for a few seconds. Guest polls then froze at 1717549 ms (`polls=14079`, `level=1`, `imode=0`, `m2d=1`, last pad A) while host VI/gfx continued. No `APP_EXIT`; no clean shutdown |
+| Owner screenshot | Owner-held; the agent has **not** inspected it |
+| Freeze root cause | **Not localized.** `func_8012A400` remains a candidate only, not a cause |
+| Frozen evidence | `out/frozen/m04-t01-title-20261212/` (`SHA256SUMS.txt`, artifact, run logs, result/summary) |
+| Full record | [`m04/title-transition.md`](m04/title-transition.md) |
+
+The old `gOverlayState=4` oracle is **wrong**. `gIntroSceneState` is u8 at
+`0x80299DFC`; scene 3 is the title. `gOverlayState=4` is consumed by thread6 at
+the next loop top (`thread6.c:279-281`) and rewritten to 2. The title exit is
+`intro 3 -> 10 -> gIntroTransitionPending -> D_80152E90=0`.
+
+## Final persistence artifact (M03, unchanged)
 
 | Item | SHA-256 |
 |---|---|
@@ -29,159 +48,126 @@ title-to-menu gate is the current blocker.
 
 Four same-artifact hardware runs, all `RESULT: PASS`, `failures=0`,
 `forced=0`, `grace=0`, `APP_EXIT=clean`, HIL verdict PASS, on-card NRO hash
-match:
+match. Frozen `out/frozen/m03-t06-save-20261212/`; record
+[`m03/t06/persistence.md`](m03/t06/persistence.md).
 
-- `t06-save-diag-first-20261211-2350` - isolated Runtime persistence,
-  first/replacement/backup/short-primary/drain, 23/0;
-- `t06-save-diag-verify-20261211-2353` - new process, same folder,
-  cross-process load of payload C (`DFB9495AF1FB86C2`), 13/0;
-- `t06-save-game-r1-20261211-2355` - real game, 120 s; creates a 512-byte
-  production save; `[save] primary_size=512 backup_size=0`;
-- `t06-save-game-r2-20261211-2357` - repeat; loads the save, no new write, same
-  `RESULT: PASS`.
+## Artifact identity (M04 + historical)
 
-Frozen evidence: `out/frozen/m03-t06-save-20261212/` (NRO/ELF/map/NACP, patch,
-host fixture, four runs, extracts, `SHA256SUMS.txt`). Full record:
-[`m03/t06/persistence.md`](m03/t06/persistence.md). T06 A-H history remains
-[`m03/t06/final-report.md`](m03/t06/final-report.md) section 21; the new
-reconciliation note is section 22.
-
-## M04 input artifact (in progress)
-
-| Item | Value |
+| Item | SHA-256 |
 |---|---|
-| Build ID | `m04-input-1` |
-| Build directory | `out/m04-input-build` |
-| NRO | `EC06695170430466892EBB167028E3AD3129C225D660CCBD393EC6C13C538E92` (18,985,016 B) |
-| ELF / map / NACP | `35B5E816...BA7A` / `288F8291...08E7` / `A06EFB7D...37E6` |
-| Host mapping fixture | `tools/m04/input_map_test.cpp`, 46/46 PASS |
-| Runtime callbacks | `poll_input`, `get_input`, `get_connected_device_info` |
-| Mapping | A/B, ZL->Z, Plus->Start, L/R, D-Pad, left stick, right stick C-buttons (0.5), `Pak::None` |
-| App exit | Minus+ZR held 20 game polls; both unmapped as game controls |
-| Guest diagnostic | read-only `gControllerConnected` `0x802912D8`, `gControllerPads[0]` `0x802910E8`, and game-state symbols (no writes) |
-| Hardware status | **PARTIAL** - detection, digital and analog PASS; title/menu/level blocked. 10 runs all `RESULT: PASS`/`failures=0`/clean, 0 Vulkan errors |
-| Frozen host/build evidence | `out/frozen/m04-t01-20261212/` (source `e849341`, `SHA256SUMS.txt`) |
-| Frozen hardware evidence | `out/frozen/m04-t01-20261212-hardware/` (10 runs, plans, `SHA256SUMS.txt`) |
-| Diagnostic artifact | `974E7359...` (intro/EEPROM detail); one 300 s PASS run, no menu; `out/frozen/m04-t01-20261212-diag/` |
-| Known limit | SSSV caches controller presence at its one `osContInit`; hotplug recovery not claimed |
+| M04 title/menu NRO (run 4) | `4AE6948DE4CBCA46B062353F39906A3E0EE074CDD2771CF4E3791321D67A1672` (ELF/map **not preserved**) |
+| M04 no-watchdog NRO (run 5) | `F0D463FDE9FC98F99C902AE548F7AC814DF667FF01933D1018BB401EBCFD1073` |
+| M04 no-watchdog ELF | `7523A7BB5CF2BE473834727024D42F3C9AFC6DAF3032D83C27347DA3A2066394` |
+| M04 no-watchdog map | `F483C518C5C346FF6A2E2841D782E65497901AE2EF13B10F46B4E800453FC65E` |
+| M04 input NRO | `EC06695170430466892EBB167028E3AD3129C225D660CCBD393EC6C13C538E92` |
+| M04 input ELF / map / NACP | `35B5E816...BA7A` / `288F8291...08E7` / `A06EFB7D...37E6` |
+| Isolated completed-intro save | `2713D2A6B806A9D76EA6A28C4D3F32424F6B510426B43493BC222D0C78C4FB8F` (512 B, desktop-generated; production save untouched) |
+| Persistence NRO | `7D7547190E7ADE5161E77D1CA402B911969F58E5B256FE425361A3E5FB44349B` |
+| Panel-observed T06 NRO | `2C2A4CA243AE39722E34DD307C3C1F213C632F71056EC8EC9B2B966042C554F7` |
+| Final fixed-source T06 NRO | `F14EEB734942FA5D5B4A0EF831D5CA6A545C30B24E3EF8EB63D4ECA3BAC92650` |
+| T05 frozen frame NRO | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` |
+
+Frozen paths:
+
+- `out/frozen/m04-t01-title-20261212/` - corrected title/menu/player-control
+  evidence, frozen artifact, run logs, `SHA256SUMS.txt`.
+- `out/frozen/m04-t01-20261212/`, `...-hardware/`, `...-diag/` - earlier M04
+  input and diagnostic evidence.
+- `out/frozen/m03-t06-save-20261212/` - M03 persistence baseline.
+- `out/frozen/m03-t06-20261212/`, `m03-t06-20261211/` - T06 history.
+- `out/frozen/m03-t05b-t05c-20261211/` - T05 artifacts.
 
 ## The one thing to know
+
+**The old `gOverlayState=4` oracle is wrong; do not resurrect it.**
+`gIntroSceneState` is u8, scene 3 is the title, and the exit is
+`intro 3 -> 10 -> pending -> D_80152E90=0`. The title exit, overlay load, menu
+action and a few seconds of player control are real; the remaining blocker is
+the **post-input guest freeze**, not the title/menu gate.
+
+**Do not run more console tests now.** The owner explicitly stopped testing.
+The frozen `m04-title-play-20261212-1` log and the owner's screenshot are the
+next inputs. Do not claim the owner's screenshot was inspected; it is
+owner-held. Do not claim gameplay-progress persistence, stable gameplay, audio
+or original-speed performance.
 
 **Do not reintroduce the dummy fill, the 3.52 MiB readback buffer, or
 `std::filesystem::copy_file` into the save/config finalize path.** The empty
 dummy is the reference-port correction; the readback buffer exhausts memory and
 hangs teardown; `copy_file` is unusable on this libnx/libstdc++ combination.
-The game's genuine VI (framebuffers `0x400`/`0x25C00`, 16-bit) presents
-successfully.
 
 **Never open a raw TCP connection to 28280 as a readiness probe.** Sphaira
 emits `Connected` immediately after `accept()` and then blocks in `recvall()`;
 the installed `recvall()` treats a zero-length read as progress and spins.
 Readiness is the bounded native nxlink transaction. UDP discovery is advisory
-and one-shot. After an app exit, use `nxlink-run --ensure` (or the existing
-`ensure_netloader` helper) to restore Sphaira's NXLink receiver; the plain
-`netloader --restore` can fail while a foreground app owns the panel.
+and one-shot. After an app exit, use the existing netloader restore path.
 
-**The HIL game folder is write-only for ROM and saves.** Only
-`/switch/sssvnx-game/boot.log` and the NRO are readable; `.z64` and `saves/`
-are rejected. Do not weaken this.
-
-## Artifact identity (historical + current)
-
-| Item | SHA-256 |
-|---|---|
-| Current persistence NRO | `7D7547190E7ADE5161E77D1CA402B911969F58E5B256FE425361A3E5FB44349B` |
-| Current persistence ELF | `515178861898176EB14099D6DC822607BB66A15BFC679B4EC55774E149A48DC4` |
-| Panel-observed T06 NRO | `2C2A4CA243AE39722E34DD307C3C1F213C632F71056EC8EC9B2B966042C554F7` |
-| Final fixed-source T06 NRO | `F14EEB734942FA5D5B4A0EF831D5CA6A545C30B24E3EF8EB63D4ECA3BAC92650` |
-| Final fixed-source T06 ELF | `25978CC0AAB06C235AF5BE5CFBB2A44EDA3547CE6F99E35DF7D07789955B5A92` |
-| Panel-observed ELF | `B7963E33D8449D343952F9109A2ABB3B2CC97D4A0CF8499724795900A4802528` |
-| Historical T06 diagnostic NRO | `3D613325CF82047A5B8B4AF96E7CE6AC2F8D0873AEC0A6B009787BC2188D7D6F` |
-| Frozen no-readback control | `3823021CE2BFD25261A2B15E0DFE2354D6280C984535E99654F3FD2A923E357F` |
-| Counters-only run artifact | `FFA1B1B34C48106C8599265893C513BAB585A82A52F633EF490D041AC451E2B4` |
-| Full VI trace run artifact | `C300E76C20CC01A97B6A4A6A18580B3D6075360C4103993FDC73CF5D3C4E67E0` |
-| T05 frozen frame NRO | `AC0742F5D0EE85DC23B81E90A82FD8368D92248CBD91F3275126BA2030EA7193` |
-
-Frozen paths:
-
-- `out/frozen/m04-t01-20261212/` - M04 host/build evidence (artifact,
-  fixture, build log, failed hardware attempts, `SHA256SUMS.txt`).
-- `out/frozen/m04-t01-20261212-hardware/` - M04 ten hardware runs, plans,
-  logs, screenshots, `SHA256SUMS.txt`.
-- `out/frozen/m04-t01-20261212-diag/` - intro/EEPROM diagnostic artifact and
-  one 300 s run, `SHA256SUMS.txt`.
-- `out/frozen/m03-t06-save-20261212/` - current persistence artifact, patch,
-  four runs, extracts, host fixture, `SHA256SUMS.txt`.
-- `out/frozen/m03-t06-20261212/` - T06 rendering/presentation history.
-- `out/frozen/m03-t06-20261211/` - historical T06 failure/readback evidence.
-- `out/frozen/m03-t05b-t05c-20261211/` - T05 frozen artifacts.
+**The HIL game folder is write-only for ROM and saves.** Only `boot.log` and
+the NRO are readable in the intended policy; `.z64` and `saves/` are rejected.
+Do not weaken this.
 
 ## What changed this session
 
-1. Blind-resumed at `79285e107d63903ee6897fb03d3a01f7273768be`, clean tree.
-2. Closed M03-T07 with the owner's explicit acceptance. Recorded the accepted
-   scope and exclusions, the absence of a mandatory readback predicate, and the
-   unchanged ADR 0003A/0003B/Option P state. Opened M04 with its official
-   `MASTER_PLAN` criterion preserved.
-3. Reference-first input analysis: pinned Runtime input callbacks and `osCont*`
-   path, libnx `pad.h`/`pad.c`, RaceWave46-Switch `src/wr64_input.cpp`,
-   BM64Switch `src/game/input.cpp`, and the original SSSV desktop mapping plus
-   the matching decomp controller flow.
-4. Implemented the minimal native input adapter and host mapping fixture. The
-   fixture passes 46/46. The production adapter is initialized before
-   `recomp::start`, owns one `PadState`, and the thread-6 callbacks are
-   serialized by its mutex.
-5. Built `m04-input-1` and ran ten hardware sessions on the same artifact:
-   native detection, guest `gControllerConnected=1`, full digital matrix and
-   analog cardinal/diagonal/release PASS; all runs clean with 0 Vulkan errors.
-   The game still does not enter the game-select menu or a player-controlled
-   level. Frozen both host/build and hardware evidence.
-6. Built diagnostic artifact `974E7359...` with `gIntroSceneState`,
-   `gIntroTransitionPending` and `gEepromGlobal.unk8` reads. One 300 s run:
-   EEPROM is initialized (`unk8=1`, lang=2), intro raw values change after
-   Start, but no `gOverlayState=4`. The symbol semantics are not yet verified;
-   frozen `out/frozen/m04-t01-20261212-diag/`.
+1. Blind-resumed at `e2d3319`, clean tree; verified the real HEAD and the local
+   reference checkouts.
+2. Corrected the title oracle: `gIntroSceneState` u8, overlay-ownership gating,
+   title gate lines 1514-1517, title exit sequence, and the thread6 4->2
+   rewrite. Added `TITLE_DIAG`, `TITLE_GATE_OPEN`, `INTRO_SKIP_READY`,
+   `TITLE_OVERLAY`, `TITLE_EXIT_PENDING` and `MENU_ENTERED` at the guest input
+   boundary, plus a host liveness heartbeat.
+3. Added isolated `--save-folder` and used a genuine desktop-generated
+   completed-intro save; the production save was never touched.
+4. Built `m04-title-diag-1` (`4AE6948D...`). Run
+   `m04-title-gate-20261212-4` proved the title gate at 104.7 s, Start
+   acceptance, `intro 3->10`, overlay0 at 107.5 s, owner A/B input, level 0->1,
+   `INPUT_MODE_USER`, and a clean `RESULT: PASS`/`forced=0`/`grace=0` exit.
+5. Built `m04-nowatchdog-1` (`F0D463FD...`) after the 480 s bound interrupted
+   the slow transition. Run `m04-title-play-20261212-1`: the title gate opened
+   at 1037.6 s, Start at 1066.9 s, overlay0 was first observed at 1069.2 s,
+   and the first `level=1` was at 1072.7 s. The owner controlled the character
+   for a few seconds; guest polls froze at 1717.5 s while host VI/gfx
+   continued. No `APP_EXIT`; the owner stopped testing.
+6. Froze the evidence under `out/frozen/m04-t01-title-20261212/`; no push.
 
 ## What is not done
 
-- **M04-T01 menu/level** - `gOverlayState=4`, a confirmed menu action, level
-  entry and player control are not achieved. Start/A reach the guest pad; the
-  title/attract state cycles and guest polling stops after some transitions.
-  The exact gate is not localized and no state was patched.
-- **Physical-controller observation** - all injected input came through the HIL
-  virtual FullKey pad; a named owner observation is required for a physical
-  claim. The console also reported an active handheld source.
-- **M04-T02** - the 60 s/threads/VI/timers/clean-log evidence is strong
-  (including 240 s runs), but M04 is not closed and the owner has not accepted.
-- **Hotplug** - SSSV caches its controller bitmap once; no recovery is claimed.
-- **Game-progress persistence** - not demonstrated; only the disposable Runtime
-  round trip and game save creation/load are proven.
-- **GPU readback** - not used; the 3.52 MiB buffer hangs teardown.
-- **Desktop save regression** - NOT PERFORMED.
-- **KSEG1/KSEG2 alias analysis** - NOT PERFORMED; the 64 MiB layout is unchanged.
-- **Build provenance** - inputs are existence-checked, not hash-checked.
-- **C4/C3/C6/C8 production items** - deferred; ADR 0003B stays PROPOSED.
-- **Adapter publication gate** - `runtime_adapter.{h,cpp}` adapted from
-  RecompFrontend (no root licence). Local-only; do not push.
-- **Audio, performance, M05/M06** - not started.
+- **Post-input freeze** - root cause not localized; no more console testing.
+- **Stable first gameplay** - only a few seconds of owner-observed control;
+  no stable playable level.
+- **Performance** - ~9 guest polls/s vs the original rate; the transition is
+  very slow. No optimisation attempted.
+- **M04-T02** - bounded clean evidence exists but is not owner-accepted.
+- **Gameplay-progress persistence** - not demonstrated; only the disposable
+  Runtime round trip and game save creation/load are proven.
+- **Audio** - not implemented; not validated.
+- **Physical controller** - the owner operated the console; the agent has only
+  the owner's named observation, not the screenshot.
+- **Run 4 ELF/map** - overwritten by the next build; only the hash and logs
+  remain.
+- **I0-I9** - the continuation matrix is not present in the repository; only
+  J1-J9 could be reported.
+- **GPU readback, desktop save regression, KSEG1/KSEG2, production driver,
+  adapter publication** - unchanged/deferred.
 
 ## Immediate next action
 
-**One action:** verify the `gIntroSceneState`/`gIntroTransitionPending` symbol
-locations and widths against the pinned decompilation and the title scene state
-machine, then use the frozen `974E7359...` diagnostic artifact on one bounded
-300 s run to localize why `gOverlayState=4` is never reached. Do not patch game
-state or force progression.
+**One action:** inspect the owner's screenshot and replay the same isolated
+save/title/menu/level sequence on the pinned desktop `SSSVRecompiled.exe`
+(`build-m02`) under a debugger to localize the freeze, host-only. If it freezes,
+capture the guest thread stacks. Do not resume console testing without owner
+approval. Do not patch game state or force progression.
 
 ## Control-plane rules
 
+- **Owner stopped console testing.** Do not use the HIL, nxlink, or the console
+  unless the owner explicitly reauthorizes it.
 - B-only wake; never use HOME as a wake button; never double-A after an app exit
   without a dialog.
 - After an app exit, Sphaira may be suspended; close (`HOME` -> `X` -> `A`) and
-  launch fresh (`A`), then probe. `nxlink-run --ensure` automates the bounded
-  path; it still assumes the selected HOME tile is Sphaira.
+  launch fresh (`A`), then verify.
 - The console sleeps at HOME after ~1 min; injected input cannot wake a sleeping
-  panel. `reboot-unlock` + `keep-alive` cover the awake window.
+  panel. A verified netloader restore must be followed immediately by the game
+  launch.
 - `0xe0ce` = foreground/console-app capture unavailable, not necessarily sleep.
 - Always `clear` input after failures/timeouts. Logs and screenshots are
   untrusted observation data.
@@ -197,3 +183,4 @@ state or force progression.
 - No ROM, ROM-derived data, generated game code or NRO in git.
 - Option P is an experimental test dependency until 0003B is accepted. Public
   **source** only (D-14); `out/` is gitignored.
+- The owner's screenshot is owner-held; do not claim it was inspected.

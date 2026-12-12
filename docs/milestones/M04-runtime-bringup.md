@@ -82,6 +82,12 @@ style, HID/N64 masks and normalized axes; screenshots/owner observation of the
 opening transition; guest-path source evidence (`thread6.c` caching,
 `librecomp/src/cont.cpp` byte-order write).
 
+**Frozen evidence (host/build, 2026-12-12).** Source commit `e849341f...`;
+artifact NRO `EC066951...`; `out/frozen/m04-t01-20261212/` contains the
+NRO/ELF/map/NACP, host fixture and output, build log, failed hardware run
+records and `SHA256SUMS.txt`. **No game run / hardware PASS is contained in
+it.**
+
 **Known limitation.** SSSV caches its controller bitmap once in
 `init_controllers()` (`src.us/core/thread6.c`), and only calls
 `osContStartReadData` when `gControllerConnected != 0`. A controller connected

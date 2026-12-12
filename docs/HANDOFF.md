@@ -61,6 +61,7 @@ reconciliation note is section 22.
 | App exit | Minus+ZR held 20 game polls; both unmapped as game controls |
 | Guest diagnostic | read-only `gControllerConnected` `0x802912D8`, `gControllerPads[0]` `0x802910E8`, and game-state symbols (no writes) |
 | Hardware status | **BLOCKED** - console slept at HOME with no controller; wake + controller needed |
+| Frozen host/build evidence | `out/frozen/m04-t01-20261212/` (source `e849341`, `SHA256SUMS.txt`) |
 | Known limit | SSSV caches controller presence at its one `osContInit`; hotplug recovery not claimed |
 
 ## The one thing to know

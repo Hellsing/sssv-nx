@@ -550,6 +550,17 @@ does not mandate GPU readback; `final-report.md` §22.5 records that reading.
 Readback remains unsafe/default-off (the 3.52 MiB buffer hung
 `Application::end()`), and no readback predicate is created retroactively.
 
+**T07 review record (2026-12-12).** The mandated ECC specialists were invoked
+on the T07 closure and the M04-T01 implementation: `architect` (input
+architecture), `cpp-reviewer` (PadState lifetime, races, callback semantics),
+`security-reviewer` (guest bounds, diagnostics, HIL isolation) and
+`code-reviewer` (evidence/consistency/regression). Material findings applied:
+neutral-on-disconnect guest write, Minus+ZR exit (Plus remains Start), locked
+diagnostic state, pinned decomp/provenance and symbol widths, corrected
+M03 counter/artifact attribution, and HIL input-plan validation. Remaining
+findings are limited to hardware evidence that the console sleep blocks; no
+unreconciled HIGH/MEDIUM software finding remains.
+
 **Governance state at acceptance.** ADR 0003A remains **ACCEPTED route-only**;
 ADR 0003B remains **PROPOSED**; Option P remains the experimental integration
 driver; all previously recorded technical debt is preserved. M03 is `DONE` and

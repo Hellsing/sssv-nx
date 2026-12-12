@@ -13,7 +13,7 @@ was not performed it says so.
 | Starting HEAD | `3ef92673aa8183ca39b10cdd362c18ea5611c068` (clean) |
 | Final source HEAD for the tested artifact | `3076df8cab6550adc10df1ae7b30943bd282be89` |
 | Earlier checkpoints | `599de86` (instrumentation + R33), `8596fc1` (perf format fix), `9bdb701` (skip opt-in) |
-| Documentation/evidence HEAD | `6a8729b1ac90e40b680f372c48efea07677c995e` |
+| Documentation/report commit | `e4839d4d28d93714bfce5135f9536afc22c1908f` (this report; later docs-only commits do not change the tested source) |
 | Branch | `main` |
 | Working tree | clean after the evidence commit |
 | Push | **none**; all commits are local |

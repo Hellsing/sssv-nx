@@ -118,6 +118,11 @@ def validate_nxlink_args(args: str) -> str:
         raise NxlinkError("invalid_args", "args contain unsupported characters")
     if SENSITIVE_RE.search(args):
         raise NxlinkError("invalid_args", "args appear to carry credentials")
+    if re.search(r"(^|\s)--seconds=0(?=\s|$)", args):
+        raise NxlinkError(
+            "invalid_args",
+            "--seconds=0 (no-watchdog) is operator-only and is not allowed through the HIL runner",
+        )
     return args
 
 
@@ -539,6 +544,8 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
             try:
                 deadline = started + timeout_s
                 while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        break
                     text = _read_text(stdout_path)
                     if marker in text:
                         marker_seen = True

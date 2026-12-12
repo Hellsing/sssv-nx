@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -73,6 +74,12 @@ def main() -> int:
     nro = Path(args.nro).resolve()
     if not nro.is_file():
         raise SystemExit(f"NRO missing: {nro}")
+    if nro.suffix.lower() != ".nro":
+        raise SystemExit("--nro must be an .nro artifact")
+    if not nro.is_relative_to(REPO_ROOT.resolve()):
+        raise SystemExit("--nro must stay inside the repository")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", args.run_id) or args.run_id in (".", ".."):
+        raise SystemExit("--run-id must match [A-Za-z0-9._-]{1,64} and not be . or ..")
     nro_sha = sha256_file(nro)
     if args.expected_nro_sha256 and nro_sha != args.expected_nro_sha256.upper():
         raise SystemExit(
@@ -251,7 +258,10 @@ def main() -> int:
                     print(f"netloader_restore_error={exc}")
     finally:
         try:
-            summary["inputCleared"] = client.clear_input()
+            # The main transaction lock has been released here; cleanup is
+            # still a physical-input operation, so take the lock again.
+            with hil.device_lock("m04-title-gate-cleanup", wait_seconds=30):
+                summary["inputCleared"] = client.clear_input()
         except Exception as exc:  # cleanup must never mask the run result
             summary["inputCleared"] = {"cleared": False, "error": str(exc)}
         run_dir = hil.RUNS_DIR / args.run_id

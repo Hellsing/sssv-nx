@@ -193,6 +193,13 @@ def check_remote_write(path: str) -> str:
         raise HilError(f"write outside approved project paths: {norm}")
     if norm.endswith("/"):
         raise HilError("write target must be a file path")
+    # The production save is owner data. Only an isolated save identity
+    # (saves/m04-* or saves/save-diag-*) may be written through HIL.
+    production_save = "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin"
+    if norm == production_save or norm.startswith(production_save + "."):
+        raise HilError(
+            "the production save path is read-only through HIL; use an isolated m04-* or save-diag-* folder"
+        )
     return norm
 
 

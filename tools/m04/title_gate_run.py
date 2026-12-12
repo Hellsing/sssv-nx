@@ -66,6 +66,8 @@ def main() -> int:
     parser.add_argument("--save-folder", help="application --save-folder value")
     parser.add_argument("--expected-nro-sha256")
     parser.add_argument("--no-netloader-restore", action="store_true")
+    parser.add_argument("--no-ensure", action="store_true",
+                        help="netloader was verified ready immediately before this run")
     args = parser.parse_args()
 
     nro = Path(args.nro).resolve()
@@ -223,7 +225,7 @@ def main() -> int:
                 timeout_s=args.timeout,
                 run_id=args.run_id,
                 expected_sha256=nro_sha,
-                ensure=True,
+                ensure=not args.no_ensure,
                 conditional=conditional,
                 post_capture=False,
                 input_plan=input_plan,

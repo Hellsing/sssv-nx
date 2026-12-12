@@ -110,7 +110,15 @@ namespace {
         }
         char *end = nullptr;
         const long requested = std::strtol(text.c_str(), &end, 10);
-        if ((end == text.c_str()) || (*end != '\0') || (requested < 10)) {
+        if ((end == text.c_str()) || (*end != '\0') || (requested < 0)) {
+            return kDefaultRunSeconds;
+        }
+        // 0 explicitly disables the watchdog for an owner-supervised run.
+        // The application still exits on the Minus+ZR combo or on HOME close.
+        if (requested == 0) {
+            return 0;
+        }
+        if (requested < 10) {
             return kDefaultRunSeconds;
         }
         if (requested > 600) {
@@ -1505,6 +1513,10 @@ int main(int argc, char **argv) {
     });
 
     std::thread watchdog([&]() {
+        if (run_seconds == 0) {
+            sssvnx_log("[watchdog] disabled by --seconds=0 (owner-supervised run)");
+            return;
+        }
         const uint64_t first_task_grace_ns = task_grace_seconds * 1'000'000'000ULL;
         const uint64_t ticks = run_seconds * 10;
         bool grace_triggered = false;

@@ -33,7 +33,7 @@ level ~6/s both), while the CPU-side `send_dl` cost dominates (~87 ms title,
 | RT64 / driver | `9166076`; Option P `FF65A74B...` |
 | Test save | 512 B `2713D2A6...`, staged `out/m04/perf-save/` (gitignored) |
 | Frozen evidence | `out/frozen/m04-perf-20261212/` |
-| Record | [`m04/performance.md`](m04/performance.md) |
+| Record | [`m04/performance.md`](m04/performance.md), [`m04/performance-report.md`](m04/performance-report.md) |
 
 Baseline from frozen run 5: title timer 198.3 s vs the source 31.4 s (6.3x
 slow); in-level 6.65 updates/s vs 30/s (4.5x slow). The title/menu source

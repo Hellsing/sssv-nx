@@ -30,16 +30,12 @@
 #include "ultramodern/config.hpp"
 #include "ultramodern/ultramodern.hpp"
 
+#include "nx_log.h"
+#include "nx_stage.h"
+
 #ifdef SSSVNX_T06_TRACE
 #include "t06_trace.h"
 #endif
-
-extern "C" void sssvnx_log(const char *format, ...);
-
-// T06 stage markers implemented by main.cpp. The renderer calls these from
-// real construction and display-list call sites.
-extern "C" void sssvnx_stage(const char *name);
-extern "C" void sssvnx_stage_failure(const char *name);
 
 // M04 performance-recovery counters implemented by Runtime patch 0005
 // (ultramodern/src/events.cpp). They observe the ScreenUpdateAction backlog and
@@ -304,7 +300,7 @@ namespace sssvnx {
 
             sssvnx_log("[perf] win_ms=%.0f dl_n=%llu dl_ms=%.2f dl_max_ms=%.2f "
                        "screen_n=%llu screen_ms=%.2f screen_max_ms=%.2f "
-                       "vi_n=%d pend=%d pmax=%d drop=%d skip=%d "
+                       "pend=%d pmax=%d drop=%d skip=%d "
                        "wl=%llu/%d/%d pr=%llu/%d/%d swap=%ux%u@%u "
                        "res=%.2f shaders=%u ucode=%llu/%llu fail=%llu",
                 elapsedMs, static_cast<unsigned long long>(dlCount), dlMs, dlMaxMs,

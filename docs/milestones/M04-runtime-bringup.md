@@ -51,6 +51,7 @@ and log predicates still have to be measured on the accepted artifact.
 | T01 | Native controller input through the existing Runtime callbacks | M03 | **PARTIAL** - detection, digital and analog PASS; title gate/exit, menu/level and a few seconds of owner-controlled movement reached; post-input freeze remains |
 | T02 | Official 60 s stability + threads/VI/timers evidence + clean `nxlink` log | T01 | agent, hardware |
 | T03 | M04 closure record and owner acceptance | T01/T02 | user accepts |
+| T04 | Performance recovery: restore the source cadence and frame pacing | M03/T01 | **PARTIAL** - A/B measured; reference skip refuted; CPU-side `send_dl` dominates |
 
 T01 is the Technical Lead's immediate priority because the missing controller
 is the first visible blocker to interacting with the game. It is a prerequisite
@@ -196,6 +197,50 @@ document.
 
 **Acceptance.** Every official predicate has a real path or pasted output; the
 owner accepts; `git status --short` is clean after the closing commit.
+
+---
+
+### T04 - Performance recovery (owner-priority integration fix)
+
+**Scope.** The current native game runs at roughly 6.3x (title) and 4.5x
+(gameplay) the original wall-clock duration. Restore the source cadence before
+another extended gameplay or freeze campaign. This is **not** an M09
+optimisation campaign and does not replace the official M04 predicates.
+
+**Reference.** Pinned decompilation `mkst/sssv` `e02cd903`:
+`thread6.c` gates an update on `D_80152EBC < 2`, `phi_s1 == 0` and
+`D_80204292 >= gFrameStepDivisor`; title/menu use divisor 1 (60/s), gameplay
+transitions use divisor 2 (30/s) in `overlay2_7A0DA0.c`. No universal FPS
+target.
+
+**Host-side deliverables (2026-12-12).**
+
+- R33 fail-closed `--save-folder` (`save_path.{h,cpp}`, host fixture 20/20).
+- Build/config audit: all game/runtime/RT64 units `-O2 -DNDEBUG`; RT64 internal
+  scale 1x, MSAA none, original refresh, no interpolation, renderToRAM kept.
+- One-second `[perf]` counters (send_dl/update_screen time, task counts, queue
+  cursors, pending/max/dropped screen updates, shader count).
+- Per-display-list logging bounded; the old run wrote 43,083 lines in 1,961 s.
+- Runtime patch `0005` implements the reference stale-ScreenUpdateAction skip,
+  **default off**, `--perf-screen-skip=on` for the same-artifact A/B.
+- Artifact NRO `6D93E97E...`, ELF `6F26D63B...`, map `87748F17...`; frozen
+  `out/frozen/m04-perf-20261212/`.
+
+**Hardware result (2026-12-12, artifact `A7F2568D...`).** Four runs, same save
+and artifact: title skip off/on and level/menu skip off/on. All
+`RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`, `APP_EXIT=clean`, on-card
+hash match. Title game rate 9.863/s (off) vs 9.860/s (on); steady level ~6/s in
+both. `screen_ms≈0.2 ms`, `pend≈4` title / `~10` level, `wl_wait=0`,
+`pr_wait≤4.6 ms`. **The reference stale-screen-update skip is refuted and
+stays off.** The dominant measured path is CPU-side `send_dl` (~87 ms title,
+~150 ms level), after which `dp_complete` releases the guest. Original speed is
+**not** achieved: title ~6.1x and level ~5x slower than the source cadence.
+Full table: [`../m04/performance.md`](../m04/performance.md) and
+`out/frozen/m04-perf-20261212/hardware-results.md`. Next: split the `send_dl`
+time with RT64's existing `dlCpuProfiler` on one short level run.
+
+**Evidence.** [`../m04/performance.md`](../m04/performance.md), frozen artifact
+and run logs.
 
 ---
 

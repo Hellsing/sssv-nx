@@ -66,6 +66,10 @@ def main() -> int:
     parser.add_argument("--save-remote", help="isolated remote save path")
     parser.add_argument("--save-folder", help="application --save-folder value")
     parser.add_argument("--expected-nro-sha256")
+    parser.add_argument("--screen-skip", choices=["on", "off"], default=None,
+                        help="pass --perf-screen-skip=on/off for the M04 A/B")
+    parser.add_argument("--no-start", action="store_true",
+                        help="measure the title state without the state-guided Start taps")
     parser.add_argument("--no-netloader-restore", action="store_true")
     parser.add_argument("--no-ensure", action="store_true",
                         help="netloader was verified ready immediately before this run")
@@ -125,6 +129,8 @@ def main() -> int:
     run_args = f"--seconds={args.seconds} --no-readback --task-grace=0"
     if args.save_folder:
         run_args += f" --save-folder={args.save_folder}"
+    if args.screen_skip:
+        run_args += f" --perf-screen-skip={args.screen_skip}"
 
     # The frozen M04 plans start with a neutral stick at t=0. That call creates
     # the sys-autopilot hiddbg virtual FullKey pad before the game reaches its
@@ -144,8 +150,9 @@ def main() -> int:
     client = hil.SwitchClient(config)
 
     actions: list[dict] = []
-    phases = {"skip": False, "title": False, "menu": False, "menu_action": False}
-    marks = {"skip_ms": None, "menu_seen_ms": None}
+    phases = {"skip": False, "title": False, "menu": False, "overlay": False,
+              "menu_action": False, "menu_confirm": False}
+    marks = {"skip_ms": None, "menu_seen_ms": None, "overlay_ms": None, "title_len": None}
     summary = {
         "runId": args.run_id,
         "nro": str(nro),
@@ -160,7 +167,7 @@ def main() -> int:
     }
 
     def conditional(c, text: str, elapsed_ms: float, marker_seen: bool) -> None:
-        if not marker_seen:
+        if args.no_start or not marker_seen:
             return
 
         # First Start: only on the completed-intro save and only after the
@@ -185,6 +192,7 @@ def main() -> int:
             skip_ms = marks["skip_ms"]
             if skip_ms is None or (elapsed_ms - skip_ms) >= 8000:
                 phases["title"] = True
+                marks["title_len"] = len(text)
                 c.tap(["PLUS"], 600)
                 actions.append({
                     "phase": "title-start",
@@ -203,10 +211,27 @@ def main() -> int:
                 "marker": "MENU_ENTERED",
             })
 
-        # One bounded menu action after the menu has had time to initialise.
-        menu_ms = marks["menu_seen_ms"]
-        if (phases["menu"] and not phases["menu_action"] and menu_ms is not None
-                and (elapsed_ms - menu_ms) >= 6000):
+        # The MENU_ENTERED marker is dead on this build (menu0 stays 0 at the
+        # game-select overlay). Drive the original game-select screen from the
+        # overlay transition that follows the title Start, not the early
+        # attract overlay (which also logs cur=0). Two bounded A taps match the
+        # observed owner path: select the first save, then confirm. The state is
+        # never patched.
+        title_len = marks.get("title_len")
+        suffix = text[title_len:] if title_len is not None else ""
+        if (phases["title"] and not phases["overlay"]
+                and "TITLE_OVERLAY" in suffix and "cur=0" in suffix):
+            phases["overlay"] = True
+            marks["overlay_ms"] = elapsed_ms
+            actions.append({
+                "phase": "overlay-0",
+                "atMs": round(elapsed_ms, 1),
+                "marker": "TITLE_OVERLAY cur=0 after title",
+            })
+
+        overlay_ms = marks["overlay_ms"]
+        if (phases["overlay"] and not phases["menu_action"] and overlay_ms is not None
+                and (elapsed_ms - overlay_ms) >= 6000):
             phases["menu_action"] = True
             c.tap(["A"], 300)
             actions.append({
@@ -214,7 +239,19 @@ def main() -> int:
                 "atMs": round(elapsed_ms, 1),
                 "tap": ["A"],
                 "durationMs": 300,
-                "marker": "MENU_ENTERED+6s",
+                "marker": "overlay-0+6s",
+            })
+
+        if (phases["menu_action"] and not phases["menu_confirm"] and overlay_ms is not None
+                and (elapsed_ms - overlay_ms) >= 9000):
+            phases["menu_confirm"] = True
+            c.tap(["A"], 300)
+            actions.append({
+                "phase": "menu-confirm",
+                "atMs": round(elapsed_ms, 1),
+                "tap": ["A"],
+                "durationMs": 300,
+                "marker": "overlay-0+9s",
             })
 
     try:

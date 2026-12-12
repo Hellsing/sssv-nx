@@ -39,7 +39,7 @@ Every pin below was resolved by cloning the repository and reading the actual gi
 ### 2.1 Local patches applied to the pinned runtime
 
 The pins above are unchanged. The Switch build compiles the pinned
-`N64ModernRuntime` checkout with four recorded project patches (the sibling
+`N64ModernRuntime` checkout with five recorded project patches (the sibling
 checkout is the build source; the patches are the authoritative diff):
 
 | Patch | SHA-256 | Scope |
@@ -48,9 +48,22 @@ checkout is the build source; the patches are the authoritative diff):
 | `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` | `39EBEB1CE84FFFF31A10352C68BA30B3FC0BE53C1F1159FE4BA56FAEC032A825` | Horizon RDRAM allocation, `mem_size` (64 MiB under `__SWITCH__`), thread hooks, renderer-failure join guards |
 | `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch` | `386F094D90B547D0CAC2DDD0F03EAFCE30FCA2B7F06B0ADABB2D14551D4C76E6` | `RECOMP_FUNC` weak on `__SWITCH__` so recompiled patch functions can interpose on the base functions (applies inside the nested `N64Recomp` tool copy; its headers are used, the tool is not built) |
 | `docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch` | `4BAAA03980C48D119B7B99F25CC10EE26C5073969AD7018FD3F90E65D040BE6F` | `__SWITCH__` save/config finalization by rename rotation (`copy_file` `EEXIST` from libnx zero `st_dev`/`st_ino`; `fchmod` `ENOSYS` second), expected temp/primary size, last-valid-backup preservation, short-read fallback, write/flush/close propagation, saving-thread shutdown drain; desktop branch unchanged. See [`m03/t06/persistence.md`](m03/t06/persistence.md) |
+| `docs/m03/patches/0005-n64modernruntime-switch-screen-update-skip.patch` | `893B18A5E29EDE6F41FE64C113C213438E30089285C9DCA06BD15E4A44C14CBC` | `ScreenUpdateAction` backlog counters plus the reference stale-update skip (MegaMan64Recomp-NX `3970135` behavior); **skip default off**, `--perf-screen-skip=on` is the A/B candidate. No `SpTaskAction`, VI/AI message or SP/DP completion is skipped. See [`m04/performance.md`](m04/performance.md) |
+
+RT64 staging for the game build uses the pinned `9166076` plus
+`switch/experiments/rt64-frame/patches/0001-rt64-switch-platform.patch` and the
+diagnostic-only `0002-rt64-switch-queue-wait-counters.patch`
+(`e66d9e837c1cbdab7306b2377162bb4f20fd391b3c7c7ed70a3b3f4d382d8901`) applied by
+`tools/m03/t05b/stage_rt64.py`. The game build uses
+`out/rt64-frame-perf/src`; its `.sssvnx-stage.json` records both patch hashes.
+Patch 0002 only adds `steady_clock` accumulators around the two existing barrier
+spin loops and two `extern "C"` exchange functions; it changes no ordering or
+synchronization.
 
 `0002` is required for T06; `0004` is required for T06 persistence (save
-finalization). See
+finalization). `0005` is a measured-candidate correction only: it must not be
+enabled in production until the `[perf]` pending counter shows a real backlog
+on hardware. See
 [`m03/t06/rdram-allocation.md`](m03/t06/rdram-allocation.md) and
 [`m03/t06/persistence.md`](m03/t06/persistence.md). The desktop
 behaviour is unchanged: every new branch is either `__SWITCH__`-only or a

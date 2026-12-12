@@ -53,6 +53,7 @@
 #include "nx_log.h"
 #include "nx_stage.h"
 #include "runtime_adapter.h"
+#include "save_path.h"
 
 extern "C" {
     u32 __nx_applet_type = AppletType_Application;
@@ -93,6 +94,12 @@ namespace {
     std::atomic<uint32_t> g_gfx_ticks{0};
     std::u8string g_game_id = u8"sssv.n64.us.1.0";
     std::string g_isolated_save_folder;
+    std::filesystem::path g_isolated_save_folder_path;
+
+    // Defined later in this anonymous namespace (save diagnostics); the isolated
+    // save path records the real starting file identity in the entrypoint.
+    uint64_t DiagFileHash(const std::filesystem::path &path);
+    uintmax_t DiagFileSize(const std::filesystem::path &path);
 
     std::string ArgValue(int argc, char **argv, const char *prefix) {
         const size_t length = std::strlen(prefix);
@@ -632,20 +639,36 @@ namespace {
         // single EEPROM read. Without --save-folder this is a no-op and the
         // production save is used exactly as before. With it, all reads and
         // writes go to saves/<folder>/ and the owner save is never touched.
+        //
+        // R33 fail-closed: the folder is created and proven writable during
+        // argument validation (before recomp::start). This block re-checks the
+        // path the Runtime actually selected; a mismatch aborts before the
+        // game's EEPROM read instead of continuing on an invalid destination.
         if (!g_isolated_save_folder.empty()) {
             static bool applied = false;
             if (!applied) {
                 applied = true;
-                std::error_code ec;
-                const std::filesystem::path folder_path =
-                    std::filesystem::path(kConfigPath) / "saves" / g_isolated_save_folder;
-                std::filesystem::create_directories(folder_path, ec);
                 const std::u8string folder_u8(g_isolated_save_folder.begin(),
                                               g_isolated_save_folder.end());
                 ultramodern::change_save_file(folder_u8, g_game_id);
-                sssvnx_log("[save] isolated folder=%s path=%s create_ec=%d",
-                    g_isolated_save_folder.c_str(),
-                    ultramodern::get_save_file_path().string().c_str(), ec.value());
+
+                const std::filesystem::path actual = ultramodern::get_save_file_path();
+                const std::u8string expected_name = g_game_id + u8".bin";
+                const bool path_ok =
+                    actual.parent_path().lexically_normal() ==
+                    g_isolated_save_folder_path.lexically_normal();
+                const bool name_ok = actual.filename().u8string() == expected_name;
+                sssvnx_log("[save] isolated folder=%s path=%s size=%llu xxh3=%016llX check=%d",
+                    g_isolated_save_folder.c_str(), actual.string().c_str(),
+                    static_cast<unsigned long long>(DiagFileSize(actual)),
+                    static_cast<unsigned long long>(DiagFileHash(actual)),
+                    (path_ok && name_ok) ? 1 : 0);
+                if (!path_ok || !name_ok) {
+                    sssvnx_stage_failure("isolated-save-path-mismatch");
+                    sssvnx_log("[save] FAIL isolated path mismatch; not entering the game");
+                    ultramodern::quit();
+                    return;
+                }
             }
         }
 
@@ -1256,9 +1279,7 @@ int main(int argc, char **argv) {
             appletSetAutoSleepDisabled(false);
             return EXIT_FAILURE;
         }
-        if (!IsValidRunId(g_isolated_save_folder) ||
-            g_isolated_save_folder.size() > 64 ||
-            g_isolated_save_folder == "." || g_isolated_save_folder == "..") {
+        if (!sssvnx::IsValidSaveFolderName(g_isolated_save_folder)) {
             sssvnx_log("[save] invalid --save-folder (expected [A-Za-z0-9._-]{1,64}, not . or ..); refusing to continue");
             sssvnx::log_close();
             if (socket_ready) {
@@ -1267,9 +1288,38 @@ int main(int argc, char **argv) {
             appletSetAutoSleepDisabled(false);
             return EXIT_FAILURE;
         }
-        sssvnx_log("[save] isolated save folder=%s (production save untouched)",
-            g_isolated_save_folder.c_str());
+
+        // Create and prove the destination before recomp::start. A failure here
+        // must not be deferred: change_save_file has no error return, and the
+        // Runtime would otherwise read/write an unusable path (R33).
+        std::error_code save_ec;
+        const sssvnx::SaveFolderResult save_result =
+            sssvnx::PrepareIsolatedSaveFolder(kConfigPath, g_isolated_save_folder,
+                                              g_isolated_save_folder_path, save_ec);
+        if (save_result != sssvnx::SaveFolderResult::Ok) {
+            sssvnx_log("[save] FAIL isolated folder=%s result=%s ec=%d; refusing to continue",
+                g_isolated_save_folder.c_str(),
+                sssvnx::SaveFolderResultName(save_result), save_ec.value());
+            sssvnx::log_close();
+            if (socket_ready) {
+                socketExit();
+            }
+            appletSetAutoSleepDisabled(false);
+            return EXIT_FAILURE;
+        }
+
+        sssvnx_log("[save] isolated save folder=%s path=%s (production save untouched)",
+            g_isolated_save_folder.c_str(),
+            g_isolated_save_folder_path.string().c_str());
     }
+
+    // Reference-derived ScreenUpdateAction backlog control (Runtime patch 0005,
+    // MegaMan64Recomp-NX 3970135). Default on. `--perf-screen-skip=off` runs the
+    // same artifact without the skip for the controlled A/B baseline; it does
+    // not skip display lists, VI/AI messages or SP/DP completions.
+    const std::string screen_skip_text = ArgValue(argc, argv, "--perf-screen-skip=");
+    const bool screen_skip = !((screen_skip_text == "off") || (screen_skip_text == "0"));
+    sssvnx::SetScreenUpdateSkipEnabled(screen_skip);
 
     const bool no_readback = HasFlag(argc, argv, "--no-readback");
     const bool readback = HasFlag(argc, argv, "--readback");
@@ -1313,6 +1363,7 @@ int main(int argc, char **argv) {
     sssvnx_log("[i] build: %s applet=%d watchdog=%llu",
         SSSVNX_GAME_BUILD_ID, int(appletGetAppletType()),
         static_cast<unsigned long long>(run_seconds));
+    sssvnx_log("[i] stale screen-update skip: %s", screen_skip ? "on" : "off");
     sssvnx_log("[i] frame readback: %s", (readback && !no_readback) ? "enabled (diagnostic)" : "disabled");
 
     if (HasFlag(argc, argv, "--mem-probe")) {

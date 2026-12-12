@@ -313,6 +313,7 @@ add_executable(sssvnx-game
     src/runtime_adapter.cpp
     src/runtime_glue.cpp
     src/plume_capture.cpp
+    src/save_path.cpp
     src/mem_fixture/mem_probe_core.cpp
     "${SSSVNX_UPSTREAM}/src/main/register_overlays.cpp"
     "${SSSVNX_UPSTREAM}/src/main/register_patches.cpp"

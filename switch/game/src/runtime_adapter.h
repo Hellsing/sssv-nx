@@ -30,6 +30,11 @@ namespace sssvnx {
     // buffer and hook entirely so memory pressure from that buffer is removed.
     void SetFrameReadbackEnabled(bool enabled);
 
+    // Runtime patch 0005 control. Enabled is the reference-derived production
+    // default; `--perf-screen-skip=off` selects the A/B baseline on the same
+    // artifact. It only skips a redundant queued ScreenUpdateAction.
+    void SetScreenUpdateSkipEnabled(bool enabled);
+
     class SwitchRT64Context final : public ultramodern::renderer::RendererContext {
         public:
             SwitchRT64Context(uint8_t *rdram, ultramodern::renderer::WindowHandle windowHandle,

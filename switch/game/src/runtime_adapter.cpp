@@ -17,6 +17,8 @@
 #include "gbi/rt64_gbi_s2dex.h"
 #include "hle/rt64_application.h"
 #include "hle/rt64_interpreter.h"
+#include "hle/rt64_present_queue.h"
+#include "hle/rt64_workload_queue.h"
 #include "render/rt64_raster_shader_cache.h"
 #include "rhi/rt64_render_hooks.h"
 #include "shared/rt64_f3d_defines.h"
@@ -38,6 +40,15 @@ extern "C" void sssvnx_log(const char *format, ...);
 // real construction and display-list call sites.
 extern "C" void sssvnx_stage(const char *name);
 extern "C" void sssvnx_stage_failure(const char *name);
+
+// M04 performance-recovery counters implemented by Runtime patch 0005
+// (ultramodern/src/events.cpp). They observe the ScreenUpdateAction backlog and
+// the stale-update skip; no other Runtime behavior is exposed.
+extern "C" void sssvnx_runtime_set_screen_update_skip(bool enabled);
+extern "C" bool sssvnx_runtime_screen_update_skip_enabled();
+extern "C" int sssvnx_runtime_pending_screen_updates();
+extern "C" int sssvnx_runtime_dropped_screen_updates();
+extern "C" int sssvnx_runtime_max_pending_screen_updates();
 
 namespace sssvnx {
     namespace {
@@ -201,6 +212,116 @@ namespace sssvnx {
             }
         }
 
+        // --- M04 low-overhead aggregated performance counters -----------------
+        //
+        // The pattern is the smallest applicable part of RaceWave46-Switch
+        // d55ef4b9691529d694fe7357a4e8508e1b4e204e src/rt64_renderer.cpp
+        // (Wr64SwitchPerfState / wr64_switch_perf_publish): every event adds a
+        // few relaxed atomics; one thread takes the publish mutex per ~1 s and
+        // emits a single line. No per-frame logging and no synchronous GPU
+        // readback. Durations are the real send_dl/update_screen wall time, so
+        // they include RT64 workload/present backpressure.
+        struct PerfWindow {
+            std::atomic<uint64_t> dlNs{0};
+            std::atomic<uint64_t> dlCount{0};
+            std::atomic<uint64_t> dlMaxNs{0};
+            std::atomic<uint64_t> screenNs{0};
+            std::atomic<uint64_t> screenCount{0};
+            std::atomic<uint64_t> screenMaxNs{0};
+            std::atomic<uint64_t> ucodeHits{0};
+            std::atomic<uint64_t> ucodeMisses{0};
+            std::atomic<uint64_t> taskFailures{0};
+            std::atomic<uint64_t> windowStartNs{0};
+            std::mutex publishMutex;
+        };
+        PerfWindow g_perf;
+
+        uint64_t PerfNowNs() {
+            return armTicksToNs(armGetSystemTick());
+        }
+
+        void PerfRecordDuration(std::atomic<uint64_t> &total, std::atomic<uint64_t> &count,
+                                std::atomic<uint64_t> &maxValue, uint64_t durationNs) {
+            total.fetch_add(durationNs, std::memory_order_relaxed);
+            count.fetch_add(1, std::memory_order_relaxed);
+            uint64_t observed = maxValue.load(std::memory_order_relaxed);
+            while ((durationNs > observed) &&
+                   !maxValue.compare_exchange_weak(observed, durationNs,
+                       std::memory_order_relaxed, std::memory_order_relaxed)) {
+            }
+        }
+
+        void PerfPublish(RT64::Application *app, bool force) {
+            const uint64_t now_ns = PerfNowNs();
+            uint64_t window_start = g_perf.windowStartNs.load(std::memory_order_acquire);
+            if (window_start == 0) {
+                uint64_t expected = 0;
+                if (g_perf.windowStartNs.compare_exchange_strong(expected, now_ns,
+                        std::memory_order_acq_rel, std::memory_order_acquire)) {
+                    return;
+                }
+                window_start = g_perf.windowStartNs.load(std::memory_order_acquire);
+            }
+            if (!force && ((now_ns - window_start) < 1'000'000'000ULL)) {
+                return;
+            }
+
+            std::lock_guard lock(g_perf.publishMutex);
+            window_start = g_perf.windowStartNs.load(std::memory_order_acquire);
+            if (!force && ((now_ns - window_start) < 1'000'000'000ULL)) {
+                return;
+            }
+
+            const double elapsedMs = double(now_ns - window_start) / 1'000'000.0;
+            const uint64_t dlNs = g_perf.dlNs.exchange(0, std::memory_order_relaxed);
+            const uint64_t dlCount = g_perf.dlCount.exchange(0, std::memory_order_relaxed);
+            const uint64_t dlMaxNs = g_perf.dlMaxNs.exchange(0, std::memory_order_relaxed);
+            const uint64_t screenNs = g_perf.screenNs.exchange(0, std::memory_order_relaxed);
+            const uint64_t screenCount = g_perf.screenCount.exchange(0, std::memory_order_relaxed);
+            const uint64_t screenMaxNs = g_perf.screenMaxNs.exchange(0, std::memory_order_relaxed);
+            const uint64_t ucodeHits = g_perf.ucodeHits.exchange(0, std::memory_order_relaxed);
+            const uint64_t ucodeMisses = g_perf.ucodeMisses.exchange(0, std::memory_order_relaxed);
+            const uint64_t failures = g_perf.taskFailures.exchange(0, std::memory_order_relaxed);
+            g_perf.windowStartNs.store(now_ns, std::memory_order_release);
+
+            const double dlMs = dlCount > 0 ? double(dlNs) / (1'000'000.0 * double(dlCount)) : 0.0;
+            const double screenMs = screenCount > 0 ? double(screenNs) / (1'000'000.0 * double(screenCount)) : 0.0;
+            const double dlMaxMs = double(dlMaxNs) / 1'000'000.0;
+            const double screenMaxMs = double(screenMaxNs) / 1'000'000.0;
+
+            const uint64_t workloadId = (app != nullptr && app->state != nullptr) ? app->state->workloadId : 0;
+            const uint64_t presentId = (app != nullptr && app->state != nullptr) ? app->state->presentId : 0;
+            const int presentWrite = (app != nullptr && app->presentQueue != nullptr) ? app->presentQueue->writeCursor : -1;
+            const int presentBarrier = (app != nullptr && app->presentQueue != nullptr) ? app->presentQueue->barrierCursor : -1;
+            const int workloadWrite = (app != nullptr && app->workloadQueue != nullptr) ? app->workloadQueue->writeCursor : -1;
+            const int workloadBarrier = (app != nullptr && app->workloadQueue != nullptr) ? app->workloadQueue->barrierCursor : -1;
+            const uint32_t swapRate = (app != nullptr && app->sharedQueueResources != nullptr) ? app->sharedQueueResources->swapChainRate : 0;
+            const uint32_t swapWidth = (app != nullptr && app->sharedQueueResources != nullptr) ? app->sharedQueueResources->swapChainWidth : 0;
+            const uint32_t swapHeight = (app != nullptr && app->sharedQueueResources != nullptr) ? app->sharedQueueResources->swapChainHeight : 0;
+            const uint32_t shaderCount = (app != nullptr && app->rasterShaderCache != nullptr) ? app->rasterShaderCache->shaderCount() : 0;
+            const double resScale = (app != nullptr) ? app->userConfig.resolutionMultiplier : 0.0;
+            const bool skip = sssvnx_runtime_screen_update_skip_enabled();
+
+            sssvnx_log("[perf] win_ms=%.0f dl_n=%llu dl_ms=%.2f dl_max_ms=%.2f "
+                       "screen_n=%llu screen_ms=%.2f screen_max_ms=%.2f "
+                       "vi_n=%d pend=%d pmax=%d drop=%d skip=%d "
+                       "wl=%llu/%d/%d pr=%llu/%d/%d swap=%ux%u@%u "
+                       "res=%.2f shaders=%u ucode=%llu/%llu fail=%llu",
+                elapsedMs, static_cast<unsigned long long>(dlCount), dlMs, dlMaxMs,
+                static_cast<unsigned long long>(screenCount), screenMs, screenMaxMs,
+                sssvnx_runtime_pending_screen_updates(),
+                sssvnx_runtime_max_pending_screen_updates(),
+                sssvnx_runtime_dropped_screen_updates(),
+                skip ? 1 : 0,
+                static_cast<unsigned long long>(workloadId), workloadWrite, workloadBarrier,
+                static_cast<unsigned long long>(presentId), presentWrite, presentBarrier,
+                swapWidth, swapHeight, swapRate,
+                resScale, shaderCount,
+                static_cast<unsigned long long>(ucodeHits),
+                static_cast<unsigned long long>(ucodeMisses),
+                static_cast<unsigned long long>(failures));
+        }
+
         RT64::UserConfiguration::AspectRatio toRt64(ultramodern::renderer::AspectRatio option) {
             switch (option) {
                 case ultramodern::renderer::AspectRatio::Original: return RT64::UserConfiguration::AspectRatio::Original;
@@ -302,6 +423,15 @@ namespace sssvnx {
 
     void SetFrameReadbackEnabled(bool enabled) {
         g_readbackEnabled = enabled;
+    }
+
+    void SetScreenUpdateSkipEnabled(bool enabled) {
+        sssvnx_runtime_set_screen_update_skip(enabled);
+        sssvnx_log("[renderer] stale screen-update skip %s (pending=%d dropped=%d max=%d)",
+            enabled ? "enabled" : "disabled",
+            sssvnx_runtime_pending_screen_updates(),
+            sssvnx_runtime_dropped_screen_updates(),
+            sssvnx_runtime_max_pending_screen_updates());
     }
 
     SwitchRT64Context::SwitchRT64Context(uint8_t *rdram_, ultramodern::renderer::WindowHandle windowHandle,
@@ -465,12 +595,31 @@ namespace sssvnx {
     }
 
     void SwitchRT64Context::send_dl(const OSTask *task) {
+        const uint64_t perfStartNs = PerfNowNs();
         if ((app == nullptr) || (task == nullptr)) {
             taskFailures++;
+            g_perf.taskFailures.fetch_add(1, std::memory_order_relaxed);
             sssvnx_stage_failure("send-dl-without-app-or-task");
             sssvnx_log("[renderer] FAIL: send_dl without app or task");
+            PerfPublish(app.get(), false);
             return;
         }
+
+        // The first few tasks keep the full identity log; after that the
+        // per-second [perf] line carries the counts. Per-task logging on the
+        // nxlink stream and an unbuffered SD file was 42k lines in a 29 min run
+        // (run m04-title-play-20261212-1) and is not needed at steady state.
+        static std::atomic<uint32_t> detailSends{0};
+        static std::atomic<uint32_t> detailMisses{0};
+        const bool detail = detailSends.fetch_add(1, std::memory_order_relaxed) < 4;
+        auto finish = [&](bool ok) {
+            if (!ok) {
+                g_perf.taskFailures.fetch_add(1, std::memory_order_relaxed);
+            }
+            PerfRecordDuration(g_perf.dlNs, g_perf.dlCount, g_perf.dlMaxNs,
+                               PerfNowNs() - perfStartNs);
+            PerfPublish(app.get(), false);
+        };
 
 #ifdef SSSVNX_T06_TRACE
         sssvnx_t06_set_phase("display-list");
@@ -486,9 +635,11 @@ namespace sssvnx {
         const uint32_t ucode = uint32_t(task->t.ucode & 0x3FFFFFF);
         const uint32_t ucodeData = uint32_t(task->t.ucode_data & 0x3FFFFFF);
         const uint32_t dataPointer = uint32_t(task->t.data_ptr & 0x3FFFFFF);
-        sssvnx_log("[renderer] send_dl type=%u ucode=%08X ucode_data=%08X data=%08X size=%u cached=%08X/%08X gbi=%p",
-            uint32_t(task->t.type), ucode, ucodeData, dataPointer, uint32_t(task->t.data_size),
-            app->interpreter->UCode.textAddress, app->interpreter->UCode.dataAddress, (void *)app->interpreter->hleGBI);
+        if (detail) {
+            sssvnx_log("[renderer] send_dl type=%u ucode=%08X ucode_data=%08X data=%08X size=%u cached=%08X/%08X gbi=%p",
+                uint32_t(task->t.type), ucode, ucodeData, dataPointer, uint32_t(task->t.data_size),
+                app->interpreter->UCode.textAddress, app->interpreter->UCode.dataAddress, (void *)app->interpreter->hleGBI);
+        }
 
         if ((dataPointer >= 0x800000U) ||
             (uint32_t(task->t.data_size) > 0x800000U) ||
@@ -497,6 +648,7 @@ namespace sssvnx {
             sssvnx_stage_failure("display-list-outside-rdram");
             sssvnx_log("[renderer] FAIL: display list outside 8 MiB RDRAM data=%08X size=%u",
                 dataPointer, uint32_t(task->t.data_size));
+            finish(false);
             return;
         }
 
@@ -505,14 +657,24 @@ namespace sssvnx {
             sssvnx_stage_failure("ucode-outside-rdram");
             sssvnx_log("[renderer] FAIL: ucode outside 8 MiB RDRAM text=%08X data=%08X",
                 ucode, ucodeData);
+            finish(false);
             return;
         }
 
         RT64::GBI *detected = app->interpreter->gbiManager.getGBIForUCode(
             app->core.RDRAM, ucode, ucodeData);
-        sssvnx_log("[renderer] ucode detection=%s detected_id=%d",
-            detected != nullptr ? "hit" : "miss",
-            detected != nullptr ? int(detected->ucode) : -1);
+        if (detected != nullptr) {
+            g_perf.ucodeHits.fetch_add(1, std::memory_order_relaxed);
+        }
+        else {
+            g_perf.ucodeMisses.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (detail || ((detected == nullptr) &&
+                       (detailMisses.fetch_add(1, std::memory_order_relaxed) < 4))) {
+            sssvnx_log("[renderer] ucode detection=%s detected_id=%d",
+                detected != nullptr ? "hit" : "miss",
+                detected != nullptr ? int(detected->ucode) : -1);
+        }
 
         if (task->t.type == M_GFXTASK) {
             if (detected == nullptr) {
@@ -529,7 +691,7 @@ namespace sssvnx {
                         FallbackName(fallback));
                 }
             }
-            else {
+            else if (detail) {
                 sssvnx_log("[ucode] hash hit id=%d; unknown fallback slot not used",
                     int(detected->ucode));
             }
@@ -541,10 +703,12 @@ namespace sssvnx {
             taskFailures++;
             sssvnx_stage_failure("microcode-not-found");
             sssvnx_log("[renderer] FAIL: microcode selection produced no HLE GBI");
+            finish(false);
             return;
         }
 
         app->processDisplayLists(app->core.RDRAM, dataPointer, 0, true);
+        finish(true);
     }
 
     void SwitchRT64Context::send_dummy_workload(uint32_t fb_address) {
@@ -565,6 +729,7 @@ namespace sssvnx {
         if (app == nullptr) {
             return;
         }
+        const uint64_t perfStartNs = PerfNowNs();
         static int screenLogs = 0;
         if (screenLogs < 5) {
             ultramodern::renderer::ViRegs *vi = ultramodern::renderer::get_vi_regs();
@@ -589,10 +754,15 @@ namespace sssvnx {
             }
         }
 #endif
+
+        PerfRecordDuration(g_perf.screenNs, g_perf.screenCount, g_perf.screenMaxNs,
+                           PerfNowNs() - perfStartNs);
+        PerfPublish(app.get(), false);
     }
 
     void SwitchRT64Context::shutdown() {
         if (app != nullptr) {
+            PerfPublish(app.get(), true);
             sssvnx_log("[renderer] shutdown begin app=%p", (void *)app.get());
 #ifdef SSSVNX_T06_TRACE
             T06TraceStats stats = {};

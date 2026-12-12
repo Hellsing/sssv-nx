@@ -1,0 +1,82 @@
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -179,6 +179,48 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+ 
+ void set_dummy_vi(bool odd);
+ 
++// SSSVRecomp-NX M04 performance recovery (2026-12-12).
++//
++// One gfx thread consumes both ScreenUpdateAction and SpTaskAction in FIFO
++// order. The RT64 update_screen path presents on that thread and can block on
++// the swapchain; when it falls behind the 60 Hz VI producer the queue keeps
++// growing and the display lists queued behind it are starved. This is the same
++// failure mode the Switch reference ports correct by processing only the newest
++// queued screen update (MegaMan64Recomp-NX 3970135,
++// switch/patches/runtime-switch.patch; DK64Recomp-NX c8d12fe,
++// switch/patches/n64modernruntime.patch).
++//
++// Only a redundant ScreenUpdateAction is skipped. No SpTaskAction, VI message,
++// AI message, SP/DP completion or framebuffer work is discarded: the newest
++// screen update still runs and carries the final VI register state. Skip is
++// enabled by default and can be turned off at runtime for a controlled A/B
++// baseline (the game passes --perf-screen-skip=off through
++// sssvnx_runtime_set_screen_update_skip).
++static std::atomic_int pending_screen_updates{0};
++static std::atomic_int dropped_screen_updates{0};
++static std::atomic_int max_pending_screen_updates{0};
++static std::atomic_bool skip_stale_screen_updates{true};
++
++extern "C" void sssvnx_runtime_set_screen_update_skip(bool enabled) {
++    skip_stale_screen_updates.store(enabled, std::memory_order_release);
++}
++
++extern "C" bool sssvnx_runtime_screen_update_skip_enabled() {
++    return skip_stale_screen_updates.load(std::memory_order_acquire);
++}
++
++extern "C" int sssvnx_runtime_pending_screen_updates() {
++    return pending_screen_updates.load(std::memory_order_acquire);
++}
++
++extern "C" int sssvnx_runtime_dropped_screen_updates() {
++    return dropped_screen_updates.load(std::memory_order_acquire);
++}
++
++extern "C" int sssvnx_runtime_max_pending_screen_updates() {
++    return max_pending_screen_updates.load(std::memory_order_acquire);
++}
++
+ void vi_thread_func() {
+     ultramodern::set_native_thread_name("VI Thread");
+     // This thread should be prioritized over every other thread in the application, as it's what allows
+@@ -224,6 +266,12 @@ void vi_thread_func() {
+ 
+         // Queue a screen update for the graphics thread with the current VI register state.
+         // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
++        const int pending = pending_screen_updates.fetch_add(1, std::memory_order_acq_rel) + 1;
++        int observed_max = max_pending_screen_updates.load(std::memory_order_relaxed);
++        while ((pending > observed_max) &&
++               !max_pending_screen_updates.compare_exchange_weak(observed_max, pending,
++                   std::memory_order_relaxed, std::memory_order_relaxed)) {
++        }
+         events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
+ 
+         // Update VI registers and swap VI modes.
+@@ -381,6 +429,16 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+             }
+             else if (const auto* screen_update_action = std::get_if<ScreenUpdateAction>(&action)) {
+                 events_context.vi.update_screen_regs = screen_update_action->regs;
++                // This action carries the newest VI registers. If another
++                // ScreenUpdateAction is already queued behind it, presenting
++                // this one only adds latency to the display lists waiting
++                // behind the backlog; the newer action will present the final
++                // state.
++                const int remaining = pending_screen_updates.fetch_sub(1, std::memory_order_acq_rel) - 1;
++                if ((remaining > 0) && skip_stale_screen_updates.load(std::memory_order_acquire)) {
++                    dropped_screen_updates.fetch_add(1, std::memory_order_relaxed);
++                    continue;
++                }
+                 renderer_context->update_screen();
+                 display_refresh_rate = renderer_context->get_display_framerate();
+                 resolution_scale = renderer_context->get_resolution_scale();

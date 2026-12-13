@@ -50,15 +50,31 @@ checkout is the build source; the patches are the authoritative diff):
 | `docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch` | `4BAAA03980C48D119B7B99F25CC10EE26C5073969AD7018FD3F90E65D040BE6F` | `__SWITCH__` save/config finalization by rename rotation (`copy_file` `EEXIST` from libnx zero `st_dev`/`st_ino`; `fchmod` `ENOSYS` second), expected temp/primary size, last-valid-backup preservation, short-read fallback, write/flush/close propagation, saving-thread shutdown drain; desktop branch unchanged. See [`m03/t06/persistence.md`](m03/t06/persistence.md) |
 | `docs/m03/patches/0005-n64modernruntime-switch-screen-update-skip.patch` | `893B18A5E29EDE6F41FE64C113C213438E30089285C9DCA06BD15E4A44C14CBC` | `ScreenUpdateAction` backlog counters plus the reference stale-update skip (MegaMan64Recomp-NX `3970135` behavior); **skip default off**, `--perf-screen-skip=on` is the A/B candidate. No `SpTaskAction`, VI/AI message or SP/DP completion is skipped. See [`m04/performance.md`](m04/performance.md) |
 
-RT64 staging for the game build uses the pinned `9166076` plus
-`switch/experiments/rt64-frame/patches/0001-rt64-switch-platform.patch` and the
-diagnostic-only `0002-rt64-switch-queue-wait-counters.patch`
-(`e66d9e837c1cbdab7306b2377162bb4f20fd391b3c7c7ed70a3b3f4d382d8901`) applied by
-`tools/m03/t05b/stage_rt64.py`. The game build uses
-`out/rt64-frame-perf/src`; its `.sssvnx-stage.json` records both patch hashes.
+RT64 staging for the game build uses the pinned `9166076` plus the
+**production** patch set in `switch/experiments/rt64-frame/patches-production/`:
+`0001-rt64-switch-platform.patch`
+(`c640ba59b97e8bb022bd8cfc83b62a564b50b5415ecc3d0b95ee236e2f78b8b5`),
+`0002-rt64-switch-queue-wait-counters.patch`
+(`e66d9e837c1cbdab7306b2377162bb4f20fd391b3c7c7ed70a3b3f4d382d8901`) and
+`0003-rt64-nested-timing.patch`
+(`11187d8342c2f2a90d4191cf38e21aefee7b84ae72957439b31b34cc7e1dae3f`), applied
+by `tools/m03/t05b/stage_rt64.py`. The current experiment tree is
+`out/rt64-frame-dl1/src`; its `.sssvnx-stage.json` records all three hashes.
+The previous tested tree `out/rt64-frame-perf/src` (artifact `A7F2568D...`) is
+patches 0001+0002 only. `patches-production/README.md` records the
+tree-level equivalence of the reconstructed 0001 to that frozen build.
+
+`switch/experiments/rt64-frame/patches/` is the **historical T05b/T05c probe
+set** (it injects `t05b_probe.h` calls under `__SWITCH__`). It is retained for
+the probe targets but is **not composable for the game build**: its 0001
+removes the context required by 0002. Do not use it as the production staging
+input.
+
 Patch 0002 only adds `steady_clock` accumulators around the two existing barrier
 spin loops and two `extern "C"` exchange functions; it changes no ordering or
-synchronization.
+synchronization. Patch 0003 adds read-and-reset nested timing slots and one
+timestamp query pool; it changes no rendering, ordering, synchronization or
+resource lifetime. See [`m04/performance-dl1.md`](m04/performance-dl1.md).
 
 `0002` is required for T06; `0004` is required for T06 persistence (save
 finalization). `0005` is a measured-candidate correction only: it must not be

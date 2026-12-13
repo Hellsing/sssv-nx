@@ -19,41 +19,60 @@ predicate is strong but not owner-accepted.
 The owner has made **performance recovery** the immediate M04 priority. A
 four-run hardware A/B on artifact `A7F2568D...` is complete: the reference
 stale-screen-update skip is **refuted** (title 9.863/s off vs 9.860/s on;
-level ~6/s both), while the CPU-side `send_dl` cost dominates (~87 ms title,
-~150 ms level). Original speed is **not** restored.
+level ~6/s both), while `send_dl` wall time dominates (~87 ms title,
+~150 ms level). The earlier "CPU-side `send_dl`" wording was **withdrawn on
+2026-12-13**: `send_dl` contains a synchronous GPU submit and fence wait, so
+CPU work, blocking and GPU execution are not yet separated. Original speed is
+**not** restored.
 
-## M04 performance recovery (2026-12-12, host-side only)
+The 2026-12-13 host work adds the nested instrumentation needed to separate
+those costs: production RT64 patch set `patches-production/` (clean 0001
+reconstruction, byte-identical 0002, measurement-only 0003), 48
+read-and-reset slots, and host artifact NRO `563E9D6D...`. **No console
+operation was performed for it; a fresh authorization is required.**
+
+## M04 performance phase II (2026-12-13, host-side only)
 
 | Item | Value |
 |---|---|
-| Source checkpoint | `9bdb701` (instrumentation `599de86`, format fix `8596fc1`) |
-| Artifact | NRO `A7F2568D4E210FDC9B3E6BEE44B92783D1A881F90DFE10555694F8914354526D` |
-| ELF / map | `4BE582BBFD8428D92D4F5A420BE9F90FA350ECD043DDB72460375D03E1C7557A` / `BC09A88DEC0F75FB755E546DE813EEC7B61D0C8D32B8B2B0D113DF03C4B817BC` |
-| Runtime | `ca568b6` + patches `0001`-`0005`; patch 0005 SHA-256 `B893F510...` |
-| RT64 / driver | `9166076`; Option P `FF65A74B...` |
-| Test save | 512 B `2713D2A6...`, staged `out/m04/perf-save/` (gitignored) |
-| Frozen evidence | `out/frozen/m04-perf-20261212/` |
-| Record | [`m04/performance.md`](m04/performance.md), [`m04/performance-report.md`](m04/performance-report.md) |
+| Source checkpoint | `b17f1bf` + the 2026-12-13 working tree |
+| New artifact | NRO `563E9D6D7D0743D42C1959A026AD2E6A6F89517E554302203ACCD9465309B201` |
+| New ELF / map | `69A1E4D38EDAB1649A38EC2D194AB82710105DE915BF70D9A7D5320CA11EEDC8` / `A438B3510CFD497AD989154B8233B7CB9A68A91BC778515BCBE62F55BD836A43` |
+| NACP | `A06EFB7D3F4BC8CD1C7492BDC02E783BFE48D18149B6D2297F5BD8EB59D337E6` |
+| RT64 staged tree | `out/rt64-frame-dl1/src`; patches 0001 `c640ba59...`, 0002 `e66d9e83...`, 0003 `11187d83...` |
+| Build | `out/m04-dl1-build`, ID `m04-dl1`, `RelWithDebInfo`, all units `-O2 -g -DNDEBUG`, 0 errors |
+| Record | [`m04/performance-dl1.md`](m04/performance-dl1.md) |
+| Frozen evidence | `out/frozen/m04-dl1-20261213/` (host artifact only; not hardware-tested) |
+
+The new `[r64]` line reports `ip_ms/ip_x_ms/cr_ms/fs_ms` and the fullSync
+subphases (`pre, tval, up, pipe, tprep, loop, tiles, evict, hash, mat, sub,
+tail, other`). The `[r64fb]` line reports render-synchronize
+`setup/record/cmde/upw/exec/wait/query/gpu/ncopy`, trailing vs in-loop batches,
+per-DL framebuffer-pair and sync counts, copied bytes and the asynchronous
+workload render. Overlapping intervals must not be summed; the relationships
+are in `performance-dl1.md` §4.
 
 Baseline from frozen run 5: title timer 198.3 s vs the source 31.4 s (6.3x
 slow); in-level 6.65 updates/s vs 30/s (4.5x slow). The title/menu source
 cadence is 60 updates/s (`gFrameStepDivisor=1`), gameplay 30/s (divisor 2).
 Host VI and input polls are not FPS.
 
-The artifact is `-O2 -DNDEBUG` throughout; RT64 is original scale (1x), no MSAA,
-Original refresh and no interpolation. It adds R33 fail-closed save isolation,
-one-second `[perf]` counters, bounded per-display-list logging and Runtime patch
-`0005` (reference stale-ScreenUpdateAction skip) **default off**.
-`--perf-screen-skip=on` is the same-artifact A/B candidate. It never skips a
-display list, VI/AI message or SP/DP completion.
+The previous artifact `A7F2568D...` is `-O2 -DNDEBUG` throughout; RT64 is
+original scale (1x), no MSAA, Original refresh and no interpolation. It adds
+R33 fail-closed save isolation, one-second `[perf]` counters, bounded
+per-display-list logging and Runtime patch `0005` (reference
+stale-ScreenUpdateAction skip) **default off**. `--perf-screen-skip=on` is the
+same-artifact A/B candidate. It never skips a display list, VI/AI message or
+SP/DP completion.
 
-Prepared and executed first hardware experiment: four runs on the exact NRO,
+Prepared and executed first hardware experiment: four runs on `A7F2568D...`,
 same save, title and gameplay both arms. All `RESULT: PASS`, `failures=0`,
 `forced=0`, `grace=0`, `APP_EXIT=clean`, on-card hash match. The A/B measured:
 title 9.863/s (skip off) / 9.860/s (on); level ~6/s both; `screen_ms≈0.2 ms`,
 `pend≈4/10`, `wl_wait=0`. The skip is refuted and stays off. The dominant path
-is CPU-side `send_dl` (~87 ms title, ~150 ms level). Full table:
-`out/frozen/m04-perf-20261212/hardware-results.md`.
+is `send_dl` wall time (~87 ms title, ~150 ms level); the **CPU/GPU split was
+not measured** and the old "CPU-side" label is withdrawn (2026-12-13). Full
+table: `out/frozen/m04-perf-20261212/hardware-results.md`.
 
 ## Current M04-T01 state
 
@@ -94,6 +113,9 @@ match. Frozen `out/frozen/m03-t06-save-20261212/`; record
 
 | Item | SHA-256 |
 |---|---|
+| M04 nested-timing NRO | `563E9D6D7D0743D42C1959A026AD2E6A6F89517E554302203ACCD9465309B201` |
+| M04 nested-timing ELF | `69A1E4D38EDAB1649A38EC2D194AB82710105DE915BF70D9A7D5320CA11EEDC8` |
+| M04 nested-timing map | `A438B3510CFD497AD989154B8233B7CB9A68A91BC778515BCBE62F55BD836A43` |
 | M04 perf NRO | `A7F2568D4E210FDC9B3E6BEE44B92783D1A881F90DFE10555694F8914354526D` |
 | M04 perf ELF | `4BE582BBFD8428D92D4F5A420BE9F90FA350ECD043DDB72460375D03E1C7557A` |
 | M04 perf map | `BC09A88DEC0F75FB755E546DE813EEC7B61D0C8D32B8B2B0D113DF03C4B817BC` |
@@ -112,6 +134,8 @@ match. Frozen `out/frozen/m03-t06-save-20261212/`; record
 
 Frozen paths:
 
+- `out/frozen/m04-dl1-20261213/` - nested-timing host artifact, production
+  patch set, build log, `SHA256SUMS.txt`. **Not hardware-tested.**
 - `out/frozen/m04-perf-20261212/` - performance-recovery artifact, build log,
   patch 0005, SHA256SUMS. **Not hardware-tested.**
 - `out/frozen/m04-t01-title-20261212/` - corrected title/menu/player-control
@@ -131,13 +155,20 @@ action and a few seconds of player control are real; the remaining blocker is
 the **post-input guest freeze**, not the title/menu gate.
 
 **Do not run more console tests now.** The four-run A/B authorization was
-consumed and is complete. A further short `dlCpuProfiler` run needs a new
-explicit authorization. The A/B **refuted** the opt-in screen-update skip
-(title 9.863/s off vs 9.860/s on; level ~6/s both); keep it off and do not
-claim it fixed anything. The frozen `m04-title-play-20261212-1` log and the
-owner's screenshot remain the freeze inputs. Do not claim the owner's
-screenshot was inspected; it is owner-held. Do not claim gameplay-progress
-persistence, stable gameplay, audio or original-speed performance.
+consumed and is complete. The single nested-timing run needs a **new explicit
+authorization**; its prepared form is `docs/m04/performance-dl1.md` §7. The A/B
+**refuted** the opt-in screen-update skip (title 9.863/s off vs 9.860/s on;
+level ~6/s both); keep it off and do not claim it fixed anything. The frozen
+`m04-title-play-20261212-1` log and the owner's screenshot remain the freeze
+inputs. Do not claim the owner's screenshot was inspected; it is owner-held.
+Do not claim gameplay-progress persistence, stable gameplay, audio or
+original-speed performance.
+
+**`send_dl` wall time is not proof of CPU work.** The function contains
+`framebufferGraphicsWorker->execute(); wait();` and copies native framebuffers
+into RDRAM. The 2026-12-13 instrumentation separates those costs; the old
+"CPU-side `send_dl`" and `dlCpuProfiler` parse/finalize wording is **withdrawn**.
+`dlCpuProfiler` ends inside `fullSync` and is inclusive by construction.
 
 **Do not reintroduce the dummy fill, the 3.52 MiB readback buffer, or
 `std::filesystem::copy_file` into the save/config finalize path.** The empty
@@ -153,6 +184,35 @@ and one-shot. After an app exit, use the existing netloader restore path.
 **The HIL game folder is write-only for ROM and saves.** Only `boot.log` and
 the NRO are readable in the intended policy; `.z64` and `saves/` are rejected.
 Do not weaken this.
+
+## What changed this session (2026-12-13, host-only nested timing)
+
+1. Blind-resumed at `b17f1bf` (clean) and verified the pinned RT64,
+   N64ModernRuntime and SSSV_Recomp revisions.
+2. Found that the production game build could not be re-staged from the tracked
+   patch set: `patches/0001` (probe-enabled) breaks `0002`'s context, and the
+   clean 0001 used by the frozen `A7F2568D...` build was uncommitted. Rebuilt a
+   production set under `patches-production/`; its staged tree is byte-identical
+   to `out/rt64-frame-final/src` and to `out/rt64-frame-perf/src` after 0002.
+3. Added RT64 patch 0003: 48 read-and-reset slots for interpreter,
+   checkRDRAM/upload, fullSync subphases, render-synchronize
+   setup/record/submit/fence-wait/GPU/native-copy, trailing vs in-loop batches,
+   and per-DL pair/sync counts. Added a second `[r64]`/`[r64fb]` line pair to
+   the existing one-second publisher; no per-command logging.
+4. Verified the original framebuffer contract: all CPU-visible color accesses
+   are title/transition/level-load events (R1-R4, W1-W4); depth has no verified
+   consumer but aliases the `0x80100000` scratch/geometry area. `renderToRAM`
+   remains the global default `true`; SSSV emits no `G_EX_SETRENDERTORAM`.
+5. Built NRO `563E9D6D...` / ELF `69A1E4D3...` / map `A438B351...` with 0
+   errors, all relevant units `-O2 -g -DNDEBUG`. Froze it under
+   `out/frozen/m04-dl1-20261213/`.
+6. Applied `cpp-reviewer`, `architect`, `code-reviewer` and `security-reviewer`
+   findings: split query readback from native copy, added fullSync tail and
+   signed residuals, split trailing from in-loop render batches, clamped copy
+   extents, deleted the copyable scope timer, fixed pool-failure detection, and
+   corrected the persistent docs' `send_dl`/`dlCpuProfiler` claims.
+7. **No console operation.** Fresh owner authorization is required for the one
+   prepared run; nothing was deployed.
 
 ## What changed this session (2026-12-12, host-only performance recovery)
 
@@ -174,7 +234,8 @@ Do not weaken this.
    under `out/frozen/m04-perf-20261212/`.
 7. Owner authorized the four-run A/B. All four runs passed cleanly; the
    reference screen-update skip is refuted and stays off. The dominant measured
-   path is CPU-side `send_dl` (~87 ms title, ~150 ms level). Hardware evidence
+   path is `send_dl` wall time (~87 ms title, ~150 ms level); the CPU/GPU split
+   was not measured and the old "CPU-side" label is withdrawn. Hardware evidence
    is frozen under `out/frozen/m04-perf-20261212/runs/`.
 
 ### Previous session (title/menu/level)
@@ -204,8 +265,11 @@ Do not weaken this.
 
 - **Performance is not restored** - the A/B is complete and the skip is
   refuted. Title 9.86/s vs 60/s (~6.1x slow); steady level ~6/s vs 30/s
-  (~5x slow). The dominant path is CPU-side `send_dl` (~87 ms title, ~150 ms
-  level), not the action queue, present wait or logging. Do not claim a fix.
+  (~5x slow). `send_dl` wall time dominates (~87 ms title, ~150 ms level), but
+  the CPU, fence-wait and GPU contributions are not yet separated; the old
+  "CPU-side" wording is withdrawn. Do not claim a fix.
+- **Nested `[r64]` measurement** - host artifact `563E9D6D...` is built and
+  frozen but **not hardware-tested**; fresh authorization required.
 - **Post-input freeze** - root cause not localized; no more console testing.
 - **Stable first gameplay** - only a few seconds of owner-observed control;
   no stable playable level.
@@ -224,14 +288,14 @@ Do not weaken this.
 
 ## Immediate next action
 
-**One action:** split the dominant `send_dl` wall time with RT64's existing
-`State::dlCpuProfiler` average in the `[perf]` line, then run one short (120 s)
-level window on the same artifact/save to confirm whether display-list
-parse/finalize is the whole cost. If parse dominates, test one bounded
-interpreter-only optimization as a single variable; if not, measure
-fullSync/texture/framebuffer finalization. Keep `--perf-screen-skip` off. The
-new short run needs a fresh hardware authorization; the four-run A/B
-authorization was consumed.
+**One action:** ask the owner **once** for fresh explicit authorization for the
+single prepared nested-timing run in [`m04/performance-dl1.md`](m04/performance-dl1.md)
+§7: NRO `563E9D6D...`, 300 s, state-guided Start, isolated save
+`m04-dl1-20261213`, `--perf-screen-skip=off`. Do not touch the console before
+authorization. If granted, run only that window, then classify the dominant
+phase with the pre-registered §7.3 rule and require `gpu_n == rs_n` before any
+GPU-time claim. Keep the screen-update skip off and do not resume the freeze
+campaign before this localization.
 
 ## Control-plane rules
 

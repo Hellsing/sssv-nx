@@ -1,5 +1,20 @@
 # M04 performance recovery - working record (2026-12-12)
 
+> **Correction 2026-12-13 (read before using this record).** The 2026-12-12
+> measurements below are valid as **wall-time** observations, but the
+> interpretation "CPU-side work inside `send_dl`" is **withdrawn**. `send_dl`
+> contains `framebufferGraphicsWorker->execute(); wait();` and
+> `copyNativeToRAM()`; the interval can be CPU recording, a blocking fence wait,
+> or GPU execution. The suggested `dlCpuProfiler` parse/finalize split was also
+> invalid: the profiler ends inside `State::fullSync` and spans parse,
+> `checkRDRAM` and most of fullSync including the GPU path.
+>
+> Phase II replaces that plan with explicit nested slots and a timestamp query
+> pool. Host artifact NRO `563E9D6D...` is built and frozen; **no hardware
+> measurement has been performed**. The authoritative new record is
+> [`performance-dl1.md`](performance-dl1.md). The sections below are retained
+> as the 2026-12-12 evidence and are not rewritten.
+
 - **Status:** host-side preparation complete; **hardware measurement awaits
   explicit owner reauthorization**. No console operation was performed for this
   task.
@@ -177,25 +192,24 @@ The title game-update rate from the game's own timer is **9.863/s (off)** and
 **9.860/s (on)** — identical. The steady level tail is ~6 display lists/s with
 ~150-160 ms per display list in both arms.
 
-**Conclusion:** the ScreenUpdateAction backlog is not the bottleneck. The gfx
-thread drains ~60 updates/s at ~0.2 ms each; skipping 30-44/s changes neither
-the display-list rate nor the game speed. Neither barrier spin is material
-(`wl_wait=0`, `pr_wait` ≤ ~4.6 ms vs 150 ms of `send_dl`). The dominant path is
-CPU-side work inside `send_dl` on the RT64 gfx thread: the guest waits for
-`dp_complete`, which is sent only after `send_dl` returns. The reference skip is
-**refuted for this build and must stay off**.
+**Conclusion (2026-12-12, corrected 2026-12-13):** the ScreenUpdateAction
+backlog is not the bottleneck. The gfx thread drains ~60 updates/s at ~0.2 ms
+each; skipping 30-44/s changes neither the display-list rate nor the game speed.
+Neither barrier spin is material (`wl_wait=0`, `pr_wait` ≤ ~4.6 ms vs 150 ms of
+`send_dl`). The guest waits for `dp_complete`, which is sent only after
+`send_dl` returns. **`send_dl` wall time dominates**, but the earlier claim that
+this is "CPU-side work" is withdrawn: the interval contains a synchronous GPU
+submit and fence wait plus the native copy. The reference skip is **refuted for
+this build and must stay off**.
 
 Cold start is separate: the first display list took 21.6-21.8 s in all four
 runs (uber-pipeline creation). That is not steady-state gameplay.
 
-The next measurement is the existing RT64 `State::dlCpuProfiler` average inside
-the `[perf]` line, to split display-list parse/finalize from the rest of
-`send_dl`; one 120 s level window is sufficient. If parse dominates, the
-smallest justified correction is a bounded interpreter-only optimization
-experiment (for example `-O3`/LTO for RT64, measured as a single variable); if
-it does not dominate, the remaining time is in fullSync/texture/framebuffer
-finalization and that path must be measured before any change. Do not enable
-the skip again as a performance fix.
+**Next measurement (superseded 2026-12-13):** the `dlCpuProfiler` average cannot
+split parse/finalize because it ends inside `fullSync` and spans the GPU path.
+The replacement is the 48-slot `[r64]`/`[r64fb]` measurement in
+[`performance-dl1.md`](performance-dl1.md) §4 and the single prepared hardware
+run in §7. Do not enable the skip again as a performance fix.
 
 ---
 
@@ -254,7 +268,7 @@ not host VI and not input polls alone. Guest FPS is never derived from host VI.
 | PERF-0 safe baseline | R33 fixed and host-tested 20/20; hardware isolation path used; production save untouched |
 | PERF-1 reference | source-supported: 60 updates/s title/menu, 30/s gameplay; title timer 1,885 ticks = 31.4 s |
 | PERF-2 configuration | build `-O2 -DNDEBUG`; RT64 1x/None/Original confirmed; logging bounded; no unoptimised production unit |
-| PERF-3 critical path | **PASS for localization:** `send_dl` CPU work dominates (~87 ms title, ~150 ms level); `wl_wait=0`; `screen_ms≈0.2`; `pr_wait≤4.6`; presents ~9.9/s title, ~5.8/s level |
+| PERF-3 critical path | **PASS for wall-time localization (corrected 2026-12-13):** `send_dl` wall time dominates (~87 ms title, ~150 ms level); `wl_wait=0`; `screen_ms≈0.2`; `pr_wait≤4.6`. The CPU/blocking/GPU split was **not** measured; `send_dl` contains the synchronous framebuffer submit/fence. Phase II instrumentation NRO `563E9D6D...` is host-ready; hardware NOT PERFORMED |
 | PERF-4 correction | **candidate refuted:** the reference stale-screen-update skip changes neither `dl_n` nor the title/level rate; it must stay off. No confirmed correction yet |
 | PERF-5 original speed | **NOT ACHIEVED:** title 9.86/s vs 60/s (~6.1x slow); steady level ~6/s vs 30/s (~5x slow) |
 | PERF-6 pacing | **PARTIAL:** no persistent stutter observed in the short windows; cold-start first DL 21.6-21.8 s; all four runs clean |

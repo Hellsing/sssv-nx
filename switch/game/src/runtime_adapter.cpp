@@ -29,6 +29,12 @@
 // hlslpp's select in shared/rt64_hlsl.h.
 #include <switch.h>
 
+// The production RT64 stage must include patch 0003-rt64-nested-timing.patch.
+// A stage without it fails on the enum names below; this assertion documents
+// the dependency and catches a truncated enum.
+static_assert(static_cast<uint32_t>(SSSVNX_RT64_PERF_SLOT_COUNT) > 0,
+              "RT64 patch 0003-rt64-nested-timing.patch is required for this build");
+
 #include "ultramodern/config.hpp"
 #include "ultramodern/ultramodern.hpp"
 
@@ -238,6 +244,14 @@ namespace sssvnx {
             std::atomic<uint64_t> ucodeHits{0};
             std::atomic<uint64_t> ucodeMisses{0};
             std::atomic<uint64_t> taskFailures{0};
+            // M04 nested-timing split (2026-12-13). Measured around the
+            // adapter's own calls; the RT64-internal slots come from patch
+            // 0003 through sssvnx_rt64_perf_take().
+            std::atomic<uint64_t> rspResetNs{0};
+            std::atomic<uint64_t> ucodeLoadNs{0};
+            std::atomic<uint64_t> appPdlNs{0};
+            std::atomic<uint64_t> adapterN{0};
+            std::atomic<uint64_t> appPdlN{0};
             std::atomic<uint64_t> windowStartNs{0};
             std::mutex publishMutex;
         };
@@ -295,6 +309,11 @@ namespace sssvnx {
             const uint64_t ucodeHits = g_perf.ucodeHits.exchange(0, std::memory_order_relaxed);
             const uint64_t ucodeMisses = g_perf.ucodeMisses.exchange(0, std::memory_order_relaxed);
             const uint64_t failures = g_perf.taskFailures.exchange(0, std::memory_order_relaxed);
+            const uint64_t rspResetNs = g_perf.rspResetNs.exchange(0, std::memory_order_relaxed);
+            const uint64_t ucodeLoadNs = g_perf.ucodeLoadNs.exchange(0, std::memory_order_relaxed);
+            const uint64_t appPdlNs = g_perf.appPdlNs.exchange(0, std::memory_order_relaxed);
+            const uint64_t adapterN = g_perf.adapterN.exchange(0, std::memory_order_relaxed);
+            const uint64_t appPdlN = g_perf.appPdlN.exchange(0, std::memory_order_relaxed);
             g_perf.windowStartNs.store(now_ns, std::memory_order_release);
 
             const double dlMs = dlCount > 0 ? double(dlNs) / (1'000'000.0 * double(dlCount)) : 0.0;
@@ -373,6 +392,136 @@ namespace sssvnx {
                 static_cast<unsigned long long>(ucodeHits),
                 static_cast<unsigned long long>(ucodeMisses),
                 static_cast<unsigned long long>(failures));
+
+            // --- M04 nested display-list breakdown (2026-12-13) ------------
+            // The RT64 patch 0003 slots are read-and-reset here. Overlapping
+            // intervals are never summed for a total: the interpreter
+            // exclusive residual subtracts only the two measured children
+            // (checkRDRAM and fullSync), which do not overlap each other.
+            auto takeSlot = [](uint32_t slot) { return sssvnx_rt64_perf_take(slot); };
+            const uint64_t interpNs = takeSlot(SSSVNX_RT64_PERF_INTERP_NS);
+            const uint64_t interpN = takeSlot(SSSVNX_RT64_PERF_INTERP_N);
+            const uint64_t checkNs = takeSlot(SSSVNX_RT64_PERF_CHECKRDRAM_NS);
+            const uint64_t checkN = takeSlot(SSSVNX_RT64_PERF_CHECKRDRAM_N);
+            const uint64_t checkUploadNs = takeSlot(SSSVNX_RT64_PERF_CHECKRDRAM_UPLOAD_NS);
+            const uint64_t checkUploadN = takeSlot(SSSVNX_RT64_PERF_CHECKRDRAM_UPLOAD_N);
+            const uint64_t checkFbN = takeSlot(SSSVNX_RT64_PERF_CHECKRDRAM_FB_N);
+            const uint64_t checkBytes = takeSlot(SSSVNX_RT64_PERF_CHECKRDRAM_BYTES);
+            const uint64_t fsNs = takeSlot(SSSVNX_RT64_PERF_FULLSYNC_NS);
+            const uint64_t fsN = takeSlot(SSSVNX_RT64_PERF_FULLSYNC_N);
+            const uint64_t fsPreNs = takeSlot(SSSVNX_RT64_PERF_FS_PRE_NS);
+            const uint64_t fsTileValidateNs = takeSlot(SSSVNX_RT64_PERF_FS_TILEVALIDATE_NS);
+            const uint64_t fsUploadNs = takeSlot(SSSVNX_RT64_PERF_FS_UPLOAD_NS);
+            const uint64_t fsPipelineNs = takeSlot(SSSVNX_RT64_PERF_FS_PIPELINE_NS);
+            const uint64_t fsTargetPrepNs = takeSlot(SSSVNX_RT64_PERF_FS_TARGETPREP_NS);
+            const uint64_t fsFbLoopNs = takeSlot(SSSVNX_RT64_PERF_FS_FBLOOP_NS);
+            const uint64_t fsTilesNs = takeSlot(SSSVNX_RT64_PERF_FS_TILES_NS);
+            const uint64_t fsEvictNs = takeSlot(SSSVNX_RT64_PERF_FS_EVICT_NS);
+            const uint64_t fsHashNs = takeSlot(SSSVNX_RT64_PERF_FS_HASH_NS);
+            const uint64_t fsMaterialsNs = takeSlot(SSSVNX_RT64_PERF_FS_MATERIALS_NS);
+            const uint64_t fsSubmitNs = takeSlot(SSSVNX_RT64_PERF_FS_SUBMIT_NS);
+            const uint64_t fsTailNs = takeSlot(SSSVNX_RT64_PERF_FS_TAIL_NS);
+            const uint64_t fsNonRdramNs = takeSlot(SSSVNX_RT64_PERF_FS_NONRDRAM_NS);
+            const uint64_t rsNs = takeSlot(SSSVNX_RT64_PERF_RS_NS);
+            const uint64_t rsN = takeSlot(SSSVNX_RT64_PERF_RS_N);
+            const uint64_t rsSetupNs = takeSlot(SSSVNX_RT64_PERF_RS_SETUP_NS);
+            const uint64_t rsTexWaitNs = takeSlot(SSSVNX_RT64_PERF_RS_TEXWAIT_NS);
+            const uint64_t rsRecordNs = takeSlot(SSSVNX_RT64_PERF_RS_RECORD_NS);
+            const uint64_t rsCmdEndNs = takeSlot(SSSVNX_RT64_PERF_RS_CMDEND_NS);
+            const uint64_t rsUploadWaitNs = takeSlot(SSSVNX_RT64_PERF_RS_UPLOADWAIT_NS);
+            const uint64_t rsExecuteNs = takeSlot(SSSVNX_RT64_PERF_RS_EXECUTE_NS);
+            const uint64_t rsExecuteN = takeSlot(SSSVNX_RT64_PERF_RS_EXECUTE_N);
+            const uint64_t rsWaitNs = takeSlot(SSSVNX_RT64_PERF_RS_WAIT_NS);
+            const uint64_t rsQueryNs = takeSlot(SSSVNX_RT64_PERF_RS_QUERY_NS);
+            const uint64_t rsTailNs = takeSlot(SSSVNX_RT64_PERF_RS_TAIL_NS);
+            const uint64_t rsGpuNs = takeSlot(SSSVNX_RT64_PERF_RS_GPU_NS);
+            const uint64_t rsGpuN = takeSlot(SSSVNX_RT64_PERF_RS_GPU_N);
+            const uint64_t rsNativeCopyNs = takeSlot(SSSVNX_RT64_PERF_RS_NATIVECOPY_NS);
+            const uint64_t rsColorBytes = takeSlot(SSSVNX_RT64_PERF_RS_COLOR_BYTES);
+            const uint64_t rsDepthBytes = takeSlot(SSSVNX_RT64_PERF_RS_DEPTH_BYTES);
+            const uint64_t fbPairN = takeSlot(SSSVNX_RT64_PERF_FBPAIR_N);
+            const uint64_t fbSyncN = takeSlot(SSSVNX_RT64_PERF_FBSYNC_N);
+            const uint64_t renderToRdramN = takeSlot(SSSVNX_RT64_PERF_RENDERTORDRAM_N);
+            const uint64_t extRenderToRamSetN = takeSlot(SSSVNX_RT64_PERF_EXTRT_SET_N);
+            const uint64_t workloadGpuNs = takeSlot(SSSVNX_RT64_PERF_WORKLOAD_GPU_NS);
+            const uint64_t workloadGpuN = takeSlot(SSSVNX_RT64_PERF_WORKLOAD_GPU_N);
+            const uint64_t workloadCpuNs = takeSlot(SSSVNX_RT64_PERF_WORKLOAD_CPU_NS);
+            const uint64_t workloadN = takeSlot(SSSVNX_RT64_PERF_WORKLOAD_N);
+
+            const uint64_t interpChildNs = checkNs + fsNs;
+            // Signed on purpose: a negative residual reveals oversubtraction
+            // (e.g. a checkRDRAM outside the measured interpreter scope) instead
+            // of being silently clamped to zero.
+            const int64_t interpExclusiveNs = int64_t(interpNs) - int64_t(interpChildNs);
+
+            // Top-level fullSync terms. FS_FBLOOP already contains FS_TILES and
+            // every RS_* interval (including the trailing batch), so those are
+            // not summed again. Target-prep and non-RDRAM are branch-disjoint.
+            // The residual is reported as other_ms, not folded into any phase.
+            const uint64_t fsTopLevelNs = fsPreNs + fsTileValidateNs + fsUploadNs + fsPipelineNs +
+                fsTargetPrepNs + fsFbLoopNs + fsEvictNs + fsHashNs + fsMaterialsNs + fsSubmitNs +
+                fsTailNs + fsNonRdramNs;
+            const int64_t fsOtherNs = int64_t(fsNs) - int64_t(fsTopLevelNs);
+
+            // The trailing batch is one renderAndSynchronize per fullSync. The
+            // remainder are mid-frame syncRequired batches; separating them is
+            // what distinguishes one GPU round trip per frame from several.
+            const uint64_t rsInloopN = (rsN > fsN) ? (rsN - fsN) : 0;
+            const uint64_t rsTailSafeNs = (rsNs >= rsTailNs) ? rsTailNs : 0;
+            const uint64_t rsInloopNs = (rsN > fsN) ? (rsNs - rsTailSafeNs) : 0;
+            const double interpExclusiveMs = interpN > 0
+                ? double(interpExclusiveNs) / (1000000.0 * double(interpN)) : 0.0;
+            const double fsOtherMs = fsN > 0
+                ? double(fsOtherNs) / (1000000.0 * double(fsN)) : 0.0;
+            const double rsTailMs = fsN > 0
+                ? double(rsTailSafeNs) / (1000000.0 * double(fsN)) : 0.0;
+            const double rsInloopMs = rsInloopN > 0
+                ? double(rsInloopNs) / (1000000.0 * double(rsInloopN)) : 0.0;
+            const double fbPerDl = fsN > 0 ? double(fbPairN) / double(fsN) : 0.0;
+            const double syncPerDl = fsN > 0 ? double(fbSyncN) / double(fsN) : 0.0;
+
+            auto avgMs = [](uint64_t ns, uint64_t count) {
+                return count > 0 ? double(ns) / (1000000.0 * double(count)) : 0.0;
+            };
+
+            sssvnx_log("[r64] ip_n=%llu ip_ms=%.2f ip_x_ms=%.2f cr_n=%llu cr_ms=%.2f cr_up_n=%llu cr_up_ms=%.2f "
+                       "fs_n=%llu fs_ms=%.2f pre_ms=%.2f tval_ms=%.2f up_ms=%.2f pipe_ms=%.2f "
+                       "tprep_ms=%.2f loop_ms=%.2f tiles_ms=%.2f evict_ms=%.2f hash_ms=%.2f "
+                       "mat_ms=%.2f sub_ms=%.2f nonrd_ms=%.2f tail_ms=%.2f other_ms=%.2f "
+                       "app_ms=%.2f rsp_ms=%.2f ucode_ms=%.2f",
+                static_cast<unsigned long long>(interpN), avgMs(interpNs, interpN),
+                interpExclusiveMs,
+                static_cast<unsigned long long>(checkN), avgMs(checkNs, checkN),
+                static_cast<unsigned long long>(checkUploadN), avgMs(checkUploadNs, checkUploadN),
+                static_cast<unsigned long long>(fsN), avgMs(fsNs, fsN),
+                avgMs(fsPreNs, fsN), avgMs(fsTileValidateNs, fsN), avgMs(fsUploadNs, fsN),
+                avgMs(fsPipelineNs, fsN), avgMs(fsTargetPrepNs, fsN), avgMs(fsFbLoopNs, fsN),
+                avgMs(fsTilesNs, fsN), avgMs(fsEvictNs, fsN), avgMs(fsHashNs, fsN),
+                avgMs(fsMaterialsNs, fsN), avgMs(fsSubmitNs, fsN), avgMs(fsNonRdramNs, fsN),
+                avgMs(fsTailNs, fsN), fsOtherMs,
+                avgMs(appPdlNs, appPdlN), avgMs(rspResetNs, adapterN), avgMs(ucodeLoadNs, adapterN));
+
+            sssvnx_log("[r64fb] rs_n=%llu rs_ms=%.2f setup_ms=%.2f texw_ms=%.2f rec_ms=%.2f "
+                       "cmde_ms=%.2f upw_ms=%.2f exec_ms=%.2f exec_n=%llu wait_ms=%.2f "
+                       "query_ms=%.2f gpu_ms=%.2f gpu_n=%llu ncopy_ms=%.2f tailb_ms=%.2f inloop_ms=%.2f "
+                       "fb_n=%llu sync_n=%llu fb_dl=%.1f sync_dl=%.2f r2r_n=%llu ext_n=%llu "
+                       "cmb=%.2f dmb=%.2f wl_gpu_ms=%.2f wl_wall_ms=%.2f wl_n=%llu cr_fb=%.1f cr_mb=%.2f",
+                static_cast<unsigned long long>(rsN), avgMs(rsNs, rsN),
+                avgMs(rsSetupNs, rsN), avgMs(rsTexWaitNs, rsN), avgMs(rsRecordNs, rsN),
+                avgMs(rsCmdEndNs, rsN), avgMs(rsUploadWaitNs, rsN), avgMs(rsExecuteNs, rsN),
+                static_cast<unsigned long long>(rsExecuteN), avgMs(rsWaitNs, rsN),
+                avgMs(rsQueryNs, rsN), avgMs(rsGpuNs, rsGpuN),
+                static_cast<unsigned long long>(rsGpuN), avgMs(rsNativeCopyNs, rsN),
+                rsTailMs, rsInloopMs,
+                static_cast<unsigned long long>(fbPairN), static_cast<unsigned long long>(fbSyncN),
+                fbPerDl, syncPerDl,
+                static_cast<unsigned long long>(renderToRdramN),
+                static_cast<unsigned long long>(extRenderToRamSetN),
+                double(rsColorBytes) / 1000000.0, double(rsDepthBytes) / 1000000.0,
+                avgMs(workloadGpuNs, workloadGpuN), avgMs(workloadCpuNs, workloadN),
+                static_cast<unsigned long long>(workloadN),
+                checkN > 0 ? double(checkFbN) / double(checkN) : 0.0,
+                avgMs(checkBytes, checkN));
         }
 
         RT64::UserConfiguration::AspectRatio toRt64(ultramodern::renderer::AspectRatio option) {
@@ -754,8 +903,14 @@ namespace sssvnx {
             }
         }
 
+        const uint64_t rspResetStartNs = PerfNowNs();
         app->state->rsp->reset();
+        const uint64_t ucodeStartNs = PerfNowNs();
         app->interpreter->loadUCodeGBI(ucode, ucodeData, true);
+        const uint64_t pdlStartNs = PerfNowNs();
+        g_perf.rspResetNs.fetch_add(ucodeStartNs - rspResetStartNs, std::memory_order_relaxed);
+        g_perf.ucodeLoadNs.fetch_add(pdlStartNs - ucodeStartNs, std::memory_order_relaxed);
+        g_perf.adapterN.fetch_add(1, std::memory_order_relaxed);
         if (app->interpreter->hleGBI == nullptr) {
             sssvnx_stage_failure("microcode-not-found");
             sssvnx_log("[renderer] FAIL: microcode selection produced no HLE GBI");
@@ -764,6 +919,8 @@ namespace sssvnx {
         }
 
         app->processDisplayLists(app->core.RDRAM, dataPointer, 0, true);
+        g_perf.appPdlNs.fetch_add(PerfNowNs() - pdlStartNs, std::memory_order_relaxed);
+        g_perf.appPdlN.fetch_add(1, std::memory_order_relaxed);
         finish(true);
     }
 

@@ -51,7 +51,7 @@ and log predicates still have to be measured on the accepted artifact.
 | T01 | Native controller input through the existing Runtime callbacks | M03 | **PARTIAL** - detection, digital and analog PASS; title gate/exit, menu/level and a few seconds of owner-controlled movement reached; post-input freeze remains |
 | T02 | Official 60 s stability + threads/VI/timers evidence + clean `nxlink` log | T01 | agent, hardware |
 | T03 | M04 closure record and owner acceptance | T01/T02 | user accepts |
-| T04 | Performance recovery: restore the source cadence and frame pacing | M03/T01 | **PARTIAL** - A/B measured; reference skip refuted; CPU-side `send_dl` dominates |
+| T04 | Performance recovery: restore the source cadence and frame pacing | M03/T01 | **PARTIAL** - `send_dl` wall time localized; reference skip refuted; nested phase instrumentation host-ready, hardware NOT PERFORMED |
 
 T01 is the Technical Lead's immediate priority because the missing controller
 is the first visible blocker to interacting with the game. It is a prerequisite
@@ -232,15 +232,32 @@ and artifact: title skip off/on and level/menu skip off/on. All
 hash match. Title game rate 9.863/s (off) vs 9.860/s (on); steady level ~6/s in
 both. `screen_ms≈0.2 ms`, `pend≈4` title / `~10` level, `wl_wait=0`,
 `pr_wait≤4.6 ms`. **The reference stale-screen-update skip is refuted and
-stays off.** The dominant measured path is CPU-side `send_dl` (~87 ms title,
-~150 ms level), after which `dp_complete` releases the guest. Original speed is
-**not** achieved: title ~6.1x and level ~5x slower than the source cadence.
+stays off.** The dominant measured interval is `send_dl` wall time (~87 ms
+title, ~150 ms level), after which `dp_complete` releases the guest. The
+CPU/fence-wait/GPU split was **not** measured; the earlier "CPU-side" wording is
+withdrawn. Original speed is **not** achieved: title ~6.1x and level ~5x slower
+than the source cadence.
 Full table: [`../m04/performance.md`](../m04/performance.md) and
-`out/frozen/m04-perf-20261212/hardware-results.md`. Next: split the `send_dl`
-time with RT64's existing `dlCpuProfiler` on one short level run.
+`out/frozen/m04-perf-20261212/hardware-results.md`.
 
-**Evidence.** [`../m04/performance.md`](../m04/performance.md), frozen artifact
-and run logs.
+**Phase II host work (2026-12-13).**
+
+- Production RT64 patch set `switch/experiments/rt64-frame/patches-production/`:
+  clean 0001 reconstruction, byte-identical 0002, new measurement-only 0003.
+- 48 `[r64]`/`[r64fb]` slots: interpreter inclusive/exclusive, checkRDRAM and
+  upload, fullSync subphases, render-synchronize setup/record/submit/fence-wait/
+  GPU/native-copy, trailing vs in-loop batches, per-DL pair/sync counts.
+- Host artifact NRO `563E9D6D...` / ELF `69A1E4D3...` / map `A438B351...`,
+  0 errors, `-O2 -DNDEBUG`; frozen `out/frozen/m04-dl1-20261213/`.
+- **No console operation; hardware measurement NOT PERFORMED.** Next: fresh
+  explicit authorization for the single prepared run in
+  [`../m04/performance-dl1.md`](../m04/performance-dl1.md) §7, then classify
+  with the pre-registered §7.3 rule. The old `dlCpuProfiler` plan is withdrawn
+  because that profiler is inclusive.
+
+**Evidence.** [`../m04/performance.md`](../m04/performance.md),
+[`../m04/performance-dl1.md`](../m04/performance-dl1.md), frozen artifacts and
+run logs.
 
 ---
 

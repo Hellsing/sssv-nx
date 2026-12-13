@@ -1,0 +1,578 @@
+# SSSVRecomp-NX RT64 nested timing patch 0003 (measurement only).
+# Target: Cellenseres/rt64 9166076c81de25c45b6f87eda32c83a4e627d0b2 (MIT).
+# Adds read-and-reset performance slots and one timestamp query pool. No
+# rendering, synchronization, ordering or resource-lifetime behavior changes.
+# See docs/m04/performance-dl1.md and THIRD_PARTY_NOTICES.md section 1.3.
+
+diff --git a/hle/rt64_interpreter.cpp b/hle/rt64_interpreter.cpp
+--- a/hle/rt64_interpreter.cpp
++++ b/hle/rt64_interpreter.cpp
+@@ -159,6 +159,12 @@
+     void Interpreter::processDisplayLists(uint32_t dlStartAdddress, DisplayList *dlStart) {
+         assert(hleGBI != nullptr);
+ 
++        // SSSVRecomp-NX M04 diagnostic (2026-12-13): inclusive interpreter
++        // interval, including checkRDRAM and every fullSync triggered by the
++        // display list. The adapter subtracts those measured children.
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_INTERP_N, 1);
++        SssvnxPerfScope interpreterPerfScope(SSSVNX_RT64_PERF_INTERP_NS);
++
+ #if defined(__SWITCH__) && defined(SSSVNX_T05B_TRACE)
+         std::fprintf(stderr, "[t05b-trace] processDisplayLists start addr=%08X\n", dlStartAdddress);
+ #endif
+diff --git a/hle/rt64_state.cpp b/hle/rt64_state.cpp
+--- a/hle/rt64_state.cpp
++++ b/hle/rt64_state.cpp
+@@ -8,6 +8,8 @@
+ #ifdef __SWITCH__
+ #include <cstdio>
+ #endif
++#include <atomic>
++#include <chrono>
+ #include <cinttypes>
+ 
+ #include "im3d/im3d.h"
+@@ -29,6 +31,39 @@
+ 
+ #define MI_INTR_DP          0x00000020
+ #define MI_INTR_SP          0x00000001
++
++// SSSVRecomp-NX M04 diagnostic (2026-12-13). Aggregated nested timings for the
++// display-list critical path. Every slot is a relaxed atomic; the gfx thread is
++// the only writer except the workload GPU/CPU slots, which the workload thread
++// writes and the adapter reads. No locks and no per-command logging.
++namespace {
++    std::atomic<uint64_t> g_sssvnxRt64Perf[SSSVNX_RT64_PERF_SLOT_COUNT];
++
++    inline uint64_t SssvnxPerfNowNs() {
++        return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count());
++    }
++}
++
++extern "C" void sssvnx_rt64_perf_add(uint32_t slot, uint64_t value) {
++    if (slot < SSSVNX_RT64_PERF_SLOT_COUNT) {
++        g_sssvnxRt64Perf[slot].fetch_add(value, std::memory_order_relaxed);
++    }
++}
++
++extern "C" uint64_t sssvnx_rt64_perf_take(uint32_t slot) {
++    if (slot < SSSVNX_RT64_PERF_SLOT_COUNT) {
++        return g_sssvnxRt64Perf[slot].exchange(0, std::memory_order_relaxed);
++    }
++    return 0;
++}
++
++SssvnxPerfScope::SssvnxPerfScope(uint32_t slot) : slot(slot), startNs(SssvnxPerfNowNs()) {
++}
++
++SssvnxPerfScope::~SssvnxPerfScope() noexcept {
++    sssvnx_rt64_perf_add(slot, SssvnxPerfNowNs() - startNs);
++}
+ 
+ namespace RT64 {
+     const float ShiftScaleMap[] = {
+@@ -75,6 +110,19 @@
+         rspProcessor = std::make_unique<RSPProcessor>(ext.device);
+         framebufferRenderer = std::make_unique<FramebufferRenderer>(ext.framebufferGraphicsWorker, false, ext.createdGraphicsAPI, ext.shaderLibrary);
+         renderFramebufferManager = std::make_unique<RenderFramebufferManager>(ext.device);
++
++        // SSSVRecomp-NX M04 diagnostic (2026-12-13): create the synchronous
++        // framebuffer timestamp pool once, during renderer setup, so no
++        // device-object creation happens on the gfx hot path.
++        if (!fbQueryPoolUnavailable) {
++            fbQueryPool = ext.device->createQueryPool(2);
++            // VulkanQueryPool::getCount() is 0 when vkCreateQueryPool failed
++            // (the constructor returns before resizing results).
++            fbQueryPoolUnavailable = (fbQueryPool == nullptr) || (fbQueryPool->getCount() != 2);
++            if (fbQueryPoolUnavailable) {
++                fbQueryPool.reset();
++            }
++        }
+ 
+         const RenderMultisampling multisampling = RasterShader::generateMultisamplingPattern(ext.userConfig->msaaSampleCount(), ext.device->getCapabilities().sampleLocations);
+         renderTargetManager.setMultisampling(multisampling);
+@@ -607,7 +655,10 @@
+         if (!rdramCheckPending) {
+             return;
+         }
+-        
++
++        const uint64_t checkStartNs = SssvnxPerfNowNs();
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_CHECKRDRAM_N, 1);
++
+         assert(drawFbOperations.empty() && "There should be no pending framebuffer operations when this is started.");
+         assert(drawFbDiscards.empty() && "There should be no pending framebuffer discards when this is started.");
+ 
+@@ -618,13 +669,30 @@
+             framebufferManager.storeRAM(workload.fbStorage, RDRAM, fbPairIndex);
+             framebufferManager.checkRAM(RDRAM, differentFbs, true);
+             if (!differentFbs.empty()) {
+-                RenderWorkerExecution execution(ext.framebufferGraphicsWorker);
+-                framebufferManager.uploadRAM(ext.framebufferGraphicsWorker, differentFbs.data(), differentFbs.size(), workload.fbChangePool, RDRAM, true, drawFbOperations, drawFbDiscards, ext.shaderLibrary);
++                uint64_t changedBytes = 0;
++                for (const Framebuffer *fb : differentFbs) {
++                    changedBytes += fb->RAMBytes;
++                }
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_CHECKRDRAM_FB_N, uint64_t(differentFbs.size()));
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_CHECKRDRAM_BYTES, changedBytes);
++
++                // The RAII execution submits the upload command list and waits
++                // for its fence; both are synchronous inside the display-list
++                // call. Measured as one upload interval, nested in the total.
++                const uint64_t uploadStartNs = SssvnxPerfNowNs();
++                {
++                    RenderWorkerExecution execution(ext.framebufferGraphicsWorker);
++                    framebufferManager.uploadRAM(ext.framebufferGraphicsWorker, differentFbs.data(), differentFbs.size(), workload.fbChangePool, RDRAM, true, drawFbOperations, drawFbDiscards, ext.shaderLibrary);
++                }
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_CHECKRDRAM_UPLOAD_NS,
++                    SssvnxPerfNowNs() - uploadStartNs);
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_CHECKRDRAM_UPLOAD_N, 1);
+             }
+ 
+             framebufferManager.performDiscards(drawFbDiscards);
+         }
+ 
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_CHECKRDRAM_NS, SssvnxPerfNowNs() - checkStartNs);
+         rdramCheckPending = false;
+     }
+ 
+@@ -777,6 +845,15 @@
+     }
+ 
+     void State::fullSync() {
++        const uint64_t fullSyncStartNs = SssvnxPerfNowNs();
++        uint64_t phaseStartNs = fullSyncStartNs;
++        auto closePhase = [&](uint32_t slot) {
++            const uint64_t now = SssvnxPerfNowNs();
++            sssvnx_rt64_perf_add(slot, now - phaseStartNs);
++            phaseStartNs = now;
++        };
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FULLSYNC_N, 1);
++
+         flush();
+         submitFramebufferPair(FramebufferPair::FlushReason::ProcessDisplayListsEnd);
+ 
+@@ -797,6 +874,8 @@
+         workload.extended.ditherNoiseStrength = extended.ditherNoiseStrength;
+         workload.extended.texcoordWrapPoint = extended.texcoordWrapPoint;
+ 
++        closePhase(SSSVNX_RT64_PERF_FS_PRE_NS);
++
+         auto emitTileWarning = [&](CommandWarning warning, size_t tileIndex) {
+             warning.indexType = CommandWarning::IndexType::TileIndex;
+             warning.tile.index = uint32_t(tileIndex);
+@@ -806,6 +885,9 @@
+         // Validate all tile copies to be used during the rendering.
+         const bool extendedRenderToRAMSet = (extended.renderToRAM < UINT8_MAX);
+         const bool renderToRDRAM = extendedRenderToRAMSet ? (extended.renderToRAM != 0) : ext.emulatorConfig->framebuffer.renderToRAM;
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_EXTRT_SET_N, extendedRenderToRAMSet ? 1 : 0);
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RENDERTORDRAM_N, renderToRDRAM ? 1 : 0);
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FBPAIR_N, uint64_t(workload.fbPairCount));
+         const bool warningsEnabled = ext.userConfig->developerMode;
+         const bool linearFiltering = !ext.userConfig->threePointFiltering;
+         const size_t callTileCount = workload.drawData.callTiles.size();
+@@ -1108,6 +1190,7 @@
+         }
+ 
+         // Ensure there's as many GPU tiles as call tiles available in the vector.
++        closePhase(SSSVNX_RT64_PERF_FS_TILEVALIDATE_NS);
+         workload.drawData.gpuTiles.resize(workload.drawData.callTiles.size());
+ 
+         // Start uploading the entire draw data for all the framebuffer pairs that were processed.
+@@ -1133,6 +1216,8 @@
+             rspProcessor->process(rspParams);
+         }
+ 
++        closePhase(SSSVNX_RT64_PERF_FS_UPLOAD_NS);
++
+         // Switch the data ranges.
+         uint32_t loadOpCursor = uint32_t(workload.drawRanges.loadOperations.first);
+         uint32_t rdpTileCursor = uint32_t(workload.drawRanges.rdpTiles.first);
+@@ -1141,7 +1226,10 @@
+ 
+         // Make sure pipelines for the ubershader have been created before rendering. This condition is executed regardless
+         // of whether rendering to RAM is active so the workload queue is guaranteed to have the pipelines ready as well.
++        const uint64_t pipelineStartNs = SssvnxPerfNowNs();
+         ext.rasterShaderCache->shaderUber->waitForPipelineCreation();
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FS_PIPELINE_NS, SssvnxPerfNowNs() - pipelineStartNs);
++        phaseStartNs = SssvnxPerfNowNs();
+ 
+         if (renderToRDRAM) {
+             const hlslpp::float2 resolutionScale(1.0f, 1.0f);
+@@ -1225,6 +1313,10 @@
+             auto renderSetup = [&]() {
+                 scratchFbChangePool.reset();
+                 ext.framebufferGraphicsWorker->commandList->begin();
++                if (fbQueryPool != nullptr) {
++                    ext.framebufferGraphicsWorker->commandList->resetQueryPool(fbQueryPool.get(), 0, 2);
++                    ext.framebufferGraphicsWorker->commandList->writeTimestamp(fbQueryPool.get(), 0);
++                }
+                 framebufferManager.resetOperations();
+                 framebufferRenderer->resetFramebuffers(ext.framebufferGraphicsWorker, false, workload.extended.ditherNoiseStrength, renderTargetManager.multisampling);
+                 framebufferIndex = 0;
+@@ -1251,6 +1343,10 @@
+             };
+ 
+             auto renderAndSynchronize = [&](uint32_t maxFramebufferPair) {
++                const uint64_t rsStartNs = SssvnxPerfNowNs();
++                uint64_t rsPhaseNs = rsStartNs;
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_N, 1);
++
+                 // Preprocess all the framebuffer operations.
+                 uint32_t pairCursor = framebufferPairCursor;
+                 while (pairCursor < maxFramebufferPair) {
+@@ -1297,7 +1393,9 @@
+                 }
+ 
+                 // Synchronize all texture uploads before filling out the GPU tiles and update the texture cache on the framebuffer renderer.
++                const uint64_t texWaitStartNs = SssvnxPerfNowNs();
+                 ext.textureCache->waitForGPUUploads();
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_TEXWAIT_NS, SssvnxPerfNowNs() - texWaitStartNs);
+                 framebufferRenderer->updateTextureCache(ext.textureCache);
+ 
+                 thread_local std::vector<BufferUploader *> bufferUploaders;
+@@ -1335,6 +1433,10 @@
+                 // Record all setup previous to drawing any of the recorded framebuffers.
+                 framebufferRenderer->endFramebuffers(ext.framebufferGraphicsWorker, &workload.drawBuffers, &workload.outputBuffers, false);
+                 framebufferRenderer->recordSetup(ext.framebufferGraphicsWorker, bufferUploaders, queuedProcessor, nullptr, &workload.outputBuffers, false);
++
++                // Setup is inclusive of the nested texture-upload wait above.
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_SETUP_NS, SssvnxPerfNowNs() - rsStartNs);
++                rsPhaseNs = SssvnxPerfNowNs();
+ 
+                 // Record the command list for the framebuffer pairs.
+                 pairCursor = framebufferPairCursor;
+@@ -1455,23 +1557,74 @@
+                     pairCursor++;
+                 }
+ 
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_RECORD_NS, SssvnxPerfNowNs() - rsPhaseNs);
++                rsPhaseNs = SssvnxPerfNowNs();
++
++                if (fbQueryPool != nullptr) {
++                    ext.framebufferGraphicsWorker->commandList->writeTimestamp(fbQueryPool.get(), 1);
++                }
+                 ext.framebufferGraphicsWorker->commandList->end();
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_CMDEND_NS, SssvnxPerfNowNs() - rsPhaseNs);
++                rsPhaseNs = SssvnxPerfNowNs();
++
+                 framebufferRenderer->waitForUploaders();
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_UPLOADWAIT_NS, SssvnxPerfNowNs() - rsPhaseNs);
++                rsPhaseNs = SssvnxPerfNowNs();
++
+                 ext.framebufferGraphicsWorker->execute();
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_EXECUTE_NS, SssvnxPerfNowNs() - rsPhaseNs);
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_EXECUTE_N, 1);
++                rsPhaseNs = SssvnxPerfNowNs();
++
+                 ext.framebufferGraphicsWorker->wait();
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_WAIT_NS, SssvnxPerfNowNs() - rsPhaseNs);
++                rsPhaseNs = SssvnxPerfNowNs();
++
++                // Results are read only after the existing fence wait above.
++                const uint64_t queryStartNs = SssvnxPerfNowNs();
++                if (fbQueryPool != nullptr) {
++                    fbQueryPool->queryResults();
++                    const uint64_t *fbTimestamps = fbQueryPool->getResults();
++                    if ((fbTimestamps != nullptr) && (fbTimestamps[1] > fbTimestamps[0])) {
++                        const uint64_t gpuNs = fbTimestamps[1] - fbTimestamps[0];
++                        // Reject an implausible value if a timestamp was not
++                        // written (e.g. a queue that does not support queries).
++                        // A zero/absent result is reported as gpu_n=0, not 0 ms.
++                        if (gpuNs < 10'000'000'000ULL) {
++                            sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_GPU_NS, gpuNs);
++                            sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_GPU_N, 1);
++                        }
++                    }
++                }
++
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_QUERY_NS, SssvnxPerfNowNs() - queryStartNs);
++                rsPhaseNs = SssvnxPerfNowNs();
+ 
+                 pairCursor = framebufferPairCursor;
+                 while (pairCursor < maxFramebufferPair) {
+                     if (getFramebufferPairs(pairCursor)) {
+-                        colorFb->copyNativeToRAM(&RDRAM[colorFb->addressStart], colorWriteWidth, colorRowStart, std::min(colorRowEnd, colorFb->height));
++                        const uint32_t colorEnd = std::min(colorRowEnd, colorFb->height);
++                        if (colorEnd > colorRowStart) {
++                            sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_COLOR_BYTES,
++                                uint64_t(colorFb->imageRowBytes(colorWriteWidth)) * (colorEnd - colorRowStart));
++                        }
++                        colorFb->copyNativeToRAM(&RDRAM[colorFb->addressStart], colorWriteWidth, colorRowStart, colorEnd);
+ 
+                         if (depthWriteWidth > 0) {
+-                            depthFb->copyNativeToRAM(&RDRAM[depthFb->addressStart], depthWriteWidth, depthRowStart, std::min(depthRowEnd, depthFb->height));
++                            const uint32_t depthEnd = std::min(depthRowEnd, depthFb->height);
++                            if (depthEnd > depthRowStart) {
++                                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_DEPTH_BYTES,
++                                    uint64_t(depthFb->imageRowBytes(depthWriteWidth)) * (depthEnd - depthRowStart));
++                            }
++                            depthFb->copyNativeToRAM(&RDRAM[depthFb->addressStart], depthWriteWidth, depthRowStart, depthEnd);
+                         }
+                     }
+ 
+                     pairCursor++;
+                 }
++
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_NATIVECOPY_NS, SssvnxPerfNowNs() - rsPhaseNs);
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RS_NS, SssvnxPerfNowNs() - rsStartNs);
+ 
+                 framebufferPairCursor = maxFramebufferPair;
+             };
+@@ -1527,6 +1680,9 @@
+ 
+             // Perform any preliminar setup before processing the framebuffer pairs.
+             renderSetup();
++            closePhase(SSSVNX_RT64_PERF_FS_TARGETPREP_NS);
++
++            const uint64_t fbLoopStartNs = SssvnxPerfNowNs();
+ 
+             // Start loading tiles, sampling tiles and drawing the framebuffer pairs as required.
+             for (uint32_t f = 0; f < workload.fbPairCount; f++) {
+@@ -1540,17 +1696,31 @@
+                 }
+ 
+                 if (fbPair.syncRequired) {
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FBSYNC_N, 1);
+                     renderAndSynchronize(f);
+                     renderSetup();
+                 }
+ 
++                SssvnxPerfScope tilesScope(SSSVNX_RT64_PERF_FS_TILES_NS);
+                 fullSyncFramebufferPairTiles(workload, fbPair, loadOpCursor, rdpTileCursor);
+             }
+ 
+-            // Render any remaining batches of framebuffers.
+-            renderAndSynchronize(workload.fbPairCount);
++            // Render any remaining batches of framebuffers. This trailing call
++            // is one per fullSync; its nested interval separates the end-of-
++            // frame batch from any mid-frame syncRequired batches.
++            {
++                SssvnxPerfScope tailBatchScope(SSSVNX_RT64_PERF_RS_TAIL_NS);
++                renderAndSynchronize(workload.fbPairCount);
++            }
++
++            // Whole framebuffer-pair processing block. It contains every
++            // FS_TILES interval, every RS_* interval (including the trailing
++            // batch above) and the mid-loop renderSetup() calls.
++            sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FS_FBLOOP_NS, SssvnxPerfNowNs() - fbLoopStartNs);
+         }
+         else {
++            SssvnxPerfScope nonRdramScope(SSSVNX_RT64_PERF_FS_NONRDRAM_NS);
++
+             // Process all tiles.
+             for (uint32_t f = 0; f < workload.fbPairCount; f++) {
+                 fullSyncFramebufferPairTiles(workload, workload.fbPairs[f], loadOpCursor, rdpTileCursor);
+@@ -1574,15 +1744,21 @@
+ 
+         // Evict from the texture cache that are too old and should no longer be maintained.
+         // The texture manager should also be notified of any hashes that were removed.
+-        if (ext.textureCache->evict(workloadCounter, evictedTextureHashes)) {
+-            textureManager.removeHashes(evictedTextureHashes);
++        {
++            SssvnxPerfScope evictScope(SSSVNX_RT64_PERF_FS_EVICT_NS);
++            if (ext.textureCache->evict(workloadCounter, evictedTextureHashes)) {
++                textureManager.removeHashes(evictedTextureHashes);
++            }
+         }
+ 
+         if (renderToRDRAM) {
+             // Indicate to the texture cache it's safe to delete the textures if no locks are active.
+             ext.textureCache->decrementLock();
+ 
+-            framebufferManager.hashTracking(RDRAM);
++            {
++                SssvnxPerfScope hashScope(SSSVNX_RT64_PERF_FS_HASH_NS);
++                framebufferManager.hashTracking(RDRAM);
++            }
+ 
+             advanceFramebufferRenderer();
+ 
+@@ -1637,6 +1813,7 @@
+             }
+         }
+ 
++        const uint64_t materialsStartNs = SssvnxPerfNowNs();
+         for (uint32_t f = 0; f < workload.fbPairCount; f++) {
+             FramebufferPair &fbPair = workload.fbPairs[f];
+             for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
+@@ -1760,10 +1937,18 @@
+ #endif
+             }
+         }
+-        
+-        // Advance the workload queue at the end of a full synchronization.
+-        advanceWorkload(workload, false);
+-        ext.workloadQueue->advanceToNextWorkload();
++
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FS_MATERIALS_NS, SssvnxPerfNowNs() - materialsStartNs);
++
++        {
++            SssvnxPerfScope submitScope(SSSVNX_RT64_PERF_FS_SUBMIT_NS);
++
++            // Advance the workload queue at the end of a full synchronization.
++            advanceWorkload(workload, false);
++            ext.workloadQueue->advanceToNextWorkload();
++        }
++
++        const uint64_t tailStartNs = SssvnxPerfNowNs();
+ 
+         // Make sure the profiler starts after the workload is advanced to ignore any waiting time.
+         dlCpuProfiler.reset();
+@@ -1820,6 +2005,9 @@
+         // Extended GBI must be enabled again when the display list starts.
+         disableExtendedGBI();
+         clearExtended();
++
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FS_TAIL_NS, SssvnxPerfNowNs() - tailStartNs);
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_FULLSYNC_NS, SssvnxPerfNowNs() - fullSyncStartNs);
+     }
+     
+     void State::updateScreen(const VI &newVI, bool fromEarlyPresent) {
+diff --git a/hle/rt64_state.h b/hle/rt64_state.h
+--- a/hle/rt64_state.h
++++ b/hle/rt64_state.h
+@@ -3,6 +3,8 @@
+ //
+ 
+ #pragma once
++
++#include <cstdint>
+ 
+ #include "xxHash/xxh3.h"
+ 
+@@ -31,6 +33,80 @@
+ #include "rt64_rsp.h"
+ #include "rt64_rdp_tmem.h"
+ #include "rt64_workload_queue.h"
++
++// SSSVRecomp-NX M04 performance diagnostic (2026-12-13): aggregate counters
++// for the nested display-list path. Measurement only: no ordering, lifetime,
++// synchronization or rendering behaviour changes. The Runtime adapter reads
++// and resets every slot once per ~1 s from the gfx thread. Slots written by
++// the workload thread are atomic; the rest are written only by the gfx thread.
++// Do not sum overlapping intervals: per-phase slots are reported separately
++// and their exact relationships are documented in
++// docs/m04/performance-dl1.md ("Nested timing slots").
++enum SssvnxRt64PerfSlot : uint32_t {
++    SSSVNX_RT64_PERF_INTERP_NS = 0,
++    SSSVNX_RT64_PERF_INTERP_N,
++    SSSVNX_RT64_PERF_CHECKRDRAM_NS,
++    SSSVNX_RT64_PERF_CHECKRDRAM_N,
++    SSSVNX_RT64_PERF_CHECKRDRAM_UPLOAD_NS,
++    SSSVNX_RT64_PERF_CHECKRDRAM_UPLOAD_N,
++    SSSVNX_RT64_PERF_CHECKRDRAM_FB_N,
++    SSSVNX_RT64_PERF_CHECKRDRAM_BYTES,
++    SSSVNX_RT64_PERF_FULLSYNC_NS,
++    SSSVNX_RT64_PERF_FULLSYNC_N,
++    SSSVNX_RT64_PERF_FS_PRE_NS,
++    SSSVNX_RT64_PERF_FS_TILEVALIDATE_NS,
++    SSSVNX_RT64_PERF_FS_UPLOAD_NS,
++    SSSVNX_RT64_PERF_FS_PIPELINE_NS,
++    SSSVNX_RT64_PERF_FS_TARGETPREP_NS,
++    SSSVNX_RT64_PERF_FS_FBLOOP_NS,
++    SSSVNX_RT64_PERF_FS_TILES_NS,
++    SSSVNX_RT64_PERF_FS_EVICT_NS,
++    SSSVNX_RT64_PERF_FS_HASH_NS,
++    SSSVNX_RT64_PERF_FS_MATERIALS_NS,
++    SSSVNX_RT64_PERF_FS_SUBMIT_NS,
++    SSSVNX_RT64_PERF_FS_TAIL_NS,
++    SSSVNX_RT64_PERF_FS_NONRDRAM_NS,
++    SSSVNX_RT64_PERF_RS_NS,
++    SSSVNX_RT64_PERF_RS_N,
++    SSSVNX_RT64_PERF_RS_SETUP_NS,
++    SSSVNX_RT64_PERF_RS_TEXWAIT_NS,
++    SSSVNX_RT64_PERF_RS_RECORD_NS,
++    SSSVNX_RT64_PERF_RS_CMDEND_NS,
++    SSSVNX_RT64_PERF_RS_UPLOADWAIT_NS,
++    SSSVNX_RT64_PERF_RS_EXECUTE_NS,
++    SSSVNX_RT64_PERF_RS_EXECUTE_N,
++    SSSVNX_RT64_PERF_RS_WAIT_NS,
++    SSSVNX_RT64_PERF_RS_QUERY_NS,
++    SSSVNX_RT64_PERF_RS_TAIL_NS,
++    SSSVNX_RT64_PERF_RS_GPU_NS,
++    SSSVNX_RT64_PERF_RS_GPU_N,
++    SSSVNX_RT64_PERF_RS_NATIVECOPY_NS,
++    SSSVNX_RT64_PERF_RS_COLOR_BYTES,
++    SSSVNX_RT64_PERF_RS_DEPTH_BYTES,
++    SSSVNX_RT64_PERF_FBPAIR_N,
++    SSSVNX_RT64_PERF_FBSYNC_N,
++    SSSVNX_RT64_PERF_RENDERTORDRAM_N,
++    SSSVNX_RT64_PERF_EXTRT_SET_N,
++    SSSVNX_RT64_PERF_WORKLOAD_GPU_NS,
++    SSSVNX_RT64_PERF_WORKLOAD_GPU_N,
++    SSSVNX_RT64_PERF_WORKLOAD_CPU_NS,
++    SSSVNX_RT64_PERF_WORKLOAD_N,
++    SSSVNX_RT64_PERF_SLOT_COUNT
++};
++
++extern "C" void sssvnx_rt64_perf_add(uint32_t slot, uint64_t value);
++extern "C" uint64_t sssvnx_rt64_perf_take(uint32_t slot);
++
++// RAII interval marker. Used where a function has multiple early returns so
++// every exit path records exactly one sample.
++struct SssvnxPerfScope {
++    uint32_t slot;
++    uint64_t startNs;
++    explicit SssvnxPerfScope(uint32_t slot);
++    ~SssvnxPerfScope() noexcept;
++    SssvnxPerfScope(const SssvnxPerfScope &) = delete;
++    SssvnxPerfScope &operator=(const SssvnxPerfScope &) = delete;
++};
+ 
+ namespace RT64 {
+     struct Application;
+@@ -83,6 +159,11 @@
+         uint64_t workloadCounter;
+         std::vector<uint64_t> evictedTextureHashes;
+         std::unique_ptr<RenderTarget> dummyDepthTarget;
++        // SSSVRecomp-NX M04 diagnostic (2026-12-13): timestamp pool for the
++        // synchronous framebuffer batches in fullSync(). Results are read only
++        // after the existing command-fence wait; this adds no new wait.
++        std::unique_ptr<RenderQueryPool> fbQueryPool;
++        bool fbQueryPoolUnavailable = false;
+         DrawCall drawCall;
+         DrawStatus drawStatus;
+         SpriteCommand activeSpriteCommand;
+diff --git a/hle/rt64_workload_queue.cpp b/hle/rt64_workload_queue.cpp
+--- a/hle/rt64_workload_queue.cpp
++++ b/hle/rt64_workload_queue.cpp
+@@ -7,6 +7,7 @@
+ #include "common/rt64_thread.h"
+ 
+ #include "rt64_present_queue.h"
++#include "rt64_state.h"
+ 
+ #include <atomic>
+ #include <chrono>
+@@ -869,6 +870,16 @@
+             queryPool->queryResults();
+             const uint64_t *frameTimestamps = queryPool->getResults();
+             rendererGPUProfiler.log(double(frameTimestamps[1] - frameTimestamps[0]) / 1000000.0);
++            // SSSVRecomp-NX M04 diagnostic (2026-12-13): publish the already
++            // measured presentation-render GPU interval. No extra submission
++            // and no extra wait; the results are read after the existing fence.
++            if (frameTimestamps[1] > frameTimestamps[0]) {
++                const uint64_t gpuNs = frameTimestamps[1] - frameTimestamps[0];
++                if (gpuNs < 10'000'000'000ULL) {
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_WORKLOAD_GPU_NS, gpuNs);
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_WORKLOAD_GPU_N, 1);
++                }
++            }
+ 
+             // Indicate to the texture cache it's safe to delete the textures if no locks are active.
+             ext.textureCache->decrementLock();
+@@ -880,6 +891,12 @@
+ 
+         framebufferRenderer->advanceFrame(workloadConfig.raytracingEnabled);
+         rendererCPUProfiler.end();
++        // SSSVRecomp-NX M04 diagnostic (2026-12-13): publish the workload
++        // thread's CPU recording time (milliseconds) for the same frame whose
++        // GPU interval was recorded above.
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_WORKLOAD_CPU_NS,
++            uint64_t(rendererCPUProfiler.accumulation * 1000000.0));
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_WORKLOAD_N, 1);
+         rendererCPUProfiler.log();
+         rendererCPUProfiler.reset();
+ #   endif

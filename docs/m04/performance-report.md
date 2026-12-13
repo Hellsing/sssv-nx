@@ -4,6 +4,17 @@ This report follows the owner's required structure. It is evidence-based: every
 number below comes from a recorded command, log or frozen file. Where a check
 was not performed it says so.
 
+> **Correction 2026-12-13.** The 2026-12-12 numbers remain valid as wall-time
+> measurements, but two interpretations in this report are superseded:
+> (1) "CPU-side `send_dl`" is withdrawn — `send_dl` contains
+> `framebufferGraphicsWorker->execute(); wait();` and `copyNativeToRAM()`, so the
+> interval can be CPU recording, a blocking fence wait, or GPU execution;
+> (2) `dlCpuProfiler` cannot split parse from finalize — it starts in
+> `Interpreter::processDisplayLists` and ends inside `State::fullSync` after the
+> GPU render. The replacement measurement is
+> [`performance-dl1.md`](performance-dl1.md); host artifact NRO `563E9D6D...`
+> is built, hardware measurement is **NOT PERFORMED**.
+
 ---
 
 ## 1. Repository state
@@ -228,10 +239,12 @@ without that evidence would be guesswork.
 - `framebuffer.renderToRAM` was left at the pinned default `true`; SSSV's
   framebuffer-dependent effects are preserved. No original framebuffer
   operation was disabled.
-- `send_dl` wall time is the measured dominant path. The GPU/workload thread
-  is asynchronous and the gfx thread does not wait on the workload ring, so the
-  150 ms is CPU-side work on the gfx thread (parse/finalize); GPU timestamps
-  were not captured, and no GPU-bottleneck claim is made.
+- `send_dl` wall time is the measured dominant interval. The workload thread is
+  asynchronous and the gfx thread does not wait on the workload ring, but
+  `send_dl` itself performs `framebufferGraphicsWorker->execute(); wait();` and
+  copies native framebuffers to RDRAM. The 150 ms therefore **cannot** be called
+  CPU-side work (corrected 2026-12-13); GPU timestamps were not captured in this
+  A/B, and no GPU-bottleneck claim is made either.
 - No render-target, texture-filter, MSAA or resolution change was made.
 
 ---
@@ -253,24 +266,26 @@ without that evidence would be guesswork.
 
 ## 14. Confirmed root cause
 
-**Dominant measured bottleneck:** CPU-side work inside RT64 `send_dl` on the
-single Runtime gfx thread.
+**Dominant measured interval:** `send_dl` wall time inside RT64 on the single
+Runtime gfx thread (corrected 2026-12-13).
 
 - Title: ~87 ms per display list → ~10.4 updates/s (measured title rate
   9.86/s).
 - Steady level: ~150-160 ms per display list → ~6 updates/s.
 - `wl_wait=0` excludes the workload-ring barrier; `screen_ms≈0.2 ms` excludes
   the ScreenUpdateAction queue; `pr_wait≤4.6 ms` is small; presents keep up
-  with the display-list rate.
+  with the display-list rate. It does **not** exclude the framebuffer worker's
+  own fence wait inside `send_dl`.
 - The Runtime sends `dp_complete()` only after `send_dl` returns, so the guest
   cannot run the next update earlier.
 
 **Confirmed contributing factors:** none with a measured material share. The
 screen-update queue, present queue, logging and workload barrier are excluded
-by the A/B. The exact split inside `send_dl` (display-list parse/finalize vs
-fullSync/texture/framebuffer processing) is **not yet measured**; that is the
-next experiment. No claim that the GPU or the guest CPU is the bottleneck is
-made.
+by the A/B. The internal split of `send_dl` (CPU recording vs
+`framebufferGraphicsWorker->wait()` vs GPU execution vs native copy vs
+interpreter) is **not measured** in this report; phase II
+([`performance-dl1.md`](performance-dl1.md)) is the replacement experiment. No
+claim that the CPU or the GPU is the bottleneck is made here.
 
 ---
 
@@ -372,8 +387,9 @@ in any run.
 | `security-reviewer` | Patch 0005 lacked the GPL-3.0 §5(a) header/registration; R33 metadata read before path check; save-path symlink residual | Header + deps.lock/licensing registration added; path check before hash; symlink residual documented as unreachable on Horizon/FAT |
 
 Outstanding review items: the enqueue-failure sticky counter (skip is off, so
-no current behavior impact), the exact `send_dl` parse/finalize split, and the
-unrelated freeze.
+no current behavior impact), the exact internal split of `send_dl` (phase II
+host-ready; see [`performance-dl1.md`](performance-dl1.md)), and the unrelated
+freeze.
 
 ---
 
@@ -405,7 +421,7 @@ directory. No byte-identical NRO claim is made.
 | PERF-0 safe baseline | **PASS** - R33 fixed; production save untouched; authorization respected; artifacts preserved |
 | PERF-1 original-speed reference | **PASS** - source-supported 60/30 cadence; title timer 31.4 s |
 | PERF-2 effective configuration | **PASS** - `-O2 -DNDEBUG`, 1x/None/Original, no interpolation; logging bounded |
-| PERF-3 critical-path localization | **PASS** - `send_dl` CPU work dominates; queue/present/wait excluded |
+| PERF-3 critical-path localization | **PASS for wall-time localization (corrected 2026-12-13)** - `send_dl` wall time dominates; queue/present/workload barrier excluded; the CPU/fence-wait/GPU split is **not** measured |
 | PERF-4 reference-based correction | **PARTIAL / REFUTED** - the reference skip was implemented and measured; it does not improve throughput. No confirmed correction yet |
 | PERF-5 original game speed | **FAIL / BLOCKED** - title 0.164x, level ~0.20x |
 | PERF-6 frame pacing/responsiveness | **PARTIAL** - clean short windows, no persistent stutter observed; cold-start 21.6-21.8 s; speed not restored |
@@ -449,17 +465,18 @@ report.
 
 ---
 
-## 26. Next exact executable task
+## 26. Next exact executable task (superseded 2026-12-13)
 
-1. Add the existing RT64 `State::dlCpuProfiler.average()` (display-list CPU
-   parse/finalize) to the `[perf]` line; do not change behavior.
-2. Run **one 120 s state-guided level window** on the same artifact/save with
-   the skip off. This needs a new, explicit hardware authorization; the
-   four-run A/B authorization was consumed.
-3. If `dl_cpu_ms` accounts for most of `dl_ms`, test **one** bounded
-   interpreter-only optimization (for example `-O3` or LTO for RT64 only) as a
-   single variable with a predicted effect. If it does not, measure
-   fullSync/texture/framebuffer finalization before any change.
-4. Do not enable `--perf-screen-skip`; it is refuted.
-5. Keep the freeze investigation separate; the performance A/B did not address
+1. The 2026-12-12 plan to add `State::dlCpuProfiler.average()` is **withdrawn**:
+   the profiler ends inside `State::fullSync` and includes the GPU path.
+2. The replacement is RT64 patch 0003 and the 48 `[r64]`/`[r64fb]` slots in
+   [`performance-dl1.md`](performance-dl1.md). Host artifact NRO `563E9D6D...`
+   is built and frozen under `out/frozen/m04-dl1-20261213/`.
+3. Ask the owner once for fresh explicit authorization for the single prepared
+   300 s state-guided run (title before `TITLE_GATE_OPEN` + level tail,
+   isolated save, skip off). Then classify with the pre-registered §7.3 rule
+   and require `gpu_n == rs_n` before any GPU-time claim.
+4. Do not implement an optimization before that classification. Do not enable
+   `--perf-screen-skip`; it is refuted.
+5. Keep the freeze investigation separate; the performance work did not address
    it.

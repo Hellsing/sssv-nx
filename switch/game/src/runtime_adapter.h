@@ -35,6 +35,13 @@ namespace sssvnx {
     // artifact. It only skips a redundant queued ScreenUpdateAction.
     void SetScreenUpdateSkipEnabled(bool enabled);
 
+    // M04 controlled diagnostic. Default true (the production RT64 default).
+    // `--perf-render-to-ram=off` selects the diagnostic that suppresses the
+    // synchronous native framebuffer render/copy. It is not a production
+    // configuration: the original title/transition/level-load paths read the
+    // colour framebuffer from RDRAM.
+    void SetRenderToRamEnabled(bool enabled);
+
     class SwitchRT64Context final : public ultramodern::renderer::RendererContext {
         public:
             SwitchRT64Context(uint8_t *rdram, ultramodern::renderer::WindowHandle windowHandle,

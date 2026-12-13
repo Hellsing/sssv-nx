@@ -25,28 +25,45 @@ level ~6/s both), while `send_dl` wall time dominates (~87 ms title,
 CPU work, blocking and GPU execution are not yet separated. Original speed is
 **not** restored.
 
-The 2026-12-13 host work adds the nested instrumentation needed to separate
-those costs: production RT64 patch set `patches-production/` (clean 0001
-reconstruction, byte-identical 0002, measurement-only 0003), 48
-read-and-reset slots, and host artifact NRO `563E9D6D...`. **No console
-operation was performed for it; a fresh authorization is required.**
+The 2026-12-13 work adds the nested instrumentation and the first hardware
+measurement: production RT64 patch set `patches-production/`, 48
+read-and-reset slots, baseline artifact NRO `563E9D6D...`, and a controlled
+render-to-RAM-off diagnostic `EB808729...`. The baseline shows the dominant
+cost is the synchronous GPU fence wait (180.7 ms of a 188.8 ms level frame),
+not CPU work (<3%). The diagnostic confirms the lever (3.2x) but is not
+production and still cannot reach 30/s. Both runs are clean; the console was
+handheld on battery.
 
-## M04 performance phase II (2026-12-13, host-side only)
+## M04 performance phase II (2026-12-13, host + hardware)
 
 | Item | Value |
 |---|---|
-| Source checkpoint | `b17f1bf` + the 2026-12-13 working tree |
-| New artifact | NRO `563E9D6D7D0743D42C1959A026AD2E6A6F89517E554302203ACCD9465309B201` |
-| New ELF / map | `69A1E4D38EDAB1649A38EC2D194AB82710105DE915BF70D9A7D5320CA11EEDC8` / `A438B3510CFD497AD989154B8233B7CB9A68A91BC778515BCBE62F55BD836A43` |
+| Baseline artifact | NRO `563E9D6D7D0743D42C1959A026AD2E6A6F89517E554302203ACCD9465309B201` |
+| Baseline ELF / map | `69A1E4D38EDAB1649A38EC2D194AB82710105DE915BF70D9A7D5320CA11EEDC8` / `A438B3510CFD497AD989154B8233B7CB9A68A91BC778515BCBE62F55BD836A43` |
+| Diagnostic artifact | NRO `EB8087293897377AA7FE8E99E8FE31688653D4426383524F222AA056D2C23196` (render-to-RAM off; **not production**) |
+| Diagnostic ELF / map | `4117DC5B97603A1BBAE52C270706E98C4F5D279F4E20EEA107C3B158A395881D` / `90D8BCDF68911098C89E47D571EFDA2982056849AAF186F20AC5C736EC8A14FD` |
 | NACP | `A06EFB7D3F4BC8CD1C7492BDC02E783BFE48D18149B6D2297F5BD8EB59D337E6` |
 | RT64 staged tree | `out/rt64-frame-dl1/src`; patches 0001 `c640ba59...`, 0002 `e66d9e83...`, 0003 `11187d83...` |
-| Build | `out/m04-dl1-build`, ID `m04-dl1`, `RelWithDebInfo`, all units `-O2 -g -DNDEBUG`, 0 errors |
-| Record | [`m04/performance-dl1.md`](m04/performance-dl1.md) |
-| Frozen evidence | `out/frozen/m04-dl1-20261213/` (host artifact only; not hardware-tested) |
+| Baseline run | `m04-dl1-20261213-2`, `RESULT: PASS`, `APP_EXIT=clean`, on-card match |
+| Diagnostic run | `m04-dl1-r2roff-20261213-1`, `RESULT: PASS`, `APP_EXIT=clean`, on-card match |
+| Record | [`m04/performance-dl1.md`](m04/performance-dl1.md) §10 |
+| Frozen evidence | `out/frozen/m04-dl1-20261213/` (host) and `out/frozen/m04-dl1-hw-20261213/` (both runs) |
+
+**Measured baseline (render-to-RAM on), steady level 170-182 s:** `send_dl`
+**188.8 ms**, `framebufferGraphicsWorker->wait()` **180.7 ms**, synchronous
+native framebuffer GPU **64.6 ms**, presentation render GPU **63.6 ms**, CPU
+inside `send_dl` ~4-5 ms (<3%), native copy 1.2 ms. The old "CPU-side
+`send_dl`" claim is **refuted**.
+
+**Controlled diagnostic (render-to-RAM off, not production):** ~58 ms and
+**13-14 DL/s** in the heavy scene (3.2x), but still ~2x short of 30/s. The
+remaining `nonrd_ms` ~55 ms is a synchronous upload wait behind the 53 ms
+presentation render on the single NVK queue. The per-frame colour copy is
+required because the original transition CPU read can occur on the first frame
+after its trigger; do not ship this diagnostic.
 
 The new `[r64]` line reports `ip_ms/ip_x_ms/cr_ms/fs_ms` and the fullSync
-subphases (`pre, tval, up, pipe, tprep, loop, tiles, evict, hash, mat, sub,
-tail, other`). The `[r64fb]` line reports render-synchronize
+subphases. The `[r64fb]` line reports render-synchronize
 `setup/record/cmde/upw/exec/wait/query/gpu/ncopy`, trailing vs in-loop batches,
 per-DL framebuffer-pair and sync counts, copied bytes and the asynchronous
 workload render. Overlapping intervals must not be summed; the relationships
@@ -134,8 +151,11 @@ match. Frozen `out/frozen/m03-t06-save-20261212/`; record
 
 Frozen paths:
 
+- `out/frozen/m04-dl1-hw-20261213/` - both hardware runs (baseline and
+  render-to-RAM-off diagnostic), raw logs, results, analysis, `SHA256SUMS.txt`.
 - `out/frozen/m04-dl1-20261213/` - nested-timing host artifact, production
-  patch set, build log, `SHA256SUMS.txt`. **Not hardware-tested.**
+  patch set, build log, `SHA256SUMS.txt`; the same NRO was hardware-tested (see
+  the `m04-dl1-hw-20261213/` freeze).
 - `out/frozen/m04-perf-20261212/` - performance-recovery artifact, build log,
   patch 0005, SHA256SUMS. **Not hardware-tested.**
 - `out/frozen/m04-t01-title-20261212/` - corrected title/menu/player-control
@@ -204,15 +224,21 @@ Do not weaken this.
    consumer but aliases the `0x80100000` scratch/geometry area. `renderToRAM`
    remains the global default `true`; SSSV emits no `G_EX_SETRENDERTORAM`.
 5. Built NRO `563E9D6D...` / ELF `69A1E4D3...` / map `A438B351...` with 0
-   errors, all relevant units `-O2 -g -DNDEBUG`. Froze it under
+   errors, all relevant units `-O2 -g -DNDEBUG`; froze it under
    `out/frozen/m04-dl1-20261213/`.
-6. Applied `cpp-reviewer`, `architect`, `code-reviewer` and `security-reviewer`
+6. Ran the prepared baseline (`m04-dl1-20261213-2`) and the controlled
+   render-to-RAM-off diagnostic (`m04-dl1-r2roff-20261213-1`, NRO
+   `EB808729...`). Both `RESULT: PASS`, `APP_EXIT=clean`, on-card hash match,
+   netloader restored. Baseline steady level 188.8 ms / 5.0 DL/s with a
+   180.7 ms fence wait and <3% CPU; diagnostic ~58 ms / 13-14 DL/s.
+7. Applied `cpp-reviewer`, `architect`, `code-reviewer` and `security-reviewer`
    findings: split query readback from native copy, added fullSync tail and
    signed residuals, split trailing from in-loop render batches, clamped copy
    extents, deleted the copyable scope timer, fixed pool-failure detection, and
    corrected the persistent docs' `send_dl`/`dlCpuProfiler` claims.
-7. **No console operation.** Fresh owner authorization is required for the one
-   prepared run; nothing was deployed.
+8. Added an opt-in `--perf-render-to-ram=off` diagnostic switch (default on =
+   production behavior) and a runner option. The diagnostic is **not** a
+   production configuration; the per-frame colour copy is required.
 
 ## What changed this session (2026-12-12, host-only performance recovery)
 
@@ -265,11 +291,18 @@ Do not weaken this.
 
 - **Performance is not restored** - the A/B is complete and the skip is
   refuted. Title 9.86/s vs 60/s (~6.1x slow); steady level ~6/s vs 30/s
-  (~5x slow). `send_dl` wall time dominates (~87 ms title, ~150 ms level), but
-  the CPU, fence-wait and GPU contributions are not yet separated; the old
-  "CPU-side" wording is withdrawn. Do not claim a fix.
-- **Nested `[r64]` measurement** - host artifact `563E9D6D...` is built and
-  frozen but **not hardware-tested**; fresh authorization required.
+  (~5x slow) on `A7F2568D...`. The new measurement shows the level `send_dl`
+  is 188.8 ms with a 180.7 ms GPU fence wait and <3% CPU; the old "CPU-side"
+  wording is withdrawn. The render-to-RAM-off diagnostic improves the heavy
+  level to ~58 ms / 13-14 DL/s (3.2x) but is not production and still ~2x from
+  30/s. Do not claim original speed.
+- **Nested timing** - measured on hardware; baseline `563E9D6D...` and
+  diagnostic `EB808729...` are clean. Frozen
+  `out/frozen/m04-dl1-hw-20261213/`.
+- **Remaining performance root cause** - the ~55 ms non-RDRAM upload/queue wait
+  behind the 53 ms presentation render on the single NVK queue; the console was
+  handheld on battery. A docked/charging comparison and a `viewRDRAM`
+  presentation diagnostic are the next steps.
 - **Post-input freeze** - root cause not localized; no more console testing.
 - **Stable first gameplay** - only a few seconds of owner-observed control;
   no stable playable level.
@@ -288,14 +321,16 @@ Do not weaken this.
 
 ## Immediate next action
 
-**One action:** ask the owner **once** for fresh explicit authorization for the
-single prepared nested-timing run in [`m04/performance-dl1.md`](m04/performance-dl1.md)
-§7: NRO `563E9D6D...`, 300 s, state-guided Start, isolated save
-`m04-dl1-20261213`, `--perf-screen-skip=off`. Do not touch the console before
-authorization. If granted, run only that window, then classify the dominant
-phase with the pre-registered §7.3 rule and require `gpu_n == rs_n` before any
-GPU-time claim. Keep the screen-update skip off and do not resume the freeze
-campaign before this localization.
+**One action:** with the console docked or charging (owner connects power; no
+clock change), repeat the **same** 300 s state-guided run for the baseline NRO
+`563E9D6D...` and the render-to-RAM-off diagnostic NRO `EB808729...`, and
+compare the same steady level window. This separates the handheld GPU clock
+from the remaining presentation/queue cost. Do not ship the diagnostic. If
+docked still cannot approach 30/s, implement the existing `PresentQueue::viewRDRAM`
+presentation diagnostic (present from RDRAM, preserving the per-frame colour
+copy) and verify it visually before any production claim. Keep the
+screen-update skip off; do not resume the freeze campaign before the
+performance disposition.
 
 ## Control-plane rules
 

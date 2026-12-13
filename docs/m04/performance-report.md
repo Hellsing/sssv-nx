@@ -13,7 +13,11 @@ was not performed it says so.
 > `Interpreter::processDisplayLists` and ends inside `State::fullSync` after the
 > GPU render. The replacement measurement is
 > [`performance-dl1.md`](performance-dl1.md); host artifact NRO `563E9D6D...`
-> is built, hardware measurement is **NOT PERFORMED**.
+> is built, and the baseline hardware run (2026-12-13) measured a steady level
+> `send_dl` of **188.8 ms** with a **180.7 ms** GPU fence wait and **<3% CPU**
+> work; a controlled render-to-RAM-off diagnostic reached ~58 ms / 13-14 DL/s
+> but is **not production** and still cannot reach 30/s. The replacement
+> measurement is [`performance-dl1.md`](performance-dl1.md) §10.
 
 ---
 

@@ -10,10 +10,14 @@
 > `checkRDRAM` and most of fullSync including the GPU path.
 >
 > Phase II replaces that plan with explicit nested slots and a timestamp query
-> pool. Host artifact NRO `563E9D6D...` is built and frozen; **no hardware
-> measurement has been performed**. The authoritative new record is
-> [`performance-dl1.md`](performance-dl1.md). The sections below are retained
-> as the 2026-12-12 evidence and are not rewritten.
+> pool. Host artifact NRO `563E9D6D...` is built and frozen; the baseline
+> hardware run (2026-12-13) measured a steady level `send_dl` of **188.8 ms**,
+> a **180.7 ms** GPU fence wait, 64.6 ms synchronous framebuffer GPU and
+> 63.6 ms presentation GPU, with **<3% CPU work** inside `send_dl`. A controlled
+> render-to-RAM-off diagnostic reached ~58 ms / 13-14 DL/s (3.2x) but is **not
+> production** and still cannot reach 30/s. The authoritative new record is
+> [`performance-dl1.md`](performance-dl1.md) §10. The sections below are
+> retained as the 2026-12-12 evidence and are not rewritten.
 
 - **Status:** host-side preparation complete; **hardware measurement awaits
   explicit owner reauthorization**. No console operation was performed for this

@@ -206,6 +206,8 @@ namespace sssvnx {
         uint32_t g_captureWidth = 1280;
         uint32_t g_captureHeight = 720;
         bool g_readbackEnabled = false;
+        // M04 controlled diagnostic; default is the production RT64 default.
+        std::atomic<bool> g_renderToRam{true};
 
         void CaptureHook(plume::RenderCommandList *commandList, plume::RenderFramebuffer *framebuffer) {
             if (!g_captureArmed.load(std::memory_order_acquire)) {
@@ -377,7 +379,7 @@ namespace sssvnx {
                        "screen_n=%llu screen_ms=%.2f screen_max_ms=%.2f pr_wait_ms=%.2f "
                        "pend=%d pmax_t=%d drop_n=%llu drop_t=%d skip=%d pr_rate=%.2f "
                        "wl=%llu/%d/%d pr=%llu/%d/%d swap=%ux%u@%u "
-                       "res=%.2f shaders=%u ucode=%llu/%llu fail=%llu",
+                       "res=%.2f shaders=%u ucode=%llu/%llu fail=%llu rtram=%d",
                 elapsedMs, static_cast<unsigned long long>(dlCount), dlMs, dlMaxMs, wlWaitMs,
                 static_cast<unsigned long long>(screenCount), screenMs, screenMaxMs, prWaitMs,
                 sssvnx_runtime_pending_screen_updates(),
@@ -391,7 +393,8 @@ namespace sssvnx {
                 resScale, shaderCount,
                 static_cast<unsigned long long>(ucodeHits),
                 static_cast<unsigned long long>(ucodeMisses),
-                static_cast<unsigned long long>(failures));
+                static_cast<unsigned long long>(failures),
+                (app != nullptr && app->emulatorConfig.framebuffer.renderToRAM) ? 1 : 0);
 
             // --- M04 nested display-list breakdown (2026-12-13) ------------
             // The RT64 patch 0003 slots are read-and-reset here. Overlapping
@@ -636,6 +639,11 @@ namespace sssvnx {
             sssvnx_runtime_max_pending_screen_updates());
     }
 
+    void SetRenderToRamEnabled(bool enabled) {
+        g_renderToRam.store(enabled, std::memory_order_relaxed);
+        sssvnx_log("[renderer] diagnostic renderToRAM=%d (production default is 1)", enabled ? 1 : 0);
+    }
+
     SwitchRT64Context::SwitchRT64Context(uint8_t *rdram_, ultramodern::renderer::WindowHandle windowHandle,
                                          bool developerMode)
         : rdram(rdram_) {        static uint8_t dummyRomHeader[0x40] = {};
@@ -718,6 +726,14 @@ namespace sssvnx {
                 app.reset();
                 return;
             }
+
+            // M04 controlled diagnostic. The default is the production RT64
+            // default (true); --perf-render-to-ram=off suppresses the
+            // synchronous native framebuffer render/copy for the diagnostic.
+            app->emulatorConfig.framebuffer.renderToRAM = g_renderToRam.load(std::memory_order_relaxed);
+            app->updateEmulatorConfig();
+            sssvnx_log("[renderer] effective renderToRAM=%d",
+                app->emulatorConfig.framebuffer.renderToRAM ? 1 : 0);
 
             app->setFullScreen(true);
 

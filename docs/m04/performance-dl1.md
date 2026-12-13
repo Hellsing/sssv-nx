@@ -373,3 +373,96 @@ classified. PERF-4 remains refuted/off. PERF-5 remains BLOCKED. M04 stays
    and the guest-state windows, and apply the section 7.3 rule.
 4. Do not implement a correction before that classification. Do not reopen the
    screen-update skip, the VI backlog, or the freeze campaign.
+
+---
+
+## 10. Measured results (2026-12-13, hardware)
+
+Both runs used the same isolated save, the same state-guided runner, 300 s
+watchdog, `--no-readback --task-grace=0 --perf-screen-skip=off`, and the
+approved `/switch/sssvnx-perf/` destination. Both ended `RESULT: PASS`,
+`APP_EXIT=clean`, `failures=0`, on-card hash match, input cleared, netloader
+restored. The console was on battery (`charging=false`, 89% before the run), so
+the GPU was in its handheld power state; no clock or power setting was changed.
+
+### 10.1 Baseline (render-to-RAM on)
+
+Run `m04-dl1-20261213-2`, NRO `563E9D6D...`. Title gate 94.2 s; first
+`level=1` 105.8 s.
+
+| Window | `dl_ms` | DL/s | `fs_ms` | `wait_ms` | `gpu_ms` | `wl_gpu_ms` | `wl_wall_ms` | CPU residual | `ncopy_ms` |
+|---|---|---|---|---|---|---|---|---|---|
+| title 40-90 s | 54.4 median | ~15.4 | 53.2 | 43.2 | 21.0 | 20.1 | 33.3 | `ip_x` 1.1 | 0.92 |
+| level 170-182 s | **188.8** | **5.0** | 186.1 | **180.7** | 64.6 | 63.6 | 104.9 | `ip_x` 2.3 | 1.19 |
+
+Steady-level detail (11 consecutive windows): `setup` 0.47 ms (`texw` 0), `rec`
+0.64 ms, `exec` 0.08 ms, `query` 0.01 ms, `tiles` 0.20 ms, `hash` 0.13 ms,
+`mat` 0.17 ms, `tail` 0.50 ms, `cr` 0.37 ms, `fb_dl` 2.0, `sync_dl` 0,
+`r2r_n=fs_n`, `ext_n=0`, `gpu_n=rs_n`, no `vkGetQueryPoolResults` failure.
+CPU work inside `send_dl` is ~4-5 ms of the 188.8 ms frame (<3%).
+
+### 10.2 Diagnostic (render-to-RAM off, not production)
+
+Run `m04-dl1-r2roff-20261213-1`, NRO `EB808729...`, `rtram=0`. This is a
+**controlled diagnostic**, not a production configuration. The source-verified
+guest contract requires the per-frame colour copy: the transition read happens
+after a DP drain and can occur on the first frame after the trigger, so a
+lazy/selective enable would read a stale RDRAM framebuffer. The diagnostic
+therefore proves the lever but cannot be shipped as-is.
+
+Title gate 63.2 s; first `level=1` 73.7 s. The guest progressed through the
+same state path (`intro 3`, overlay0, `level=1`, `INPUT_MODE_USER`).
+
+| Window | `dl_ms` | DL/s | `fs_ms` | `nonrd_ms` | `wl_gpu_ms` | `wl_wall_ms` | CPU residual | `rs_n`/`r2r_n` |
+|---|---|---|---|---|---|---|---|---|
+| level 90-250 s | **58.2 median / 48.0 mean** | **12 median / 16 mean** | 54.8 | ~55 in heavy windows | 53.4 | 88.1 | `ip_x` 2.2 | 0 / 0 |
+
+The last two full windows were `dl_n=13-14` at `dl_ms=57-60`; the best lighter
+window reached 30 DL/s at `dl_ms=2.57` (not the heavy scene). The heavy-level
+frame improved from **188.8 ms to ~58 ms (3.2x)** and the heavy-scene DL rate
+from **5.0/s to ~13-14/s (2.6-2.8x)**. It remains **below the 30/s target**.
+
+### 10.3 Interpretation
+
+- The synchronous native framebuffer render was the largest single term in the
+  baseline: its GPU interval is **64.6 ms**, and the fence wait includes the
+  previously queued presentation render (**63.6 ms**) plus queue/scheduling
+  overhead. `wait_ms` 180.7 ms is not CPU work.
+- CPU recording, interpretation, hashing, texture/tile upload and the native
+  copy together are ~4-5 ms. The old "CPU-side `send_dl`" claim is **refuted**.
+- Disabling the native render removes that term and the frame falls to the
+  presentation/upload path. The remaining `nonrd_ms` ~55 ms is a synchronous
+  upload command-list wait behind the presentation render on the single NVK
+  graphics queue; it is not upload CPU work. `wl_gpu` ~53 ms is the
+  presentation render itself.
+- Even the maximum render-to-RAM suppression cannot reach 30/s in this
+  handheld configuration: the presentation/upload path alone is ~55-60 ms
+  (~17/s) before other frame costs. The remaining deficit is the
+  presentation/queue path and the GPU power state, not the framebuffer copy.
+
+### 10.4 Disposition
+
+| Predicate | Result |
+|---|---|
+| PERF-DL1 accurate nested timing | **PASS** - valid sample counts, `gpu_n==rs_n`, no query failures |
+| PERF-DL2 dominant internal cost | **PASS** - `framebufferGraphicsWorker->wait()` / serialized GPU work, not CPU |
+| PERF-DL3 framebuffer contract | **PARTIAL** - source-verified; per-frame colour copy is required; diagnostic confirms but is not production |
+| PERF-DL4 reference-based optimization | **PARTIAL** - diagnostic lever measured (3.2x heavy-scene); no production correction; the diagnostic breaks the contract |
+| PERF-DL5 original-speed recovery | **BLOCKED** - ~13-14/s diagnostic, target 30/s; presentation/queue floor remains |
+
+### 10.5 Next correction candidate
+
+The next source-supported candidate is **not** a lazy render-to-RAM policy. It
+is an existing renderer path that preserves the per-frame copy: present the VI
+framebuffer from RDRAM (`PresentQueue::viewRDRAM`) so the asynchronous
+presentation pass does not render the same scene a second time. This is an
+existing RT64 path, not a new renderer. It must be tested as a separate
+diagnostic with visual verification (the in-app capture limitation means an
+owner observation or a post-exit/next-run capture is required). Before that,
+repeat the baseline and diagnostic on the charger/dock to separate the handheld
+GPU clock from the architecture cost; the current runs are handheld-only.
+
+Do not ship the render-to-RAM-off diagnostic. Do not remove the per-frame
+colour copy without a proven one-frame-lookahead signal; the original
+transition read can occur on the first frame after the trigger.
+

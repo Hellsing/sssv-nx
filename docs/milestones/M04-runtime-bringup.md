@@ -51,7 +51,7 @@ and log predicates still have to be measured on the accepted artifact.
 | T01 | Native controller input through the existing Runtime callbacks | M03 | **PARTIAL** - detection, digital and analog PASS; title gate/exit, menu/level and a few seconds of owner-controlled movement reached; post-input freeze remains |
 | T02 | Official 60 s stability + threads/VI/timers evidence + clean `nxlink` log | T01 | agent, hardware |
 | T03 | M04 closure record and owner acceptance | T01/T02 | user accepts |
-| T04 | Performance recovery: restore the source cadence and frame pacing | M03/T01 | **PARTIAL** - `send_dl` wall time localized; reference skip refuted; nested phase instrumentation host-ready, hardware NOT PERFORMED |
+| T04 | Performance recovery: restore the source cadence and frame pacing | M03/T01 | **PARTIAL** - nested timing measured; dominant cost is the GPU fence wait, not CPU; render-to-RAM-off diagnostic 3.2x but not production; 30/s still ~2x away |
 
 T01 is the Technical Lead's immediate priority because the missing controller
 is the first visible blocker to interacting with the game. It is a prerequisite
@@ -240,20 +240,23 @@ than the source cadence.
 Full table: [`../m04/performance.md`](../m04/performance.md) and
 `out/frozen/m04-perf-20261212/hardware-results.md`.
 
-**Phase II host work (2026-12-13).**
+**Phase II hardware result (2026-12-13).**
 
-- Production RT64 patch set `switch/experiments/rt64-frame/patches-production/`:
-  clean 0001 reconstruction, byte-identical 0002, new measurement-only 0003.
-- 48 `[r64]`/`[r64fb]` slots: interpreter inclusive/exclusive, checkRDRAM and
-  upload, fullSync subphases, render-synchronize setup/record/submit/fence-wait/
-  GPU/native-copy, trailing vs in-loop batches, per-DL pair/sync counts.
-- Host artifact NRO `563E9D6D...` / ELF `69A1E4D3...` / map `A438B351...`,
-  0 errors, `-O2 -DNDEBUG`; frozen `out/frozen/m04-dl1-20261213/`.
-- **No console operation; hardware measurement NOT PERFORMED.** Next: fresh
-  explicit authorization for the single prepared run in
-  [`../m04/performance-dl1.md`](../m04/performance-dl1.md) §7, then classify
-  with the pre-registered §7.3 rule. The old `dlCpuProfiler` plan is withdrawn
-  because that profiler is inclusive.
+- Baseline NRO `563E9D6D...` (run `m04-dl1-20261213-2`): steady level
+  `send_dl` **188.8 ms**, `framebufferGraphicsWorker->wait()` **180.7 ms**,
+  synchronous native framebuffer GPU **64.6 ms**, presentation render GPU
+  **63.6 ms**, CPU work inside `send_dl` ~4-5 ms (<3%). The old "CPU-side"
+  wording is refuted.
+- Controlled render-to-RAM-off diagnostic NRO `EB808729...` (run
+  `m04-dl1-r2roff-20261213-1`): ~58 ms / **13-14 DL/s** (3.2x), but **not
+  production**; the per-frame colour copy is required and 30/s remains ~2x
+  away. The remaining ~55 ms is a synchronous upload wait behind the 53 ms
+  presentation render on the single NVK queue.
+- Both runs `RESULT: PASS`/`APP_EXIT=clean`/on-card match, netloader restored.
+  The console was handheld on battery. Next: docked/charging baseline +
+  diagnostic, then the existing `PresentQueue::viewRDRAM` presentation
+  diagnostic with visual verification. Frozen `out/frozen/m04-dl1-hw-20261213/`.
+- The old `dlCpuProfiler` plan is withdrawn because that profiler is inclusive.
 
 **Evidence.** [`../m04/performance.md`](../m04/performance.md),
 [`../m04/performance-dl1.md`](../m04/performance-dl1.md), frozen artifacts and

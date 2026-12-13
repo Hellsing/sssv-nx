@@ -68,6 +68,8 @@ def main() -> int:
     parser.add_argument("--expected-nro-sha256")
     parser.add_argument("--screen-skip", choices=["on", "off"], default=None,
                         help="pass --perf-screen-skip=on/off for the M04 A/B")
+    parser.add_argument("--render-to-ram", choices=["on", "off"], default=None,
+                        help="pass --perf-render-to-ram=on/off for the controlled diagnostic")
     parser.add_argument("--no-start", action="store_true",
                         help="measure the title state without the state-guided Start taps")
     parser.add_argument("--no-netloader-restore", action="store_true")
@@ -131,6 +133,8 @@ def main() -> int:
         run_args += f" --save-folder={args.save_folder}"
     if args.screen_skip:
         run_args += f" --perf-screen-skip={args.screen_skip}"
+    if args.render_to_ram:
+        run_args += f" --perf-render-to-ram={args.render_to_ram}"
 
     # The frozen M04 plans start with a neutral stick at t=0. That call creates
     # the sys-autopilot hiddbg virtual FullKey pad before the game reaches its

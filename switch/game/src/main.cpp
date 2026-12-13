@@ -1381,6 +1381,13 @@ int main(int argc, char **argv) {
     const bool screen_skip = (screen_skip_text == "on") || (screen_skip_text == "1");
     sssvnx::SetScreenUpdateSkipEnabled(screen_skip);
 
+    // M04 controlled diagnostic only. Default is the production RT64 default
+    // (render-to-RAM on); --perf-render-to-ram=off is not a production setting
+    // because the original title/transition paths read the colour framebuffer.
+    const std::string render_to_ram_text = ArgValue(argc, argv, "--perf-render-to-ram=");
+    const bool render_to_ram = !((render_to_ram_text == "off") || (render_to_ram_text == "0"));
+    sssvnx::SetRenderToRamEnabled(render_to_ram);
+
     const bool no_readback = HasFlag(argc, argv, "--no-readback");
     const bool readback = HasFlag(argc, argv, "--readback");
     if (readback && !no_readback) {

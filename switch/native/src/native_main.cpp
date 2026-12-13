@@ -41,6 +41,7 @@ static int parse_int_arg(const char* value, int fallback) {
 
 extern "C" int sssv_native_game_boot(void) __attribute__((weak));
 extern "C" int sssv_native_game_run_frame(void) __attribute__((weak));
+extern "C" int sssv_native_game_frames(void) __attribute__((weak));
 
 int main(int argc, char** argv) {
     SssvNativeBootOptions options;
@@ -120,6 +121,18 @@ int main(int argc, char** argv) {
         sssv_native_threads_shutdown();
         sssv_native_platform_shutdown();
         return 1;
+    }
+
+    if (rc == 0 && has_game && (sssv_native_game_frames == NULL ||
+                                sssv_native_game_frames() == 0)) {
+        printf("SSSV_NATIVE_RESULT FAIL reason=no-game-frame frames=0\n");
+        fflush(stdout);
+        rc = 1;
+    }
+    if (rc == 0 && sssv_native_scheduler_failed()) {
+        printf("SSSV_NATIVE_RESULT FAIL reason=gfx-hook-missing\n");
+        fflush(stdout);
+        rc = 1;
     }
 
 #if defined(SSSVNX_WITH_LIBULTRASHIP)

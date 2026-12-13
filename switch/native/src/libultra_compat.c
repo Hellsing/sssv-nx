@@ -55,6 +55,7 @@ static Thread g_retraceThread;
 static Thread g_workerThread;
 static int g_schedulerStarted = 0;
 static volatile int g_schedulerStop = 0;
+static volatile int g_schedulerFatal = 0;
 static u8 g_contChannels = 1;
 static int g_initialized = 0;
 
@@ -207,9 +208,18 @@ void sssv_native_post_event(OSEvent event) {
 static void scheduler_retrace_thread(void* arg) {
     (void)arg;
     while (!g_schedulerStop) {
-        for (int i = 0; i < g_clientCount; ++i) {
-            if (g_clientQueues[i] != NULL) {
-                osSendMesg(g_clientQueues[i], (OSMesg)&g_retraceMsg, OS_MESG_NOBLOCK);
+        ensure_mq_lock();
+        OSMesgQueue* clients[SSSVNX_MAX_CLIENTS];
+        int client_count = 0;
+        mutexLock(&g_mqMutex);
+        client_count = g_clientCount;
+        for (int i = 0; i < client_count; ++i) {
+            clients[i] = g_clientQueues[i];
+        }
+        mutexUnlock(&g_mqMutex);
+        for (int i = 0; i < client_count; ++i) {
+            if (clients[i] != NULL) {
+                osSendMesg(clients[i], (OSMesg)&g_retraceMsg, OS_MESG_NOBLOCK);
             }
         }
         /* SI is the only event the game's controller path waits on. */
@@ -228,6 +238,16 @@ static void scheduler_worker_thread(void* arg) {
         OSScTask* task = (OSScTask*)msg;
         if (sssv_native_gfx_submit_task != NULL) {
             sssv_native_gfx_submit_task(task);
+        } else {
+            /* No hook means no frame was produced. Never let this look like a
+               successful native run: keep the task retirement moving so the
+               guest does not deadlock, but fail the run at the top level. */
+            if (!g_schedulerFatal) {
+                g_schedulerFatal = 1;
+                printf("SSSV_NATIVE_FATAL gfx_hook_missing task_type=%d\n",
+                       (int)task->list.t.type);
+                fflush(stdout);
+            }
         }
         /* The task's msg is an OSScMsg with type OS_SC_DONE_MSG (2 in this
            game's OSScMsg numbering). It must follow execution. */
@@ -235,6 +255,10 @@ static void scheduler_worker_thread(void* arg) {
             osSendMesg(task->msgQ, task->msg, OS_MESG_NOBLOCK);
         }
     }
+}
+
+int sssv_native_scheduler_failed(void) {
+    return g_schedulerFatal;
 }
 
 void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 numFields) {
@@ -280,12 +304,16 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
 void osScAddClient(OSSched* sc, OSScClient* c, OSMesgQueue* msgQ) {
     (void)sc;
     (void)c;
+    ensure_mq_lock();
+    mutexLock(&g_mqMutex);
     if (g_clientCount < SSSVNX_MAX_CLIENTS) {
         g_clientQueues[g_clientCount++] = msgQ;
-        printf("SSSV_NATIVE_SCHED client=%d clients=%d\n", g_clientCount - 1,
-               g_clientCount);
+        const int count = g_clientCount;
+        mutexUnlock(&g_mqMutex);
+        printf("SSSV_NATIVE_SCHED client=%d clients=%d\n", count - 1, count);
         fflush(stdout);
     } else {
+        mutexUnlock(&g_mqMutex);
         printf("SSSV_NATIVE_FATAL scheduler client table full\n");
         fflush(stdout);
         appletExit();

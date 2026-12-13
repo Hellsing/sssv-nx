@@ -6,8 +6,8 @@
  * token:
  *
  *   * 0x00000000..0x0FFFFFFF  original segmented/absolute N64 token (unchanged)
+ *   * 0x20000000..0x2FFFFFFF  project dynamic token for a host pointer
  *   * 0x80000000..0xFFFFFFFF  original absolute N64 KSEG token (unchanged)
- *   * 0x10000000..0x1FFFFFFF  project dynamic token for a host pointer
  *
  * The registry maps a dynamic token back to the exact 64-bit host pointer. A
  * 64 KiB span is reserved per registered object so interior offsets (for
@@ -27,8 +27,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#define SSSVNX_TOKEN_DYNAMIC_BASE 0x10000000u
-#define SSSVNX_TOKEN_DYNAMIC_LIMIT 0x20000000u
+#define SSSVNX_TOKEN_DYNAMIC_BASE 0x20000000u
+#define SSSVNX_TOKEN_DYNAMIC_LIMIT 0x30000000u
 #define SSSVNX_TOKEN_SPAN 0x10000u
 #define SSSVNX_MAX_DYNAMIC_RANGES 4096
 #define SSSVNX_MAX_STATIC_RANGES 1024
@@ -158,12 +158,18 @@ uint32_t sssvnx_gfx_token_from_ptr(const void* ptr) {
     }
     unlock_registry();
 
-    if (value <= 0xFFFFFFFFu) {
-        /* Already an N64 token (segmented address, absolute KSEG address, or a
-           dynamic token produced by osVirtualToPhysical). */
+    /* Original absolute N64 KSEG token. */
+    if (value >= 0x80000000u && value <= 0xFFFFFFFFu) {
+        return (uint32_t)value;
+    }
+    /* Project dynamic token (already interned). */
+    if (value >= SSSVNX_TOKEN_DYNAMIC_BASE && value < SSSVNX_TOKEN_DYNAMIC_LIMIT) {
         return (uint32_t)value;
     }
 
+    /* Everything else is a host pointer. This includes pointers below 4 GiB:
+       a libnx NRO can be mapped low, and a low pointer whose high byte happens
+       to be 0x01..0x0F must not be mistaken for a segmented N64 address. */
     lock_registry();
     const uint32_t token = register_dynamic_locked(value, SSSVNX_TOKEN_SPAN);
     unlock_registry();

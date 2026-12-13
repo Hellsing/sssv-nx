@@ -33,8 +33,14 @@ void guMtxIdent(Mtx* m) {
 void guMtxF2L(float mf[4][4], Mtx* m) {
     s32* out = (s32*)m;
     for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            out[i * 4 + j] = (s32)(mf[i][j] * 65536.0f);
+        for (int j = 0; j < 4; j += 2) {
+            const s32 v0 = (s32)(mf[i][j] * 65536.0f);
+            const s32 v1 = (s32)(mf[i][j + 1] * 65536.0f);
+            out[i * 2 + j / 2] =
+                (s32)(((s32)((v0 >> 16) & 0xFFFF) << 16) |
+                      ((s32)((v1 >> 16) & 0xFFFF) & 0xFFFF));
+            out[8 + i * 2 + j / 2] =
+                (s32)(((s32)(v0 & 0xFFFF) << 16) | ((s32)(v1 & 0xFFFF) & 0xFFFF));
         }
     }
 }
@@ -42,8 +48,13 @@ void guMtxF2L(float mf[4][4], Mtx* m) {
 void guMtxL2F(float mf[4][4], Mtx* m) {
     const s32* in = (const s32*)m;
     for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            mf[i][j] = (float)in[i * 4 + j] / 65536.0f;
+        for (int j = 0; j < 4; j += 2) {
+            const s32 int_word = in[i * 2 + j / 2];
+            const s32 frac_word = in[8 + i * 2 + j / 2];
+            const s32 v0 = (s32)((int_word & 0xFFFF0000u) | ((uint32_t)frac_word >> 16));
+            const s32 v1 = (s32)(((uint32_t)int_word << 16) | (frac_word & 0xFFFFu));
+            mf[i][j] = (float)v0 / 65536.0f;
+            mf[i][j + 1] = (float)v1 / 65536.0f;
         }
     }
 }

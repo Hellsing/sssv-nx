@@ -11,6 +11,7 @@ From the repository root, in a Visual Studio developer environment:
 ```powershell
 $vcvars = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
 $out = 'out/native/tests'
+New-Item -ItemType Directory -Force $out | Out-Null
 
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   /I switch/native/src ^
@@ -29,8 +30,8 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
 Expected results:
 
 ```
-RESULT: PASS checks=39 failures=0     # gfx_translate_test
-RESULT: PASS checks=23 failures=0     # sched_core_test
+RESULT: PASS checks=44 failures=0     # gfx_translate_test
+RESULT: PASS checks=26 failures=0     # sched_core_test
 ```
 
 ## What is covered
@@ -50,6 +51,7 @@ RESULT: PASS checks=23 failures=0     # sched_core_test
 | 9 | An S2DEX switch is reported and its address operand resolves |
 | 10 | A nested cycle fails closed |
 | 11 | A child's segment rebind persists into the caller (RSP state semantics) |
+| 12 | The optional F3DEX handler header selects `ucode_f3dex`, includes the command libultraship skips, and leaves the first real command intact |
 
 `sched_core_test` is the N06 oracle:
 
@@ -60,7 +62,7 @@ RESULT: PASS checks=23 failures=0     # sched_core_test
 | 3 | `func_8012A400`'s drain consumes four retraces, zero dones, and does not zero a live frame |
 | 4 | The delayed completion retires fc0 once; receipt decrements the counter once |
 | 5 | A duplicate done is recorded and never wraps the counter |
-| 6 | Two overlapping frames retire once each in order |
+| 6 | Two overlapping frames retire once each in order |\n| 7 | A done behind two retraces is consumed in FIFO order and subtracts exactly one |
 
 ## Staging and data compile
 

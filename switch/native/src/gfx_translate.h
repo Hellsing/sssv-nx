@@ -115,7 +115,7 @@ bool TranslateList(const void* source, size_t list_bytes,
                    const TokenResolver& resolver,
                    uint64_t* arena, size_t arena_words, size_t* arena_used,
                    TranslatedList* out, Microcode initial_microcode,
-                   Diagnostics* diag);
+                   Diagnostics* diag, bool emit_ucode_header = false);
 
 /* Human-readable opcode name for logs and tests. */
 const char* Gbi1OpcodeName(uint32_t opcode, Microcode microcode);

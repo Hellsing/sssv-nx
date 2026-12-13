@@ -13,8 +13,8 @@
  *
  * Token ranges:
  *   0x00000000..0x0FFFFFFF  segmented/absolute N64 token (unchanged)
+ *   0x20000000..0x2FFFFFFF  project dynamic token for a host pointer
  *   0x80000000..0xFFFFFFFF  absolute N64 KSEG token (unchanged)
- *   0x10000000..0x1FFFFFFF  project dynamic token for a host pointer
  */
 
 #ifdef __cplusplus

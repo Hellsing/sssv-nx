@@ -81,6 +81,20 @@ int main() {
     Check(core.retired_twice == 2, "done with no submit is recorded");
     Check(core.guest_counter == 0, "done with no submit does not decrement");
 
+    // A done behind retraces in the same FIFO: the drain consumes the
+    // retraces first, then the done, and subtracts exactly one.
+    sssv_sched_core_init(&core);
+    sssv_sched_core_submit(&core);
+    sssv_sched_core_retrace(&core);
+    sssv_sched_core_retrace(&core);
+    sssv_sched_core_complete(&core);
+    retraces = 0;
+    dones = 0;
+    sssv_sched_core_transition_drain(&core, 4, &retraces, &dones);
+    Check(retraces == 2 && dones == 1, "drain preserves retrace-then-done FIFO order");
+    Check(core.guest_counter == 0, "drain subtracts the one done it consumed");
+    Check(core.inflight == 0, "FIFO drain retires the frame once");
+
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

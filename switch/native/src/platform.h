@@ -29,6 +29,10 @@ void sssv_native_lus_shutdown(void);
    threads that signalled completion within a bounded wait. */
 void sssv_native_threads_shutdown(void);
 
+/* Set when the scheduler worker had no graphics hook and retired a task
+   without producing a frame. A native PASS is invalid while this is set. */
+int sssv_native_scheduler_failed(void);
+
 /* Weak hook implemented by the game glue once the address model and data
    pipeline are wired (N04). The bring-up image has no definition. */
 int sssv_native_game_boot(void);

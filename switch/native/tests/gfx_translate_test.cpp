@@ -57,7 +57,8 @@ void WritePacket(uint8_t* at, uint32_t w0, uint32_t w1) {
 }
 
 uint32_t MoveWordSegment(uint32_t segment) {
-    return (0xBCu << 24) | (0x06u << 16) | (segment * 4);
+    /* GBI1 gImmp21: offset = segment * 4 in bits 8..23, index 0x06 in 0..7. */
+    return (0xBCu << 24) | ((segment * 4) << 8) | 0x06u;
 }
 
 uint32_t Op(uint32_t opcode) {
@@ -283,7 +284,23 @@ int main() {
               "child segment rebind persists after G_DL returns");
     }
 
+    // --- 12. synthetic F3DEX handler header --------------------------------
+    WritePacket(bankA + 0x1C0, MoveWordSegment(1), tokenA);
+    WritePacket(bankA + 0x1C8, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankA + 0x1C0, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag, true);
+    Check(ok, "ucode-header list translates");
+    if (ok) {
+        Check(translated.word_count == 8, "header adds two commands");
+        Check(translated.words[0] == ((0xDDu << 24) | 2u),
+              "header selects ucode_f3dex");
+        Check(translated.words[2] == 0, "header includes the skipped command");
+        Check(translated.words[4] == MoveWordSegment(1),
+              "first real command follows the header");
+    }
+
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
-}
+    return g_failures == 0 ? 0 : 1;}

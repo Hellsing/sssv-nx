@@ -446,8 +446,8 @@ SSSV_NATIVE_STAGE pin=1ed404c386dba09450502b96b631643e343b09e3
 ```
 
 Evidence this session: 637/637 staged data files and 9/9 staged code files pass
-an AArch64 `-fsyntax-only` compile; the translator host proof is 39/39 and the
-scheduler oracle is 23/23. The regular link reaches the final linker and has
+an AArch64 `-fsyntax-only` compile; the translator host proof is 44/44 and the
+scheduler oracle is 26/26. The regular link reaches the final linker and has
 169 unresolved symbols: 32 `img_*` assets, 56 AL audio/synthesis symbols, 81
 `*_SegmentRomStart/End` offsets, **0** others. No ELF/NRO or native audit is
 claimed. Full record: [`m04a/native-source-route.md`](m04a/native-source-route.md)

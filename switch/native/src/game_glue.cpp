@@ -32,12 +32,20 @@ void sssvnx_gfx_token_init(void);
 void sssvnx_register_static_symbols(void);
 }
 
+static volatile int g_game_frames;
+
 extern "C" int sssv_native_game_boot(void) {
     sssvnx_gfx_token_init();
     sssvnx_register_static_symbols();
     sssv_native_platform_log("SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native", nullptr);
     func_80125950(0);
     return 0;
+}
+
+/* A real graphics hook increments this only after a game frame is produced.
+   Until then the image must not report a native PASS. */
+extern "C" int sssv_native_game_frames(void) {
+    return g_game_frames;
 }
 
 extern "C" int sssv_native_game_run_frame(void) {

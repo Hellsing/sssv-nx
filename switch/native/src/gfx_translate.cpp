@@ -167,7 +167,7 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
 bool TranslateChild(Context& ctx, const void* target, const void* list_id,
                     size_t source_offset, uint32_t opcode, int depth,
                     const void** active_lists, int active_count, void** native) {
-    if (depth >= kMaxDepth) {
+    if (depth >= kMaxDepth || active_count >= kMaxDepth) {
         return Fail(ctx, list_id, source_offset, opcode, 0,
                     "display-list nesting exceeds %d levels (possible cycle)", kMaxDepth);
     }
@@ -300,9 +300,11 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
         }
 
         if (opcode == kGbiMoveWord) {
-            const uint32_t index = (w0 >> 16) & 0xFFu;
+            /* GBI1 gImmp21: offset in bits 8..23, index in bits 0..7. */
+            const uint32_t index = w0 & 0xFFu;
+            const uint32_t moveword_offset = (w0 >> 8) & 0xFFFFu;
             if (index == kGbiMwSegment) {
-                const uint32_t segment = (w0 & 0xFFFFu) / 4u;
+                const uint32_t segment = moveword_offset / 4u;
                 if (segment >= 16) {
                     return Fail(ctx, list_id, offset, opcode, w1,
                                 "G_MOVEWORD segment index %u is out of range", segment);
@@ -387,7 +389,7 @@ bool TranslateList(const void* source, size_t list_bytes,
                    const TokenResolver& resolver,
                    uint64_t* arena, size_t arena_words, size_t* arena_used,
                    TranslatedList* out, Microcode initial_microcode,
-                   Diagnostics* diag) {
+                   Diagnostics* diag, bool emit_ucode_header) {
     if (diag == nullptr) {
         return false;
     }
@@ -426,16 +428,29 @@ bool TranslateList(const void* source, size_t list_bytes,
         return false;
     }
 
-    uint64_t* stable = ArenaAlloc(ctx, translated.size());
+    const size_t header_words = emit_ucode_header ? 4 : 0; /* F3DEX2 load + skipped data word */
+    uint64_t* stable = ArenaAlloc(ctx, translated.size() + header_words);
     if (stable == nullptr) {
         Fail(ctx, source, 0, 0, 0, "translation arena exhausted (%zu words)", arena_words);
         *arena_used = saved_used;
         return false;
     }
-    memcpy(stable, translated.data(), translated.size() * sizeof(uint64_t));
+    if (header_words != 0) {
+        /* libultraship's F3DEX2 G_LOAD_UCODE path sets ucode_handler_index and
+           skips the next command. Emit the load plus a dummy command, then the
+           translated list, so the first real command is not consumed. */
+        const uint32_t ucode_index =
+            initial_microcode == Microcode::S2DEX ? 5u : 2u; /* ucode_s2dex / ucode_f3dex */
+        stable[0] = (0xDDu << 24) | ucode_index;
+        stable[1] = 0;
+        stable[2] = 0; /* skipped data command */
+        stable[3] = 0;
+    }
+    memcpy(stable + header_words, translated.data(),
+           translated.size() * sizeof(uint64_t));
     *arena_used = ctx.used;
     out->words = stable;
-    out->word_count = translated.size();
+    out->word_count = translated.size() + header_words;
     out->final_microcode = ctx.microcode;
     out->microcode_changed = ctx.microcode_changed;
     return true;

@@ -62,11 +62,18 @@
         _g->words.w1 = (unsigned int)SSSVNX_GFX_ADDR(i);                        \
     }
 
+/* GBI1 gMoveWd uses gImmp21: offset in bits 8..23, index in bits 0..7.
+   Do not reuse gDma1p here; that is the F3DEX_GBI_2x layout. */
 #undef gMoveWd
 #define gMoveWd(pkt, index, offset, data)                                       \
-    gDma1p((pkt), G_MOVEWORD,                                                   \
-           (((index) == G_MW_SEGMENT) ? SSSVNX_GFX_ADDR(data) : (data)),        \
-           offset, index)
+    {                                                                           \
+        Gfx *_g = (Gfx *)(pkt);                                                 \
+        _g->words.w0 = _SHIFTL(G_MOVEWORD, 24, 8) | _SHIFTL((offset), 8, 16) |  \
+                       _SHIFTL((index), 0, 8);                                  \
+        _g->words.w1 = (((index) == G_MW_SEGMENT)                               \
+                            ? (unsigned int)SSSVNX_GFX_ADDR(data)               \
+                            : (unsigned int)(data));                            \
+    }
 
 /* gSPLoadUcodeEx emits an RDPHALF_1 packet carrying the ucode data pointer and
    a G_LOAD_UCODE packet carrying the text pointer. Both are addresses. */

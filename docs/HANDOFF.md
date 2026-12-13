@@ -33,10 +33,10 @@ this session's source changes.
    absolute and dynamic tokens, recurses through `G_DL`, consumes the two
    `gSPLoadUcodeEx` packets, and fails with list/offset/opcode/token/microcode
    diagnostics. `gfx_token.c` interns full 64-bit host pointers. The host test
-   passes **39/39** checks.
+   passes **44/44** checks.
 4. **The N06 scheduler boundary exists.** Blocking message queues, a 60 Hz
    retrace thread, client queues, and a worker that posts done after the weak
-   `sssv_native_gfx_submit_task` hook. The host oracle passes **23/23** checks,
+   `sssv_native_gfx_submit_task` hook. The host oracle passes **26/26** checks,
    including four retraces with zero done and a delayed completion.
 5. **The regular link is source-complete and stops at exactly 169 symbols.**
    `SSSVNX_NATIVE_LINK_GAME=ON` compiles every game/data/audio source and

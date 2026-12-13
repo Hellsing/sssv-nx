@@ -254,7 +254,10 @@ verified against `libultraship-nx/include/fast/f3dex.h`: `G_MTX=1`, `G_VTX=4`,
 concern does not apply to this compile.
 
 `switch/native/src/gfx_token.c` interns full 64-bit host pointers as
-`0x10000000`-range tokens and resolves static absolute ranges. Runtime macros
+`0x20000000`-range tokens and resolves static absolute ranges. It interns a
+low host pointer instead of mistaking its high byte for a segment number; only
+the original `0x80xxxxxx` and `0x20000000` token ranges pass through unchanged.
+Runtime macros
 in `compat/sssvnx_gbi_compat.h` tokenize only address positions
 (`G_DL/G_VTX/G_MTX/G_MOVEMEM/G_SPRITE2D_BASE/G_SET*IMG`, segment moveword,
 ucode loads); scalars and `G_POPMTX` stay numeric. `OS_K0_TO_PHYSICAL` is
@@ -275,8 +278,8 @@ undefined OS, gu, ucode or font-buffer symbol.
 ### Measured host proofs
 
 ```
-gfx_translate_test  RESULT: PASS checks=39 failures=0
-sched_core_test     RESULT: PASS checks=23 failures=0
+gfx_translate_test  RESULT: PASS checks=44 failures=0
+sched_core_test     RESULT: PASS checks=26 failures=0
 staged data         637/637 compile (AArch64 -fsyntax-only)
 staged code         9/9 compile (AArch64 -fsyntax-only)
 ```
@@ -368,3 +371,35 @@ translator must be byte-correct per data type (32-bit Gfx/Mtx, 16-bit Vtx and
 textures, bytewise CI4/CI8) or assembled from the staged host-endian arrays.
 This is not yet done, so a ROM-backed bank must not be called renderable. The
 staged static arrays are host-endian and are the safer first source.
+
+### Review corrections applied
+
+The independent `cpp-reviewer` pass found six issues that would have made a
+green link meaningless. Applied in the follow-up commit:
+
+- **GBI1 `G_MOVEWORD` layout:** the override now emits
+  `offset<<8 | index` (`gImmp21`), not the F3DEX_GBI_2x `index<<16 | offset`
+  layout. The translator and host fixture use the same GBI1 form.
+- **F3DEX handler selection:** a translated runtime list can prepend the
+  F3DEX2-encoded `G_LOAD_UCODE` header (`w0 & 0xFFFFFF = 2`) plus the dummy
+  command libultraship skips, so the interpreter selects `f3dexHandlers`
+  instead of decoding every GBI1 command as F3DEX2. Host check 12 covers it.
+- **`guMtxF2L`/`guMtxL2F`:** fixed to the N64 `[8 integer words][8 fraction
+  words]` layout that `GfxSpMatrix` decodes, not 16 contiguous 16.16 words.
+- **Low host pointers:** `sssvnx_gfx_token_from_ptr` now interns every host
+  pointer below the dynamic range instead of passing a low value through as a
+  segmented token. Only `0x80xxxxxx` and `0x20000000`-range values pass
+  unchanged. This removes the 0x01..0x0F host-pointer aliasing.
+- **No-execution PASS:** the worker records `gfx_hook_missing` when the weak
+  hook is absent; `native_main` fails the run on that flag or on
+  `sssv_native_game_frames() == 0`. A native PASS now requires a real
+  game-frame count, not host loop iterations.
+- **Client-queue publication:** the retrace thread snapshots the client table
+  under the message-queue mutex; `osScAddClient` publishes under the same
+  lock.
+
+Remaining review findings, not fixed: unknown address opcodes can still be
+copied as scalars; static-token spans are inferred from symbol gaps; the
+`LookAt`/`Hilite` helpers zero their outputs; the native game counter is not
+incremented because the hook is not implemented. They are listed for the next
+task rather than hidden.

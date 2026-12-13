@@ -52,15 +52,15 @@ void sssv_sched_core_transition_drain(SssvSchedCore* core, uint32_t max_messages
     uint32_t dones = 0;
 
     for (uint32_t i = 0; i < max_messages; ++i) {
-        if (core->pending_dones > 0) {
-            --core->pending_dones;
-            ++dones;
-            break; /* func_8012A400 stops on a done message */
-        }
         if (core->pending_retraces > 0) {
             --core->pending_retraces;
             ++retraces;
             continue;
+        }
+        if (core->pending_dones > 0) {
+            --core->pending_dones;
+            ++dones;
+            break; /* func_8012A400 stops on a done message */
         }
         break;
     }

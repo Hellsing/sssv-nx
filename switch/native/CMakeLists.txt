@@ -561,10 +561,17 @@ if(NOT NX_NACPTOOL_EXE OR NOT NX_ELF2NRO_EXE)
 endif()
 
 set(SSSVNX_NATIVE_NACP "${CMAKE_BINARY_DIR}/sssvnx-native.nacp")
+if(SSSVNX_NATIVE_LINK_GAME)
+    set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native game)")
+    set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX game")
+else()
+    set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform checkpoint)")
+    set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX platform")
+endif()
 add_custom_command(TARGET sssvnx-native POST_BUILD
     COMMAND "${NX_NACPTOOL_EXE}" --create
-            "SSSV-NX (native source route)"
-            "SSSV-NX"
+            "${SSSVNX_NATIVE_NACP_TITLE}"
+            "${SSSVNX_NATIVE_NACP_SHORT}"
             "0.1.0-m04a"
             "${SSSVNX_NATIVE_NACP}"
     COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:sssvnx-native>"

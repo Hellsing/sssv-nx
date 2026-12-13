@@ -355,7 +355,7 @@ The work stays in the build-owned stage; the pin stays clean.
 **Platform regression with staging on.** A fresh platform build
 (`out/native/build-platform-n05`, `LINK_GAME=OFF`) completed 632 steps with 0
 errors: `AUDIT phase=platform result=PASS`, map 14,050,738 B. Artifacts NRO
-`7F3D2D44...0746`, ELF `935BD87E...70FE`, map `5A642721...3E56`. The staged
+`578541AF...2B65`, ELF `47B7D749...2B93`, map `9E97AFDA...D3A2`. The staged
 static-token table is guarded by `LINK_GAME=ON`, so the N03 image does not pull
 the game symbols. This is the N03 regression check; it is not a game image.
 
@@ -403,3 +403,7 @@ copied as scalars; static-token spans are inferred from symbol gaps; the
 `LookAt`/`Hilite` helpers zero their outputs; the native game counter is not
 incremented because the hook is not implemented. They are listed for the next
 task rather than hidden.
+
+The platform and game images also carry distinct NACP titles now:
+`SSSV-NX (platform checkpoint)` versus `SSSV-NX (native game)`, so a platform
+image cannot be mistaken for a runnable game by its metadata.

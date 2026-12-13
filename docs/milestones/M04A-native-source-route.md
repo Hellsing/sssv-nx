@@ -318,13 +318,36 @@ produce an ELF/NRO, so no `AUDIT phase=native` result is claimed.
 
 ### Next action
 
-Close the 169-symbol boundary in this order: (1) generate the 81 segment
-offsets from `sssv.us.yaml` + `symbol_addrs.us.txt` (or a decomp ROM map when a
-name is not derivable), (2) generate the 32 image arrays from the extracted
-`assets/` in their declared formats, (3) mute `initialise_audio` and add the
-minimum N07-deferred AL stubs, then re-link and audit. After the link is clean,
-implement the graphics mailbox hook and the S2DEX executor before any hardware
-run. The work must stay in the build-owned stage; the pin stays clean.
+Close the 169-symbol boundary in this order:
+
+1. `switch/native/tools/gen_rom_segments.py`: parse the top-level
+   `sssv.us.yaml` entries (the 81 names are all derivable there; `symbol_addrs`
+   supplies the six non-language starts as a cross-check) and emit absolute
+   `.set` symbols, e.g. `.globl _fontsSegmentRomStart` /
+   `.set _fontsSegmentRomStart, 0x12A390`. Do not define them as C objects.
+2. `switch/native/tools/gen_game_assets.py`: 19 raw assets are
+   `image_converter.py rgba16|i8` conversions (byte-identical to the ROM); the
+   13 intro/logo assets are RNC streams, so slice `baserom.us.z64` at
+   `[yaml start, next asset start)` and emit exact `.incbin` globals. The PNGs
+   are the decompressed splat output and are not the bytes the game's
+   `UnpackRNC` expects.
+3. Stage `src.us/core/thread6.c` and replace the `initialise_audio` call with
+   the N07-deferred comment; add `switch/native/src/al_stubs.c` with the 56
+   symbols (`alHeapDBAlloc`->NULL, `alSndpAllocate`->-1,
+   `alSndpGetState`->0, `alAudioFrame` writes `*cmdLen=0`, `alGlobals` points at
+   zeroed storage, the rest no-op). Do not enable the audio thread until N07.
+4. Wire the generated `.s`/`.incbin` objects into `switch/native/CMakeLists.txt`,
+   re-link with `SSSVNX_NATIVE_LINK_GAME=ON`, run `AUDIT phase=native`, then
+   implement the graphics mailbox hook and the S2DEX executor before hardware.
+
+The first baseline command is:
+
+```powershell
+pwsh switch/native/tools/build_native.ps1 -BuildDir out/native/build-n05 2>&1 |
+    Tee-Object -FilePath out/native/build-n05/build-log11.txt
+```
+
+The work stays in the build-owned stage; the pin stays clean.
 
 **Platform regression with staging on.** A fresh platform build
 (`out/native/build-platform-n05`, `LINK_GAME=OFF`) completed 632 steps with 0

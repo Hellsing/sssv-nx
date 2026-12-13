@@ -1,11 +1,12 @@
 # M04 performance recovery II - nested display-list timing (2026-12-13)
 
-- **Status:** host-side instrumentation complete; **hardware measurement NOT
-  PERFORMED**; fresh explicit owner authorization required.
-- **Purpose:** localize the dominant phase inside `send_dl`. The previous A/B
-  measured `send_dl` wall time but did not distinguish CPU work from synchronous
-  GPU work. This record defines the measurement, the verified call path, the
-  original framebuffer contract, and the single pre-registered hardware run.
+- **Status:** host instrumentation and two bounded hardware runs complete.
+  Baseline is clean; the render-to-RAM-off run is a controlled **diagnostic**,
+  not production. Original speed remains **BLOCKED**.
+- **Purpose:** localize the dominant phase inside `send_dl`; then test the
+  smallest source-supported lever. The baseline shows the dominant cost is the
+  GPU fence wait, not CPU work; the diagnostic confirms the lever but cannot
+  reach 30/s and violates the per-frame colour-copy contract.
 - **Official M04 status:** `ACTIVE`. Original speed remains **BLOCKED**. This is
   a diagnostic phase, not a production correction.
 
@@ -363,7 +364,7 @@ classified. PERF-4 remains refuted/off. PERF-5 remains BLOCKED. M04 stays
 
 ---
 
-## 9. Next exact action
+## 9. Next exact action (superseded by the measured results in section 10)
 
 1. Freeze this host artifact and the production patch set (done in
    `out/frozen/m04-dl1-20261213/`).

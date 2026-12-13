@@ -95,10 +95,10 @@ The gate-armed run shows the reset directly:
 | 78357 / 78417 | the fc0 frame task (DL `80162B38`) was started at 78357 and its DP completes at 78417. Its increment was **discarded by the zeroing**; the done is a legitimate completion no longer represented in the counter |
 | 78415 / 78417 | thread 6 posts the next fc1 task (`8019E248`, +1) and then consumes the fc0 done (−1). Result: `D_80152EBC=0` with one frame still in flight |
 | 78423 | `GSTATE`: `intro=10 count=32`, `D_80152EBC=0` — the counter is one low |
-| 78473 | the gate (`lhu < 2`) admits a post of fc1 (`8019E248`) while the fc1 generation posted at 78415 is still in flight: the live OSScTask slot **and** its display list are reused |
+| 78473 | the gate (`lhu < 2`) admits a post of fc1 (`8019E248`) while the fc1 generation posted at 78415 is still in flight; its DL was already submitted at 78466 (`DL_IN`, DL `8019E728`) and does not finish until 78624 (`DL_OUT`, 158 ms). The live OSScTask slot **and** its display list are reused **during the render** |
 | 79682 / 79690 | last start (DL `8019E728`) and DP |
 | 79692 | `GSTATE`: `D_80152EBC=0xFFFF`; the frame path stays closed, no further `TASK_ENQ`, `dl_n=0` for the rest of the run |
-| 80300→ | overlay 2 is requested but never rendered; the guest never reaches level 1 |
+| 79676→ | `GSTATE` shows `gOverlayState=2` and `current=0` (the overlay request), but no frame is submitted; the guest stops polling, so the app never logs `TITLE_OVERLAY` and never reaches level 1 |
 
 The first incorrect event is therefore `func_8012A400`'s unconditional zero with
 live work (four retraces consumed, no done). The first observable accounting
@@ -109,10 +109,10 @@ decrement is the last legitimate done at 79692.
 
 **Proven**
 
-1. The runtime is balanced: four `TASK_ENQ` = four `TASK_DEQ` = four `SP_GFX` =
-   four `DP_GFX`; one SP and one DP publication per accepted graphics task. The
-   four posts are one pre-window post plus three in-window posts (fc0, fc1,
-   fc0); the starts alternate the two FrameContexts.
+1. The runtime is balanced: every `TASK_ENQ` has one `TASK_DEQ`, one `SP_GFX`
+   and one `DP_GFX`. In the r10 window the four starts are one pre-window post
+   plus three in-window posts; in r11b the window has 36 of each; in r12 it has
+   73 of each. The starts alternate the two FrameContexts.
 2. The stall is not a blocked call and not a duplicate scheduler start. Thread 6
    keeps servicing retrace messages; the frame gate is closed by the u16 wrap.
 3. The title-exit drain `func_8012A400` consumes up to four retrace messages and
@@ -120,8 +120,12 @@ decrement is the last legitimate done at 79692.
    unconditional `D_80152EBC = 0` without inspecting `curRSPTask`, `curRDPTask` or
    the gfx list. In both gate-armed runs it consumed four retraces and no done.
 4. Zeroing with a live frame produces a persistent one-frame undercount; the
-   gate then admits a third outstanding task and the fc1 OSScTask/display list is
-   reused while it is still being read by the gfx thread.
+   gate then admits a third outstanding task. In the baseline the fc1 OSScTask
+   and its display list are reused while the gfx thread is inside `send_dl`:
+   `DL_IN` at 78466, the overwriting post at 78473, `DL_OUT` at 78624 (158 ms).
+   That is a concurrent guest rewrite of the list the renderer is reading, not
+   just a bookkeeping error. The corrected run has no such overlap: the only
+   posts during its 78771→78831 `DL_IN`/`DL_OUT` window are audio.
 5. The undercount is the direct cause of the wrap: with the counter one low, the
    last legitimate completion decrements 0 → 65535.
 
@@ -195,6 +199,24 @@ counter is 101 exactly when a type-2 done was consumed and 4 when four retraces
 were consumed. The patch source is frozen as
 `out/frozen/m04-sp-drain-20261213/host/func_8012A400-fix-local.patch`.
 
+**Independent review (ECC `cpp-reviewer`).** Verdict: **CORRECT WITH CAVEAT**.
+The review confirmed from the generated code that `r24` is written only at
+`0x8012A458` and never clobbered before the store, that the exit values are
+exclusively 4 (four non-type-2) or 101 (one type-2; the loop cannot consume a
+second type-2), and that a queued type-2 implies `C >= 1`, so the subtract
+cannot underflow on the reachable path. It also confirmed the change touches
+only the one store and no message/SP/DP publication. For any production form it
+recommended: use the unsigned `MEM_HU` accessor; write only when a completion
+was drained; add an explicit underflow guard; tie the predicate to the pinned
+generated body and re-derive it through the recomp patch table on every
+regeneration. The verified artifact used the equivalent `MEM_H` read and an
+unconditional store of the unchanged value when no done was drained; both are
+bit-identical for the observed paths. The review also noted that the original
+zeroing may be an intentional frame-abandonment at the title cut; if so, the
+correct abandonment would also have to ignore the corresponding dones. The
+verified fix instead keeps the frames counted, which is safe but changes that
+downstream cadence by at most one frame.
+
 **Matched A/B** (same save `2713D2A6…`, same isolated folder, same runtime
 patches, same RT64 staged tree, same `--perf-single-pass=on
 --perf-idle-work=on --trace-transition=on --seconds=200`; only the local
@@ -206,17 +228,46 @@ accounting edit and the build-ID string differ):
 | corrected `F738106C…` | 4 retraces, 0 dones | **1** at `count=32` | **none** | overlay 2 at 80300, level 1 at 90005, `imode=0`, `dl_n` 4–30 to 200 s |
 
 Corrected run invariants: `RESULT: PASS`, `failures=0`, `forced=0`, `grace=0`,
-`APP_EXIT=clean`, on-card hash match; `wlr_n=0`, `wls_n>0`, `gpu_n=rs_n`,
-`prs_n=prd_n`, `scr_nz=1.000`, `fail=0`, `rtram=1 sp=1 vr=1 idl=1`. The drain's
-four retraces are still visible at 78660/78676/78693/78710 and the counter reads
-1 at 78720 — the correction changes only the discarded increment.
+`APP_EXIT=clean`, on-card hash match; **73 `TASK_ENQ` = 73 `TASK_DEQ` = 73
+`SP_GFX` = 73 `DP_GFX`**, `GSTATE` never exceeds 2 and never reads `0xFFFF`
+(the baseline window has 36 of each and two `0xFFFF` samples); `wlr_n=0`,
+`wls_n>0`, `gpu_n=rs_n`, `prs_n=prd_n`, `scr_nz=1.000`, `fail=0`,
+`rtram=1 sp=1 vr=1 idl=1`. The drain's four retraces are still visible at
+78660/78676/78693/78710 and the counter reads 1 at 78720 — the correction
+changes only the discarded increment.
 
 **What remains open:** a shippable form of the correction needs an owner decision
 on carrying a game-code `RECOMP_PATCH` (licensing/scope), or a renderer fast
 enough that the guest's four-message drain assumption holds. Single-pass stays
 **PARTIAL** and the full renderer stays the shippable baseline.
 
-## 9. Artifacts
+## 9. Acceptance and claim boundaries
+
+| Item | Baseline r11b | Corrected r12 |
+|---|---|---|
+| Launch / on-card identity / clean exit | PASS / match / clean | PASS / match / clean |
+| Explicit progression result | **FAIL** — overlay requested but never rendered; no level; `dl_n=0` from 79700 to the 200 s watchdog | **PASS** — game-select overlay at 80300, level 1 at 90005, `imode=0`, `m2d` toggles, `dl_n` 4–30 to 200 s |
+| One completion per accepted generation | balanced (36/36/36/36) | balanced (73/73/73/73) |
+| Outstanding count | wraps to `0xFFFF` | max 2, never wraps |
+| Audio / non-graphics RSP path | running until the guest stops submitting | running (`ucode` counts non-zero, `fail=0`) |
+| Native colour/depth writeback | not re-measured; `rtram=1` | `rtram=1`, native GPU `gpu_n=rs_n`, `ncopy` non-zero; **no GPU readback** |
+| Zero secondary scene submissions | `wlr_n=0`, `wls_n>0` | `wlr_n=0`, `wls_n>0`, `prd_n=prs_n` |
+| Visual / panel acceptance of this exact artifact | **NOT PERFORMED** | **NOT PERFORMED** — the HIL cannot capture a foreground application and the owner's panel was not used for this diagnostic |
+| Physical-controller response | not tested | not tested; the menu/level taps were HIL-injected A presses consumed by the guest |
+| Original speed | not achieved | not achieved (heavy level windows remain ~100 ms/DL) |
+| M04-T01 post-input freeze | not tested; remains open | not tested; remains open |
+
+The full-renderer control for this scenario remains the frozen r8 run
+(`m04-sp-trace-r8-full-20261213-1`, passed); no new full-renderer regression was
+run this session. The host build of both artifacts is clean (`-O2 -g`,
+NDEBUG), and the baseline rebuild reproduces the frozen hashes exactly.
+
+The baseline's "no level" result is established by the run's `[perf]` windows
+(`dl_n=0` from 79700 to the watchdog) and the absence of a post-title
+`TITLE_OVERLAY`/`level=1` marker, not by the trace dump alone: the ring filled
+at 8192 records and ends at 84165.
+
+## 10. Artifacts
 
 | Item | Value |
 |---|---|

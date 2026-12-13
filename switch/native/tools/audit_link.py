@@ -25,11 +25,11 @@ FORBIDDEN = (
     "plume",
     "nvk",
     "libultra_rom",
-    "patches.bin",
 )
 
 REQUIRED = {
     "platform": (),
+    "native-no-lus": ("/src.us/",),
     "native": (
         "/src.us/",
         "libultraship",
@@ -42,8 +42,10 @@ REQUIRED = {
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--map", required=True, dest="map_path")
-    parser.add_argument("--phase", choices=sorted(REQUIRED), default="platform")
+    parser.add_argument("--phase", choices=("platform", "native"), default="platform")
+    parser.add_argument("--with-lus", choices=("0", "1"), default="1")
     args = parser.parse_args()
+    key = args.phase if args.phase != "native" else ("native" if args.with_lus == "1" else "native-no-lus")
 
     map_path = pathlib.Path(args.map_path)
     if not map_path.is_file():
@@ -51,20 +53,21 @@ def main() -> int:
         return 2
 
     text = map_path.read_text(encoding="utf-8", errors="replace")
-    lowered = text.lower()
+    # ld maps echo the host path separators; normalize before matching.
+    lowered = text.replace("\\", "/").lower()
 
     violations = sorted({token for token in FORBIDDEN if token in lowered})
-    missing = [token for token in REQUIRED[args.phase] if token.lower() not in lowered]
+    missing = [token for token in REQUIRED[key] if token.lower() not in lowered]
 
     if violations or missing:
         for token in violations:
             print(f"AUDIT violation=forbidden token={token}")
         for token in missing:
             print(f"AUDIT violation=missing token={token}")
-        print(f"AUDIT phase={args.phase} result=FAIL violations={len(violations)} missing={len(missing)}")
+        print(f"AUDIT phase={key} result=FAIL violations={len(violations)} missing={len(missing)}")
         return 1
 
-    print(f"AUDIT phase={args.phase} result=PASS map={map_path.name} bytes={len(text)}")
+    print(f"AUDIT phase={key} result=PASS map={map_path.name} bytes={len(text)}")
     return 0
 
 

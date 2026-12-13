@@ -40,11 +40,11 @@ int sssv_native_platform_init(const SssvNativeBootOptions* options) {
     return 0;
 }
 
-void sssv_native_platform_log(const char* fmt, const char* arg) {
+void sssv_native_platform_log(const char* message, const char* arg) {
     if (arg != NULL) {
-        printf(fmt, arg);
+        printf("%s: %s\n", message, arg);
     } else {
-        printf("%s", fmt);
+        printf("%s\n", message);
     }
     fflush(stdout);
 }
@@ -63,7 +63,9 @@ void sssv_native_platform_shutdown(void) {
 }
 
 void sssv_native_request_exit(void) {
-    /* libnx exits the application when main returns; this is the explicit hook
-       for the game's quit path once it is wired. */
+    /* Tear down through the normal path first: appletExit() never returns, so
+       skipping these would lose the clean APP_EXIT marker, the stdio flush and
+       the netloader restore performed by the shutdown. */
+    sssv_native_platform_shutdown();
     appletExit();
 }

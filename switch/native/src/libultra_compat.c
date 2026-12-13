@@ -34,6 +34,8 @@ typedef struct {
 } SssvNativeThreadSlot;
 
 static SssvNativeThreadSlot g_threads[SSSVNX_MAX_THREADS];
+static Mutex g_threadMutex;
+static int g_threadMutexReady = 0;
 static OSMesgQueue g_schedulerCmdQ;
 static OSMesg g_schedulerCmdMessages[8];
 static u8 g_contChannels = 1;
@@ -119,6 +121,30 @@ OSMesgQueue* osScGetCmdQ(OSSched* sc) {
     return &g_schedulerCmdQ;
 }
 
+static void thread_table_lock(void) {
+    if (!g_threadMutexReady) {
+        mutexInit(&g_threadMutex);
+        g_threadMutexReady = 1;
+    }
+    mutexLock(&g_threadMutex);
+}
+
+static void thread_table_unlock(void) {
+    mutexUnlock(&g_threadMutex);
+}
+
+/* OSPriority is 0..255 with larger = more important; libnx uses 0x2C..0x3F
+   with larger = less important. Scale into the window instead of clamping,
+   so audio, graphics and idle threads keep their relative order. */
+static int map_priority(OSPri p) {
+    if (p < 0) {
+        p = 0;
+    } else if (p > OS_PRIORITY_MAX) {
+        p = OS_PRIORITY_MAX;
+    }
+    return 0x2C + (int)(((OS_PRIORITY_MAX - p) * (0x3F - 0x2C)) / (OS_PRIORITY_MAX + 1));
+}
+
 static SssvNativeThreadSlot* find_thread(OSThread* t) {
     for (int i = 0; i < SSSVNX_MAX_THREADS; ++i) {
         if (g_threads[i].used && g_threads[i].thread == t) {
@@ -131,6 +157,12 @@ static SssvNativeThreadSlot* find_thread(OSThread* t) {
 void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void* sp, OSPri p) {
     (void)sp;
 
+    if (t != NULL) {
+        t->priority = p;
+        t->id = id;
+    }
+
+    thread_table_lock();
     SssvNativeThreadSlot* slot = find_thread(t);
     if (slot == NULL) {
         for (int i = 0; i < SSSVNX_MAX_THREADS; ++i) {
@@ -143,19 +175,17 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
         }
     }
     if (slot == NULL) {
+        thread_table_unlock();
         printf("SSSV_NATIVE_FATAL thread_table_full id=%d\n", (int)id);
         fflush(stdout);
         appletExit();
     }
 
-    /* libnx priority range is 0x2C..0x3F (higher value = lower priority). The
-       N64 priority is inverted and clamped into that window. */
-    int prio = 0x2C + (int)((OS_PRIORITY_MAX - (p < 0 ? 0 : (p > OS_PRIORITY_MAX ? OS_PRIORITY_MAX : p))) / 8);
-    if (prio > 0x3F) {
-        prio = 0x3F;
-    }
-
-    Result rc = threadCreate(&slot->handle, entry, arg, NULL, 0x10000, prio, -2);
+    /* NOTE: libnx owns this stack and the Thread handle; the game never exits
+       its threads today, so the handle is not closed. Revisit when the native
+       game loop owns thread shutdown. */
+    Result rc = threadCreate(&slot->handle, entry, arg, NULL, 0x10000, map_priority(p), -2);
+    thread_table_unlock();
     if (R_FAILED(rc)) {
         printf("SSSV_NATIVE_FATAL threadCreate id=%d rc=0x%x\n", (int)id, (unsigned)rc);
         fflush(stdout);
@@ -164,13 +194,16 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
 }
 
 void osStartThread(OSThread* t) {
+    thread_table_lock();
     SssvNativeThreadSlot* slot = find_thread(t);
     if (slot == NULL) {
+        thread_table_unlock();
         printf("SSSV_NATIVE_FATAL osStartThread unknown thread\n");
         fflush(stdout);
         appletExit();
     }
     Result rc = threadStart(&slot->handle);
+    thread_table_unlock();
     if (R_FAILED(rc)) {
         printf("SSSV_NATIVE_FATAL threadStart rc=0x%x\n", (unsigned)rc);
         fflush(stdout);
@@ -179,13 +212,13 @@ void osStartThread(OSThread* t) {
 }
 
 void osSetThreadPri(OSThread* t, OSPri p) {
+    thread_table_lock();
     SssvNativeThreadSlot* slot = find_thread(t);
-    if (slot == NULL) {
-        return;
+    if (slot != NULL) {
+        if (t != NULL) {
+            t->priority = p;
+        }
+        svcSetThreadPriority(threadGetHandle(&slot->handle), map_priority(p));
     }
-    int prio = 0x2C + (int)((OS_PRIORITY_MAX - (p < 0 ? 0 : (p > OS_PRIORITY_MAX ? OS_PRIORITY_MAX : p))) / 8);
-    if (prio > 0x3F) {
-        prio = 0x3F;
-    }
-    svcSetThreadPriority(threadGetHandle(&slot->handle), prio);
+    thread_table_unlock();
 }

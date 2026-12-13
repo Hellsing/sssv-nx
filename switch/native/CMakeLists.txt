@@ -94,7 +94,6 @@ set(SSSVNX_GAME_INCLUDES
     "${SSSVNX_SSSV_SRC}"
     "${SSSVNX_SSSV_SRC}/include"
     "${SSSVNX_SSSV_SRC}/include/2.0I"
-    "${SSSVNX_SSSV_SRC}/include/2.0"
     "${SSSVNX_SSSV_SRC}/src.us"
     "${SSSVNX_SSSV_SRC}/src.us/libultra/audio"
 )
@@ -112,6 +111,7 @@ set(SSSVNX_GAME_OPTIONS
     -Wno-error=implicit-function-declaration
     -Wno-error=implicit-int
     -Wno-unused-parameter
+    -Wall
 )
 
 function(sssvnx_configure_game_target target)
@@ -148,6 +148,9 @@ target_include_directories(sssvnx_libultra_compat PRIVATE
     "${DEVKITPRO}/libnx/include"
     "${DEVKITPRO}/portlibs/switch/include"
 )
+
+# The game SDK dir ships its own stdarg.h (IDO macro form). It must be searched
+# after newlib so <stdio.h> can see __gnuc_va_list.
 target_compile_options(sssvnx_libultra_compat PRIVATE
     -idirafter "${SSSVNX_SSSV_SRC}/include/2.0I"
     -idirafter "${SSSVNX_SSSV_SRC}/include"
@@ -190,6 +193,11 @@ if(SSSVNX_NATIVE_LUS)
     target_sources(sssvnx-native PRIVATE src/lus_platform.cpp)
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_WITH_LIBULTRASHIP=1)
     target_link_libraries(sssvnx-native PRIVATE libultraship)
+    # libultraship also defines osVirtualToPhysical (os_vm.cpp) with a 64-bit
+    # return. The game's SDK header types it u32, and the project wrapper must
+    # stay the fail-closed implementation. Rename libultraship's copy so exactly
+    # one strong symbol exists at link time.
+    target_compile_definitions(libultraship PRIVATE osVirtualToPhysical=lus_osVirtualToPhysical)
 endif()
 
 if(SSSVNX_NATIVE_LINK_GAME)
@@ -204,6 +212,7 @@ add_custom_command(TARGET sssvnx-native POST_BUILD
             "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/audit_link.py"
             --map "${CMAKE_BINARY_DIR}/sssvnx-native.map"
             --phase "${SSSVNX_AUDIT_PHASE}"
+            --with-lus "$<IF:$<BOOL:${SSSVNX_NATIVE_LUS}>,1,0>"
     COMMENT "Auditing native link map (${SSSVNX_AUDIT_PHASE})"
     VERBATIM
 )

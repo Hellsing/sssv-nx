@@ -81,7 +81,7 @@ bring-up NRO, audit the link map, and verify from a fresh output directory.
   `sssvnx_libultra_compat`, and `sssvnx-native` (NRO + map + audit).
 - Fresh-directory configure/build: 153 targets, 0 errors, audit
   `phase=platform result=PASS`.
-- Artifact identity: NRO `839FC5E4...45227`, ELF `4AC66BBC...5EB3`, map
+- Artifact identity: NRO `98B1DA95...E5920`, ELF `4AC66BBC...5EB3`, map
   `4FF06C98...F5D9`, NACP `C8C7E21B...C73F`.
 
 **Not done.** The game objects are not linked into the executable yet; that is

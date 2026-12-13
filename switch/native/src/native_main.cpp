@@ -52,6 +52,7 @@ int main(int argc, char** argv) {
     options.rom_path = "sdmc:/switch/sssv/rom.z64";
     options.asset_dir = "sdmc:/switch/sssv/data";
     options.seconds = 5;
+    int allow_platform_only = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (strncmp(argv[i], "--seconds=", 10) == 0) {
@@ -60,6 +61,10 @@ int main(int argc, char** argv) {
             options.rom_path = argv[i] + 6;
         } else if (strncmp(argv[i], "--assets=", 9) == 0) {
             options.asset_dir = argv[i] + 9;
+        } else if (strcmp(argv[i], "--platform-checkpoint") == 0) {
+            /* Explicit opt-in: the image has no game linked, so a PASS only
+               means the platform booted. Production runs must not set this. */
+            allow_platform_only = 1;
         }
     }
 
@@ -86,21 +91,34 @@ int main(int argc, char** argv) {
     fflush(stdout);
 
     int rc = 0;
+    int frames_run = 0;
     if (has_game) {
         if (sssv_native_game_boot() != 0) {
             rc = 1;
         } else {
             for (int frame = 0; frame < options.seconds * 60; ++frame) {
-                if (sssv_native_game_run_frame != NULL && sssv_native_game_run_frame() != 0) {
+                if (sssv_native_game_run_frame == NULL) {
+                    break;
+                }
+                ++frames_run;
+                if (sssv_native_game_run_frame() != 0) {
                     break;
                 }
                 svcSleepThread(16666666ULL); /* ~60 Hz pacing for the checkpoint */
             }
         }
     } else {
-        /* No game objects linked yet: hold the platform checkpoint bounded so
-           the run has a defined end and a clean exit. */
         svcSleepThread((u64)options.seconds * 1000000000ULL);
+    }
+
+    if (rc == 0 && frames_run == 0 && !allow_platform_only) {
+        printf("SSSV_NATIVE_RESULT FAIL reason=not-wired frames=0\n");
+        fflush(stdout);
+#if defined(SSSVNX_WITH_LIBULTRASHIP)
+        sssv_native_lus_shutdown();
+#endif
+        sssv_native_platform_shutdown();
+        return 1;
     }
 
 #if defined(SSSVNX_WITH_LIBULTRASHIP)

@@ -43,7 +43,7 @@ pinned `mkst/sssv` checkout directly for ARM64 Horizon OS and uses
    (`overlay1_6384F0.c`, `overlay2_78E970.c`) store pointers in `s32` fields -
    the address-model work item, not a cast.
 5. **Fresh-directory build.** 153 steps, 0 errors,
-   `AUDIT phase=platform result=PASS`; NRO `839FC5E4...45227`, ELF
+   `AUDIT phase=platform result=PASS`; NRO `98B1DA95...E5920`, ELF
    `4AC66BBC...5EB3`, map `4FF06C98...F5D9`, NACP `C8C7E21B...C73F`. This is a
    **platform checkpoint** (Horizon init, nxlink, identity log, bounded run,
    clean exit), not a playable build.

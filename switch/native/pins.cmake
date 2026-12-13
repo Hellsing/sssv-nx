@@ -19,8 +19,7 @@ function(sssvnx_verify_git_pin label path expected)
     endif()
     find_package(Git QUIET)
     if(NOT GIT_EXECUTABLE)
-        message(WARNING "${label}: git not found, cannot verify pin ${expected}")
-        return()
+        message(FATAL_ERROR "${label}: git not found, cannot verify pin ${expected}")
     endif()
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" -C "${path}" rev-parse HEAD
@@ -41,5 +40,19 @@ function(sssvnx_verify_git_pin label path expected)
             "Check out the pinned revision or override the corresponding "
             "${label}_PIN cache variable deliberately.")
     endif()
-    message(STATUS "${label}: ${actual}")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${path}" status --porcelain --untracked-files=no
+        OUTPUT_VARIABLE dirty
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE rc
+    )
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "${label}: git status failed in ${path}")
+    endif()
+    if(NOT dirty STREQUAL "")
+        message(FATAL_ERROR
+            "${label}: checkout has tracked modifications; refusing to build "
+            "a different revision than the pin.\n${dirty}")
+    endif()
+    message(STATUS "${label}: ${actual} (clean)")
 endfunction()

@@ -153,20 +153,22 @@ cmake --build out/native/build-fresh-20261213
 Result: `153` build steps, 0 errors, 144 game objects archived, audit line:
 
 ```
-AUDIT phase=platform result=PASS map=sssvnx-native.map bytes=465335
+AUDIT phase=platform result=PASS map=sssvnx-native.map bytes=465401
 ```
 
 Artifact identity:
 
 | Item | SHA-256 |
 |---|---|
-| `sssvnx-native.nro` | `839FC5E4191C994305B0B86AD0C0D2B3A76C83F50CDDF7342223D9F0BAC45227` |
-| `sssvnx-native.elf` | `4AC66BBCE05A4B1507CF0768933204431BE43BE2510C083334F6687999F95EB3` |
-| `sssvnx-native.map` | `4FF06C98240A947067E42DD7830B8E78085C230C91D276D8764A0C80245CF5D9` |
+| `sssvnx-native.nro` | `98B1DA95AFF02220D9C44FCDEEA9DBA43B78C25BEE269026B6114743A89E5920` |
+| `sssvnx-native.elf` | `F8D0DDE9459E838C8884C3046AB5D7A1E83C233FD2314E587D144985C657BF04` |
+| `sssvnx-native.map` | `BF31C662F21A24FA64E023CFDC1D8B16910A0CC81BE783863B9F2134AF75B577` |
 | `sssvnx-native.nacp` | `C8C7E21B54E7403E553DB19F34BBA26108CFC2D3BE7BF3BBF9FA8157E6CBC73F` |
 
 This image is a **platform checkpoint**: it initializes Horizon, opens nxlink,
-logs the pinned identities, holds a bounded run and exits cleanly. It does not
+logs the pinned identities, holds a bounded run and exits cleanly. A PASS requires
+the explicit --platform-checkpoint argument; without it the image reports
+SSSV_NATIVE_RESULT FAIL reason=not-wired frames=0. It does not
 link the game (`SSSVNX_NATIVE_LINK_GAME=OFF`) and does not initialize
 libultraship. Console execution is **NOT PERFORMED**.
 
@@ -238,3 +240,31 @@ cannot be compiled or run, and N05/N07/N08 stay blocked behind it.
    `SYSTEM_DEFAULT` performance mode before the first console run.
 4. N05: per-command F3DEX/Sprite2D verification and the title/Level 1
    checkpoint through the production target.
+
+## 10. Independent code review and disposition (2026-12-13)
+
+The new route code was reviewed read-only by the `cpp-reviewer` specialist.
+Findings acted on before the recorded build:
+
+| Severity | Finding | Disposition |
+|---|---|---|
+| CRITICAL | `osVirtualToPhysical` would collide with libultraship's `os_vm.cpp` definition, and the 64-bit variant would silently truncate | libultraship's copy is renamed (`osVirtualToPhysical=lus_osVirtualToPhysical`) so the project's fail-closed 32-bit implementation is the only strong symbol. Verified at configure level; **not link-tested until N03** |
+| HIGH | N64 priority 0..255 was clamped, collapsing all threads to one libnx priority | scaled into 0x2C..0x3F |
+| HIGH | thread table mutated without synchronization | libnx `Mutex` around lookup/insert/priority |
+| HIGH | a build with no game linked still printed `RESULT PASS` | `frames_run` is counted; a PASS now requires frames > 0, or the explicit `--platform-checkpoint` opt-in used by the platform image |
+| MEDIUM | audit `phase=native` required libultraship even when `LUS=OFF` | audit takes `--with-lus`; native-without-lus requires only game objects |
+| MEDIUM | pin check accepted a dirty checkout and only warned on missing git | `git status --porcelain --untracked-files=no` must be empty; missing git is fatal |
+| MEDIUM | `platform_switch.c` forwarded a caller format string | fixed to `%s: %s` |
+| MEDIUM | `appletExit()` skipped clean shutdown | shutdown runs first |
+| MEDIUM | map audit matched `/src.us/` with forward slashes only; `patches.bin` is dead | separators normalized, dead token removed. Symbol-level ELF scanning is still **not implemented**; the guard is map-text only |
+| LOW | `include/2.0` is a file, not a directory | removed from the include list |
+| LOW | thread stack/handle leak | recorded as a follow-up; the native game loop must own thread shutdown |
+| LOW | `-Wall` was not applied although the comment claimed warnings stay visible | `-Wall` added to the game target |
+
+The reviewer's `-idirafter` finding was investigated: removing the pair breaks
+the compat translation unit (`__gnuc_va_list` from newlib's `stdio.h`), so the
+pair stays. CMake's flag form for it is accepted as long as the build remains
+green; the exact emitted form should be re-checked if CMake is upgraded.
+
+Two findings remain open and are recorded rather than papered over: ELF-level
+symbol scanning in the audit, and thread handle lifetime.

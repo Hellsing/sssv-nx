@@ -50,8 +50,9 @@ set(CMAKE_LINKER       "${SSSVNX_DKP_BIN}/aarch64-none-elf-ld.exe")
 
 set(SSSVNX_TARGET_FLAGS "-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft")
 
-set(CMAKE_C_FLAGS_INIT   "${SSSVNX_TARGET_FLAGS} -fPIE -ffunction-sections -fdata-sections")
-set(CMAKE_CXX_FLAGS_INIT "${SSSVNX_TARGET_FLAGS} -fPIE -ffunction-sections -fdata-sections")
+set(SSSVNX_NEWLIB_FLAGS "-D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE")
+set(CMAKE_C_FLAGS_INIT   "${SSSVNX_TARGET_FLAGS} ${SSSVNX_NEWLIB_FLAGS} -fPIE -ffunction-sections -fdata-sections")
+set(CMAKE_CXX_FLAGS_INIT "${SSSVNX_TARGET_FLAGS} ${SSSVNX_NEWLIB_FLAGS} -fPIE -ffunction-sections -fdata-sections")
 set(CMAKE_ASM_FLAGS_INIT "${SSSVNX_TARGET_FLAGS} -fPIE")
 # NOTE: no CMAKE_EXE_LINKER_FLAGS_INIT here. Every executable target in this
 # tree adds -specs=${NX_ROOT}/switch.specs itself. Passing -specs twice makes
@@ -62,6 +63,13 @@ set(CMAKE_FIND_ROOT_PATH
     "${DEVKITPRO}/devkitA64"
     "${DEVKITPRO}/libnx"
     "${DEVKITPRO}/portlibs/switch"
+)
+# devkitPro portlibs install their config packages under
+# <prefix>/lib/cmake/<name>; config-mode find_package needs the prefix itself.
+set(CMAKE_PREFIX_PATH
+    "${DEVKITPRO}/portlibs/switch"
+    "${DEVKITPRO}/libnx"
+    ${CMAKE_PREFIX_PATH}
 )
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

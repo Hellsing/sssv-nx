@@ -41,15 +41,15 @@ function(sssvnx_verify_git_pin label path expected)
             "${label}_PIN cache variable deliberately.")
     endif()
     execute_process(
-        COMMAND "${GIT_EXECUTABLE}" -C "${path}" status --porcelain --untracked-files=no
-        OUTPUT_VARIABLE dirty
-        OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND "${GIT_EXECUTABLE}" -C "${path}" diff --ignore-cr-at-eol --quiet
         RESULT_VARIABLE rc
     )
     if(NOT rc EQUAL 0)
-        message(FATAL_ERROR "${label}: git status failed in ${path}")
-    endif()
-    if(NOT dirty STREQUAL "")
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" -C "${path}" status --porcelain --untracked-files=no
+            OUTPUT_VARIABLE dirty
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
         message(FATAL_ERROR
             "${label}: checkout has tracked modifications; refusing to build "
             "a different revision than the pin.\n${dirty}")

@@ -189,6 +189,14 @@ if(SSSVNX_NATIVE_LUS)
     # TCC/StormLib and dlopen-style loading the port does not use.
     set(ENABLE_SCRIPTING OFF CACHE BOOL "" FORCE)
     set(INCLUDE_MPQ_SUPPORT OFF CACHE BOOL "" FORCE)
+    # libzip (fetched by libultraship) uses memcpy_s unconditionally; newlib on
+    # Horizon has no Annex K. Force-include the bounds-checked shim for the
+    # whole dependency tree created below.
+    # Cross-compiled check_function_exists passes any implicitly-declared
+    # symbol because the try-compile links nothing. clonefile is macOS-only.
+    set(HAVE_CLONEFILE 0 CACHE INTERNAL "clonefile is not available on Horizon" FORCE)
+    set(HAVE_FICLONERANGE 0 CACHE INTERNAL "FICLONERANGE is not available on Horizon" FORCE)
+    add_compile_options(-include "${CMAKE_CURRENT_LIST_DIR}/compat/annex_k.h")
     add_subdirectory("${SSSVNX_LIBULTRASHIP_SRC}" lus EXCLUDE_FROM_ALL)
     target_sources(sssvnx-native PRIVATE src/lus_platform.cpp)
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_WITH_LIBULTRASHIP=1)

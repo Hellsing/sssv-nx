@@ -388,9 +388,26 @@ Requested set (owner-gated; installing devkitPro packages is approval-gated):
 dkp-pacman -S switch-sdl2 switch-sdl2_net switch-zlib switch-libpng switch-glad
 ```
 
-`switch-mesa` may be needed for the SDL OpenGL fallback. Record the exact
-`pacman -Q` versions here when installed; the 2026-12-10 baseline archive
-(`out/dkp-packages.txt`, 173 packages) must be updated in the same change.
+**Installed 2026-12-13 with owner approval:** `switch-sdl2 2.28.5-4`,
+`switch-sdl2_net 2.0.1-3`, `switch-zlib 1.3.1-1`, `switch-libpng 1.6.48-1`,
+`switch-glad 0.1.27-1`, plus `switch-mesa 20.1.0-5` and
+`switch-libdrm_nouveau 1.0.1-2` as dependencies. `pacman -Q` must be added to
+`out/dkp-packages.txt` in the next provenance update.
+
+**New boundary after the install:** configure now reaches libultraship and
+fetches its dependencies, but stops at libultraship's own
+`cmake/dependencies/patches/imgui-fixes-and-config.patch` ("patch does not
+apply"), and the uam symbol-rename step needs `sh` from
+`C:\devkitPro\msys2\usr\bin` on PATH. Two newlib compatibility gaps were fixed
+in the project and are recorded below. The libultraship target is therefore
+**not yet built**.
+
+Project-side compatibility added while bringing the dependency tree up:
+`-D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE` in the toolchain (spdlog's
+`fileno`/`*_unlocked`), and `switch/native/compat/annex_k.h` force-included for
+libzip (`memcpy_s`, `strncpy_s`, `strerror_s`, `strerrorlen_s`). The
+cross-compiled `check_function_exists(clonefile)` false positive is pinned off
+in `switch/native/CMakeLists.txt`.
 
 ### 10.4 Verification commands used 2026-12-13
 

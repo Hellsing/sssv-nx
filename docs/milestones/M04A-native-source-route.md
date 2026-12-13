@@ -35,8 +35,8 @@ records stay valid for their artifact.
 |---|---|---|---|
 | N01 | Pins, licence audit, reference checkpoint, governance | - | **DONE (host)** |
 | N02 | `NintendoSwitch` toolchain, native build target, fresh-dir build, link audit | N01 | **DONE (host, platform image)** |
-| N03 | libultraship-nx platform boot (Context, lifecycle/window, Fast3D/deko3d, ControlDeck, audio, config/CVars, shader cache, file APIs, ImGui, ResourceManager) | N02 + `switch-sdl2` | **BLOCKED (owner authorization)** |
-| N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** |
+| N03 | libultraship-nx platform boot (Context, lifecycle/window, Fast3D/deko3d, ControlDeck, audio, config/CVars, shader cache, file APIs, ImGui, ResourceManager) | N02 + `switch-sdl2` | **DONE (host)** - builds and links; console run NOT PERFORMED |
+| N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; 579/637 DL data segments are the N05 boundary |
 | N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | `PENDING` |
 | N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | `PENDING` |
 | N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` |
@@ -95,14 +95,19 @@ the N04 boundary. The image is a platform checkpoint, not a playable build.
 ControlDeck, PCM audio, config/CVars, uam shader compiler + DKSH cache, file
 APIs, ImGui and `ResourceManager`. Isolated config/cache/save paths.
 
-**State.** **BLOCKED.** `libultraship-nx` requires `switch-sdl2`
-(`find_package(SDL2 REQUIRED)` in `cmake/dependencies/switch.cmake`), which is
-not installed. Configure output is recorded verbatim in the migration record
-§5. Installing devkitPro packages is an approval-gated, system-wide action.
+**State. DONE (host), console run NOT PERFORMED.** The owner installed the
+portlibs, the ImGui CRLF/autocrlf defect was root-caused and repaired without
+touching either pin, and the platform image now builds from an empty directory,
+reconfigures and rebuilds in place. Record and evidence:
+[migration record](../m04a/native-source-route.md) §11.1-§11.5.
 
-**Bootstrap written, not compiled.** `switch/native/src/lus_platform.cpp`
-follows the pinned Shipwright-NX staged init. It is excluded from the build
-until the dependency exists.
+Artifacts: NRO `9F06CF11...BC51`, ELF `0E9CC200...7024`, map `385EE587...BA7C`,
+NACP `C8C7E21B...C73F`; `AUDIT phase=platform result=PASS`. ELF is AArch64 DYN
+and contains `GfxRenderingAPIDeko3d`, `uam::init/compile`, `sssv_native_lus_*`
+and `Ship::Context` init entry points.
+
+**Not done.** No console boot of this image, so `Ship::Context` init is not
+proven on hardware. That belongs to N08.
 
 ---
 
@@ -112,16 +117,26 @@ until the dependency exists.
 segments, overlay loading and the ROM/asset pipeline, then link the game into
 the production executable.
 
-**Measured starting point.**
+**Measured now (2026-12-13, session 2).**
 
-- 144/146 game code files compile for ARM64 (record §3.2).
-- 2 fail on 32-bit pointer-in-integer storage:
-  `overlay1_6384F0.c` (`func_8013328C(0x801...)`) and `overlay2_78E970.c`
-  (`s32 x = &global`). These are the address-model work item; no casts are
-  papered over.
-- 637 data files include ROM-derived `.inc.c` segments produced by the decomp's
-  asset pipeline. They are built locally from the user's own US 1.0 ROM and
-  never committed.
+- 144/146 game code files compile for ARM64; `entrypoint.c` is the only MIPS
+  assembly and is replaced by `switch/native/src/game_glue.cpp`.
+- The 637 data segments have a reproducible local extraction:
+  `switch/native/tools/stage_game_data.py` (ROM XXH3-64 verified, splat
+  0.40.1 / spimdisasm 1.40.3, two passes + `fixup_tlut.py`) produces 1,857
+  `.inc.c` fragments and leaves the pin clean.
+- **579 of 637** data segments embed `(u32)&symbol` inside static `Gfx`
+  initializers. That is the N05 address-token/translation boundary; the link
+  now measures it at configure time and fails closed.
+- `overlay1_6384F0.c:970` and `overlay2_78E970.c:17` are traced: the first is
+  an opaque audio-source identity token compared against `Sound.object` (s32,
+  `structs.h:1080`), the second a 32-bit N64 address token table consumed only
+  by an empty stub. Neither is a dereferenceable pointer; the fix is an
+  explicit token type applied through the same disposable staging mechanism
+  used for ImGui (designed, not yet implemented).
+- libultraship provides no N64 scheduler (`osCreateScheduler` / `osScAddClient`
+  / `osScGetCmdQ` / `osSpTaskStartGo`), so thread 6 has no work source yet.
+  This is the next boundary after the display-list tokens.
 
 ---
 

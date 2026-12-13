@@ -14,12 +14,15 @@
  * boot site; it is verified by the first build after the dependency gate.
  */
 
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include <switch.h>
-
+/* libultraship's libultra/types.h typedefs s64/u64 as long long, while libnx's
+   switch/types.h typedefs them as int64_t/uint64_t (long on LP64). Including
+   both conflicts, and this file needs nothing from libnx, so it does not
+   include <switch.h>. */
 #include <libultraship/libultraship.h>
 #include <ship/Context.h>
 #include <fast/Fast3dWindow.h>

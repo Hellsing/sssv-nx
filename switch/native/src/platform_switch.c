@@ -11,6 +11,30 @@
 
 #include "platform.h"
 
+/*
+ * Newlib platform entropy hook.
+ *
+ * newlib's arc4random()/arc4random_buf() call getentropy(), which calls the
+ * platform-supplied _getentropy_r(). devkitA64's libc ships the getentropy
+ * wrapper but no _getentropy_r for Horizon, so any consumer of arc4random (here
+ * libzip's zip_random_unix.c, reached from libultraship's archive support)
+ * fails at link time with "undefined reference to _getentropy_r".
+ *
+ * Horizon has a kernel CSPRNG; randomGet() fills the buffer without any clock,
+ * file or device dependency. getentropy()'s contract caps the request at 256
+ * bytes; reject anything larger instead of silently returning weak data.
+ */
+struct _reent;
+
+int _getentropy_r(struct _reent* reent, void* buf, size_t size) {
+    (void)reent;
+    if (buf == NULL || size == 0 || size > 256) {
+        return -1;
+    }
+    randomGet(buf, size);
+    return 0;
+}
+
 static int g_initialized = 0;
 
 int sssv_native_platform_init(const SssvNativeBootOptions* options) {

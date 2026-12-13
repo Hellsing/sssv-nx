@@ -25,6 +25,10 @@ void sssv_native_request_exit(void);
 int sssv_native_lus_init(void);
 void sssv_native_lus_shutdown(void);
 
+/* Implemented in libultra_compat.c. Closes libnx thread handles only for
+   threads that signalled completion within a bounded wait. */
+void sssv_native_threads_shutdown(void);
+
 /* Weak hook implemented by the game glue once the address model and data
    pipeline are wired (N04). The bring-up image has no definition. */
 int sssv_native_game_boot(void);

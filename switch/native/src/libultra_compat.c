@@ -31,6 +31,7 @@ typedef struct {
     OSThread* thread;
     Thread handle;
     int used;
+    int started;
 } SssvNativeThreadSlot;
 
 static SssvNativeThreadSlot g_threads[SSSVNX_MAX_THREADS];
@@ -164,14 +165,23 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
 
     thread_table_lock();
     SssvNativeThreadSlot* slot = find_thread(t);
-    if (slot == NULL) {
-        for (int i = 0; i < SSSVNX_MAX_THREADS; ++i) {
-            if (!g_threads[i].used) {
-                slot = &g_threads[i];
-                slot->used = 1;
-                slot->thread = t;
-                break;
-            }
+    if (slot != NULL) {
+        /* The pinned SSSV code creates each OSThread exactly once (thread1,
+           thread6, thread7, thread9 and the audio manager). Re-creating one
+           would leak the libnx stack and handle and race the table; fail closed
+           rather than silently corrupt thread ownership. */
+        thread_table_unlock();
+        printf("SSSV_NATIVE_FATAL thread_recreate id=%d\n", (int)id);
+        fflush(stdout);
+        appletExit();
+    }
+    for (int i = 0; i < SSSVNX_MAX_THREADS; ++i) {
+        if (!g_threads[i].used) {
+            slot = &g_threads[i];
+            slot->used = 1;
+            slot->started = 0;
+            slot->thread = t;
+            break;
         }
     }
     if (slot == NULL) {
@@ -181,9 +191,8 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
         appletExit();
     }
 
-    /* NOTE: libnx owns this stack and the Thread handle; the game never exits
-       its threads today, so the handle is not closed. Revisit when the native
-       game loop owns thread shutdown. */
+    /* libnx owns the stack and the Thread handle. The handle is closed only
+       after the thread has actually exited (sssv_native_threads_shutdown). */
     Result rc = threadCreate(&slot->handle, entry, arg, NULL, 0x10000, map_priority(p), -2);
     thread_table_unlock();
     if (R_FAILED(rc)) {
@@ -203,6 +212,9 @@ void osStartThread(OSThread* t) {
         appletExit();
     }
     Result rc = threadStart(&slot->handle);
+    if (R_SUCCEEDED(rc)) {
+        slot->started = 1;
+    }
     thread_table_unlock();
     if (R_FAILED(rc)) {
         printf("SSSV_NATIVE_FATAL threadStart rc=0x%x\n", (unsigned)rc);
@@ -211,14 +223,69 @@ void osStartThread(OSThread* t) {
     }
 }
 
+/*
+ * N64 semantics: a NULL OSThread* means "the calling thread". thread1.c:65
+ * calls osSetThreadPri(NULL, OS_PRIORITY_IDLE) to drop the boot thread to idle
+ * so the game threads run; the previous implementation did nothing, which kept
+ * thread 1 at its original priority.
+ *
+ * libnx has no threadGetHandle(Thread*): the raw handle lives in Thread.handle,
+ * and the calling thread's handle comes from threadGetCurHandle().
+ */
 void osSetThreadPri(OSThread* t, OSPri p) {
-    thread_table_lock();
-    SssvNativeThreadSlot* slot = find_thread(t);
-    if (slot != NULL) {
-        if (t != NULL) {
-            t->priority = p;
+    const u32 prio = (u32)map_priority(p);
+    Handle handle;
+
+    if (t == NULL) {
+        handle = threadGetCurHandle();
+    } else {
+        thread_table_lock();
+        SssvNativeThreadSlot* slot = find_thread(t);
+        if (slot == NULL) {
+            thread_table_unlock();
+            printf("SSSV_NATIVE_FATAL osSetThreadPri unknown thread\n");
+            fflush(stdout);
+            appletExit();
         }
-        svcSetThreadPriority(threadGetHandle(&slot->handle), map_priority(p));
+        t->priority = p;
+        handle = slot->handle.handle;
+        thread_table_unlock();
     }
-    thread_table_unlock();
+
+    Result rc = svcSetThreadPriority(handle, prio);
+    if (R_FAILED(rc)) {
+        /* Not fatal: a thread that has already exited rejects the change. */
+        printf("SSSV_NATIVE_WARN osSetThreadPri prio=%d rc=0x%x\n", (int)prio, (unsigned)rc);
+        fflush(stdout);
+    }
+}
+
+/*
+ * Bounded thread teardown for a clean native exit.
+ *
+ * A running thread whose stack is freed by threadClose() would resume on freed
+ * memory, so only threads that signal completion within the timeout are closed.
+ * The game's worker threads run until the process exits; those handles and
+ * stacks stay owned by libnx and are reclaimed by process teardown.
+ */
+#define SSSVNX_THREAD_JOIN_TIMEOUT_NS 250000000ULL /* 250 ms */
+
+void sssv_native_threads_shutdown(void) {
+    for (int i = 0; i < SSSVNX_MAX_THREADS; ++i) {
+        if (!g_threads[i].used || !g_threads[i].started) {
+            continue;
+        }
+        s32 index = 0;
+        Result rc = svcWaitSynchronization(&index, &g_threads[i].handle.handle, 1,
+                                           SSSVNX_THREAD_JOIN_TIMEOUT_NS);
+        if (R_SUCCEEDED(rc)) {
+            threadClose(&g_threads[i].handle);
+            g_threads[i].used = 0;
+            g_threads[i].started = 0;
+            g_threads[i].thread = NULL;
+        } else {
+            printf("SSSV_NATIVE_THREAD still-running slot=%d rc=0x%x\n", i, (unsigned)rc);
+            fflush(stdout);
+        }
+    }
 }

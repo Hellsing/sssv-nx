@@ -268,3 +268,216 @@ green; the exact emitted form should be re-checked if CMake is upgraded.
 
 Two findings remain open and are recorded rather than papered over: ELF-level
 symbol scanning in the audit, and thread handle lifetime.
+
+## 11. N03 completion and N04 boundary (2026-12-13, session 2)
+
+Baseline: HEAD `28ddc50`, clean tree. Pins re-verified clean:
+`mkst/sssv` `1ed404c`, `libultraship-nx` `90af8e5`. The owner-authorized
+portlibs are present (`switch-sdl2 2.28.5-4`, `switch-sdl2_net 2.0.1-3`,
+`switch-zlib 1.3.1-1`, `switch-libpng 1.6.48-1`, `switch-glad 0.1.27-1`,
+`switch-mesa 20.1.0-5`, `switch-libdrm_nouveau 1.0.1-2`, `deko3d 0.5.0-1`,
+`uam 1.1.0-2`), so N03 is no longer blocked on authorization.
+
+### 11.1 The ImGui patch: actual Windows cause
+
+`libultraship-nx` has no `.gitattributes`, so the host's global
+`core.autocrlf=true` (`file:C:/Program Files/Git/etc/gitconfig`) materialises
+its patch as CRLF in the worktree:
+
+| Object | Bytes | CR/LF | SHA-256 |
+|---|---|---|---|
+| Git blob `HEAD:cmake/dependencies/patches/imgui-fixes-and-config.patch` (`git cat-file blob`) | 5033 | 0 / 112 | `DBFC9D146C849A594C444BC4244F23DD631806BCC2AB79762AA8631E7458BFA8` |
+| Worktree file | 5145 | 112 / 112 | `9F3F01B0F197AA761A84D9D49F26ABCB052283049AC5E8F88A563581ADA96E80` |
+
+`git ls-files --eol` reports the patch as `i/lf w/crlf attr/` (no attribute).
+The fetched ImGui tree is exactly the pin
+`4806a1924ff6181180bf5e4b8b79ab4394118875` (`v1.91.9b-docking`; `common.cmake`
+states `GIT_TAG v1.91.9b-docking`, no override) and its four patch targets are
+`i/lf w/lf attr/text`, because ImGui's own `.gitattributes` declares
+`* text=auto` / `*.cpp text` / `*.h text` / `*.txt text`.
+
+`git apply` matches context bytes exactly, so the CRLF patch fails against LF
+targets. Captured with stderr (the CMake helper hides it with `ERROR_QUIET`):
+
+```
+git apply --check            -> exit 1: patch failed: backends/imgui_impl_metal.mm:18
+                                          backends/imgui_impl_sdl2.cpp:845
+                                          docs/CHANGELOG.txt:355
+                                          imconfig.h:110
+git apply --reverse --check  -> exit 1: same four files
+git apply --check <canonical LF blob>                -> exit 0
+git apply --check --ignore-whitespace <CRLF worktree> -> exit 0
+```
+
+The last two lines prove EOL alone is the difference. The independent host test
+was right: a CRLF patch against LF targets is the failure. `git-patch.cmake`
+then runs `git reset --hard` on the reused checkout before failing again, which
+is why the reused FetchContent tree could never recover.
+
+**Repair (build-scoped, both pins preserved).**
+`switch/native/tools/stage_imgui.py` reads the canonical bytes out of the Git
+object database (immune to worktree conversion), verifies the published
+SHA-256, checks out ImGui at the pinned commit in a build-owned directory,
+applies the patch explicitly, and verifies the result (reverse check, exactly
+four modified files, content markers). `switch/native/CMakeLists.txt` then sets
+`FETCHCONTENT_SOURCE_DIR_IMGUI`, so libultraship never runs its own patch step.
+The script never resets a dirty tree, refuses a pin mismatch or tracked
+modification in libultraship, and is idempotent (`staged tree already carries
+the canonical patch`). Manifest: `out/native/deps/imgui-staged/manifest.json`.
+
+### 11.2 Toolchain environment
+
+CMake/Ninja are not on the default PATH (they live under the Visual Studio 18
+BuildTools CMake extensions), and the default PATH has **no `sh` or `awk`** and
+an Embarcadero `grep`. `switch/native/tools/build_native.ps1` composes, for the
+configure and Ninja processes:
+
+```
+C:\Program Files\Git\cmd                  (Git for Windows; MSYS2 git reports
+                                           every CRLF file as modified)
+<VS BuildTools>\...\CMake\CMake\bin
+<VS BuildTools>\...\CMake\Ninja
+C:\devkitPro\msys2\usr\bin                (GNU sh/awk/grep)
+C:\devkitPro\tools\bin
+C:\devkitPro\devkitA64\bin
+```
+
+Resolved and recorded: `sh -> C:\devkitPro\msys2\usr\bin\sh.exe`
+(GNU bash 5.3.20), `awk -> ...\awk.exe` (GNU Awk 5.4.2),
+`grep -> ...\grep.exe` (GNU grep 3.12). CMake fails configure with
+`SSSVNX_REQUIRE_MSYS2_TOOLS` if they do not resolve there.
+
+### 11.3 uam symbol isolation verified
+
+libultraship's `switch.cmake` pipeline (`ld -r --whole-archive`, `nm | awk |
+grep | awk`, `objcopy --redefine-syms`) ran as generated, no quoting fix was
+needed:
+
+| Check | Result |
+|---|---|
+| `uam_all.o` / `uam_local.o` | 5,136,536 / 5,154,472 B |
+| `uam_rename.txt` | 3,578 entries, 317,086 B |
+| renamed private symbols in `uam_private` | 3,578 (`uamp_*`) |
+| public `uam::` API retained | 3 (`init`, `compile`, `shutdown`) |
+| defined globals neither renamed nor `uam::` | **0** |
+
+### 11.4 Defects found and fixed while bringing libultraship up
+
+| Defect | Effect | Fix |
+|---|---|---|
+| `__SWITCH__` was never defined for the dependency subtree | libultraship's whole Switch port compiled out: `gfx_deko3d.cpp` empty, `Fast3dWindow` would not select deko3d | `add_compile_definitions(__SWITCH__)` in `switch/CMakeLists.txt` |
+| `switch-sdl2` headers resolve `<SDL2/SDL.h>`, but `SDL2::SDL2` only contributes `<prefix>/include/SDL2` | libultraship would not compile | directory-scoped `include_directories(<portlibs>/include)` |
+| `interpreter.cpp` includes `<dlfcn.h>` unconditionally | no such header on Horizon | existing `switch/compat/dlfcn.h`; extended with `Dl_info`/`dladdr` (fail closed) |
+| `src/fast/Fast3dWindow.cpp` needs `<deko3d.h>` | not found | directory-scoped `<libnx>/include`, plus `<libnx>/lib` link path |
+| prism's `CMakeLists.txt` does `set(CMAKE_CXX_FLAGS "-Wno-narrowing")`, dropping `-fPIE` | non-PIC const data emitted relative relocations into `.rodata`; libnx `-z text` failed with "read-only segment has dynamic relocations" | `POSITION_INDEPENDENT_CODE ON` for the `prism` target |
+| `imgui_impl_opengl3.cpp` and `Fast3dWindow.cpp` reference glad | undefined `glad_gl*` | link `switch-glad` (`libglad.a`) |
+| `lus_platform.cpp` included `<switch.h>` before libultraship | `s64`/`u64` typedef conflict (`int64_t` vs `long long`) | removed the unused libnx include |
+| libzip -> newlib `arc4random` -> `getentropy` -> `_getentropy_r` | undefined reference | `_getentropy_r` added in `platform_switch.c` using libnx `randomGet` |
+| `osSetThreadPri` called `threadGetHandle(Thread*)`, which libnx does not have, with a `Handle*` | implicit declaration; priority never applied | `slot->handle.handle`; `threadGetCurHandle()` for `NULL` (thread1.c:65 idles itself); result checked |
+| thread handle/stack lifetime undocumented | leak on re-create; unsafe close | re-create fails closed; `sssv_native_threads_shutdown()` closes only threads that signalled completion within 250 ms |
+| link audit matched `nvk` inside deko3d's legitimate `NvKind` | false failure | boundary-aware patterns for `rt64`/`plume`/`nvk`; long tokens unchanged |
+
+### 11.5 N03 proof
+
+```
+switch/native/tools/build_native.ps1 -Fresh -NoBuild -BuildDir out/native/build-n03 \
+  -Seed <existing imgui clone>
+switch/native/tools/build_native.ps1 -NoConfigure -BuildDir out/native/build-n03
+switch/native/tools/build_native.ps1              -BuildDir out/native/build-n03   # reconfigure + build, same dir
+```
+
+Fresh configure from an empty directory: 100.6 s, `Configuring done`,
+`Generating done`. Full build in a second empty directory
+(`out/native/build-n03-final`): **627 steps, 0 errors**, including libultraship
++ ImGui + SDL2 + glad + deko3d + uam + libzip + spdlog + prism + monocypher +
+`lus_platform.cpp`; `AUDIT phase=platform result=PASS`. Reconfigure and rebuild
+in the same directory: `AUDIT phase=platform result=PASS`, exit 0.
+
+Authoritative artifacts (final fresh directory):
+
+| Artifact | SHA-256 |
+|---|---|
+| `sssvnx-native.nro` | `9E573D22C4398188E48F5973BD0889D4062B3EA56230CF8AC5E10129B2C37A7E` |
+| `sssvnx-native.elf` | `4105334D39F21CE2870EFACEC38CA70769BBE2722CA6658086190DF568867FBB` |
+
+The earlier `out/native/build-n03` directory (NRO
+`9F06CF1193DE9FF34175DF59E36987B15561441B7200FB38B12F17DF9D3CBC51`, ELF
+`0E9CC2004D8D994466EB69F6BA75D54C4616C853D54F143317D9B482D9BB7024`, map
+`385EE5875C9DE9CCE2A70DF7FDEEC324F54B895EB5363A57A23921631796BA7C`, NACP
+`C8C7E21B54E7403E553DB19F34BBA26108CFC2D3BE7BF3BBF9FA8157E6CBC73F`) was built
+from the same sources through an incremental reconfigure; it differs only by the
+embedded build-directory paths.
+
+ELF: `ELF64`, `DYN (Position-Independent Executable)`, `Machine: AArch64`.
+Symbols present: `Fast::GfxRenderingAPIDeko3d::*`, `uam::init(bool)`,
+`uam::compile(uam::Stage, char const*)`, `sssv_native_lus_init/shutdown`,
+`Ship::Context::CreateUninitializedInstance/InitConfiguration/InitControlDeck`.
+`osVirtualToPhysical` has no reference in the platform image, so the
+single-binding check is deferred to the native-phase link (it is asserted by
+construction via `-DosVirtualToPhysical=lus_osVirtualToPhysical` on
+libultraship).
+
+### 11.6 N04: measured state
+
+**Data pipeline (reproducible).** `switch/native/tools/stage_game_data.py`
+verifies the ROM (8,388,608 B, XXH3-64 `912a068aadb0d0c5`), stages
+`baserom.us.z64` in the out-of-tree checkout, runs splat `0.40.1` /
+spimdisasm `1.40.3` twice with `fixup_tlut.py` between (the decomp Makefile's
+exact sequence), and confirms the pinned checkout stays tracked-clean. Result:
+**1,857** `src.us/data/inc/*.inc.c` fragments. The venv is project-local
+(`out/native/tools/venv-splat310`); `pygfxd` has no wheel for Python 3.15, so
+3.10 is used.
+
+**Game code.** 146 code files: 144 compile, `entrypoint.c` is the only MIPS
+assembly (`#pragma GLOBAL_ASM` of the N64 IPL entry) and is replaced by
+`switch/native/src/game_glue.cpp`, which calls the game's real boot
+`func_80125950` (`osInitialize` -> `clear_framebuffer` -> `init2`).
+
+**The N05 boundary, measured.** Of 637 data segments, **579 embed
+`(u32)&symbol` inside static `Gfx` initializers** (`gsSPDisplayList`,
+`gsSPVertex`, `gsDPLoadTextureBlock`, ...). On a 64-bit PIE that is not a
+constant, so they cannot compile, and the truncated host pointer is not the
+original N64 VRAM address either. This is the display-list address-token and
+translation work (N05), not a cast. `SSSVNX_NATIVE_LINK_GAME=ON` now measures
+this at configure time and **fails closed**:
+
+```
+-- SSSV native: 579 of 637 data segments carry N64 display-list address tokens (N05)
+CMake Error: SSSVNX_NATIVE_LINK_GAME=ON cannot complete yet: 579 of 637 ...
+```
+
+**The two pointer-in-s32 translation units, traced.**
+
+* `overlay2_78E970.c:17` `s32 D_803B5764_7C6E14[1] = {D_803B5750_7C6E00};`
+  is a 32-bit **N64 address token** table. Its only consumer is
+  `empty_8037D32C_78E9DC` (`overlay2_6A6500.c:260`), an empty stub; the value is
+  never dereferenced. The correct fixed-width initializer is the constant VRAM
+  token (`0x803B5750`), which the symbol name already encodes.
+* `overlay1_6384F0.c:970` `func_8013328C(0x2C23, ...)`: `func_8013328C` takes
+  `void *object`, passes it to `get_sound_by_object_and_id(s32 arg0)`
+  (`audiomgr.c:903`), which compares it with `Sound.object`, an `s32` at
+  offset `0x28` (`structs.h:1080`). `newSnd.object = object;`
+  (`audiomgr.c:1277`) truncates. The value is an **opaque audio-source
+  identity token**, never a dereferenceable pointer. Pointer callers
+  (`kangaroo.c`, `rabbit.c`, `sfx.c`) pass object addresses through the same
+  boundary.
+
+Both resolutions need the explicit token type and a source edit at the
+boundary. The pinned checkout must stay clean, so this is the same
+disposable-staged-copy mechanism used for ImGui; it is designed but **not yet
+implemented**. No cast was papered over and no data was silently dropped.
+
+**Scheduler gap (N05).** libultraship does not provide `osCreateScheduler`,
+`osScAddClient`, `osScGetCmdQ` or `osSpTaskStartGo`; the project stub returns an
+empty queue, so thread 6 has no retrace/work messages and no graphics task is
+submitted. This is the next hard boundary after the display-list tokens.
+
+### 11.7 Not performed
+
+* No hardware run. The regular build does not yet produce a runnable game
+  (N05 display-list tokens + scheduler), so the HIL path in the task is not
+  reachable. Status: **NOT PERFORMED**, blocker N05.
+* `osVirtualToPhysical` single-binding check: **NOT PERFORMED** (no reference in
+  the platform image; deferred to the native-phase link).
+* N06 frame ownership: the frozen Recompile oracle is unchanged and the native
+  design is not yet exercised. **NOT PERFORMED**.

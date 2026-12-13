@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.20)
 
 project(SSSVRecompiledNX LANGUAGES C CXX)
 
+# Platform identity. devkitPro's own platform module puts __SWITCH__ on the
+# compile line; this project's minimal module does not, and the legacy targets
+# added it per target. libultraship-nx gates its entire Switch port on it
+# (gfx_deko3d, Fast3dWindow's deko3d backend selection, SwitchImpl), so state it
+# once for the whole tree. Per-target definitions remain harmless duplicates.
+add_compile_definitions(__SWITCH__)
+
 if(NOT DEFINED DEVKITPRO)
     message(FATAL_ERROR "DEVKITPRO must point at the devkitPro root")
 endif()

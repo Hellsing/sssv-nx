@@ -376,38 +376,46 @@ archive; all libultra services come from libultraship, libnx or project code.
 
 ### 10.3 Switch portlibs needed by libultraship-nx
 
-`C:\devkitPro\portlibs\switch` currently contains only `bin`. The pinned
-libultraship-nx's Switch dependency file requires SDL2 first
-(`find_package(SDL2 REQUIRED)`), then its CMake fetches ImGui, spdlog,
-tinyxml2, libzip, nlohmann_json, stb, prism, monocypher and ThreadPool. `uam`
-and `deko3d` are installed; `switch-sdl2` is not.
+**Installed 2026-12-13 with owner approval** and re-verified this session:
+`switch-sdl2 2.28.5-4`, `switch-sdl2_net 2.0.1-3`, `switch-zlib 1.3.1-1`,
+`switch-libpng 1.6.48-1`, `switch-glad 0.1.27-1`, plus `switch-mesa 20.1.0-5`
+and `switch-libdrm_nouveau 1.0.1-2` as dependencies. Already present:
+`deko3d 0.5.0-1`, `uam 1.1.0-2`, `libzstd 1.6.0-1`. Record
+`out/dkp-packages.txt` from `pacman -Q` at the next provenance update.
 
-Requested set (owner-gated; installing devkitPro packages is approval-gated):
+libultraship's CMake fetches ImGui, spdlog, tinyxml2, libzip, nlohmann_json,
+stb, prism, monocypher and ThreadPool itself.
 
-```
-dkp-pacman -S switch-sdl2 switch-sdl2_net switch-zlib switch-libpng switch-glad
-```
+**ImGui pin and patch (verified 2026-12-13).** `common.cmake` declares
+`GIT_TAG v1.91.9b-docking` with no override; the fetched tree is exactly
+`4806a1924ff6181180bf5e4b8b79ab4394118875`. The canonical patch blob is
+`DBFC9D146C849A594C444BC4244F23DD631806BCC2AB79762AA8631E7458BFA8`
+(5033 B, LF only). This host's global `core.autocrlf=true` plus the absence of
+`.gitattributes` in libultraship-nx materialises it as CRLF
+(`9F3F01B0F197AA761A84D9D49F26ABCB052283049AC5E8F88A563581ADA96E80`,
+5145 B, 112 CR), and `git apply` then fails on all four LF targets. The build
+extracts the canonical blob with `git cat-file blob`, stages ImGui at the pin in
+`out/native/deps/imgui-staged`, applies and verifies it
+(`switch/native/tools/stage_imgui.py`), and points CMake at it with
+`FETCHCONTENT_SOURCE_DIR_IMGUI`. Neither pin is modified.
 
-**Installed 2026-12-13 with owner approval:** `switch-sdl2 2.28.5-4`,
-`switch-sdl2_net 2.0.1-3`, `switch-zlib 1.3.1-1`, `switch-libpng 1.6.48-1`,
-`switch-glad 0.1.27-1`, plus `switch-mesa 20.1.0-5` and
-`switch-libdrm_nouveau 1.0.1-2` as dependencies. `pacman -Q` must be added to
-`out/dkp-packages.txt` in the next provenance update.
+**Data segments.** `switch/native/tools/stage_game_data.py` reproduces the
+decomp extraction (splat 0.40.1 + spimdisasm 1.40.3, two passes with
+`fixup_tlut.py`) from the ROM, whose XXH3-64 is `912a068aadb0d0c5`
+(8,388,608 B). Output: 1,857 `src.us/data/inc/*.inc.c`, gitignored in the
+out-of-tree checkout, which stays tracked-clean.
 
-**New boundary after the install:** configure now reaches libultraship and
-fetches its dependencies, but stops at libultraship's own
-`cmake/dependencies/patches/imgui-fixes-and-config.patch` ("patch does not
-apply"), and the uam symbol-rename step needs `sh` from
-`C:\devkitPro\msys2\usr\bin` on PATH. Two newlib compatibility gaps were fixed
-in the project and are recorded below. The libultraship target is therefore
-**not yet built**.
+**Measured boundary.** 579 of 637 data segments embed `(u32)&symbol` inside
+static `Gfx` initializers, which is not a constant for a 64-bit PIE. They are
+the N05 display-list address-token work; the native link measures the count at
+configure time and fails closed.
 
-Project-side compatibility added while bringing the dependency tree up:
-`-D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE` in the toolchain (spdlog's
-`fileno`/`*_unlocked`), and `switch/native/compat/annex_k.h` force-included for
-libzip (`memcpy_s`, `strncpy_s`, `strerror_s`, `strerrorlen_s`). The
-cross-compiled `check_function_exists(clonefile)` false positive is pinned off
-in `switch/native/CMakeLists.txt`.
+**Toolchain additions recorded this session:** `-D_POSIX_C_SOURCE=200809L
+-D_GNU_SOURCE` in the toolchain (spdlog), `switch/native/compat/annex_k.h`
+force-included for libzip, `switch/compat/dlfcn.h` extended with
+`Dl_info`/`dladdr`, `_getentropy_r` in `platform_switch.c` (libnx `randomGet`),
+`__SWITCH__` stated once for the whole tree, and `POSITION_INDEPENDENT_CODE ON`
+for prism (its CMake replaces `CMAKE_CXX_FLAGS` and drops `-fPIE`).
 
 ### 10.4 Verification commands used 2026-12-13
 

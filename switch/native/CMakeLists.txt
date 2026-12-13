@@ -49,6 +49,10 @@ endif()
 # -----------------------------------------------------------------------------
 file(GLOB_RECURSE SSSVNX_SSSV_ALL_SOURCES CONFIGURE_DEPENDS
     "${SSSVNX_SSSV_SRC}/src.us/*.c")
+# data/inc/*.inc.c are include fragments consumed by the data/*.c translation
+# units, not translation units themselves. The glob matches them because of the
+# .c suffix; compiling one directly produces thousands of syntax errors.
+list(FILTER SSSVNX_SSSV_ALL_SOURCES EXCLUDE REGEX "/src\\.us/data/inc/")
 
 set(SSSVNX_SSSV_AUDIO_SOURCES
     "${SSSVNX_SSSV_SRC}/src.us/core/audiomgr.c"
@@ -94,6 +98,7 @@ set(SSSVNX_GAME_INCLUDES
     "${SSSVNX_SSSV_SRC}"
     "${SSSVNX_SSSV_SRC}/include"
     "${SSSVNX_SSSV_SRC}/include/2.0I"
+    "${SSSVNX_SSSV_SRC}/include/2.0I/PR"
     "${SSSVNX_SSSV_SRC}/src.us"
     "${SSSVNX_SSSV_SRC}/src.us/libultra/audio"
 )
@@ -123,6 +128,84 @@ endfunction()
 
 add_library(sssvnx_game STATIC ${SSSVNX_SSSV_ALL_SOURCES})
 sssvnx_configure_game_target(sssvnx_game)
+
+# -----------------------------------------------------------------------------
+# N04: game link sources
+#
+# The data segments are ROM-derived .inc.c files produced locally by the decomp
+# asset pipeline (tools/stage_game_data.py); the audio managers and the two
+# address-model translation units are needed for a complete link. entrypoint.c
+# is excluded because it is the only MIPS assembly in the tree (the N64 boot
+# entry, which the native boot replaces).
+# -----------------------------------------------------------------------------
+set(SSSVNX_GAME_LINK_SOURCES
+    ${SSSVNX_SSSV_DATA_SOURCES}
+    ${SSSVNX_SSSV_AUDIO_SOURCES}
+    ${SSSVNX_SSSV_ADDRESS_MODEL_SOURCES}
+)
+if(SSSVNX_NATIVE_LINK_GAME)
+    foreach(src IN LISTS SSSVNX_GAME_LINK_SOURCES)
+        if(NOT EXISTS "${src}")
+            message(FATAL_ERROR
+                "SSSVNX_NATIVE_LINK_GAME=ON needs ${src}, which the pinned "
+                "checkout does not carry. Run switch/native/tools/stage_game_data.py "
+                "first (docs/m04a/native-source-route.md N04).")
+        endif()
+    endforeach()
+
+    # -------------------------------------------------------------------------
+    # N05 boundary, measured at configure time.
+    #
+    # A static Gfx array whose initializer uses gsSPDisplayList/gsSPVertex/...
+    # embeds (u32)&symbol. On a 64-bit PIE that is not a constant, so the file
+    # cannot compile; and the truncated host pointer is not the original N64
+    # VRAM address either. These segments must carry the original 32-bit address
+    # tokens and be translated to libultraship's F3DGfx stream (N05). The count
+    # is measured rather than assumed, and the link fails closed instead of
+    # silently dropping data.
+    # -------------------------------------------------------------------------
+    set(_sssvnx_dl_data "")
+    foreach(src IN LISTS SSSVNX_SSSV_DATA_SOURCES)
+        file(STRINGS "${src}" _hits REGEX
+            "gs(SPDisplayList|SPBranchList|SPVertex|SPMatrix|DPLoadTextureBlock|DPSetTextureImage|DPLoadTLUT)")
+        if(_hits)
+            list(APPEND _sssvnx_dl_data "${src}")
+        endif()
+    endforeach()
+    list(LENGTH _sssvnx_dl_data _sssvnx_dl_count)
+    message(STATUS "SSSV native: ${_sssvnx_dl_count} of ${SSSVNX_SSSV_DATA_COUNT} "
+                   "data segments carry N64 display-list address tokens (N05)")
+
+    option(SSSVNX_NATIVE_DEFER_DL_DATA
+        "Exclude the N05 display-list data segments and link the remaining game sources (incomplete build)"
+        OFF)
+
+    if(_sssvnx_dl_count GREATER 0 AND NOT SSSVNX_NATIVE_DEFER_DL_DATA)
+        message(FATAL_ERROR
+            "SSSVNX_NATIVE_LINK_GAME=ON cannot complete yet: "
+            "${_sssvnx_dl_count} of ${SSSVNX_SSSV_DATA_COUNT} data segments embed "
+            "(u32)&symbol inside static display-list initializers. That is the "
+            "N05 address-token/translation boundary, not a cast to paper over.\n"
+            "Options:\n"
+            "  * implement N05 and remove this guard, or\n"
+            "  * -DSSSVNX_NATIVE_DEFER_DL_DATA=ON to link the remaining sources "
+            "and measure the undefined-symbol closure (the result is not a "
+            "runnable game).")
+    endif()
+
+    set(_kept "")
+    foreach(src IN LISTS SSSVNX_GAME_LINK_SOURCES)
+        if(src IN_LIST _sssvnx_dl_data)
+            # deferred to N05
+        else()
+            list(APPEND _kept "${src}")
+        endif()
+    endforeach()
+    target_sources(sssvnx_game PRIVATE ${_kept})
+    list(LENGTH _kept _link_count)
+    message(STATUS "SSSV native: game link adds ${_link_count} sources "
+                   "(data, audio, address model)")
+endif()
 
 if(SSSVNX_NATIVE_BUILD_ADDRESS_MODEL_PROBE)
     add_library(sssvnx_game_address_model OBJECT ${SSSVNX_SSSV_ADDRESS_MODEL_SOURCES})
@@ -184,9 +267,128 @@ if(SSSVNX_NATIVE_LUS)
     if(NOT EXISTS "${SSSVNX_LIBULTRASHIP_SRC}/CMakeLists.txt")
         message(FATAL_ERROR "SSSVNX_LIBULTRASHIP_SRC is not a libultraship checkout: ${SSSVNX_LIBULTRASHIP_SRC}")
     endif()
+
+    # -------------------------------------------------------------------------
+    # Build-tool resolution guard.
+    #
+    # libultraship's Switch dependency file (cmake/dependencies/switch.cmake)
+    # renames uam's private Mesa symbols with a shell pipeline:
+    #     sh -c "nm ... | awk ... | grep ... | awk ... > uam_rename.txt"
+    # On this host a non-GNU grep (Embarcadero) is earlier on the default PATH
+    # and sh/awk are absent entirely, so the pipeline silently produces an empty
+    # rename file and objcopy then leaves the private symbols unrenamed. The
+    # resolve step is only correct with the devkitPro MSYS2 coreutils.
+    #
+    # This guard is scoped to the native build: it checks the configure
+    # environment and prints the exact tools the build will use. The same PATH
+    # must be present for the Ninja process (switch/native/tools/build_native.ps1
+    # does that and is the recorded evidence path).
+    # -------------------------------------------------------------------------
+    set(SSSVNX_MSYS2_BIN "${DEVKITPRO}/msys2/usr/bin")
+    find_package(Git REQUIRED)
+    option(SSSVNX_REQUIRE_MSYS2_TOOLS
+        "Fail configure unless sh/awk/grep resolve to the devkitPro MSYS2 tools" ON)
+    set(_sssvnx_missing_tools "")
+    foreach(_tool IN ITEMS sh awk grep)
+        unset(SSSVNX_${_tool}_EXECUTABLE CACHE)
+        find_program(SSSVNX_${_tool}_EXECUTABLE NAMES ${_tool} NO_CMAKE_FIND_ROOT_PATH)
+        if(NOT SSSVNX_${_tool}_EXECUTABLE)
+            string(APPEND _sssvnx_missing_tools " ${_tool}(not-found)")
+        else()
+            file(TO_CMAKE_PATH "${SSSVNX_${_tool}_EXECUTABLE}" _tool_cmake)
+            string(FIND "${_tool_cmake}" "${SSSVNX_MSYS2_BIN}/" _tool_pos)
+            if(NOT _tool_pos EQUAL 0)
+                string(APPEND _sssvnx_missing_tools
+                    " ${_tool}(${SSSVNX_${_tool}_EXECUTABLE})")
+            endif()
+        endif()
+    endforeach()
+    if(_sssvnx_missing_tools AND SSSVNX_REQUIRE_MSYS2_TOOLS)
+        message(FATAL_ERROR
+            "The native build needs GNU sh, awk and grep from "
+            "${SSSVNX_MSYS2_BIN}.\n"
+            "Not resolved there:${_sssvnx_missing_tools}\n"
+            "Run the configure through switch/native/tools/build_native.ps1, or "
+            "prepend ${SSSVNX_MSYS2_BIN} to PATH yourself. Set "
+            "-DSSSVNX_REQUIRE_MSYS2_TOOLS=OFF only for a deliberate probe.")
+    endif()
+    message(STATUS "SSSV native: sh=${SSSVNX_sh_EXECUTABLE}")
+    message(STATUS "SSSV native: awk=${SSSVNX_awk_EXECUTABLE}")
+    message(STATUS "SSSV native: grep=${SSSVNX_grep_EXECUTABLE}")
+
+    # -------------------------------------------------------------------------
+    # ImGui staging (see tools/stage_imgui.py).
+    #
+    # libultraship declares ImGui as FetchContent with PATCH_COMMAND running
+    # git-patch.cmake on cmake/dependencies/patches/imgui-fixes-and-config.patch.
+    # On Windows with core.autocrlf=true that patch is CRLF in the worktree while
+    # the pinned ImGui tree is LF, so git apply fails on all four files and the
+    # helper's reset path discards the checkout before failing again.
+    #
+    # The staging step extracts the canonical patch from the Git object database
+    # (published SHA-256 dbfc9d14...), checks out ImGui at the pinned commit in a
+    # disposable build-owned directory, applies the patch explicitly and verifies
+    # the result. FETCHCONTENT_SOURCE_DIR_IMGUI then makes libultraship use it
+    # without running its own patch step. Neither pinned checkout is modified.
+    # -------------------------------------------------------------------------
+    option(SSSVNX_STAGE_IMGUI
+        "Stage the pinned ImGui with the canonical libultraship patch before configuring it" ON)
+    set(SSSVNX_IMGUI_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/imgui-staged"
+        CACHE PATH "Build-owned directory holding the staged ImGui source")
+    set(SSSVNX_IMGUI_SEED "" CACHE PATH
+        "Optional existing ImGui clone to hardlink the staged clone from (avoids a network fetch)")
+    if(SSSVNX_STAGE_IMGUI)
+        set(_sssvnx_stage_args
+            --git "${GIT_EXECUTABLE}"
+            --lus "${SSSVNX_LIBULTRASHIP_SRC}"
+            --stage "${SSSVNX_IMGUI_STAGE_DIR}"
+            --lus-pin "${SSSVNX_LUS_PIN}")
+        if(SSSVNX_IMGUI_SEED)
+            list(APPEND _sssvnx_stage_args --seed "${SSSVNX_IMGUI_SEED}")
+        endif()
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_imgui.py"
+                    ${_sssvnx_stage_args}
+            RESULT_VARIABLE _sssvnx_stage_rc
+            OUTPUT_VARIABLE _sssvnx_stage_out
+            ERROR_VARIABLE _sssvnx_stage_err
+        )
+        if(NOT _sssvnx_stage_rc EQUAL 0)
+            message(FATAL_ERROR "ImGui staging failed (rc=${_sssvnx_stage_rc}):\n"
+                "${_sssvnx_stage_out}\n${_sssvnx_stage_err}")
+        endif()
+        string(STRIP "${_sssvnx_stage_out}" _sssvnx_stage_out)
+        message(STATUS "${_sssvnx_stage_out}")
+        set(FETCHCONTENT_SOURCE_DIR_IMGUI "${SSSVNX_IMGUI_STAGE_DIR}/imgui-src"
+            CACHE PATH "Pinned ImGui source staged with the canonical patch" FORCE)
+    endif()
+
     # Fast3D backend selection, ControlDeck, config/CVars, audio, ImGui and the
     # DKSH cache are libultraship's. Scripting/MPQ stay off; they need
     # TCC/StormLib and dlopen-style loading the port does not use.
+    #
+    # Two host headers are needed by libultraship's own sources and are supplied
+    # by project include paths, not by its CMake:
+    #   * switch-sdl2 ships <SDL2/SDL.h>, but the imported SDL2::SDL2 target only
+    #     contributes <prefix>/include/SDL2, so the parent <prefix>/include must
+    #     be searched as well.
+    #   * src/fast/interpreter.cpp includes <dlfcn.h> unconditionally even though
+    #     it never calls dlopen; Horizon has no dynamic loader, so the existing
+    #     project shim in switch/compat/dlfcn.h is used (same one the legacy
+    #     Recompile target uses).
+    # Both are directory-scoped so they apply only to the dependency subtree
+    # added below, and neither modifies the pinned checkout.
+    include_directories(
+        "${DEVKITPRO}/portlibs/switch/include"
+        "${DEVKITPRO}/libnx/include"
+        "${CMAKE_CURRENT_LIST_DIR}/../compat"
+    )
+    # libultraship links libdeko3d and the portlibs by bare name; both live under
+    # the devkitPro prefixes. Scoped to this subtree.
+    link_directories(
+        "${DEVKITPRO}/libnx/lib"
+        "${DEVKITPRO}/portlibs/switch/lib"
+    )
     set(ENABLE_SCRIPTING OFF CACHE BOOL "" FORCE)
     set(INCLUDE_MPQ_SUPPORT OFF CACHE BOOL "" FORCE)
     # libzip (fetched by libultraship) uses memcpy_s unconditionally; newlib on
@@ -198,9 +400,24 @@ if(SSSVNX_NATIVE_LUS)
     set(HAVE_FICLONERANGE 0 CACHE INTERNAL "FICLONERANGE is not available on Horizon" FORCE)
     add_compile_options(-include "${CMAKE_CURRENT_LIST_DIR}/compat/annex_k.h")
     add_subdirectory("${SSSVNX_LIBULTRASHIP_SRC}" lus EXCLUDE_FROM_ALL)
+
+    # prism's own CMakeLists does set(CMAKE_CXX_FLAGS "-Wno-narrowing"), which
+    # replaces the toolchain's flags for its directory and drops -fPIE. Non-PIC
+    # C++ emits const objects with relocations into .rodata, and libnx's
+    # `-z text` then rejects the link with "read-only segment has dynamic
+    # relocations". Restore position independence on that target only.
+    if(TARGET prism)
+        set_target_properties(prism PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    endif()
     target_sources(sssvnx-native PRIVATE src/lus_platform.cpp)
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_WITH_LIBULTRASHIP=1)
     target_link_libraries(sssvnx-native PRIVATE libultraship)
+    # libultraship always defines ENABLE_OPENGL outside iOS. Fast3dWindow then
+    # constructs GfxRenderingAPIOGL even on Switch (the default window backend is
+    # FAST3D_SDL_DEKO3D, so the GL path is not taken), and ImGui's OpenGL3 backend
+    # also references the loader. switch-glad supplies those symbols and links
+    # cleanly under libnx's `-z text`.
+    target_link_libraries(sssvnx-native PRIVATE glad)
     # libultraship also defines osVirtualToPhysical (os_vm.cpp) with a 64-bit
     # return. The game's SDK header types it u32, and the project wrapper must
     # stay the fail-closed implementation. Rename libultraship's copy so exactly
@@ -210,6 +427,7 @@ endif()
 
 if(SSSVNX_NATIVE_LINK_GAME)
     target_link_libraries(sssvnx-native PRIVATE sssvnx_game)
+    target_sources(sssvnx-native PRIVATE src/game_glue.cpp)
     set(SSSVNX_AUDIT_PHASE native)
 else()
     set(SSSVNX_AUDIT_PHASE platform)

@@ -35,6 +35,28 @@ static inline const char* dlerror(void) {
     return "dynamic loading is unavailable on Horizon";
 }
 
+/* dladdr is used by libultraship's Fast::IsValidResolvedAddress to decide
+   whether a guest pointer resolves inside a loaded module. Horizon homebrew
+   has no dynamic symbol table, so no address resolves; returning 0 is the
+   correct fail-closed answer and keeps the caller on its slow path. */
+typedef struct {
+    const char* dli_fname;
+    void* dli_fbase;
+    const char* dli_sname;
+    void* dli_saddr;
+} Dl_info;
+
+static inline int dladdr(const void* addr, Dl_info* info) {
+    (void)addr;
+    if (info != 0) {
+        info->dli_fname = 0;
+        info->dli_fbase = 0;
+        info->dli_sname = 0;
+        info->dli_saddr = 0;
+    }
+    return 0;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import sys
 
 FORBIDDEN = (
@@ -21,10 +22,17 @@ FORBIDDEN = (
     "librecomp",
     "ultramodern",
     "n64modernruntime",
-    "rt64",
-    "plume",
-    "nvk",
     "libultra_rom",
+)
+
+# Short names need boundaries. A bare substring match on "nvk" also matches
+# deko3d's legitimate NvKind enum in dk::detail::MemBlock::getGpuAddrForImage, and
+# a bare "rt64" matches any symbol ending in "port64". These patterns still catch
+# the real artifacts (nvk_device.c, libnvk.so, /nvk/, librt64.a, rt64_*, plume_*).
+FORBIDDEN_PATTERNS = (
+    ("rt64", re.compile(r"librt64|(?<![a-z0-9])rt64(?![a-z0-9])")),
+    ("plume", re.compile(r"(?<![a-z0-9])plume(?![a-z0-9])")),
+    ("nvk", re.compile(r"libnvk|(?<![a-z0-9])nvk(?![a-z0-9])")),
 )
 
 REQUIRED = {
@@ -57,6 +65,7 @@ def main() -> int:
     lowered = text.replace("\\", "/").lower()
 
     violations = sorted({token for token in FORBIDDEN if token in lowered})
+    violations += sorted({label for label, pattern in FORBIDDEN_PATTERNS if pattern.search(lowered)})
     missing = [token for token in REQUIRED[key] if token.lower() not in lowered]
 
     if violations or missing:

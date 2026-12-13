@@ -117,6 +117,7 @@ int main(int argc, char** argv) {
 #if defined(SSSVNX_WITH_LIBULTRASHIP)
         sssv_native_lus_shutdown();
 #endif
+        sssv_native_threads_shutdown();
         sssv_native_platform_shutdown();
         return 1;
     }
@@ -124,6 +125,8 @@ int main(int argc, char** argv) {
 #if defined(SSSVNX_WITH_LIBULTRASHIP)
     sssv_native_lus_shutdown();
 #endif
+
+    sssv_native_threads_shutdown();
 
     printf("SSSV_NATIVE_RESULT %s\n", rc == 0 ? "PASS" : "FAIL");
     fflush(stdout);

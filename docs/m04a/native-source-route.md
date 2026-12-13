@@ -864,13 +864,13 @@ SSSVNX_NATIVE_LUS=ON
 SSSVNX_NATIVE_LINK_GAME=ON
 SSSVNX_BUILD_GAME=OFF
 SSSVNX_NATIVE_OVERLAY2_LINKED=OFF
-AUDIT phase=native result=PASS map=sssvnx-native.map bytes=14,522,148
+AUDIT phase=native result=PASS map=sssvnx-native.map bytes=14,522,390
 ```
 
 | Artifact | SHA-256 | Bytes |
 |---|---|---:|
-| `sssvnx-native.nro` | `7F90B7AA79482E5391F6F7CB1816DACEB64E552794FCFA0A9BD1DFA2842995A8` | 12,304,440 |
-| `sssvnx-native.elf` | `D7040ED8BD9A4B00C60C40F044907DEB2A93D2D6AEE21DB845801BA802412929` | 26,767,520 |
+| `sssvnx-native.nro` | `940E487FC7E222CCDD2AD704FAA012A90056F9BFE49B3CAE815DCDDFB231115F` | 12,304,440 |
+| `sssvnx-native.elf` | `D847B1AADC71B1D62701BB510E3E5B3D8C9FEE95C42E0FC70E0DEF026CEE83F5` | 26,769,200 |
 
 ELF: `ELF64`, `DYN (Position-Independent Executable)`, `Machine: AArch64`.
 `nm -u` reports **0** undefined symbols. The ELF contains
@@ -886,7 +886,7 @@ plume, NVK driver or MIPS libultra content.
 Host regressions (MSVC x64, same source as the target):
 
 ```
-gfx_translate_test    RESULT: PASS checks=61 failures=0
+gfx_translate_test    RESULT: PASS checks=67 failures=0
 sched_core_test       RESULT: PASS checks=38 failures=0
 run_verdict_test      RESULT: PASS checks=19 failures=0
 dma_contract_test     RESULT: PASS checks=32 failures=0
@@ -899,6 +899,8 @@ The legacy N64ModernRuntime gate was verified independently: with
 nonexistent `SSSVNX_N64_RUNTIME`, configure succeeds and reports the variable
 unused. The frozen legacy target with `SSSVNX_BUILD_GAME=ON` still requires its
 full staged RT64/shader arguments; that configuration was not re-run here.
+A legacy reproduction must also pass `-DSSSVNX_BUILD_NATIVE=OFF`, because the
+native route defaults ON and would otherwise require the out-of-tree pins.
 
 ### 13.7 Hardware and remaining blockers
 
@@ -916,13 +918,16 @@ Open, in priority order:
 2. **Overlay-2 data closure.** The gameplay entry cannot be linked until the
    missing overlay-2 data symbols have definitions; the gate stays OFF and
    `overlay2-not-linked` is the runtime verdict if gameplay is entered.
-3. **BE texture/font payloads.** Display lists and structured operands are
-   handled; ROM-backed texture/font bytes are copied unchanged and their
-   endianness has not been validated against Fast3D's importer.
+3. **BE texture/font and unregistered structured buffers.** Display lists and
+   `Vtx`/`Mtx`/`Vp` operands inside `gfxdlist`, `gfxanim` and `gfxspecific` are
+   handled. ROM-backed texture/font bytes are copied unchanged, and any
+   ROM-derived structured buffer copied elsewhere is still treated as host
+   order. Both remain unverified (R42).
 4. **CPU-visible RGBA5551 framebuffer.** deko3d's
    `ReadFramebufferToCPU` exists, but the interpreter exposes no game-frame
    accessor and the readback is an internal-resolution copy, not a 320x240
-   downsample. `fb_cpu=unavailable` remains truthful.
+   downsample. `fb_cpu=unavailable` remains truthful. `game_frames` counts
+   Fast3D-executed/presented frames, not content-verified pixels.
 5. **Hardware acceptance.** Boot, first presented frame, input and overlay
    progression are all unverified on the physical console.
 

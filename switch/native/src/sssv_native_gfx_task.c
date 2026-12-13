@@ -34,7 +34,10 @@ extern long long int gspSprite2D_fifoTextStart[1];
 extern long long int gspS2DEX_fifoTextStart[1];
 extern long long int gspF3DEX_fifoDataStart[1];
 
-#define SSSVNX_GFX_MAX_BYTES 0x400000u /* 4 MiB: far above the 4000-command DL */
+/* The translation arena is 1 MiB (131,072 uint64 words). One 8-byte GBI1
+   packet becomes one 16-byte F3DGfx packet, so 512 KiB is the largest source
+   list that can always fit. Fail at the boundary, not late in the arena. */
+#define SSSVNX_GFX_MAX_BYTES 0x80000u /* 512 KiB */
 
 int sssv_native_gfx_task_from_ossc(void* task_ptr, SssvNativeGfxTask* out) {
     if (task_ptr == NULL || out == NULL) {

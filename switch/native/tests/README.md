@@ -49,7 +49,7 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
 Expected results (2026-12-13 corrective pass):
 
 ```
-RESULT: PASS checks=61 failures=0     # gfx_translate_test
+RESULT: PASS checks=67 failures=0     # gfx_translate_test
 RESULT: PASS checks=38 failures=0     # sched_core_test
 RESULT: PASS checks=19 failures=0     # run_verdict_test
 RESULT: PASS checks=32 failures=0     # dma_contract_test

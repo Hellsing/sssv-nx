@@ -532,11 +532,11 @@ the native-source route are unchanged. No hardware run was attempted.
 ```
 SSSVNX_BUILD_NATIVE=ON SSSVNX_NATIVE_LUS=ON
 SSSVNX_NATIVE_LINK_GAME=ON SSSVNX_BUILD_GAME=OFF
-AUDIT phase=native result=PASS  map=14,522,148 B
+AUDIT phase=native result=PASS  map=14,522,390 B
 nm -u = 0
-NRO  7F90B7AA...842995A8  12,304,440 B
-ELF  D7040ED8...02412929  26,767,520 B
-host: gfx 61/61, sched 38/38, verdict 19/19, dma 32/32, overlay 4/4, f3dex accept 22/22
+NRO  940E487F...B231115F  12,304,440 B
+ELF  D847B1AA...6CEE83F5  26,769,200 B
+host: gfx 67/67, sched 38/38, verdict 19/19, dma 32/32, overlay 4/4, f3dex accept 22/22
 ```
 
 The legacy N64ModernRuntime requirement is gated behind

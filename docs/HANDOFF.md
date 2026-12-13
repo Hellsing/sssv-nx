@@ -51,11 +51,11 @@ verified clean at configure time. Baseline for the corrective pass was
    `SSSVNX_BUILD_NATIVE=ON`, `SSSVNX_NATIVE_LUS=ON`,
    `SSSVNX_NATIVE_LINK_GAME=ON`, `SSSVNX_BUILD_GAME=OFF`,
    `SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`; `AUDIT phase=native result=PASS`,
-   map 14,522,148 B; `nm -u` = 0. NRO
-   `7F90B7AA79482E5391F6F7CB1816DACEB64E552794FCFA0A9BD1DFA2842995A8`
+   map 14,522,390 B; `nm -u` = 0. NRO
+   `940E487FC7E222CCDD2AD704FAA012A90056F9BFE49B3CAE815DCDDFB231115F`
    (12,304,440 B), ELF
-   `D7040ED8BD9A4B00C60C40F044907DEB2A93D2D6AEE21DB845801BA802412929`.
-   Host tests: gfx 61/61, sched 38/38, verdict 19/19, DMA 32/32, overlay 4/4, f3dex accept 22/22.
+   `D847B1AADC71B1D62701BB510E3E5B3D8C9FEE95C42E0FC70E0DEF026CEE83F5`.
+   Host tests: gfx 67/67, sched 38/38, verdict 19/19, DMA 32/32, overlay 4/4, f3dex accept 22/22.
 9. **The legacy N64ModernRuntime requirement is gated.** With
    `SSSVNX_BUILD_GAME=OFF` and a deliberately nonexistent runtime path, configure
    succeeds. The frozen legacy build itself still needs its staged RT64/shader

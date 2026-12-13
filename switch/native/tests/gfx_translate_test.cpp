@@ -108,6 +108,11 @@ uint32_t Op(uint32_t opcode) {
     return opcode << 24;
 }
 
+/* GBI1 gSPVertex: n in bits 10..15, length in bits 0..9. */
+uint32_t VtxPacket(uint32_t count) {
+    return Op(kGbiVtx) | (count << 10) | (16u * count - 1u);
+}
+
 }  // namespace
 
 int main() {
@@ -396,7 +401,7 @@ int main() {
     beVtx[1] = 0x34; /* x = 0x1234 */
     const uint32_t beVtxToken = 0x10006000u;
     fixture.tokens[beVtxToken] = beVtx;
-    WritePacketBigEndian(bankC + 0x20, Op(kGbiVtx) | (1u << 12), beVtxToken);
+    WritePacketBigEndian(bankC + 0x20, VtxPacket(1), beVtxToken);
     WritePacketBigEndian(bankC + 0x28, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankC + 0x20, 0x10, fixture.Resolver(), arena,
@@ -410,11 +415,53 @@ int main() {
         Check(copied[0] == 0x1234, "Vtx x is host order in the copy");
     }
 
+    // --- 14b. big-endian G_MTX uses the GBI1 length field -------------------
+    uint8_t* beMtx = bankC + 0xA0;
+    std::memset(beMtx, 0, 64);
+    beMtx[0] = 0x12;
+    beMtx[1] = 0x34;
+    beMtx[2] = 0x56;
+    beMtx[3] = 0x78; /* first fixed-point word 0x12345678 */
+    const uint32_t beMtxToken = 0x10009000u;
+    fixture.tokens[beMtxToken] = beMtx;
+    WritePacketBigEndian(bankC + 0x60, Op(kGbiMtx) | 64u, beMtxToken);
+    WritePacketBigEndian(bankC + 0x68, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankC + 0x60, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian G_MTX translates");
+    if (ok) {
+        auto* copied = reinterpret_cast<const uint32_t*>(translated.words[1]);
+        Check(copied != reinterpret_cast<const uint32_t*>(beMtx), "big-endian Mtx is copied");
+        Check(copied[0] == 0x12345678u, "Mtx first word is host order");
+    }
+
+    // --- 14c. big-endian G_MOVEMEM viewport uses GBI1 index 0x80 ------------
+    uint8_t* beVp = bankC + 0x110;
+    std::memset(beVp, 0, 16);
+    beVp[0] = 0x02;
+    beVp[1] = 0x80; /* scale = 0x0280 */
+    const uint32_t beVpToken = 0x1000A000u;
+    fixture.tokens[beVpToken] = beVp;
+    WritePacketBigEndian(bankC + 0x70, Op(kGbiMovemem) | (0x80u << 16) | 16u, beVpToken);
+    WritePacketBigEndian(bankC + 0x78, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankC + 0x70, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian G_MOVEMEM viewport translates");
+    if (ok) {
+        auto* copied = reinterpret_cast<const uint16_t*>(translated.words[1]);
+        Check(copied != reinterpret_cast<const uint16_t*>(beVp), "big-endian viewport is copied");
+        Check(copied[0] == 0x0280, "viewport scale is host order");
+    }
+
     // --- 15. a big-endian list may reference a host-order operand -----------
     alignas(8) int16_t hostVtx[8] = {0x1234, 0, 0, 0, 0, 0, 0, 0};
     const uint32_t hostVtxToken = 0x10007000u;
     fixture.tokens[hostVtxToken] = hostVtx;
-    WritePacketBigEndian(bankC + 0x40, Op(kGbiVtx) | (1u << 12), hostVtxToken);
+    WritePacketBigEndian(bankC + 0x40, VtxPacket(1), hostVtxToken);
     WritePacketBigEndian(bankC + 0x48, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankC + 0x40, 0x10, fixture.Resolver(), arena,
@@ -427,7 +474,7 @@ int main() {
     }
 
     // --- 16. a host list may reference a big-endian operand -----------------
-    WritePacket(bankA + 0x200, Op(kGbiVtx) | (1u << 12), beVtxToken);
+    WritePacket(bankA + 0x200, VtxPacket(1), beVtxToken);
     WritePacket(bankA + 0x208, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankA + 0x200, 0x10, fixture.Resolver(), arena,

@@ -13,6 +13,8 @@ constexpr size_t kF3DGfxPacketBytes = 16;
 constexpr size_t kN64VtxBytes = 16;
 constexpr size_t kN64MtxBytes = 64;
 constexpr size_t kN64VpBytes = 16;
+/* GBI1 (F3DEX_GBI) move indices; 0x80 is G_MV_VIEWPORT in the pinned SDK. */
+constexpr uint32_t kN64MvViewport = 0x80;
 constexpr int kMaxDepth = 32;
 constexpr size_t kMaxNestedPackets = 65536;
 constexpr size_t kMaxSourcePackets = 1024 * 1024;
@@ -50,10 +52,6 @@ uint32_t ReadWord(const uint8_t* p, bool big_endian) {
     uint32_t value;
     memcpy(&value, p, sizeof(value));
     return big_endian ? Swap32(value) : value;
-}
-
-void StoreWord(uint8_t* p, uint32_t value) {
-    memcpy(p, &value, sizeof(value));
 }
 
 const char* MicrocodeName(Microcode microcode) {
@@ -486,15 +484,17 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
             if (IsBigEndian(ctx, resolved)) {
                 const char* copy_error = nullptr;
                 if (opcode == kGbiVtx) {
-                    const uint32_t count = (w0 >> 12) & 0xFFu;
-                    if (count > 32) {
+                    /* GBI1 gSPVertex: n in bits 10..15, length in 0..9. */
+                    const uint32_t count = (w0 >> 10) & 0x3Fu;
+                    if (count == 0 || count > 32) {
                         ctx.big_endian = saved_big_endian;
                         return Fail(ctx, list_id, offset, opcode, w1,
                                     "G_VTX vertex count %u is out of range", count);
                     }
                     operand = CopyBigEndian(ctx, resolved, count * kN64VtxBytes, 2, &copy_error);
                 } else if (opcode == kGbiMtx) {
-                    const size_t bytes = (static_cast<size_t>((w0 >> 8) & 0xFFu) + 1) * 8;
+                    /* GBI1 gSPMatrix: the byte length is the 16-bit low field. */
+                    const size_t bytes = w0 & 0xFFFFu;
                     if (bytes != kN64MtxBytes) {
                         ctx.big_endian = saved_big_endian;
                         return Fail(ctx, list_id, offset, opcode, w1,
@@ -502,14 +502,18 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
                     }
                     operand = CopyBigEndian(ctx, resolved, bytes, 4, &copy_error);
                 } else if (opcode == kGbiMovemem) {
+                    /* GBI1 gSPViewport: index 0x80, length sizeof(Vp)=16.
+                       Light packets carry 8-bit colour fields and are not a
+                       straight 16-bit swap; leave them fail-closed until a
+                       typed copy exists. */
                     const uint32_t index = (w0 >> 16) & 0xFFu;
                     const size_t bytes = w0 & 0xFFFFu;
-                    if (index == 8 && bytes == kN64VpBytes) {
+                    if (index == kN64MvViewport && bytes == kN64VpBytes) {
                         operand = CopyBigEndian(ctx, resolved, bytes, 2, &copy_error);
                     } else {
                         ctx.big_endian = saved_big_endian;
                         return Fail(ctx, list_id, offset, opcode, w1,
-                                    "big-endian G_MOVEMEM index %u length %zu is not supported",
+                                    "big-endian G_MOVEMEM index 0x%02X length %zu is not supported",
                                     index, bytes);
                     }
                 }

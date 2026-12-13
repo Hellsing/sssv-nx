@@ -23,9 +23,13 @@ void sssv_native_gfx_job_init(void);
    worker blocked on a pending frame can leave instead of waiting forever. */
 void sssv_native_gfx_job_abort(void);
 
+/* Distinct from a render failure: the job was aborted because shutdown began.
+   The scheduler worker must not turn this into a run failure. */
+#define SSSV_NATIVE_GFX_ABORTED (-2)
+
 /* Worker: wait until no job is in flight. The caller may then translate into
    the shared arena without overwriting a list the renderer still owns.
-   Returns 0 when idle, -1 when shutdown has begun. */
+   Returns 0 when idle, -1 on a real conflict, -2 when shutdown has begun. */
 int sssv_native_gfx_job_wait_idle(void);
 
 /* Release a reservation taken by wait_idle() when translation fails and no

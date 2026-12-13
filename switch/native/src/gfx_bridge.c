@@ -91,7 +91,12 @@ int sssv_native_gfx_failed(void) {
 }
 
 const char* sssv_native_gfx_failure_reason(void) {
-    return g_failure;
+    ensure_sync();
+    static _Thread_local char reason[192];
+    mutexLock(&g_mutex);
+    snprintf(reason, sizeof(reason), "%s", g_failure);
+    mutexUnlock(&g_mutex);
+    return reason;
 }
 
 uint32_t sssv_native_gfx_failure_count(void) {
@@ -109,7 +114,7 @@ int sssv_native_gfx_job_wait_idle(void) {
     mutexLock(&g_mutex);
     if (g_stop) {
         mutexUnlock(&g_mutex);
-        return -1;
+        return SSSV_NATIVE_GFX_ABORTED;
     }
     if (g_producerActive || g_translationOwned) {
         mutexUnlock(&g_mutex);
@@ -121,7 +126,7 @@ int sssv_native_gfx_job_wait_idle(void) {
     }
     if (g_stop) {
         mutexUnlock(&g_mutex);
-        return -1;
+        return SSSV_NATIVE_GFX_ABORTED;
     }
     /* Reserve the producer while the caller translates into the shared arena.
        This prevents a second producer from overwriting a list that is about to
@@ -148,7 +153,7 @@ int sssv_native_gfx_job_run(const SssvNativeGfxJob* job) {
         g_translationOwned = 0;
         g_producerActive = 0;
         mutexUnlock(&g_mutex);
-        return -1;
+        return SSSV_NATIVE_GFX_ABORTED;
     }
     if (g_translationOwned) {
         g_translationOwned = 0;
@@ -180,12 +185,12 @@ int sssv_native_gfx_job_run(const SssvNativeGfxJob* job) {
     while (!g_hasResult && !g_stop) {
         condvarWait(&g_jobDone, &g_mutex);
     }
-    const int result = g_stop ? -1 : g_result;
+    const int result = g_stop ? SSSV_NATIVE_GFX_ABORTED : g_result;
     const uint32_t sequence = g_job.sequence;
     g_hasResult = 0;
     g_producerActive = 0;
     mutexUnlock(&g_mutex);
-    if (result != 0) {
+    if (result != 0 && result != SSSV_NATIVE_GFX_ABORTED) {
         char reason[128];
         snprintf(reason, sizeof(reason), "render-failed seq=%u status=%d",
                  (unsigned)sequence, result);

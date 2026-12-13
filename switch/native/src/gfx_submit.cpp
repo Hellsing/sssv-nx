@@ -183,8 +183,9 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     /* The translated lists live in one shared arena. Do not start translating
        the next task while the renderer still owns a list from the previous
        frame: wait until the bridge is idle before touching the arena. */
-    if (sssv_native_gfx_job_wait_idle() != 0) {
-        return -1;
+    const int idle = sssv_native_gfx_job_wait_idle();
+    if (idle != 0) {
+        return idle;
     }
 
     sssv_native::TokenResolver resolver{};

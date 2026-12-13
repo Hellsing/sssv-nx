@@ -23,6 +23,7 @@
 #include <PR/sched.h>
 #include <PR/ultralog.h>
 
+#include "gfx_bridge.h"
 #include "overlay_dispatch.h"
 #include "platform.h"
 #include "run_state.h"
@@ -56,6 +57,7 @@ static CondVar g_mqCond;
 static int g_mqReady = 0;
 static Thread g_retraceThread;
 static Thread g_workerThread;
+static u8 g_schedulerWake;
 static int g_schedulerStarted = 0;
 static volatile int g_schedulerStop = 0;
 static volatile int g_schedulerFatal = 0;
@@ -286,6 +288,10 @@ void sssv_native_overlay_load(u8 overlay_id) {
 }
 
 void sssv_native_overlay_frame(s8 overlay_id) {
+    if (overlay_id != 0 && overlay_id != 1) {
+        sssv_run_state_fail("overlay-id");
+        return;
+    }
     if (sssv_overlay_entry_for_id(overlay_id) == 2) {
 #if defined(SSSVNX_NATIVE_OVERLAY2_LINKED)
         func_80294E50_6A6500();
@@ -307,7 +313,19 @@ static void scheduler_worker_thread(void* arg) {
         if (osRecvMesg(&g_schedulerCmdQ, &msg, OS_MESG_BLOCK) != 0 || msg == NULL) {
             continue;
         }
+        /* The shutdown wake sentinel is not an OSScTask; never dereference it. */
+        if (g_schedulerStop || msg == (OSMesg)&g_schedulerWake) {
+            break;
+        }
+
         OSScTask* task = (OSScTask*)msg;
+        /* The guest may reuse this FrameContext task slot as soon as it gets a
+           done message. Capture the completion route and type before the hook
+           blocks on the renderer; the hook copies the list itself. */
+        OSMesgQueue* const completion_queue = task->msgQ;
+        OSMesg const completion_message = task->msg;
+        const int task_type = (int)task->list.t.type;
+
         int status = -1;
         if (sssv_native_gfx_submit_task != NULL) {
             status = sssv_native_gfx_submit_task(task);
@@ -315,38 +333,41 @@ static void scheduler_worker_thread(void* arg) {
             /* No hook means no frame was produced. Never let this look like a
                successful native run. */
             g_schedulerFatal = 1;
-            printf("SSSV_NATIVE_FATAL gfx_hook_missing task_type=%d\n",
-                   (int)task->list.t.type);
+            printf("SSSV_NATIVE_FATAL gfx_hook_missing task_type=%d\n", task_type);
             fflush(stdout);
+            sssv_run_state_fail("gfx-hook-missing");
+        }
+        if (status == SSSV_NATIVE_GFX_ABORTED) {
+            /* Shutdown aborted the in-flight job; this is not a render error and
+               must not overwrite the final verdict. */
+            break;
         }
         /* The task's msg is an OSScMsg with type OS_SC_DONE_MSG (2 in this
            game's OSScMsg numbering). It must follow execution, and only a
            consumed frame may retire the task: posting done after a failed
            submission would advance the guest as if the frame existed. */
         if (status == 0) {
-            if (task->msgQ == NULL || task->msg == NULL) {
+            if (completion_queue == NULL || completion_message == NULL) {
                 if (!g_schedulerFatal) {
                     g_schedulerFatal = 1;
                     printf("SSSV_NATIVE_FATAL gfx_completion_missing task_type=%d\n",
-                           (int)task->list.t.type);
+                           task_type);
                     fflush(stdout);
                     sssv_run_state_fail("gfx-completion-missing");
                 }
-            } else if (osSendMesg(task->msgQ, task->msg, OS_MESG_NOBLOCK) != 0) {
+            } else if (osSendMesg(completion_queue, completion_message, OS_MESG_NOBLOCK) != 0) {
                 /* A full completion queue would strand thread6 forever. Record
                    it and stop the run instead of silently losing the done. */
                 if (!g_schedulerFatal) {
                     g_schedulerFatal = 1;
-                    printf("SSSV_NATIVE_FATAL gfx_completion_queue_full type=%d\n",
-                           (int)task->list.t.type);
+                    printf("SSSV_NATIVE_FATAL gfx_completion_queue_full type=%d\n", task_type);
                     fflush(stdout);
                     sssv_run_state_fail("gfx-completion-queue-full");
                 }
             }
         } else if (!g_schedulerFatal) {
             g_schedulerFatal = 1;
-            printf("SSSV_NATIVE_FATAL gfx_task_failed status=%d type=%d\n",
-                   status, (int)task->list.t.type);
+            printf("SSSV_NATIVE_FATAL gfx_task_failed status=%d type=%d\n", status, task_type);
             fflush(stdout);
             sssv_run_state_fail("gfx-task-failed");
         }
@@ -582,7 +603,7 @@ void sssv_native_scheduler_shutdown(void) {
     g_schedulerStop = 1;
     /* Wake the worker's blocking osRecvMesg. The sentinel is ignored once the
        stop flag is observed. */
-    (void)osSendMesg(&g_schedulerCmdQ, (OSMesg)1, OS_MESG_NOBLOCK);
+    (void)osSendMesg(&g_schedulerCmdQ, (OSMesg)&g_schedulerWake, OS_MESG_NOBLOCK);
     ensure_mq_lock();
     mutexLock(&g_mqMutex);
     condvarWakeAll(&g_mqCond);

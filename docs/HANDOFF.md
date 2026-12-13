@@ -74,6 +74,10 @@ list offset and `Sprite2D microcode`; it does not present a partial frame. The
 gameplay overlay is additionally blocked by its **data closure** and is not
 linked by default.
 
+Other open risks from the independent review: ROM-derived structured buffers
+outside the three registered big-endian ranges (R42), token inference for high
+host pointers (R43), and the fixed 64 KiB native guest stack (R44).
+
 ## The one thing to know
 
 **Do not treat a console capture failure as an app result, and do not treat a

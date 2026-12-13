@@ -49,6 +49,11 @@ uint32_t g_presented;
 uint32_t g_dropped;
 uint32_t g_rejected;
 uint32_t g_game_frames;
+uint32_t g_sprite_draws;
+uint32_t g_sprite_rects;
+uint32_t g_sprite_frames;
+uint32_t g_rects_max;
+size_t g_arena_peak;
 int g_last_microcode = -1;
 int g_logged_microcode_transitions;
 int g_logged_tasks;
@@ -130,6 +135,23 @@ int RenderJob(const SssvNativeGfxJob& job) {
     ++g_executed;
     ++g_presented;
     ++g_game_frames;
+    if (job.sprite_draws != 0) {
+        ++g_sprite_frames;
+        g_sprite_draws += job.sprite_draws;
+        g_sprite_rects += job.sprite_rectangles;
+        if (job.sprite_rectangles > g_rects_max) {
+            g_rects_max = job.sprite_rectangles;
+        }
+        /* One presented frame that provably contains an expanded sprite list.
+           A translated list alone is not a frame; this line is printed only
+           after Fast3D executed and presented it. */
+        std::printf("SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=%u seq=%u draws=%u rects=%u "
+                    "arena_peak=%u\n",
+                    (unsigned)g_game_frames, (unsigned)job.sequence,
+                    (unsigned)job.sprite_draws, (unsigned)job.sprite_rectangles,
+                    (unsigned)job.arena_peak_words);
+        std::fflush(stdout);
+    }
     if (!g_fb_notice) {
         g_fb_notice = 1;
         /* Fast3D owns the presented framebuffer; the game's RDRAM framebuffer
@@ -160,15 +182,16 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     }
     ++g_accepted;
 
-    if (task.microcode == SSSVNX_GFX_SPRITE2D) {
-        return Reject("microcode", "sprite2d-unsupported", 0);
-    }
     if (task.microcode == SSSVNX_GFX_S2DEX) {
         return Reject("microcode", "s2dex-unsupported", 0);
     }
     if (task.microcode == SSSVNX_GFX_OTHER) {
         return Reject("microcode", "unclassified", 0);
     }
+    /* Sprite2D is a supported source microcode: the translator expands the
+       sprite commands into F3DEX/RDP texture loads and textured rectangles.
+       The emitted stream is always F3DEX, so the renderer stays on ucode_f3dex
+       below. */
     if (task.microcode != g_last_microcode) {
         g_last_microcode = task.microcode;
         if (g_logged_microcode_transitions < 16) {
@@ -191,7 +214,6 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     sssv_native::TokenResolver resolver{};
     resolver.user = nullptr;
     resolver.resolve = &ResolveToken;
-    resolver.is_s2dex_ucode = nullptr;
     resolver.classify_ucode = &ClassifyUcode;
     resolver.is_big_endian = &IsBigEndian;
     resolver.accept_opcode = &AcceptOpcode;
@@ -202,7 +224,9 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     std::memset(&translated, 0, sizeof(translated));
     size_t used = 0;
 
-    const sssv_native::Microcode initial = sssv_native::Microcode::F3DEX;
+    const sssv_native::Microcode initial =
+        task.microcode == SSSVNX_GFX_SPRITE2D ? sssv_native::Microcode::SPRITE2D
+                                              : sssv_native::Microcode::F3DEX;
     if (!sssv_native::TranslateList(task.list, task.list_bytes, resolver, g_arena, kArenaWords,
                                     &used, &translated, initial, &diag,
                                     /*emit_ucode_header=*/true)) {
@@ -221,10 +245,24 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
 
     if (g_logged_tasks < 8) {
         ++g_logged_tasks;
-        std::printf("SSSV_NATIVE_GFX_TASK seq=%u microcode=%s bytes=%u packets=%zu used_words=%zu\n",
+        std::printf("SSSV_NATIVE_GFX_TASK seq=%u microcode=%s bytes=%u packets=%zu used_words=%zu "
+                    "sprite_draws=%u sprite_rects=%u arena_peak=%zu\n",
                     (unsigned)g_accepted, sssv_native_gfx_microcode_name(task.microcode),
-                    (unsigned)task.list_bytes, translated.word_count / 2, used);
+                    (unsigned)task.list_bytes, translated.word_count / 2, used,
+                    (unsigned)translated.sprite_draws,
+                    (unsigned)translated.sprite_rectangles,
+                    translated.arena_peak_words);
         std::fflush(stdout);
+    }
+    if (translated.sprite_draws != 0) {
+        std::printf("SSSV_NATIVE_GFX_SPRITE_LIST seq=%u draws=%u rects=%u arena_peak=%zu\n",
+                    (unsigned)g_accepted, (unsigned)translated.sprite_draws,
+                    (unsigned)translated.sprite_rectangles,
+                    translated.arena_peak_words);
+        std::fflush(stdout);
+    }
+    if (translated.arena_peak_words > g_arena_peak) {
+        g_arena_peak = translated.arena_peak_words;
     }
 
     SssvNativeGfxJob job;
@@ -234,6 +272,9 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     job.framebuffer = task.framebuffer;
     job.flags = task.flags;
     job.s2dex = 0;
+    job.sprite_draws = translated.sprite_draws;
+    job.sprite_rectangles = translated.sprite_rectangles;
+    job.arena_peak_words = (uint32_t)translated.arena_peak_words;
     return sssv_native_gfx_job_run(&job);
 }
 
@@ -266,10 +307,14 @@ extern "C" int sssv_native_game_frames(void) {
 /* Report the four distinguished stages, never a merged "ok". */
 extern "C" void sssv_native_gfx_report(void) {
     std::printf("SSSV_NATIVE_GFX_REPORT accepted=%u translated=%u executed=%u presented=%u "
-                "dropped=%u rejected=%u frames=%u fb_cpu=%s failed=%d reason=%s\n",
+                "dropped=%u rejected=%u frames=%u fb_cpu=%s failed=%d reason=%s "
+                "sprite_frames=%u sprite_draws=%u sprite_rects=%u rects_max=%u "
+                "arena_peak=%zu\n",
                 (unsigned)g_accepted, (unsigned)g_translated, (unsigned)g_executed,
                 (unsigned)g_presented, (unsigned)g_dropped, (unsigned)g_rejected,
                 (unsigned)g_game_frames, g_fb_notice ? "unavailable" : "untested",
-                sssv_native_gfx_failed(), sssv_native_gfx_failure_reason());
+                sssv_native_gfx_failed(), sssv_native_gfx_failure_reason(),
+                (unsigned)g_sprite_frames, (unsigned)g_sprite_draws,
+                (unsigned)g_sprite_rects, (unsigned)g_rects_max, g_arena_peak);
     std::fflush(stdout);
 }

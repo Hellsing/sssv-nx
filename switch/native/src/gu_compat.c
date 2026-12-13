@@ -292,3 +292,26 @@ void guSprite2DInit(uSprite* sprite, void* source, void* tlut, int stride,
     sprite->s.SourceImageOffsetS = (short)offsetS;
     sprite->s.SourceImageOffsetT = (short)offsetT;
 }
+
+/*
+ * Stable Sprite2D descriptor snapshot (see sssvnx_gbi_compat.h).
+ *
+ * The game builds and resets gDisplayListContext->sprites[] every frame on the
+ * graphics thread; the guest worker translates the previous frame's list
+ * concurrently. Each gSPSprite2DBase stages a 32-byte copy here at send time.
+ * The game emits a handful of sprites per frame, so a 512-slot ring is not
+ * reused until well after that frame has been translated, executed and
+ * presented. Only the game's single graphics-list thread calls this.
+ */
+#define SSSVNX_SPRITE_STAGE_SLOTS 512
+static uSprite g_sprite_stage[SSSVNX_SPRITE_STAGE_SLOTS];
+static unsigned int g_sprite_stage_next;
+
+void* sssvnx_sprite_stage(const void* descriptor) {
+    if (descriptor == NULL) {
+        return NULL;
+    }
+    const unsigned int slot = g_sprite_stage_next++ % SSSVNX_SPRITE_STAGE_SLOTS;
+    memcpy(&g_sprite_stage[slot], descriptor, sizeof(uSprite));
+    return &g_sprite_stage[slot];
+}

@@ -44,11 +44,6 @@ struct Fixture {
         return it == self->tokens.end() ? nullptr : it->second;
     }
 
-    static bool IsS2D(void* user, const void* text) {
-        auto* self = static_cast<Fixture*>(user);
-        return self->s2dex_text != nullptr && self->s2dex_text == text;
-    }
-
     static int Classify(void* user, const void* text) {
         auto* self = static_cast<Fixture*>(user);
         if (self->s2dex_text == text) {
@@ -75,7 +70,6 @@ struct Fixture {
         TokenResolver resolver{};
         resolver.user = this;
         resolver.resolve = &Fixture::Resolve;
-        resolver.is_s2dex_ucode = &Fixture::IsS2D;
         resolver.classify_ucode = &Fixture::Classify;
         resolver.is_big_endian = &Fixture::IsBigEndian;
         resolver.accept_opcode = &Fixture::Accept;
@@ -300,22 +294,47 @@ int main() {
     Check(std::strstr(diag.message, "S2DEX microcode") != nullptr,
           "S2DEX failure names the microcode");
 
-    // --- 9b. Sprite2D is not S2DEX ----------------------------------------
+    // --- 9b. Sprite2D is not S2DEX: it is expanded, not rejected ----------
+    // The legacy sprite ucode is a distinct microcode from S2DEX. Its commands
+    // are consumed by the translator and become standard F3DEX/RDP packets, so
+    // the output never contains 0x09/0xBE/0xBD. See sprite2d_path_test for the
+    // full producer proof and the precise negative cases.
     fixture.s2dex_text = nullptr;
     fixture.sprite2d_text = external + 0x410;
     fixture.tokens[0x10004020u] = external + 0x410;
+    uint8_t* descriptor = external + 0x600;
+    void* spriteImage = external + 0x800;
+    std::memset(descriptor, 0, 32);
+    std::memcpy(descriptor + 0, &spriteImage, sizeof(spriteImage));
+    *reinterpret_cast<int16_t*>(descriptor + 16) = 4; /* stride */
+    *reinterpret_cast<int16_t*>(descriptor + 18) = 4; /* width */
+    *reinterpret_cast<int16_t*>(descriptor + 20) = 4; /* height */
+    descriptor[22] = 0;                               /* G_IM_FMT_RGBA */
+    descriptor[23] = 2;                               /* G_IM_SIZ_16b */
+    fixture.tokens[0x10004040u] = descriptor;
     WritePacket(bankA + 0x130, Op(kGbiRdpHalf1), 0x10004000u);
     WritePacket(bankA + 0x138, Op(kGbiLoadUcode), 0x10004020u);
-    WritePacket(bankA + 0x140, Op(kGbiSprite2DBase), 0x10004010u);
-    WritePacket(bankA + 0x148, Op(kGbiEndDl), 0);
+    WritePacket(bankA + 0x140, Op(kGbiSprite2DBase) | 32u, 0x10004040u);
+    WritePacket(bankA + 0x148, 0xBE000000u, (1024u << 16) | 1024u);
+    WritePacket(bankA + 0x150, 0xBD000000u, 0);
+    WritePacket(bankA + 0x158, Op(kGbiEndDl), 0);
     arena_used = 0;
-    ok = TranslateList(bankA + 0x130, 0x20, fixture.Resolver(), arena,
+    ok = TranslateList(bankA + 0x130, 0x30, fixture.Resolver(), arena,
                        sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
                        Microcode::F3DEX, &diag);
-    Check(!ok, "Sprite2D switch fails closed");
-    Check(std::strstr(diag.message, "Sprite2D microcode") != nullptr,
-          "Sprite2D failure is distinct from S2DEX");
-    Check(diag.source_offset == 8, "Sprite2D failure points at the ucode load");
+    Check(ok, "Sprite2D switch expands instead of failing closed");
+    if (ok) {
+        Check(translated.sprite_draws == 1, "Sprite2D diagnostics count one draw");
+        Check(translated.sprite_rectangles == 1, "Sprite2D diagnostics count one rectangle");
+        bool rawSpriteCommand = false;
+        for (size_t i = 0; i + 1 < translated.word_count; i += 2) {
+            const uint32_t op = static_cast<uint32_t>(translated.words[i]) >> 24;
+            if (op == 0x09u || op == 0xBEu || op == 0xBDu) {
+                rawSpriteCommand = true;
+            }
+        }
+        Check(!rawSpriteCommand, "no raw Sprite2D command reaches the renderer");
+    }
     fixture.sprite2d_text = nullptr;
 
     // --- 10. nested cycle fails closed --------------------------------------

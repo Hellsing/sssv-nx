@@ -22,6 +22,22 @@
 
 #define SSSVNX_GFX_ADDR(x) ((unsigned int)sssvnx_gfx_token_from_ptr((const void *)(uintptr_t)(x)))
 
+/*
+ * Sprite2D descriptors are built in the game's single `sprites[]` array and
+ * reset/rewritten every frame on the game thread. The guest worker translates
+ * the previous frame's list concurrently, so reading the live descriptor is a
+ * data race (a torn read could pair a new image pointer with old dimensions and
+ * make Fast3D over-read the image). Every BASE macro stages a 32-byte copy into
+ * a ring at send time; the translator reads the stable copy. The ring is large
+ * enough that a slot is not reused until long after the frame has been
+ * translated and presented.
+ */
+void *sssvnx_sprite_stage(const void *descriptor);
+
+#undef gSPSprite2DBase
+#define gSPSprite2DBase(pkt, s)                                                 \
+    gDma1p(pkt, G_SPRITE2D_BASE, sssvnx_sprite_stage(s), sizeof(uSprite), 0)
+
 #undef gDma0p
 #define gDma0p(pkt, c, s, l)                                                    \
     {                                                                           \

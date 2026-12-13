@@ -240,6 +240,11 @@ int main(int argc, char** argv) {
     printf("RESULT: %s\n", verdict_name);
     if (verdict == SSSV_RUN_FAIL) {
         printf("SSSV_NATIVE_FIRST_FAILURE %s\n", reason);
+    } else {
+        /* The native route reached the end of its own bounded exit path. The
+           nxlink runner treats this line as the clean-exit marker; a crash or a
+           watchdog kill cannot print it. */
+        printf("APP_EXIT=clean\n");
     }
     fflush(stdout);
     sssv_native_platform_shutdown();

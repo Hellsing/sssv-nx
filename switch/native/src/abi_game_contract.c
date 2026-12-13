@@ -29,3 +29,20 @@ SSSVNX_ABI_ASSERT(offsetof(FrameContext, dl) >= 12 * sizeof(OSScTask),
                   "FrameContext.dl must follow all 12 task slots");
 SSSVNX_ABI_ASSERT(sizeof(((FrameContext*)0)->framebuffer) == sizeof(uintptr_t),
                   "FrameContext.framebuffer must be a full-width host pointer");
+
+/* Sprite2D descriptor contract (gfx_translate.cpp SpriteDescriptor). The game's
+   guSprite2DInit writes through uSprite_t and the translator copies 32 bytes
+   from the BASE token, so the fields must be at these LP64 offsets. */
+SSSVNX_ABI_ASSERT(sizeof(uSprite) == 32, "uSprite must be the 32-byte LP64 descriptor");
+SSSVNX_ABI_ASSERT(sizeof(uSprite_t) == 32, "uSprite_t must be the 32-byte LP64 descriptor");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SourceImagePointer) == 0, "uSprite source pointer");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, TlutPointer) == 8, "uSprite tlut pointer");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, Stride) == 16, "uSprite stride");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SubImageWidth) == 18, "uSprite subimage width");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SubImageHeight) == 20, "uSprite subimage height");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SourceImageType) == 22, "uSprite format");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SourceImageBitSize) == 23, "uSprite texel size");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SourceImageOffsetS) == 24, "uSprite offset S");
+SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SourceImageOffsetT) == 26, "uSprite offset T");
+SSSVNX_ABI_ASSERT(sizeof(((Gfx*)0)->words.w0) == 4, "one GBI1 packet word is 32 bits");
+SSSVNX_ABI_ASSERT(sizeof(TexRect) == 16, "TexRect must be two 8-byte packets");

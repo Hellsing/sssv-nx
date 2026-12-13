@@ -19,6 +19,13 @@
  *     are resolved through the supplied resolver.
  *   * G_DL targets are translated recursively into the caller-provided arena,
  *     so nested 8-byte lists never reach Fast3D.
+ *   * The source microcode is tracked separately from the emitted stream:
+ *     F3DEX packets are forwarded and validated, a legacy Sprite2D section is
+ *     expanded into standard F3DEX/RDP texture-load + textured-rectangle
+ *     commands, and S2DEX or an unknown microcode fails closed. No raw
+ *     Sprite2D command is ever emitted. G_SPRITE2D_BASE/SCALEFLIP/DRAW are
+ *     only commands while the source microcode is Sprite2D; under F3DEX the
+ *     same bytes mean the reserved 0x09 and G_CULLDL/G_POPMTX.
  *   * A failure is explicit: message, source offset, opcode, token, microcode.
  *     No partially translated list is returned as success.
  */
@@ -76,9 +83,10 @@ enum class Microcode : uint8_t {
 struct TokenResolver {
     void* user;
     void* (*resolve)(void* user, uint32_t token);
-    /* Optional legacy classifier: true means S2DEX, false means F3DEX. */
-    bool (*is_s2dex_ucode)(void* user, const void* text);
-    /* Optional classifier: returns 0 F3DEX, 1 S2DEX, 2 SPRITE2D, -1 unknown. */
+    /* Optional classifier: returns 0 F3DEX, 1 S2DEX, 2 SPRITE2D, -1 unknown.
+       Required for every G_LOAD_UCODE in a list: an unknown or missing
+       classifier fails closed instead of guessing F3DEX and executing a
+       Sprite2D 0xBE/0xBD as CULLDL/POPMTX. */
     int (*classify_ucode)(void* user, const void* text);
     /* Optional byte-order query for a source list or an address operand. */
     int (*is_big_endian)(void* user, const void* target);
@@ -102,8 +110,15 @@ struct Diagnostics {
 struct TranslatedList {
     uint64_t* words;
     size_t word_count;
+    /* Source microcode at the end of the list. The emitted stream is always
+       F3DEX/RDP: a Sprite2D section is expanded, never forwarded. */
     Microcode final_microcode;
     bool microcode_changed;
+    /* Bounded diagnostics (M04A N05). */
+    uint32_t sprite_draws;      /* G_SPRITE2D_DRAW commands expanded */
+    uint32_t sprite_rectangles; /* textured rectangles emitted for them */
+    uint32_t output_packets;    /* 16-byte packets in the returned list */
+    size_t arena_peak_words;    /* highest arena use during translation */
 };
 
 /*
@@ -116,7 +131,9 @@ struct TranslatedList {
  * arena_used: in/out bump pointer. The caller may reuse the arena after the
  *             renderer has finished with every list produced from it.
  * out: receives the top-level list.
- * initial_microcode: F3DEX for a normal graphics task.
+ * initial_microcode: the task's source microcode. F3DEX for a normal graphics
+ *                    task; SPRITE2D when the task was built for the sprite
+ *                    ucode. Both are expanded to an F3DEX/RDP output list.
  *
  * Returns false on the first unsupported or unresolved operand. The output is
  * then invalid and *arena_used is unchanged.

@@ -12,9 +12,12 @@ typedef struct {
     uint32_t word_count;    /* number of 64-bit words (2 per packet) */
     const void* framebuffer;/* game framebuffer this task renders for */
     uint32_t flags;         /* OSScTask flags */
-    int32_t s2dex;          /* 1 when the source stream is S2DEX */
+    int32_t s2dex;          /* reserved: the translator rejects S2DEX */
     int32_t reserved;
     uint32_t sequence;      /* assigned by the bridge */
+    uint32_t sprite_draws;  /* Sprite2D draws expanded in this task */
+    uint32_t sprite_rectangles; /* textured rectangles they produced */
+    uint32_t arena_peak_words;  /* peak translator arena use for this task */
 } SssvNativeGfxJob;
 
 void sssv_native_gfx_job_init(void);

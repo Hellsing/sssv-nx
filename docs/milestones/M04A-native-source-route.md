@@ -37,10 +37,10 @@ records stay valid for their artifact.
 | N02 | `NintendoSwitch` toolchain, native build target, fresh-dir build, link audit | N01 | **DONE (host, platform image)** |
 | N03 | libultraship-nx platform boot (Context, lifecycle/window, Fast3D/deko3d, ControlDeck, audio, config/CVars, shader cache, file APIs, ImGui, ResourceManager) | N02 + `switch-sdl2` | **DONE (host)** - builds and links; console run NOT PERFORMED |
 | N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; token transform and two address-model sites done; asset/ROM link closure DONE (332 arrays, 686 absolute segments); overlays/levels not executed |
-| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; ABI and big-endian list/operand contracts fixed; Sprite2D/S2DEX fail closed; overlay-2 link closure open; first frame blocked at deployment |
+| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; Sprite2D BASE/SCALEFLIP/DRAW now expand to standard F3DEX/RDP (200-check host proof), descriptors staged and validated, no raw sprite command emitted; S2DEX still fails closed; title frame blocked at deployment |
 | N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - host oracle 38/38; the staged drain uses the tested production rule; done message follows actual execution only; hardware oracle not re-run |
 | N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` - explicitly deferred for the first native run (audio disabled) |
-| N08 | Bounded hardware verification and evidence freeze | N03-N07 | `PENDING` - NRO deployment stalled at ~5.65 MB; no game run |
+| N08 | Bounded hardware verification and evidence freeze | N03-N07 | **PENDING** - the current NRO reaches the card intact (on-card SHA-256 match) but Sphaira does not launch it; nxlink stalls at ~5.66 MB and times out. Console asleep at HOME; receiver restore requires a physical wake |
 
 ---
 
@@ -558,3 +558,43 @@ shader arguments and was not re-run.
 Implement Sprite2D as a translator expansion to standard F3DEX/RDP commands,
 host-test the overlay-1 sprite shape, rebuild, then run one bounded title-only
 session. Do not attempt gameplay until the overlay-2 data closure is defined.
+
+---
+
+## Sprite2D expansion and the first title-screen build (2026-12-13, session 6)
+
+Baseline HEAD `3305d5b`, clean; pins re-verified clean. ADR 0004 route and the
+legacy Recompile/RT64 artifact are unchanged.
+
+**Reproduced.** A staged-macro C fixture emitted `E4 B4 B3 B8`; the translator
+failed at the `B3` payload (`offset=0x10`). The flip variant emitted
+`E5 B4 B3 B8`; the sprite macros emitted `09 BE BD`; Sprite2D failed closed.
+
+**Implemented.** Three-packet TEXRECT units; F3DEX/Sprite2D source-mode FSM with
+F3DEX-only output; 512-slot descriptor staging at BASE send; descriptor
+validation (LP64 layout, image pointer, stride/offsets, RGBA16/I8, TLUT);
+DRAW expansion (scale, signed position, stride/offsets, independent flips,
+scissor clipping, guard rows, <=4 KiB TMEM bands); arena budgeting/restore;
+sprite diagnostics and `APP_EXIT=clean`. The `uSprite`/`TexRect` ABI is
+asserted in both targets.
+
+**Host.** gfx 68/68, sprite2d 200/200, sched 38/38, verdict 19/19, DMA 32/32,
+overlay 4/4, f3dex 22/22. The sprite proof includes exact fields, all three
+title shapes, I8, one-row handling, flips, repeated draws, descriptor reuse,
+segment resolution, malformed payloads, opcode collisions and arena exhaustion.
+
+**Build.** `out/native/build-m04a-sprite2d`: native/LUS/link game ON,
+`SSSVNX_BUILD_GAME=OFF`, overlay2 OFF; `AUDIT phase=native result=PASS`;
+`nm -u` = 0. NRO `300EDE65...5EBE`, ELF `CDBEFA39...C1FE`, map
+`9908BE5D...F62C`. devkitA64 probe: `sizeof(uSprite)=32`, BASE length 0x20.
+
+**Hardware.** Run `m04a-sprite2d-20261213-1` fully wrote the NRO (on-card
+SHA-256 match) but the nxlink transaction stalled at 5,660,625 B (45.97%) for
+300 s; Sphaira never launched it. No `RUN_ID`/`RESULT`/frame. The console was
+power-restarted in recovery and then slept at HOME; the netloader is not
+restored. This is a deployment/receiver blocker, not an application result.
+
+**Next action.** Physical wake + Sphaira launch to restore the receiver, then one
+bounded title-only nxlink session on the frozen NRO. Do not attempt gameplay
+until the overlay-2 data closure is defined. Full record:
+[`../m04a/native-source-route.md`](../m04a/native-source-route.md) §14.

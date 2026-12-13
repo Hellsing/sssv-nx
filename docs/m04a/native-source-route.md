@@ -938,3 +938,212 @@ Implement Sprite2D as a translator expansion to standard F3DEX/RDP commands
 overlay-1 sprite shape, then rebuild and run one bounded title-only session
 through the authorized nxlink path. Do not attempt a gameplay run until the
 overlay-2 data closure is defined.
+
+---
+
+## 14. Sprite2D expansion and the first title-screen build (2026-12-13, session 6)
+
+**Verified starting state.** HEAD `3305d5b1d2d0931a52ead8d68f99db5297cd961f`,
+tree clean before this pass; the corrective commits `a3e5fbd` and `92f0f2d`
+are preserved. Pins re-verified clean at configure: `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3` and `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`. ADR 0004, the legacy
+Recompile/RT64 artifact and both frozen evidence sets are unchanged.
+
+### 14.1 The two reproduced gaps
+
+The host fixture `switch/native/tests/sprite2d_producer.c` compiles the staged
+2.0I GBI macros (the same headers the game target compiles) and emits into a
+synthetic list. Fed to the production translator with the real static
+`AcceptF3dexOpcode` table:
+
+| Producer | Emitted bytes | Reviewed failure |
+|---|---|---|
+| `gSPTextureRectangle` + `gSPEndDisplayList` | `E4 B4 B3 B8` | `G_SCALAR opcode 0xB3 is not supported ... offset=0x10` |
+| `gSPScisTextureRectangle` + end | `E4 B4 B3 B8` | same |
+| `gSPTextureRectangleFlip` + end | `E5 B4 B3 B8` | same |
+| Sprite2D BASE/SCALEFLIP/DRAW + end | `09 BE BD B8` | `Sprite2D microcode is not supported by the pinned GBI1 Fast3D handler` |
+| F3DEX `gSPCullDisplayList`/`gSPPopMatrix` | `BE ... BD ...` | forwarded, proving the collision |
+
+The staged macro evaluates `pkt` once per internal use, so the real
+`gSPTextureRectangle(p++, ...)` sender advances three packets. The pinned
+interpreter (`src/fast/interpreter.cpp:4475` `gfx_tex_rect_and_flip_handler_rdp`)
+reads the next two packets as payload; the translator was treating the third
+packet's `B3` byte as a command. `sizeof(uSprite)` and the BASE DMA length are
+both **32** on LP64.
+
+### 14.2 What was implemented
+
+* **Three-packet TEXRECT unit.** `E4`/`E5` reads the next two packets from the
+  same source list, requires `G_RDPHALF_1` then `G_RDPHALF_2` (with the list's
+  byte order), and emits all three as a unit. Only the command is offered to
+  the acceptance table. Standalone `B3` stays rejected; `B4 AF` remains the
+  consumed ucode-load pair; `E4 B4 AF` is a malformed unit. Truncated, malformed
+  and nested units fail at the exact offset.
+* **Separate source microcode state.** `Context.microcode` is F3DEX or Sprite2D,
+  inherited by nested lists and changed only by a classified `G_LOAD_UCODE`.
+  S2DEX and unknown ucodes fail closed; the boolean classifier fallback was
+  removed (an unclassified load cannot silently become F3DEX). The output is
+  always F3DEX/RDP: no `09`/`BE`/`BD` is ever emitted. Under F3DEX the same bytes
+  remain `G_CULLDL`/`G_POPMTX` and `09` is rejected as unsupported; under
+  Sprite2D they are `BASE`/`SCALEFLIP`/`DRAW`. Task-level Sprite2D is accepted
+  (`gfx_submit.cpp` no longer rejects it) and the initial mode is passed to the
+  translator. F3DEX -> Sprite2D -> F3DEX, repeated loads, nested switches, a
+  Sprite2D-ending list and segment-based descriptors are host-tested.
+* **Descriptor contract.** BASE requires the native 32-byte LP64 `uSprite`
+  (length field == 32), a resolvable token, a non-null even source-image host
+  pointer (`Fast3D` reads `w1 & 1` as a segmented address), a runtime descriptor
+  (a ROM-backed big-endian range is rejected), an image pointer above
+  `0x0FFFFFFF` (the renderer rejects lower addresses unless they are a module
+  mapping), a stride >= width, in-range subimage offsets, and exactly RGBA16 or
+  I8 with a null TLUT. The 32 bytes are copied at BASE time. The compat header
+  stages a 32-byte copy into a 512-slot ring when the game emits BASE, so the
+  guest worker reads a stable snapshot instead of the live `sprites[]` array
+  that the game thread resets and rewrites every frame; this closes the
+  torn-descriptor/over-read window. A 10-texel packed row (the EUR 10x12
+  copyright sprite) is accepted for multi-row bands; a one-row band with a
+  non-64-bit-aligned row fails closed because the importer falls back to the
+  word-rounded render line. `abi_game_contract.c` asserts
+  `sizeof(uSprite)==32`, `sizeof(uSprite_t)==32` and every field offset in both
+  targets.
+* **DRAW expansion.** One DRAW becomes bounded `G_SETTIMG` + `G_SETTILE` (load
+  tile 7 at tmem 0) + `G_LOADTILE` + `G_SETTILE` (render tile 0) +
+  `G_SETTILESIZE` + `G_TEXRECT`/payload units. The scale is the encoded s5.10
+  value; the position is signed 10.2; stride and subimage offsets select the
+  source rows/columns; X and Y flips are independent negative `dsdx`/`dtdy`
+  (never `TEXRECTFLIP`, whose interpreter path also exchanges the axes). The
+  bands are screen-space, share exact edges, include up to two guard rows for
+  Y-scaled/off-scanline sprites, and each load is at most 4 KiB. The current
+  `G_SETSCISSOR` is tracked and the destination is clipped to it and to the
+  12-bit unsigned range Fast3D reads; a fully clipped draw emits no rectangle.
+  The surrounding scissor, filter, prim/env colour, alpha, depth source, render
+  mode and primitive depth are preserved by the ordinary stream.
+* **Memory and diagnostics.** Every emitted packet (including TEXRECT payloads)
+  is checked against the 1 MiB arena together with nested copies, big-endian
+  operands, alignment and the 0xDD header. A failure restores `*arena_used` and
+  returns no list. `TranslatedList` now reports `sprite_draws`,
+  `sprite_rectangles`, `output_packets` and `arena_peak_words`; `gfx_submit`
+  prints `SSSV_NATIVE_GFX_SPRITE_LIST` per sprite-bearing task and
+  `SSSV_NATIVE_GFX_SPRITE_PRESENTED` only after Fast3D executed and presented
+  the frame, plus aggregate totals in `SSSV_NATIVE_GFX_REPORT`.
+* **Threading unchanged.** The translator still runs on the guest scheduler
+  worker; Fast3D/deko3d execute only on the renderer owner. `wait_idle`, the
+  single completion after execution, shutdown and the sticky verdict are
+  unchanged. The descriptor is copied at translation; the image bytes are read
+  by Fast3D from the game's asset buffer and are not converted (RGBA16 is the
+  cartridge's big-endian byte stream; I8 is bytewise).
+
+### 14.3 Host proof
+
+The new `sprite2d_path_test` uses the real staged producers, synthetic
+descriptors/images and the production translator:
+
+```
+RESULT: PASS checks=68  failures=0     # gfx_translate_test
+RESULT: PASS checks=200 failures=0     # sprite2d_path_test
+RESULT: PASS checks=38  failures=0     # sched_core_test
+RESULT: PASS checks=19  failures=0     # run_verdict_test
+RESULT: PASS checks=32  failures=0     # dma_contract_test
+RESULT: PASS checks=4   failures=0     # overlay_dispatch_test
+RESULT: PASS checks=22  failures=0     # f3dex_accept_test
+```
+
+The sprite proof covers exact emitted fields (SETTIMG width-1, tile 7/0 at
+tmem 0, LOADTILE/SETTILESIZE ranges, TEXRECT coordinates and deltas), 320x240 at
+1:1 (38 six-row bands, exact scissored tiling, 3,840 B loads), 160x128 scaled to
+320x241 (13 guard-row bands, fractional top clip `ult=135`), 256x128 scaled to
+256x126 at (32,32) (22 bands, top guard row `ult=32`), I8, one-row sprites, a
+2x shrinking flipped sprite, repeated draws (a load before every rectangle), a
+rewritten descriptor, two descriptors in one list, a segmented descriptor,
+malformed/truncated/nested units, standalone B3, the F3DEX/Sprite2D/CULLDL
+matrix, invalid scales/flips/descriptors, the `draw_chunked_image` regression,
+and arena exhaustion with restore. No raw `09`/`BE`/`BD` reaches the output.
+
+The pinned `ImportTextureRgba16` byte order is mirrored with known colours
+(`F8 01` -> red/alpha, `07 C1` -> green/alpha); the host cannot execute the
+interpreter, so this is a source-derived oracle. `aarch64-none-elf-gcc` with the
+game's real flags compiled a probe that asserts `sizeof(uSprite)==32` and emits
+`mov w0, #0x20` for the BASE length.
+
+### 14.4 Build
+
+Fresh directory `out/native/build-m04a-sprite2d` through
+`switch/native/tools/build_native.ps1 -LinkGame`, 1,290 initial build steps; the descriptor-staging rebuild completed 792 steps:
+
+```
+SSSVNX_BUILD_NATIVE=ON
+SSSVNX_NATIVE_LUS=ON
+SSSVNX_NATIVE_LINK_GAME=ON
+SSSVNX_BUILD_GAME=OFF
+SSSVNX_NATIVE_OVERLAY2_LINKED=OFF
+AUDIT phase=native result=PASS map=sssvnx-native.map bytes=14524397
+nm -u = 0
+```
+
+| Artifact | SHA-256 | Bytes |
+|---|---|---:|
+| `sssvnx-native.nro` | `300EDE652EA9725CB7BFE047D17BD3AAE4BBA6B2139D6D0A8B219258CAF35EBE` | 12,312,632 |
+| `sssvnx-native.elf` | `CDBEFA39003E7AACBD369A227DF54A7DAA89CE7D1E1E00191EC80A3EAFDBC1FE` | 26,816,208 |
+| `sssvnx-native.map` | `9908BE5DF0AA0C9E95CDE7FE20045550C0E4EEE1EF78712359D1BA581153F62C` | 14,688,430 |
+
+ELF64/DYN/AArch64. `nm` finds `draw_sprite`, `init_sprite2d_render`,
+`init_sprite2d_render_zdepth`, `guSprite2DInit`, `func_8012A400`,
+`sssv_native_gfx_submit_task`, `sssvnx_sprite_stage`, `sssv_native_gfx_report`,
+`sssv_native_gfx_classify_ucode`, `sssv_native_overlay_frame` and
+`sssv_native_game_boot`. `abi_game_contract.c` compiled into both
+`sssvnx_game` and `sssvnx_libultra_compat`. Overlay 1 is linked; overlay 2 is
+intentionally absent (`overlay2-not-linked`).
+
+### 14.5 Hardware
+
+**One bounded title-only session attempted; deployment blocked, no app result.**
+
+Run `m04a-sprite2d-20261213-1`, artifact `300EDE65...5EBE` (the exact NRO
+above), native nxlink with live logging, `--seconds=240 --stall-seconds=30`,
+exclusive lock, no input plan, 300 s bounded runner. The transfer/launch
+transaction reported `Sending /switch/sssvnx-game/sssvnx-native.nro, 12312632
+bytes` and then stalled at `5,660,625 sent (45.97%), 482 blocks`; it timed out
+at 300.3 s and nxlink exited 1. There was no `RUN_ID`, no `RESULT` and no
+application log. The runner recorded `failureCategory=timeout`,
+`inputCleared=true`, `processLeaked=false`; the post-exit capture is the HOME
+menu with **Sphaira as the active title**, so the NRO never replaced Sphaira.
+
+The on-card SHA-256 check **matched the full local artifact**:
+`300EDE652EA9725CB7BFE047D17BD3AAE4BBA6B2139D6D0A8B219258CAF35EBE`. The file
+is complete on the card; the stall is in Sphaira's post-transfer launch/response
+path, not an incomplete upload. This is consistent with the previous ~5.65 MB
+stalls, but the on-card hash is the fresh evidence that the file itself is
+whole. It is a **deployment failure**, not an application failure: no boot,
+frame, title, input or clean-exit result is claimed.
+
+Recovery: `switch_netloader_restore` failed twice with `0xe0ce`
+(`foreground-unverified`); `switch_recover` then used the authorized HTTP power
+restart. The console booted back (status at uptime 62 s) and then slept at HOME;
+a physical wake and a Sphaira launch are required to restore the netloader.
+The receiver restore is **NOT PERFORMED** for that reason; the lock is released
+and input was cleared. No further nxlink attempt was made (the stall is
+deterministic and the project's anti-loop/recovery limits apply).
+
+Evidence: `out/hil/runs/m04a-sprite2d-20261213-1/` (`result.json`,
+`nxlink.stdout.log`, `post-exit-214923.jpg`). The post-exit image has
+SHA-256 `639D6E81...E28C7`, 1280x720, 2,426 distinct colours.
+
+### 14.6 Remaining blockers
+
+1. Overlay-2 data closure (gameplay entry) remains unlinked.
+2. Hardware boot/first presented frame/title visibility/input/clean exit are
+   **NOT PERFORMED**: the bounded nxlink transaction stalled in Sphaira's
+   post-transfer launch path (§14.5). No application result is claimed.
+3. The CPU-visible framebuffer remains unavailable.
+4. Only a **one-row** band with a non-64-bit-aligned row is rejected (the
+   importer falls back to the word-rounded render line). Multi-row packed rows,
+   including the 10-wide EUR copyright sprite, are accepted. The US title
+   sprites are 160/256/320 wide.
+5. Image content lifetime is a game-asset invariant. The descriptor is staged
+   into the 512-slot ring, but the image bytes are read by Fast3D from the
+   game's fixed-size asset buffer; the translator cannot know the allocation
+   size. A deliberate in-place unpack at a transition can still change the
+   visible content for a frame.
+6. The console is asleep at HOME after the recovery reboot; the netloader is
+   not restored. A physical wake and a Sphaira launch are required before the
+   next hardware attempt. This is a physical action the harness cannot perform.

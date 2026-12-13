@@ -39,22 +39,42 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   switch/native/tests/f3dex_accept_test.cpp ^
   /Fe:$out\f3dex_accept_test.exe /Fo:$out\\"
 
+REM Sprite2D producer proof. The C fixture compiles the staged 2.0I GBI macros;
+REM the translator and the real acceptance table are the production sources.
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
+  /I switch/native/src /I out\native\staged\sssv\include ^
+  /I ..\sssv-native\libultraship-nx\include ^
+  switch/native/src/gfx_translate.cpp ^
+  switch/native/tests/sprite2d_producer.c ^
+  switch/native/tests/sprite2d_path_test.cpp ^
+  /Fe:$out\sprite2d_path_test.exe /Fo:$out\\"
+
 .\out\native\tests\gfx_translate_test.exe
+.\out\native\tests\sprite2d_path_test.exe
 .\out\native\tests\sched_core_test.exe
 .\out\native\tests\run_verdict_test.exe
 .\out\native\tests\dma_contract_test.exe
 .\out\native\tests\overlay_dispatch_test.exe
+.\out\native\tests\f3dex_accept_test.exe
 ```
 
-Expected results (2026-12-13 corrective pass):
+`out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
+The producer fixture must use the staged headers, not the pin: the stage applies
+the 32-bit `Gfx` word fix and the `Mtx_t` fix the game target compiles with. The
+host MSVC layout of `Gpopmtx`'s mixed bitfields differs from the target ABI, so
+the fixture compacts each macro slot's `w0/w1`; `abi_game_contract.c` asserts the
+target layout (`sizeof(Gfx) == 8`, `sizeof(uSprite) == 32`, field offsets).
+
+Expected results (2026-12-13 Sprite2D pass):
 
 ```
-RESULT: PASS checks=67 failures=0     # gfx_translate_test
-RESULT: PASS checks=38 failures=0     # sched_core_test
-RESULT: PASS checks=19 failures=0     # run_verdict_test
-RESULT: PASS checks=32 failures=0     # dma_contract_test
-RESULT: PASS checks=4  failures=0     # overlay_dispatch_test
-RESULT: PASS checks=22 failures=0     # f3dex_accept_test
+RESULT: PASS checks=68  failures=0     # gfx_translate_test
+RESULT: PASS checks=200 failures=0     # sprite2d_path_test
+RESULT: PASS checks=38  failures=0     # sched_core_test
+RESULT: PASS checks=19  failures=0     # run_verdict_test
+RESULT: PASS checks=32  failures=0     # dma_contract_test
+RESULT: PASS checks=4   failures=0     # overlay_dispatch_test
+RESULT: PASS checks=22  failures=0     # f3dex_accept_test
 ```
 
 The ABI contract is not an MSVC test. `switch/native/src/abi_game_contract.c` is
@@ -79,12 +99,40 @@ slot is not exactly 160 bytes. See `docs/m04a/native-source-route.md` §13.
 | 9 | An S2DEX switch is reported and its address operand resolves |
 | 10 | A nested cycle fails closed |
 | 11 | A child's segment rebind persists into the caller (RSP state semantics) |
-| 12 | The optional F3DEX handler header selects `ucode_f3dex`, includes the command libultraship skips, and leaves the first real command intact |
+| 12 | The optional F3DEX header selects `ucode_f3dex`, includes the zero packet (a valid G_SPNOOP the pin advances past), and leaves the first real command intact |
 | 13 | A ROM-backed (big-endian) `E7 ... B8` list translates to exactly `E7 B8`; scalar words are swapped once |
 | 14 | A big-endian Vtx operand is copied into the arena and swapped; a host operand is passed unchanged |
 | 15 | A host list that references a big-endian operand still gets a correct host copy |
 | 16 | An unsupported opcode in a nested list fails at the child's source offset, not silently |
-| 17 | Sprite2D and S2DEX switches fail closed with distinct microcode names |
+| 17 | A Sprite2D switch expands into standard F3DEX/RDP commands; no raw 0x09/0xBE/0xBD is emitted |
+
+`sprite2d_path_test` is the overlay-1 sprite proof. The producer is C compiled
+against the staged 2.0I macros; the translator is the production
+`gfx_translate.cpp` with the real static `AcceptF3dexOpcode` table.
+
+| # | Guarantee |
+|---|---|
+| 1 | `gSPTextureRectangle`, `gSPScisTextureRectangle` and `gSPTextureRectangleFlip` are three-packet units (E4/E5 + B4 + B3); the following command is preserved |
+| 2 | A standalone B3, a truncated unit, a malformed payload and `E4 B4 AF` fail closed with the command offset |
+| 3 | A nested unit and a big-endian unit translate correctly |
+| 4 | Real F3DEX `gSPCullDisplayList`/`gSPPopMatrix` (0xBE/0xBD) are forwarded; raw Sprite2D 0x09 under F3DEX is rejected as unsupported |
+| 5 | F3DEX -> Sprite2D -> F3DEX, repeated loads, a Sprite2D-ending list and a nested F3DEX return all work; the sprite bytes are expanded, the post-return CULLDL/POPMTX pair is preserved |
+| 6 | Sprite2D mode rejects G_MTX/G_VTX/G_TRI2 explicitly; unknown and S2DEX microcodes fail closed |
+| 7 | `sizeof(uSprite)==32`, the BASE DMA length is 32, and the staged descriptor fields are at the LP64 offsets |
+| 8 | A 24-byte length, a ROM-backed descriptor, an odd or low image pointer, a bad stride/offset, CI/TLUT, RGBA8, zero width, zero scale and invalid flips are rejected |
+| 9 | A segmented BASE descriptor resolves through the segment table |
+| 10 | A 4x4 RGBA16 sprite emits the exact SETTIMG/SETTILE/LOADTILE/SETTILESIZE/TEXRECT fields and 1:1 texture coordinates |
+| 11 | Independent X/Y flips use negative dsdx/dtdy on G_TEXRECT (never TEXRECTFLIP's axis swap) |
+| 12 | 320x240 at 1:1 tiles the scissored destination in 38 six-row bands, each load <= 4 KiB, with the left clip folded into S |
+| 13 | 160x128 scaled to 320x241 is 13 guard-row bands and the fractional top clip adjusts T by floor(dtdy*dy/128) |
+| 14 | 256x128 scaled to 256x126 at (32,32) is 22 guard-row bands with the top guard row accounted for |
+| 15 | I8 and one-row sprites load with the byte format and a zero T extent; a 10x12 I8/RGBA16 sprite with a packed 10-texel row is accepted, while a one-row 10-texel I8 band fails closed (the importer would use the word-rounded render line) |
+| 16 | A shrinking 2x flipped sprite, two draws (each with its own texture load), a rewritten descriptor and two descriptors in one list all use the right data |
+| 17 | A sprite with no scissor uses the full range; a fully clipped sprite emits no rectangle |
+| 18 | Arena exhaustion during expansion fails closed, restores the arena pointer and returns no partial list |
+| 19 | The pinned `ImportTextureRgba16` byte order (high byte first) is mirrored with known colours and alpha |
+| 20 | A `draw_chunked_image` 64x64 list still translates every chunk rectangle as a three-packet unit |
+| 21 | Primitive depth, depth source, render mode, filter, prim/env colour and the scissor around the expansion are preserved |
 
 `sched_core_test` is the N06 oracle:
 

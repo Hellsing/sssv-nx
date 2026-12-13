@@ -16,23 +16,63 @@ player movement are proven. The remaining M04-T01 blocker is a **post-input
 guest freeze** in the owner-supervised run. The official M04 stability/log
 predicate is strong but not owner-accepted.
 
-The owner has made **performance recovery** the immediate M04 priority. A
-four-run hardware A/B on artifact `A7F2568D...` is complete: the reference
-stale-screen-update skip is **refuted** (title 9.863/s off vs 9.860/s on;
-level ~6/s both), while `send_dl` wall time dominates (~87 ms title,
-~150 ms level). The earlier "CPU-side `send_dl`" wording was **withdrawn on
-2026-12-13**: `send_dl` contains a synchronous GPU submit and fence wait, so
-CPU work, blocking and GPU execution are not yet separated. Original speed is
-**not** restored.
+The owner has made **performance recovery** the immediate M04 priority. Phase II
+(2026-12-13) localized the dominant cost: a steady heavy level `send_dl` of
+188.8 ms with a **180.7 ms GPU fence wait**, a 64.6 ms synchronous native
+framebuffer render, a 63.6 ms second scene render for presentation, and <3 % CPU
+inside `send_dl`. Phase III implemented the **single-pass candidate** through the
+existing RT64 mechanisms and measured it on hardware.
 
-The 2026-12-13 work adds the nested instrumentation and the first hardware
-measurement: production RT64 patch set `patches-production/`, 48
-read-and-reset slots, baseline artifact NRO `563E9D6D...`, and a controlled
-render-to-RAM-off diagnostic `EB808729...`. The baseline shows the dominant
-cost is the synchronous GPU fence wait (180.7 ms of a 188.8 ms level frame),
-not CPU work (<3%). The diagnostic confirms the lever (3.2x) but is not
-production and still cannot reach 30/s. Both runs are clean; the console was
-handheld on battery.
+**Result: the mechanism is verified and materially faster, but the candidate is
+not shippable.** The second full-scene render is gone from GPU execution and the
+VI is presented from the guest-visible RDRAM framebuffer. Title throughput rose
+from 19.05 to 28.55 display lists/s with the native render unchanged; the level
+rose from 6.57 to 11.94 DL/s overall with healthy windows at 20-28 DL/s. However
+the **guest stalls at the title exit** (`intro 3->10`, `intro=10 count=1`) in 2
+of 3 single-pass runs, while the host renderer stays healthy and the app exits
+cleanly. That is a progression regression, so single-pass is **PARTIAL**. Original
+speed remains **BLOCKED**.
+
+A second, independent finding: **RT64's idle GPU work must stay enabled.** The
+controlled idle-off run degraded into 3.2 s and 6.5 s display lists, the guest
+stopped at 205 s and the OS stopped answering HOME; the console needed a hard
+power cycle. Do not retest that arm.
+
+## M04 performance phase III (2026-12-13, host + hardware)
+
+| Item | Value |
+|---|---|
+| Artifact | NRO `C07DF97253CA641FD4F726089B1348FB2A663EC51D24D8B0C80090DDD9A33BC5` |
+| ELF / map | `1A4A7439058F8D13E3994E5EA0724BAA45AF77638B54CDD548CC62AC233F3E53` / `555AA4ED606F819BB5F2FBF4BE77524624BBB2E2413C6A082D421512318690C7` |
+| RT64 patch 0004 | `37DAB9899D2F682DCCB9E9E9CDB0175A1ACF8AF60C1A9F2649636602C67B6675` (staged `out/rt64-frame-sp/src`, all four patches) |
+| Runs | R1 `m04-sp-r1-20261213-1` (full, idle on) · R2 `m04-sp-r2-20261213-1` (idle off, **hang**) · R3 `m04-sp-r3-20261213-1` (single, stall) · R3b `m04-sp-r3b-20261213-1` (single, passed) · R4 `m04-sp-r4-20261213-1` (single, stall, owner watching) |
+| Record | [`m04/single-pass.md`](m04/single-pass.md) |
+| Frozen | `out/frozen/m04-sp-20261213/` (artifact, host patch/build logs, all runs, incident) |
+
+Verified invariants in single-pass mode: `sp=1 vr=1 rtram=1`, `wlr_n=0`,
+`wls_n>0`, `wl_gpu=0`, `rs_n>0`, `gpu_n=rs_n`, `prd_n=prs_n`, `scr_nz≈1`.
+
+| Metric (medians) | full renderer | single-pass |
+|---|---|---|
+| title `dl_ms` / DL/s | 52.48 / 19.05 | **35.03 / 28.55** |
+| title native GPU / second render GPU | 19.29 / 18.54 ms | 19.25 / **0** |
+| level `dl_ms` / DL/s | 152.28 / 6.57 | **83.78 / 11.94** |
+| level native GPU / second render GPU | 58.54 / 57.58 ms | 52.55 / **0** |
+
+The level median is dominated by heavy effect batches: 54-56 framebuffer pairs
+in one display list at ~1.8 s GPU and ~3.0 s wait (~33 ms/pair, the same per-pair
+cost R1 shows for 8-pair batches). Healthy windows run at 6.7-29 ms per display
+list (20-28 DL/s), i.e. near the 30/s source cadence.
+
+**Defect:** in R3 and R4 the guest stops 1.2-1.9 s after `intro 3->10` at
+`intro=10 count=1`; `pend=0`, host VI continues at ~61/s, no new presents, clean
+exit. R3b passes the same state. Timing dependent, 2 of 3. The blocked guest call
+is **not localized**; the next action is guest-side transition markers.
+
+**Shader path:** 74 unique specialized descriptions submitted, **1** pipeline
+created, 552 of 1,413,356 raster draws (0.04 %) specialized. The compilation
+thread stalls after its first pipeline; the `respv` vs `vkCreateGraphicsPipelines`
+split is not measured. Do not claim specialized-shader performance.
 
 ## M04 performance phase II (2026-12-13, host + hardware)
 
@@ -289,21 +329,28 @@ Do not weaken this.
 
 ## What is not done
 
-- **Performance is not restored** - the A/B is complete and the skip is
-  refuted. Title 9.86/s vs 60/s (~6.1x slow); steady level ~6/s vs 30/s
-  (~5x slow) on `A7F2568D...`. The new measurement shows the level `send_dl`
-  is 188.8 ms with a 180.7 ms GPU fence wait and <3% CPU; the old "CPU-side"
-  wording is withdrawn. The render-to-RAM-off diagnostic improves the heavy
-  level to ~58 ms / 13-14 DL/s (3.2x) but is not production and still ~2x from
-  30/s. Do not claim original speed.
+- **Performance is not restored** - phase III verified the single-pass
+  mechanism and measured title 19.05 -> 28.55 DL/s and level 6.57 -> 11.94 DL/s
+  (healthy windows 20-28 DL/s), but a guest stall at the title exit blocks
+  acceptance. The render-to-RAM-off diagnostic remains withdrawn. Do not claim
+  original speed.
+- **Single-pass title-exit stall** - the guest stops 1.2-1.9 s after
+  `intro 3->10` at `intro=10 count=1` in R3 and R4, with a healthy host renderer
+  and a clean exit; R3b passes. Not localized; guest-side transition markers are
+  the next action. Frozen `out/frozen/m04-sp-20261213/`.
+- **Idle work** - must stay enabled. The controlled idle-off run degraded into
+  3.2 s/6.5 s display lists and hung the console (hard power cycle). Incident
+  record frozen.
 - **Nested timing** - measured on hardware; baseline `563E9D6D...` and
   diagnostic `EB808729...` are clean. Frozen
   `out/frozen/m04-dl1-hw-20261213/`.
-- **Remaining performance root cause** - the ~55 ms non-RDRAM upload/queue wait
-  behind the 53 ms presentation render on the single NVK queue; the console was
-  handheld on battery. A docked/charging comparison and a `viewRDRAM`
-  presentation diagnostic are the next steps.
-- **Post-input freeze** - root cause not localized; no more console testing.
+- **Remaining performance root cause** - after single-pass the remaining cost is
+  the native framebuffer render itself (19 ms at the title, 52-64 ms in heavy
+  level windows) plus 54-56-pair heavy effect batches at ~33 ms/pair. The
+  specialized-shader path is stalled, so that render runs on ubershaders.
+- **Post-input freeze** - root cause not localized. Both new triggers (idle-off
+  GPU stall; single-pass title-exit stall) are recorded as related but distinct;
+  do not claim resolution.
 - **Stable first gameplay** - only a few seconds of owner-observed control;
   no stable playable level.
 - **M04-T02** - bounded clean evidence exists but is not owner-accepted.
@@ -321,21 +368,23 @@ Do not weaken this.
 
 ## Immediate next action
 
-**One action:** with the console docked or charging (owner connects power; no
-clock change), repeat the **same** 300 s state-guided run for the baseline NRO
-`563E9D6D...` and the render-to-RAM-off diagnostic NRO `EB808729...`, and
-compare the same steady level window. This separates the handheld GPU clock
-from the remaining presentation/queue cost. Do not ship the diagnostic. If
-docked still cannot approach 30/s, implement the existing `PresentQueue::viewRDRAM`
-presentation diagnostic (present from RDRAM, preserving the per-frame colour
-copy) and verify it visually before any production claim. Keep the
-screen-update skip off; do not resume the freeze campaign before the
-performance disposition.
+**One action:** add guest-side transition markers (the title-exit sequence:
+`func_80298F1C_63C5BC`, `func_8012A400`, the overlay load, and the scheduler
+message types received) and repeat the **same** 200 s single-pass state-guided
+run to name the call the guest is blocked in. The stall is 2 of 3 single-pass
+runs at `intro=10 count=1`; the host renderer is healthy and the app exits
+cleanly. Do **not** re-enable the second renderer to mask it, do **not** patch
+guest state, and do **not** retest `--perf-idle-work=off` (it hangs the console).
+Keep the full-renderer configuration as the shippable baseline until the stall
+is understood.
 
 ## Control-plane rules
 
-- **Owner stopped console testing.** Do not use the HIL, nxlink, or the console
-  unless the owner explicitly reauthorizes it.
+- **Bounded hardware runs are authorized** (owner clarification 2026-12-13,
+  [`HIL.md`](HIL.md) §5.1). Use the exclusive device lock, native nxlink, a
+  bounded watchdog, an isolated save and the netloader restore. No firmware,
+  bootloader, NAND, sysmodule, clock, voltage or sleep-configuration change. A
+  new explicit stop instruction is obeyed immediately.
 - B-only wake; never use HOME as a wake button; never double-A after an app exit
   without a dialog.
 - After an app exit, Sphaira may be suspended; close (`HOME` -> `X` -> `A`) and

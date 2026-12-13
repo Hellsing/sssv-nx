@@ -57,12 +57,16 @@ RT64 staging for the game build uses the pinned `9166076` plus the
 `0002-rt64-switch-queue-wait-counters.patch`
 (`e66d9e837c1cbdab7306b2377162bb4f20fd391b3c7c7ed70a3b3f4d382d8901`) and
 `0003-rt64-nested-timing.patch`
-(`11187d8342c2f2a90d4191cf38e21aefee7b84ae72957439b31b34cc7e1dae3f`), applied
+(`11187d8342c2f2a90d4191cf38e21aefee7b84ae72957439b31b34cc7e1dae3f`) and
+`0004-rt64-single-pass-candidate.patch`
+(`37DAB9899D2F682DCCB9E9E9CDB0175A1ACF8AF60C1A9F2649636602C67B6675`), applied
 by `tools/m03/t05b/stage_rt64.py`. The current experiment tree is
-`out/rt64-frame-dl1/src`; its `.sssvnx-stage.json` records all three hashes.
-The previous tested tree `out/rt64-frame-perf/src` (artifact `A7F2568D...`) is
-patches 0001+0002 only. `patches-production/README.md` records the
-tree-level equivalence of the reconstructed 0001 to that frozen build.
+`out/rt64-frame-sp/src`; its `.sssvnx-stage.json` records
+all four hashes. The earlier tested trees remain frozen evidence:
+`out/rt64-frame-dl1/src` (artifact `563E9D6D...`, patches 0001-0003) and
+`out/rt64-frame-perf/src` (artifact `A7F2568D...`, patches 0001+0002).
+`patches-production/README.md` records the tree-level equivalence of the
+reconstructed 0001 to that frozen build.
 
 `switch/experiments/rt64-frame/patches/` is the **historical T05b/T05c probe
 set** (it injects `t05b_probe.h` calls under `__SWITCH__`). It is retained for
@@ -74,7 +78,15 @@ Patch 0002 only adds `steady_clock` accumulators around the two existing barrier
 spin loops and two `extern "C"` exchange functions; it changes no ordering or
 synchronization. Patch 0003 adds read-and-reset nested timing slots and one
 timestamp query pool; it changes no rendering, ordering, synchronization or
-resource lifetime. See [`m04/performance-dl1.md`](m04/performance-dl1.md).
+resource lifetime. Patch 0004 wraps the pinned
+`ENABLE_HIGH_RESOLUTION_RENDERER` macro in `#ifndef` (upstream default `1`
+unchanged), adds a one-shot run-time selection that is only accepted before the
+workload/present threads start, guards the RDRAM present path against an empty
+storage buffer, and adds measurement-only counters for the secondary scene
+render, idle submissions, presents and raster shader selection. It changes no
+rendering unless the candidate is explicitly selected. See
+[`m04/performance-dl1.md`](m04/performance-dl1.md) and
+[`m04/single-pass.md`](m04/single-pass.md).
 
 `0002` is required for T06; `0004` is required for T06 persistence (save
 finalization). `0005` is a measured-candidate correction only: it must not be

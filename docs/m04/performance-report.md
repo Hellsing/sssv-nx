@@ -19,6 +19,16 @@ was not performed it says so.
 > but is **not production** and still cannot reach 30/s. The replacement
 > measurement is [`performance-dl1.md`](performance-dl1.md) §10.
 
+> **Phase III addendum 2026-12-13.** The single-pass candidate was implemented
+> through the existing RT64 mechanisms and measured on hardware. The second
+> full-scene render is gone and the VI is presented from the guest-visible RDRAM
+> framebuffer; title throughput rose 19.05 -> 28.55 display lists/s and the level
+> 6.57 -> 11.94 DL/s overall (healthy windows 20-28 DL/s). A **guest stall at the
+> title exit** in 2 of 3 single-pass runs blocks acceptance, and the controlled
+> idle-work-off run hung the console. See [`single-pass.md`](single-pass.md) for
+> the full record, the predicate matrices and the next action. Original game
+> speed remains **BLOCKED**; the native single-pass work is **PARTIAL**.
+
 ---
 
 ## 1. Repository state
@@ -484,3 +494,59 @@ report.
    `--perf-screen-skip`; it is refuted.
 5. Keep the freeze investigation separate; the performance work did not address
    it.
+
+---
+
+## 27. Phase III predicate matrices (2026-12-13)
+
+The authoritative record is [`single-pass.md`](single-pass.md); this section is
+the official matrix update required by the phase III mission.
+
+### 27.1 PERF-0 through PERF-9
+
+| Predicate | Status | Evidence |
+|---|---|---|
+| PERF-0 safe baseline | **PASS** | isolated save verified before every run; production save untouched; patch 0004 inert unless selected; R2 incident recovered with a hard power cycle and recorded |
+| PERF-1 original-speed reference | **PASS** | source cadence unchanged: 60 title/menu, 30 gameplay |
+| PERF-2 effective configuration | **PASS** | `-O2 -DNDEBUG`; 1x / None / Original / no interpolation; `sp/vr/hrr/idl` published per window |
+| PERF-3 critical-path localization | **PASS** | native render and second render separated; after single-pass the native render is the remaining scene cost |
+| PERF-4 reference-based correction | **PARTIAL** | single-pass is a real, measured correction (title 1.5x); it is not shippable because of the title-exit stall |
+| PERF-5 original game speed | **BLOCKED** | title 28.55/s vs 60/s; level 11.94 DL/s vs 30/s overall (healthy windows 20-28/s) |
+| PERF-6 frame pacing/responsiveness | **PARTIAL** | clean exits in R1/R3/R3b/R4; R3b healthy windows at 20-28 DL/s; periodic 1.8 s heavy batches; no p95 claim |
+| PERF-7 rendering/gameplay regression | **REGRESSION in single-pass** | guest stalls at the title exit in 2 of 3 single-pass runs; full renderer clean |
+| PERF-8 persistence/lifecycle | **PARTIAL** | all completed runs `RESULT: PASS`, `APP_EXIT=clean`, on-card match, netloader restored; R2 required a physical power cycle and is **not** a pass |
+| PERF-9 evidence/reviews | **PASS** | artifact, patch, build logs, five run directories and the incident are frozen under `out/frozen/m04-sp-20261213/` |
+
+### 27.2 PERF-DL1 through PERF-DL5
+
+| Predicate | Status | Evidence |
+|---|---|---|
+| PERF-DL1 accurate nested timing | **PASS** | `gpu_n == rs_n` in every accepted window; no `vkGetQueryPoolResults failed` line |
+| PERF-DL2 dominant internal cost | **PASS** | native batch GPU 52-64 ms in heavy windows; second render now 0 |
+| PERF-DL3 framebuffer contract | **PARTIAL** | `r2r_n = fs_n`, `ext_n = 0`, `prd_n = prs_n`, `scr_nz ≈ 1`; no owner observation of the level in single-pass |
+| PERF-DL4 reference-based optimization | **PARTIAL** | existing-mechanism correction implemented and measured; not accepted |
+| PERF-DL5 original-speed recovery | **BLOCKED** | see PERF-5 |
+
+### 27.3 PERF-SP1 through PERF-SP6
+
+| Predicate | Status | Evidence |
+|---|---|---|
+| PERF-SP1 existing mechanism integration | **PASS** | macro overridable with upstream default; one-shot selection before the render threads; `viewRDRAM`; `hrr=1`; counters |
+| PERF-SP2 single full-scene render | **PASS** | `wlr_n=0`, `wls_n>0`, `wl_gpu=0`, `rs_n>0`, `gpu_n=rs_n`, `prd_n=prs_n` |
+| PERF-SP3 framebuffer correctness | **PARTIAL / REGRESSION** | path and content proven; transition stall 2 of 3; no owner-observed level in single-pass |
+| PERF-SP4 idle work disposition | **PASS** | keep enabled; controlled idle-off run hung the console |
+| PERF-SP5 shader path disposition | **PARTIAL** | 1 of 74 descriptions compiled; 0.04 % specialized draws; stall documented, not fixed |
+| PERF-SP6 original-speed recovery | **PARTIAL / BLOCKED** | title 1.5x; level healthy windows near 30/s but overall median 11.94/s; not shippable |
+
+### 27.4 Separately reported statuses
+
+| Item | Status |
+|---|---|
+| Original game speed | **BLOCKED** |
+| Native single-pass rendering | **PARTIAL** (mechanism verified; title-exit stall blocks acceptance) |
+| Framebuffer correctness | **PARTIAL / REGRESSION** (path and content proven; guest progression regression) |
+| Specialized-shader support | **BLOCKED** (compilation stalls after the first pipeline) |
+| Frame pacing | **PARTIAL** |
+| Gameplay freeze | **Reproduced with new triggers; not resolved** |
+| M03 | **DONE** |
+| M04 | **ACTIVE** |

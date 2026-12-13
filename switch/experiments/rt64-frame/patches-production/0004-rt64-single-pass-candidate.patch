@@ -1,0 +1,328 @@
+# SSSVRecomp-NX RT64 single-pass candidate patch 0004 (2026-12-13).
+# Target: Cellenseres/rt64 9166076c81de25c45b6f87eda32c83a4e627d0b2 (MIT).
+# Makes the pinned ENABLE_HIGH_RESOLUTION_RENDERER switch overridable (default
+# unchanged at 1), adds a one-shot run-time selection of the same code removal
+# for the Switch single-pass candidate, and adds measurement-only counters for
+# the secondary scene render, idle submissions, VI presents and raster shader
+# selection. Nothing renders differently unless the candidate is selected
+# before the render threads start.
+# See docs/m04/single-pass.md and THIRD_PARTY_NOTICES.md section 1.3.
+
+diff --git a/hle/rt64_present_queue.cpp b/hle/rt64_present_queue.cpp
+index 8d58903..27be5d0 100644
+--- a/hle/rt64_present_queue.cpp
++++ b/hle/rt64_present_queue.cpp
+@@ -9,6 +9,7 @@
+ #include "rhi/rt64_render_hooks.h"
+ 
+ #include "rt64_workload_queue.h"
++#include "rt64_state.h"
+ 
+ #include <atomic>
+ #include <chrono>
+@@ -241,6 +242,13 @@ namespace RT64 {
+             else {
+                 uint32_t fbAddress = present.screenVI.fbAddress();
+ 
++                // SSSVRecomp-NX M04 diagnostic (2026-12-13): this branch is the
++                // RDRAM presentation path used by the single-pass candidate.
++                // It uploads Present::storage (the exact guest-visible RDRAM
++                // framebuffer bytes) instead of sampling a workload render
++                // target.
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_PRESENT_RDRAM_N, 1);
++
+                 // Use a scratch framebuffer to upload the RAM to the render target.
+                 hlslpp::uint2 fbSize = present.screenVI.fbSize();
+                 scratchFb.addressStart = fbAddress;
+@@ -259,7 +267,13 @@ namespace RT64 {
+ 
+                 scratchFb.nativeTarget.resetBufferHistory();
+ 
+-                {
++                if (present.storage.empty()) {
++                    // SSSVRecomp-NX: a visible VI with no copied bytes is not a
++                    // 16/32-bit framebuffer the storage path can upload. Keep
++                    // the previous target content instead of reading a null
++                    // buffer; this cannot happen for the SSSV 16-bit VI.
++                }
++                else {
+                     RenderWorkerExecution workerExecution(ext.presentGraphicsWorker);
+                     colorTarget->clearColorTarget(ext.presentGraphicsWorker);
+                     FramebufferChange *colorFbChange = scratchFb.readChangeFromBytes(ext.presentGraphicsWorker, scratchFbChangePool, Framebuffer::Type::Color,
+@@ -539,7 +553,16 @@ namespace RT64 {
+                     notifyPresentId(present);
+                 }
+                 else {
++                    const auto presentStart = std::chrono::steady_clock::now();
+                     threadPresent(present, swapChainValid);
++                    // SSSVRecomp-NX M04 diagnostic (2026-12-13): present work is
++                    // measured separately from scene rendering so the two are
++                    // never conflated. This is the whole present thread body for
++                    // one event, including the swapchain present.
++                    const uint64_t presentNs = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                        std::chrono::steady_clock::now() - presentStart).count());
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_PRESENT_N, 1);
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_PRESENT_NS, presentNs);
+                 }
+ 
+                 if (!present.paused) {
+diff --git a/hle/rt64_state.cpp b/hle/rt64_state.cpp
+index 2b98b8f..d2f7adc 100644
+--- a/hle/rt64_state.cpp
++++ b/hle/rt64_state.cpp
+@@ -58,6 +58,23 @@ extern "C" uint64_t sssvnx_rt64_perf_take(uint32_t slot) {
+     return 0;
+ }
+ 
++// SSSVRecomp-NX M04 diagnostic (2026-12-13): shader-selection evidence from the
++// render layer. The render files use this narrow function instead of including
++// the HLE header, so the slot mapping stays in one place.
++//   0 = specialized shader description submitted
++//   1 = specialized pipeline created
++//   2 = raster draw using a specialized pipeline
++//   3 = raster draw falling back to the ubershader
++extern "C" void sssvnx_rt64_perf_shader(uint32_t kind, uint64_t value) {
++    switch (kind) {
++    case 0: sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_SHADER_SUBMIT_N, value); break;
++    case 1: sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_SHADER_CREATED_N, value); break;
++    case 2: sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RASTER_SPEC_DRAW_N, value); break;
++    case 3: sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_RASTER_UBER_DRAW_N, value); break;
++    default: break;
++    }
++}
++
+ SssvnxPerfScope::SssvnxPerfScope(uint32_t slot) : slot(slot), startNs(SssvnxPerfNowNs()) {
+ }
+ 
+@@ -2119,6 +2136,33 @@ namespace RT64 {
+                 uint64_t newScreenHash = XXH3_64bits(present.storage.data(), screenFbBytes);
+                 screenChangesMade = (newScreenHash != lastScreenHash);
+                 lastScreenHash = newScreenHash;
++
++                // SSSVRecomp-NX M04 diagnostic (2026-12-13): these are exactly
++                // the bytes the RDRAM presentation path uploads, so a non-zero
++                // sample proves the presented image is not an empty buffer.
++                // Byte-wise reads avoid an unaligned 16-bit cast.
++                sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_SCREEN_COPY_N, 1);
++                if (screenChangesMade) {
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_SCREEN_CHANGE_N, 1);
++                }
++
++                const uint32_t pixelCount = screenFbBytes / 2;
++                const uint32_t sampleCount = 1024;
++                if (pixelCount >= sampleCount) {
++                    const uint8_t *bytes = present.storage.data();
++                    uint64_t nonZero = 0;
++                    for (uint32_t s = 0; s < sampleCount; s++) {
++                        const uint32_t pixel = uint32_t((uint64_t(s) * pixelCount) / sampleCount);
++                        const uint32_t lo = bytes[size_t(pixel) * 2];
++                        const uint32_t hi = bytes[size_t(pixel) * 2 + 1];
++                        if ((lo | hi) != 0) {
++                            nonZero++;
++                        }
++                    }
++
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_SCREEN_NONZERO_N, nonZero);
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_SCREEN_SAMPLE_N, sampleCount);
++                }
+             }
+         }
+         
+diff --git a/hle/rt64_state.h b/hle/rt64_state.h
+index d13004c..0d19039 100644
+--- a/hle/rt64_state.h
++++ b/hle/rt64_state.h
+@@ -91,6 +91,26 @@ enum SssvnxRt64PerfSlot : uint32_t {
+     SSSVNX_RT64_PERF_WORKLOAD_GPU_N,
+     SSSVNX_RT64_PERF_WORKLOAD_CPU_NS,
+     SSSVNX_RT64_PERF_WORKLOAD_N,
++    // M04 performance recovery III (2026-12-13): single-pass, present, idle and
++    // shader-selection evidence. WL_RENDER_N counts actual secondary full-scene
++    // renders; WL_SKIP_N counts workloads that skipped it. PRESENT_RDRAM_N
++    // counts VI presents served from the RDRAM storage path. SCREEN_* describe
++    // the exact bytes updateScreen copies into that storage.
++    SSSVNX_RT64_PERF_WL_RENDER_N,
++    SSSVNX_RT64_PERF_WL_SKIP_N,
++    SSSVNX_RT64_PERF_IDLE_N,
++    SSSVNX_RT64_PERF_IDLE_NS,
++    SSSVNX_RT64_PERF_PRESENT_N,
++    SSSVNX_RT64_PERF_PRESENT_NS,
++    SSSVNX_RT64_PERF_PRESENT_RDRAM_N,
++    SSSVNX_RT64_PERF_SCREEN_COPY_N,
++    SSSVNX_RT64_PERF_SCREEN_CHANGE_N,
++    SSSVNX_RT64_PERF_SCREEN_NONZERO_N,
++    SSSVNX_RT64_PERF_SCREEN_SAMPLE_N,
++    SSSVNX_RT64_PERF_SHADER_SUBMIT_N,
++    SSSVNX_RT64_PERF_SHADER_CREATED_N,
++    SSSVNX_RT64_PERF_RASTER_SPEC_DRAW_N,
++    SSSVNX_RT64_PERF_RASTER_UBER_DRAW_N,
+     SSSVNX_RT64_PERF_SLOT_COUNT
+ };
+ 
+diff --git a/hle/rt64_workload_queue.cpp b/hle/rt64_workload_queue.cpp
+index 8d607e4..254d7b9 100644
+--- a/hle/rt64_workload_queue.cpp
++++ b/hle/rt64_workload_queue.cpp
+@@ -22,7 +22,44 @@ extern "C" uint64_t sssvnx_rt64_workload_wait_ns_exchange() {
+     return g_sssvnx_workload_wait_ns.exchange(0, std::memory_order_relaxed);
+ }
+ 
++// SSSVRecomp-NX M04 performance recovery III (2026-12-13).
++//
++// The pinned upstream switch stays the compile-time default so desktop builds
++// keep the full high-resolution renderer. A build definition may override it
++// (-DENABLE_HIGH_RESOLUTION_RENDERER=0) for a compile-time single-pass binary.
++//
++// The Switch candidate additionally selects the same code removal at run time,
++// once, before WorkloadQueue::setup() starts the render threads. It can never
++// change after that: flipping it during gameplay would leave the present queue
++// consuming render targets the workload thread no longer produces.
++#ifndef ENABLE_HIGH_RESOLUTION_RENDERER
+ #define ENABLE_HIGH_RESOLUTION_RENDERER 1
++#endif
++
++static std::atomic<bool> g_sssvnx_single_pass_enabled{false};
++static std::atomic<bool> g_sssvnx_render_threads_started{false};
++
++extern "C" void sssvnx_rt64_set_single_pass(bool enabled) {
++    if (g_sssvnx_render_threads_started.load(std::memory_order_acquire)) {
++        return;
++    }
++
++    g_sssvnx_single_pass_enabled.store(enabled, std::memory_order_release);
++}
++
++extern "C" bool sssvnx_rt64_single_pass_enabled() {
++    return g_sssvnx_single_pass_enabled.load(std::memory_order_acquire);
++}
++
++// Reports the macro actually compiled into this binary, so every run record can
++// name the effective value instead of the intended one.
++extern "C" int sssvnx_rt64_high_resolution_renderer_compiled() {
++#if ENABLE_HIGH_RESOLUTION_RENDERER
++    return 1;
++#else
++    return 0;
++#endif
++}
+ 
+ namespace RT64 {
+     // WorkloadQueue
+@@ -132,6 +169,8 @@ namespace RT64 {
+         lookAtProcessor.setup(ext.workloadGraphicsWorker);
+ 
+         threadsRunning = true;
++        // SSSVRecomp-NX: the single-pass mode is fixed from this point on.
++        g_sssvnx_render_threads_started.store(true, std::memory_order_release);
+         renderThread = new std::thread(&WorkloadQueue::renderThreadLoop, this);
+         idleThread = new std::thread(&WorkloadQueue::idleThreadLoop, this);
+     }
+@@ -317,6 +356,21 @@ namespace RT64 {
+         uint32_t overrideTargetModifier, bool uploadVelocity, bool uploadExtras, bool interpolateTiles, bool interpolateLookAts)
+     {
+ #   if ENABLE_HIGH_RESOLUTION_RENDERER
++        // SSSVRecomp-NX single-pass candidate. The secondary full-scene render
++        // is skipped entirely; the genuine native framebuffer render and its
++        // RDRAM copy stay in State::renderAndSynchronize. Everything the
++        // consumer side needs - workload-id advancement, the barrier cursor,
++        // the present dependency and the workload slot release - lives in
++        // renderThreadLoop and is untouched. Nothing inside this function
++        // produces state that the present queue reads in the single-pass mode:
++        // presentation is served from Present::storage.
++        if (g_sssvnx_single_pass_enabled.load(std::memory_order_relaxed)) {
++            sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_WL_SKIP_N, 1);
++            return;
++        }
++
++        sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_WL_RENDER_N, 1);
++
+         std::scoped_lock<std::mutex> managerLock(ext.sharedResources->workloadMutex);
+         FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
+         RenderTargetManager &targetManager = ext.sharedResources->renderTargetManager;
+@@ -1245,6 +1299,7 @@ namespace RT64 {
+ 
+             if (threadsRunning) {
+                 if (workerMutex.try_lock()) {
++                    const auto idleStart = std::chrono::steady_clock::now();
+                     commandList->begin();
+                     commandList->setPipeline(idle.pipeline.get());
+                     commandList->setComputePipelineLayout(idle.pipelineLayout.get());
+@@ -1253,6 +1308,15 @@ namespace RT64 {
+                     ext.workloadGraphicsWorker->execute();
+                     ext.workloadGraphicsWorker->wait();
+                     workerMutex.unlock();
++
++                    // SSSVRecomp-NX M04 diagnostic (2026-12-13): count the
++                    // artificial idle submissions and their fence wait so the
++                    // configuration can be judged from evidence instead of the
++                    // intended flag value.
++                    const uint64_t idleNs = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                        std::chrono::steady_clock::now() - idleStart).count());
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_IDLE_N, 1);
++                    sssvnx_rt64_perf_add(SSSVNX_RT64_PERF_IDLE_NS, idleNs);
+                 }
+                 
+                 Thread::sleepMilliseconds(1);
+diff --git a/render/rt64_framebuffer_renderer.cpp b/render/rt64_framebuffer_renderer.cpp
+index b9955c4..8f81931 100644
+--- a/render/rt64_framebuffer_renderer.cpp
++++ b/render/rt64_framebuffer_renderer.cpp
+@@ -16,6 +16,9 @@
+ #include "rt64_descriptor_sets.h"
+ #include "rt64_render_worker.h"
+ 
++// SSSVRecomp-NX M04 diagnostic (2026-12-13), defined in hle/rt64_state.cpp.
++extern "C" void sssvnx_rt64_perf_shader(uint32_t kind, uint64_t value);
++
+ // TODO: Move to shared.
+ 
+ namespace interop {
+@@ -1610,8 +1613,10 @@ namespace RT64 {
+                         RasterShader *gpuShader = p.ubershadersOnly ? nullptr : p.rasterShaderCache->getGPUShader(call.shaderDesc);
+                         if (gpuShader != nullptr) {
+                             triangles.pipeline = gpuShader->pipeline.get();
++                            sssvnx_rt64_perf_shader(2, 1);
+                         }
+                         else {
++                            sssvnx_rt64_perf_shader(3, 1);
+                             const bool copyMode = (call.shaderDesc.otherMode.cycleType() == G_CYC_COPY);
+                             triangles.pipeline = rasterShaderUber->getPipeline(
+                                 !copyMode && call.shaderDesc.otherMode.zCmp() && (call.shaderDesc.otherMode.zMode() != ZMODE_DEC),
+diff --git a/render/rt64_raster_shader_cache.cpp b/render/rt64_raster_shader_cache.cpp
+index bf7b669..0e9a1d2 100644
+--- a/render/rt64_raster_shader_cache.cpp
++++ b/render/rt64_raster_shader_cache.cpp
+@@ -6,6 +6,11 @@
+ 
+ #include "common/rt64_thread.h"
+ 
++// SSSVRecomp-NX M04 diagnostic (2026-12-13), defined in hle/rt64_state.cpp.
++// Counts submitted descriptions, created specialized pipelines and the actual
++// per-draw selection; it does not influence either path.
++extern "C" void sssvnx_rt64_perf_shader(uint32_t kind, uint64_t value);
++
+ #define ENABLE_OPTIMIZED_SHADER_GENERATION
+ 
+ namespace RT64 {
+@@ -66,6 +71,10 @@ namespace RT64 {
+                     const std::unique_lock<std::mutex> lock(shaderCache->GPUShadersMutex);
+                     shaderCache->GPUShaders[shaderDesc.hash()] = std::move(newShader);
+                 }
++
++                // SSSVRecomp-NX M04 diagnostic (2026-12-13): one more specialized
++                // pipeline is available for selection.
++                sssvnx_rt64_perf_shader(1, 1);
+             }
+         }
+     }
+@@ -125,6 +134,10 @@ namespace RT64 {
+             found = true;
+         }
+ 
++        // SSSVRecomp-NX M04 diagnostic (2026-12-13): a new unique description was
++        // queued for specialized compilation. Duplicates return above.
++        sssvnx_rt64_perf_shader(0, 1);
++
+         // Push a new shader compilation to the queue.
+         {
+             const std::unique_lock<std::mutex> queueLock(descQueueMutex);

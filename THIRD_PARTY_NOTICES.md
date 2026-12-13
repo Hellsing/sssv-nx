@@ -149,8 +149,8 @@ repository for the T05b build only; its MIT licence text ships beside it.
 | Upstream | RT64 (`Cellenseres` fork) pin `9166076` — MIT |
 | Copyright | Copyright (c) 2024 RT64 Contributors |
 | Modified by | SSSVRecomp-NX, **2026-12-13** |
-| Change | `switch/experiments/rt64-frame/patches-production/0001` is the production-clean Switch platform patch (the probe-free form used by the game build); `0002` is the byte-identical queue-barrier counter patch; `0003` adds read-and-reset nested timing slots and one timestamp query pool. `0003` changes no rendering, ordering, synchronization or resource lifetime. |
-| Notice | Dated modification headers in `0001` and `0003`; MIT text is in the pinned RT64 `LICENSE` in the sibling checkout. `patches-production/README.md` records the provenance and staged-tree equivalence. |
+| Change | `switch/experiments/rt64-frame/patches-production/0001` is the production-clean Switch platform patch (the probe-free form used by the game build); `0002` is the byte-identical queue-barrier counter patch; `0003` adds read-and-reset nested timing slots and one timestamp query pool; `0004` wraps the pinned `ENABLE_HIGH_RESOLUTION_RENDERER` macro in `#ifndef` with the upstream default unchanged, adds a one-shot pre-thread-start run-time selection of the same code removal, guards the RDRAM present path against an empty storage buffer, and adds measurement-only counters. `0003` and `0004` change no rendering, ordering, synchronization or resource lifetime unless the single-pass candidate is explicitly selected. |
+| Notice | Dated modification headers in `0001`, `0003` and `0004`; MIT text is in the pinned RT64 `LICENSE` in the sibling checkout. `patches-production/README.md` records the provenance and staged-tree equivalence. |
 
 ## 2. Components linked at build time - not present in this repository
 

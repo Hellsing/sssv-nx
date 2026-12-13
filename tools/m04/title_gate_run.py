@@ -70,6 +70,10 @@ def main() -> int:
                         help="pass --perf-screen-skip=on/off for the M04 A/B")
     parser.add_argument("--render-to-ram", choices=["on", "off"], default=None,
                         help="pass --perf-render-to-ram=on/off for the controlled diagnostic")
+    parser.add_argument("--single-pass", choices=["on", "off"], default=None,
+                        help="pass --perf-single-pass=on/off for the M04 single-pass candidate")
+    parser.add_argument("--idle-work", choices=["on", "off"], default=None,
+                        help="pass --perf-idle-work=on/off for the RT64 idle-work control")
     parser.add_argument("--no-start", action="store_true",
                         help="measure the title state without the state-guided Start taps")
     parser.add_argument("--no-netloader-restore", action="store_true")
@@ -135,6 +139,10 @@ def main() -> int:
         run_args += f" --perf-screen-skip={args.screen_skip}"
     if args.render_to_ram:
         run_args += f" --perf-render-to-ram={args.render_to_ram}"
+    if args.single_pass:
+        run_args += f" --perf-single-pass={args.single_pass}"
+    if args.idle_work:
+        run_args += f" --perf-idle-work={args.idle_work}"
 
     # The frozen M04 plans start with a neutral stick at t=0. That call creates
     # the sys-autopilot hiddbg virtual FullKey pad before the game reaches its

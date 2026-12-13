@@ -60,6 +60,12 @@ extern "C" int sssvnx_runtime_max_pending_screen_updates();
 extern "C" uint64_t sssvnx_rt64_workload_wait_ns_exchange();
 extern "C" uint64_t sssvnx_rt64_present_wait_ns_exchange();
 
+// RT64 patch 0004 single-pass accessors. The mode can only be set before the
+// workload render threads start; the compiled accessor reports the macro.
+extern "C" void sssvnx_rt64_set_single_pass(bool enabled);
+extern "C" bool sssvnx_rt64_single_pass_enabled();
+extern "C" int sssvnx_rt64_high_resolution_renderer_compiled();
+
 // Read-only placement logging implemented by main.cpp. No scheduler change.
 extern "C" void sssvnx_log_thread_placement(const char *role);
 
@@ -208,6 +214,12 @@ namespace sssvnx {
         bool g_readbackEnabled = false;
         // M04 controlled diagnostic; default is the production RT64 default.
         std::atomic<bool> g_renderToRam{true};
+        // M04 performance recovery III: single-pass candidate and idle-work
+        // control. Both default to the upstream behaviour (full renderer, idle
+        // work active) until the command line selects otherwise.
+        std::atomic<bool> g_singlePass{false};
+        std::atomic<bool> g_idleWork{true};
+        std::atomic<bool> g_singlePassEffective{false};
 
         void CaptureHook(plume::RenderCommandList *commandList, plume::RenderFramebuffer *framebuffer) {
             if (!g_captureArmed.load(std::memory_order_acquire)) {
@@ -361,12 +373,16 @@ namespace sssvnx {
             uint32_t swapRate = 0;
             uint32_t swapWidth = 0;
             uint32_t swapHeight = 0;
+            bool idleWorkActive = false;
             if (app != nullptr && app->sharedQueueResources != nullptr) {
                 const std::scoped_lock configLock(app->sharedQueueResources->configurationMutex);
                 swapRate = app->sharedQueueResources->swapChainRate;
                 swapWidth = app->sharedQueueResources->swapChainWidth;
                 swapHeight = app->sharedQueueResources->swapChainHeight;
+                idleWorkActive = app->sharedQueueResources->userConfig.idleWorkActive;
             }
+            const bool viewRdram = (app != nullptr && app->presentQueue != nullptr)
+                ? app->presentQueue->viewRDRAM.load(std::memory_order_relaxed) : false;
             const uint32_t shaderCount = (app != nullptr && app->rasterShaderCache != nullptr) ? app->rasterShaderCache->shaderCount() : 0;
             const double resScale = (app != nullptr) ? app->userConfig.resolutionMultiplier : 0.0;
             const bool skip = sssvnx_runtime_screen_update_skip_enabled();
@@ -379,7 +395,8 @@ namespace sssvnx {
                        "screen_n=%llu screen_ms=%.2f screen_max_ms=%.2f pr_wait_ms=%.2f "
                        "pend=%d pmax_t=%d drop_n=%llu drop_t=%d skip=%d pr_rate=%.2f "
                        "wl=%llu/%d/%d pr=%llu/%d/%d swap=%ux%u@%u "
-                       "res=%.2f shaders=%u ucode=%llu/%llu fail=%llu rtram=%d",
+                       "res=%.2f shaders=%u ucode=%llu/%llu fail=%llu rtram=%d "
+                       "sp=%d vr=%d idl=%d hrr=%d",
                 elapsedMs, static_cast<unsigned long long>(dlCount), dlMs, dlMaxMs, wlWaitMs,
                 static_cast<unsigned long long>(screenCount), screenMs, screenMaxMs, prWaitMs,
                 sssvnx_runtime_pending_screen_updates(),
@@ -394,7 +411,11 @@ namespace sssvnx {
                 static_cast<unsigned long long>(ucodeHits),
                 static_cast<unsigned long long>(ucodeMisses),
                 static_cast<unsigned long long>(failures),
-                (app != nullptr && app->emulatorConfig.framebuffer.renderToRAM) ? 1 : 0);
+                (app != nullptr && app->emulatorConfig.framebuffer.renderToRAM) ? 1 : 0,
+                g_singlePassEffective.load(std::memory_order_relaxed) ? 1 : 0,
+                viewRdram ? 1 : 0,
+                idleWorkActive ? 1 : 0,
+                sssvnx_rt64_high_resolution_renderer_compiled());
 
             // --- M04 nested display-list breakdown (2026-12-13) ------------
             // The RT64 patch 0003 slots are read-and-reset here. Overlapping
@@ -450,6 +471,21 @@ namespace sssvnx {
             const uint64_t workloadGpuN = takeSlot(SSSVNX_RT64_PERF_WORKLOAD_GPU_N);
             const uint64_t workloadCpuNs = takeSlot(SSSVNX_RT64_PERF_WORKLOAD_CPU_NS);
             const uint64_t workloadN = takeSlot(SSSVNX_RT64_PERF_WORKLOAD_N);
+            const uint64_t wlRenderN = takeSlot(SSSVNX_RT64_PERF_WL_RENDER_N);
+            const uint64_t wlSkipN = takeSlot(SSSVNX_RT64_PERF_WL_SKIP_N);
+            const uint64_t idleN = takeSlot(SSSVNX_RT64_PERF_IDLE_N);
+            const uint64_t idleNs = takeSlot(SSSVNX_RT64_PERF_IDLE_NS);
+            const uint64_t presentThreadN = takeSlot(SSSVNX_RT64_PERF_PRESENT_N);
+            const uint64_t presentThreadNs = takeSlot(SSSVNX_RT64_PERF_PRESENT_NS);
+            const uint64_t presentRdramN = takeSlot(SSSVNX_RT64_PERF_PRESENT_RDRAM_N);
+            const uint64_t screenCopyN = takeSlot(SSSVNX_RT64_PERF_SCREEN_COPY_N);
+            const uint64_t screenChangeN = takeSlot(SSSVNX_RT64_PERF_SCREEN_CHANGE_N);
+            const uint64_t screenNonZeroN = takeSlot(SSSVNX_RT64_PERF_SCREEN_NONZERO_N);
+            const uint64_t screenSampleN = takeSlot(SSSVNX_RT64_PERF_SCREEN_SAMPLE_N);
+            const uint64_t shaderSubmitN = takeSlot(SSSVNX_RT64_PERF_SHADER_SUBMIT_N);
+            const uint64_t shaderCreatedN = takeSlot(SSSVNX_RT64_PERF_SHADER_CREATED_N);
+            const uint64_t rasterSpecDrawN = takeSlot(SSSVNX_RT64_PERF_RASTER_SPEC_DRAW_N);
+            const uint64_t rasterUberDrawN = takeSlot(SSSVNX_RT64_PERF_RASTER_UBER_DRAW_N);
 
             const uint64_t interpChildNs = checkNs + fsNs;
             // Signed on purpose: a negative residual reveals oversubtraction
@@ -508,7 +544,11 @@ namespace sssvnx {
                        "cmde_ms=%.2f upw_ms=%.2f exec_ms=%.2f exec_n=%llu wait_ms=%.2f "
                        "query_ms=%.2f gpu_ms=%.2f gpu_n=%llu ncopy_ms=%.2f tailb_ms=%.2f inloop_ms=%.2f "
                        "fb_n=%llu sync_n=%llu fb_dl=%.1f sync_dl=%.2f r2r_n=%llu ext_n=%llu "
-                       "cmb=%.2f dmb=%.2f wl_gpu_ms=%.2f wl_wall_ms=%.2f wl_n=%llu cr_fb=%.1f cr_mb=%.2f",
+                       "cmb=%.2f dmb=%.2f wl_gpu_ms=%.2f wl_wall_ms=%.2f wl_n=%llu cr_fb=%.1f cr_mb=%.2f "
+                       "wlr_n=%llu wls_n=%llu idle_n=%llu idle_ms=%.2f "
+                       "prs_n=%llu prs_ms=%.2f prd_n=%llu "
+                       "scr_n=%llu scr_chg=%llu scr_nz=%.3f "
+                       "sh_sub=%llu sh_new=%llu dspec=%llu dube=%llu",
                 static_cast<unsigned long long>(rsN), avgMs(rsNs, rsN),
                 avgMs(rsSetupNs, rsN), avgMs(rsTexWaitNs, rsN), avgMs(rsRecordNs, rsN),
                 avgMs(rsCmdEndNs, rsN), avgMs(rsUploadWaitNs, rsN), avgMs(rsExecuteNs, rsN),
@@ -524,7 +564,19 @@ namespace sssvnx {
                 avgMs(workloadGpuNs, workloadGpuN), avgMs(workloadCpuNs, workloadN),
                 static_cast<unsigned long long>(workloadN),
                 checkN > 0 ? double(checkFbN) / double(checkN) : 0.0,
-                avgMs(checkBytes, checkN));
+                avgMs(checkBytes, checkN),
+                static_cast<unsigned long long>(wlRenderN),
+                static_cast<unsigned long long>(wlSkipN),
+                static_cast<unsigned long long>(idleN), avgMs(idleNs, idleN),
+                static_cast<unsigned long long>(presentThreadN), avgMs(presentThreadNs, presentThreadN),
+                static_cast<unsigned long long>(presentRdramN),
+                static_cast<unsigned long long>(screenCopyN),
+                static_cast<unsigned long long>(screenChangeN),
+                screenSampleN > 0 ? double(screenNonZeroN) / double(screenSampleN) : 0.0,
+                static_cast<unsigned long long>(shaderSubmitN),
+                static_cast<unsigned long long>(shaderCreatedN),
+                static_cast<unsigned long long>(rasterSpecDrawN),
+                static_cast<unsigned long long>(rasterUberDrawN));
         }
 
         RT64::UserConfiguration::AspectRatio toRt64(ultramodern::renderer::AspectRatio option) {
@@ -644,6 +696,17 @@ namespace sssvnx {
         sssvnx_log("[renderer] diagnostic renderToRAM=%d (production default is 1)", enabled ? 1 : 0);
     }
 
+    void SetSinglePassEnabled(bool enabled) {
+        g_singlePass.store(enabled, std::memory_order_relaxed);
+        sssvnx_log("[renderer] single-pass candidate requested=%d (applied only for the native-quality configuration)",
+            enabled ? 1 : 0);
+    }
+
+    void SetIdleWorkEnabled(bool enabled) {
+        g_idleWork.store(enabled, std::memory_order_relaxed);
+        sssvnx_log("[renderer] RT64 idle GPU work %s", enabled ? "enabled" : "disabled");
+    }
+
     SwitchRT64Context::SwitchRT64Context(uint8_t *rdram_, ultramodern::renderer::WindowHandle windowHandle,
                                          bool developerMode)
         : rdram(rdram_) {        static uint8_t dummyRomHeader[0x40] = {};
@@ -714,6 +777,33 @@ namespace sssvnx {
             sssvnx_log("[renderer] create RendererContext window=%p developer=%d api=%d",
                 (void *)windowHandle.window, developerMode ? 1 : 0, int(app->userConfig.graphicsAPI));
 
+            // M04 performance recovery III (2026-12-13): fix the renderer mode
+            // before Application::setup() starts the workload/present threads.
+            // Nothing can change it later. The single-pass candidate is only
+            // accepted for the native-quality configuration this project pins;
+            // any other configuration keeps the full renderer so a frame can
+            // always be produced.
+            const bool singlePassRequested = g_singlePass.load(std::memory_order_relaxed);
+            const bool singlePassCompatible =
+                (app->userConfig.resolution == RT64::UserConfiguration::Resolution::Manual) &&
+                (app->userConfig.resolutionMultiplier == 1) &&
+                (app->userConfig.downsampleMultiplier == 1) &&
+                (app->userConfig.antialiasing == RT64::UserConfiguration::Antialiasing::None) &&
+                (app->userConfig.internalColorFormat == RT64::UserConfiguration::InternalColorFormat::Standard) &&
+                (app->userConfig.refreshRate == RT64::UserConfiguration::RefreshRate::Original) &&
+                !app->userConfig.developerMode;
+            const bool singlePass = singlePassRequested && singlePassCompatible;
+            if (singlePassRequested && !singlePassCompatible) {
+                sssvnx_log("[renderer] single-pass rejected: configuration is not original-scale/no-MSAA/Original-refresh; keeping the full renderer");
+            }
+
+            app->userConfig.idleWorkActive = g_idleWork.load(std::memory_order_relaxed);
+            g_singlePassEffective.store(singlePass, std::memory_order_relaxed);
+            sssvnx_rt64_set_single_pass(singlePass);
+            sssvnx_log("[renderer] mode single_pass=%d idle_work=%d high_res_renderer_compiled=%d",
+                singlePass ? 1 : 0, app->userConfig.idleWorkActive ? 1 : 0,
+                sssvnx_rt64_high_resolution_renderer_compiled());
+
             sssvnx_log("[renderer] Application::setup begin");
             setup_result = mapSetupResult(app->setup(0));
             chosen_api = mapGraphicsApi(app->chosenGraphicsAPI);
@@ -734,6 +824,17 @@ namespace sssvnx {
             app->updateEmulatorConfig();
             sssvnx_log("[renderer] effective renderToRAM=%d",
                 app->emulatorConfig.framebuffer.renderToRAM ? 1 : 0);
+
+            if (singlePass) {
+                // Present the guest-visible RDRAM framebuffer through RT64's
+                // existing viewRDRAM path. Set once, before any display list is
+                // submitted; the workload renderer is already disabled.
+                app->presentQueue->viewRDRAM.store(true, std::memory_order_relaxed);
+                sssvnx_log("[renderer] single-pass active viewRDRAM=%d high_res_renderer_compiled=%d renderToRAM=%d",
+                    app->presentQueue->viewRDRAM.load(std::memory_order_relaxed) ? 1 : 0,
+                    sssvnx_rt64_high_resolution_renderer_compiled(),
+                    app->emulatorConfig.framebuffer.renderToRAM ? 1 : 0);
+            }
 
             app->setFullScreen(true);
 

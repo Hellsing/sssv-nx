@@ -168,6 +168,32 @@ rebuilt; their hashes match the recorded values byte-for-byte.
   unauthenticated `GET /status` must return **401**, and the authenticated call
   must return 200. Run it first after boot.
 
+### 5.1 Hardware authorization (owner clarification, 2026-12-13)
+
+**Ordinary bounded hardware testing is authorized.** The owner clarified that
+the earlier "stop console testing" instruction was an **anti-loop guard**
+against unbounded, repetitive sessions, **not** a permanent revocation of
+hardware access. Within the current approved scope the agent therefore does not
+request fresh authorization for each bounded run.
+
+Still binding:
+
+- one bounded run at a time, with the exclusive `device.lock`, native `nxlink`
+  deployment and an application watchdog (`--seconds` between 60 and 600);
+- no unbounded loops, no unattended indefinite gameplay, no `--seconds=0`
+  without an explicit owner-supervised session;
+- no firmware, bootloader, NAND/emuMMC, sysmodule, clock, voltage,
+  thermal-policy or sleep-configuration change;
+- no access to unrelated owner save data; isolated disposable saves only; the
+  production save path stays rejected by the runner;
+- no broadening of the HIL filesystem allowlist (`/switch/sssvnx-perf/` is the
+  approved performance destination);
+- a new, explicit owner stop instruction is obeyed immediately.
+
+A physical action that the harness cannot perform (dock insertion, panel
+observation) is requested from the owner at the point it is needed, without
+blocking host-side work.
+
 ## 6. Capability status (offline)
 
 | Capability | Status |

@@ -42,6 +42,20 @@ namespace sssvnx {
     // colour framebuffer from RDRAM.
     void SetRenderToRamEnabled(bool enabled);
 
+    // M04 performance recovery III (2026-12-13). Single-pass candidate: keep
+    // renderToRAM, keep the native framebuffer render, present the
+    // guest-visible RDRAM framebuffer through RT64's existing viewRDRAM path
+    // and disable the secondary full-scene render. Off by default; the mode is
+    // fixed before the render threads start and is rejected for any
+    // configuration that is not original-scale / no-MSAA / Original-refresh.
+    void SetSinglePassEnabled(bool enabled);
+
+    // RT64's desktop idle-work workaround (artificial GPU dispatches that keep
+    // the GPU out of low power states). On by default, matching upstream.
+    // `--perf-idle-work=off` removes those submissions on the one shared NVK
+    // graphics queue.
+    void SetIdleWorkEnabled(bool enabled);
+
     class SwitchRT64Context final : public ultramodern::renderer::RendererContext {
         public:
             SwitchRT64Context(uint8_t *rdram, ultramodern::renderer::WindowHandle windowHandle,

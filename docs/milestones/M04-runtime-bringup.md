@@ -284,3 +284,37 @@ run logs.
 | `PadState` touched from two threads | Pinned call sites are all guest thread 6; the adapter mutex serializes `padUpdate`/snapshot, and the gfx thread only consumes a quit flag | `cpp-reviewer` review + hardware run |
 | Plus/Start conflict | Plus is Start; exit is Minus+ZR held; both exit bits are unmapped as game controls | Start reaches the game; app stays alive |
 | 60 s stability not measured | T02 run with live log | `nxlink` log + liveness counters |
+
+---
+
+## Phase III performance result (2026-12-13)
+
+The single-pass renderer candidate was implemented through the existing RT64
+mechanisms (patch `0004`: overridable `ENABLE_HIGH_RESOLUTION_RENDERER` with the
+upstream default unchanged, one-shot pre-thread-start selection,
+`PresentQueue::viewRDRAM`, `renderToRAM` kept) and measured on hardware with a
+matching full-renderer baseline.
+
+Verified: the secondary full-scene render is absent from GPU execution
+(`wlr_n = 0`, `wls_n > 0`, `wl_gpu = 0`), the native framebuffer render is
+retained (`rs_n > 0`, `gpu_n = rs_n`), every present uses the RDRAM path
+(`prd_n = prs_n`) and the presented bytes have content (`scr_nz ≈ 1`). Title
+throughput rose 19.05 -> 28.55 display lists/s with the native render unchanged;
+the level rose 6.57 -> 11.94 DL/s overall with healthy windows at 20-28 DL/s.
+
+**Not accepted:** the guest stalls at the title exit (`intro 3->10`,
+`intro=10 count=1`) in 2 of 3 single-pass runs while the host renderer stays
+healthy and the application exits cleanly. The blocked call is not yet
+localized; guest-side transition markers are the next action.
+
+**Idle work:** the controlled idle-off run degraded into 3.2 s and 6.5 s display
+lists, the guest stopped at 205 s and the OS stopped answering HOME; a hard power
+cycle was required. RT64 idle work stays enabled.
+
+**Specialized shaders:** 74 unique descriptions submitted, 1 pipeline created,
+0.04 % of raster draws specialized. The compilation thread stalls after its first
+pipeline; no specialized-shader performance is claimed.
+
+M04 remains `ACTIVE`. Original game speed remains `BLOCKED`. Record:
+[`../m04/single-pass.md`](../m04/single-pass.md); frozen evidence:
+`out/frozen/m04-sp-20261213/`.

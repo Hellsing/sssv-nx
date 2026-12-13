@@ -1388,6 +1388,23 @@ int main(int argc, char **argv) {
     const bool render_to_ram = !((render_to_ram_text == "off") || (render_to_ram_text == "0"));
     sssvnx::SetRenderToRamEnabled(render_to_ram);
 
+    // M04 performance recovery III (2026-12-13) single-pass candidate. Default
+    // off (the full renderer). It keeps renderToRAM, keeps the native
+    // framebuffer render and removes the secondary full-scene render; the VI is
+    // presented from the guest-visible RDRAM framebuffer. The mode is fixed
+    // before the render threads start and is rejected for a non-native-quality
+    // configuration.
+    const std::string single_pass_text = ArgValue(argc, argv, "--perf-single-pass=");
+    const bool single_pass = (single_pass_text == "on") || (single_pass_text == "1");
+    sssvnx::SetSinglePassEnabled(single_pass);
+
+    // RT64's desktop idle-work workaround. Default on, matching upstream. The
+    // Switch integration shares one NVK graphics queue, so the artificial
+    // dispatches are measured before any claim is made about them.
+    const std::string idle_work_text = ArgValue(argc, argv, "--perf-idle-work=");
+    const bool idle_work = !((idle_work_text == "off") || (idle_work_text == "0"));
+    sssvnx::SetIdleWorkEnabled(idle_work);
+
     const bool no_readback = HasFlag(argc, argv, "--no-readback");
     const bool readback = HasFlag(argc, argv, "--readback");
     if (readback && !no_readback) {
@@ -1431,6 +1448,8 @@ int main(int argc, char **argv) {
         SSSVNX_GAME_BUILD_ID, int(appletGetAppletType()),
         static_cast<unsigned long long>(run_seconds));
     sssvnx_log("[i] stale screen-update skip: %s", screen_skip ? "on" : "off");
+    sssvnx_log("[i] single-pass candidate: %s", single_pass ? "requested" : "off");
+    sssvnx_log("[i] RT64 idle GPU work: %s", idle_work ? "on" : "off");
     sssvnx_log("[i] frame readback: %s", (readback && !no_readback) ? "enabled (diagnostic)" : "disabled");
 
     if (HasFlag(argc, argv, "--mem-probe")) {

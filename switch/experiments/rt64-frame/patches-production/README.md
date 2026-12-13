@@ -25,6 +25,12 @@ The script verifies the pinned RT64 revision
 | `0001-rt64-switch-platform.patch` | `c640ba59b97e8bb022bd8cfc83b62a564b50b5415ecc3d0b95ee236e2f78b8b5` | Switch platform port (Horizon/NVK/VI), originally derived from the T05b probe patch with the probe calls removed |
 | `0002-rt64-switch-queue-wait-counters.patch` | `e66d9e837c1cbdab7306b2377162bb4f20fd391b3c7c7ed70a3b3f4d382d8901` | Workload/present barrier spin counters; measurement only; byte-identical to the legacy `../patches/0002-...` |
 | `0003-rt64-nested-timing.patch` | `11187d8342c2f2a90d4191cf38e21aefee7b84ae72957439b31b34cc7e1dae3f` | Nested `send_dl`/`checkRDRAM`/`fullSync`/`renderAndSynchronize` timing slots and synchronous framebuffer GPU timestamps; measurement only, plus one semantically identical local extraction at the colour/depth copy call (same clamped extent) |
+| `0004-rt64-single-pass-candidate.patch` | `37DAB9899D2F682DCCB9E9E9CDB0175A1ACF8AF60C1A9F2649636602C67B6675` | Makes the pinned `ENABLE_HIGH_RESOLUTION_RENDERER` macro overridable (default still `1`), adds a one-shot run-time selection of the same removal that is only accepted before the render threads start, guards the RDRAM present path against an empty storage buffer, and adds measurement-only counters (secondary renders, idle submissions, presents, screen-copy content, shader selection) |
+
+`0004` is inert unless the application selects the single-pass mode before
+`Application::setup()`. It does not change desktop behaviour, does not remove
+the native framebuffer render, the RDRAM copies or the present queue, and does
+not introduce a new renderer. See [`../../../docs/m04/single-pass.md`](../../../../docs/m04/single-pass.md).
 
 ## Provenance of 0001
 

@@ -407,3 +407,7 @@ task rather than hidden.
 The platform and game images also carry distinct NACP titles now:
 `SSSV-NX (platform checkpoint)` versus `SSSV-NX (native game)`, so a platform
 image cannot be mistaken for a runnable game by its metadata.
+
+Final link run: `out/native/build-n05/build-log13.txt`, 169 unique undefined
+symbols (32/56/81, zero other). Platform regression after the final code changes:
+`AUDIT phase=platform result=PASS`.

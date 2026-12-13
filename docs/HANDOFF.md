@@ -47,7 +47,7 @@ this session's source changes.
 ## The exact boundary
 
 No ELF/NRO exists yet, so `AUDIT phase=native` is **NOT PERFORMED**. The link
-log is `out/native/build-n05/build-log10.txt`; the full record is
+log is `out/native/build-n05/build-log13.txt`; the full record is
 [`m04a/native-source-route.md`](m04a/native-source-route.md) §12.
 
 Two runtime gaps remain after the link closes:

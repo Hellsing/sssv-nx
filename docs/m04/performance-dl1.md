@@ -136,6 +136,12 @@ sample), which is recorded rather than hidden.
   submit + fence wait); it is not pure CPU recording.
 - `cr_mb` is an approximation from `Framebuffer::RAMBytes`, not the exact
   uploaded byte range. The exact native-copy bytes are `cmb`/`dmb`.
+- GPU timestamp validity: Plume's `queryResults()` does not request
+  `VK_QUERY_RESULT_WAIT_BIT`; on failure it prints
+  `vkGetQueryPoolResults failed` and leaves the previous result array in place.
+  Require `gpu_n == rs_n` **and** no such failure line before using `gpu_ms`. A
+  zero/absent timestamp is excluded by the strict `ts[1] > ts[0]` check, so
+  `gpu_n = 0` means unavailable, not "the GPU did no work".
 
 ### 4.2 Denoising and distributions
 

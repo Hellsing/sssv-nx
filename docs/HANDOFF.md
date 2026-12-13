@@ -64,7 +64,7 @@ Sphaira never launched the NRO: no `RUN_ID`, no `RESULT`, no application log.
 The post-exit capture is the HOME menu with Sphaira as the active title. This is
 a **post-transfer launch stall in the receiver**, not an application failure.
 
-Recovery: `switch_netloader_restore` failed with `0xe0ce`
+Recovery: `switch_netloader_restore` failed (silent discovery, then `0xe0ce`
 (`foreground-unverified`); `switch_recover` used the authorized power restart.
 The console booted (status at uptime 62 s) and then slept at HOME. The netloader
 is **not restored**; a physical wake and a Sphaira launch are required. No

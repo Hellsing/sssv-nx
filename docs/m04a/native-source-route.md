@@ -1116,8 +1116,9 @@ stalls, but the on-card hash is the fresh evidence that the file itself is
 whole. It is a **deployment failure**, not an application failure: no boot,
 frame, title, input or clean-exit result is claimed.
 
-Recovery: `switch_netloader_restore` failed twice with `0xe0ce`
-(`foreground-unverified`); `switch_recover` then used the authorized HTTP power
+Recovery: `switch_netloader_restore` failed (the first attempt returned a silent
+discovery and `ok:false`; the second returned `0xe0ce`,
+`foreground-unverified`); `switch_recover` then used the authorized HTTP power
 restart. The console booted back (status at uptime 62 s) and then slept at HOME;
 a physical wake and a Sphaira launch are required to restore the netloader.
 The receiver restore is **NOT PERFORMED** for that reason; the lock is released

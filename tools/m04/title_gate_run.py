@@ -74,6 +74,9 @@ def main() -> int:
                         help="pass --perf-single-pass=on/off for the M04 single-pass candidate")
     parser.add_argument("--idle-work", choices=["on", "off"], default=None,
                         help="pass --perf-idle-work=on/off for the RT64 idle-work control")
+    parser.add_argument("--trace-transition", choices=["on", "off"], default=None,
+                        help="pass --trace-transition=on/off for the bounded title-exit "
+                             "transition trace (runtime patch 0006; default off)")
     parser.add_argument("--no-start", action="store_true",
                         help="measure the title state without the state-guided Start taps")
     parser.add_argument("--no-netloader-restore", action="store_true")
@@ -143,6 +146,8 @@ def main() -> int:
         run_args += f" --perf-single-pass={args.single_pass}"
     if args.idle_work:
         run_args += f" --perf-idle-work={args.idle_work}"
+    if args.trace_transition:
+        run_args += f" --trace-transition={args.trace_transition}"
 
     # The frozen M04 plans start with a neutral stick at t=0. That call creates
     # the sys-autopilot hiddbg virtual FullKey pad before the game reaches its

@@ -76,6 +76,15 @@ extern "C" int sssvnx_runtime_dropped_screen_updates();
 extern "C" int sssvnx_runtime_max_pending_screen_updates();
 extern "C" bool sssvnx_runtime_screen_update_skip_enabled();
 
+// Runtime patch 0006 transition trace (2026-12-13). Diagnostic only, default
+// off: the runtime side is inert until sssvnx_trace_arm is called, and the arm
+// is bounded by a line budget and a wall-clock window.
+extern "C" void sssvnx_trace_arm(uint32_t capacity, uint32_t base_t_ms);
+extern "C" void sssvnx_trace_disarm(const char *reason);
+extern "C" void sssvnx_trace_dump(const char *reason);
+extern "C" int sssvnx_trace_remaining();
+extern "C" void sssvnx_trace_mark(const char *tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+
 namespace sssv {
     void register_overlays();
     void register_patches();
@@ -99,6 +108,16 @@ namespace {
     std::atomic<uint32_t> g_poll_count{0};
     std::atomic<uint32_t> g_vi_count{0};
     std::atomic<uint32_t> g_gfx_ticks{0};
+
+    // Transition-trace state. Requested by argv, armed once during the last few
+    // title-exit countdown frames, bounded by kTraceCapacity records and
+    // kTraceWindowMs of wall time. Marking is I/O-free so the measured frame is
+    // not perturbed; the buffer is dumped after the window.
+    constexpr uint32_t kTraceCapacity = 4096;
+    constexpr uint64_t kTraceWindowMs = 6000;
+    std::atomic<bool> g_trace_requested{false};
+    std::atomic<bool> g_trace_active{false};
+    std::atomic<uint64_t> g_trace_arm_ns{0};
     std::u8string g_game_id = u8"sssv.n64.us.1.0";
     std::string g_isolated_save_folder;
     std::filesystem::path g_isolated_save_folder_path;
@@ -356,6 +375,68 @@ namespace {
         return MEM_W(0, reg);
     }
 
+    // Arms the runtime transition trace once, at the title-exit countdown. The
+    // predicates are raw guest values (not the overlay-gated diagnostic values),
+    // so arming cannot be confused by a stale overlay window.
+    void MaybeArmTransitionTrace(uint8_t *rdram, uint64_t t_ms) {
+        if (!g_trace_requested.load(std::memory_order_relaxed) ||
+            g_trace_active.load(std::memory_order_acquire)) {
+            return;
+        }
+
+        const int raw_intro = GuestReadU8(rdram, kGuestIntroSceneState);
+        const int raw_count = GuestReadU8(rdram, kGuestIntroTransitionCountdown);
+        // Arm a few frames before the final countdown frame. The observed stall
+        // can strike on the frame that renders count 2 -> 1 or count 1 -> 0, so a
+        // predicate that only covers count <= 1 misses it.
+        if ((raw_intro != 10) || (raw_count > 3)) {
+            return;
+        }
+
+        g_trace_arm_ns.store(armTicksToNs(armGetSystemTick()), std::memory_order_release);
+        g_trace_active.store(true, std::memory_order_release);
+        sssvnx_trace_arm(kTraceCapacity, static_cast<uint32_t>(t_ms));
+        sssvnx_log("[tr] host arm t_ms=%llu intro=%d count=%d capacity=%u window_ms=%llu",
+            static_cast<unsigned long long>(t_ms), raw_intro, raw_count,
+            kTraceCapacity, static_cast<unsigned long long>(kTraceWindowMs));
+    }
+
+    // 60 Hz raw guest-state timeline while the trace is armed. Reads only; the
+    // guest is never touched. One line per observed change.
+    void SampleTransitionTrace() {
+        const uint64_t now_ns = armTicksToNs(armGetSystemTick());
+        const uint64_t arm_ns = g_trace_arm_ns.load(std::memory_order_relaxed);
+        uint8_t *rdram = g_rdram.load(std::memory_order_acquire);
+        if (rdram != nullptr) {
+            const uint32_t intro = GuestReadU8(rdram, kGuestIntroSceneState);
+            const uint32_t count = GuestReadU8(rdram, kGuestIntroTransitionCountdown);
+            const uint32_t pending = static_cast<uint32_t>(GuestReadS8(rdram, kGuestIntroTransitionPending)) & 0xFFu;
+            const uint32_t current = static_cast<uint32_t>(GuestReadS8(rdram, kGuestCurrentOverlay)) & 0xFFu;
+            const uint32_t overlay = static_cast<uint32_t>(GuestReadS16(rdram, kGuestOverlayState)) & 0xFFFFu;
+            const uint32_t outstanding = GuestReadU16(rdram, kGuestPendingFrames);
+            const uint32_t framebuffer = GuestReadU16(rdram, 0x80152EB8); // D_80152EB8
+            const uint32_t statePack = intro | (count << 8) | (pending << 16) | (current << 24);
+            static uint32_t lastPack = 0xFFFFFFFFu;
+            static uint32_t lastOverlay = 0xFFFFFFFFu;
+            static uint32_t lastOutstanding = 0xFFFFFFFFu;
+            static uint32_t lastFramebuffer = 0xFFFFFFFFu;
+            if ((statePack != lastPack) || (overlay != lastOverlay) ||
+                (outstanding != lastOutstanding) || (framebuffer != lastFramebuffer)) {
+                sssvnx_trace_mark("GSTATE", statePack, overlay, outstanding, framebuffer);
+                lastPack = statePack;
+                lastOverlay = overlay;
+                lastOutstanding = outstanding;
+                lastFramebuffer = framebuffer;
+            }
+        }
+
+        if (((now_ns - arm_ns) >= (kTraceWindowMs * 1'000'000ULL)) ||
+            (sssvnx_trace_remaining() <= 0)) {
+            g_trace_active.store(false, std::memory_order_release);
+            sssvnx_trace_dump("window");
+        }
+    }
+
     void LogGuestControllerSample() {
         static uint32_t guest_logs = 0;
         static uint16_t last_connected = 0xFFFF;
@@ -556,6 +637,8 @@ namespace {
         last_d426 = d426;
         last_level = level;
         last_connected = connected;
+
+        MaybeArmTransitionTrace(rdram, t_ms);
     }
 
     void PollInput() {
@@ -638,9 +721,33 @@ namespace {
         if (host_start_ns == 0) {
             host_start_ns = now_ns;
         }
+
+        if (g_trace_active.load(std::memory_order_acquire)) {
+            SampleTransitionTrace();
+        }
+
         if ((last_beat_ns == 0) || ((now_ns - last_beat_ns) >= 5'000'000'000ULL)) {
             last_beat_ns = now_ns;
-            sssvnx_log("[diag] host t_ms=%llu polls=%u vi=%u gfx=%u pend=%d pmax_t=%d drop_t=%d skip=%d",
+            // The raw guest fields are ungated: they stay meaningful after the
+            // overlay request even though the overlay-gated diagnostic values
+            // become -1. They are read-only.
+            int rawIntro = -1;
+            int rawCount = -1;
+            int rawPending = -1;
+            int rawCurrent = -1;
+            int rawOverlay = -1;
+            int rawOutstanding = -1;
+            uint8_t *rdram = g_rdram.load(std::memory_order_acquire);
+            if (rdram != nullptr) {
+                rawIntro = GuestReadU8(rdram, kGuestIntroSceneState);
+                rawCount = GuestReadU8(rdram, kGuestIntroTransitionCountdown);
+                rawPending = GuestReadS8(rdram, kGuestIntroTransitionPending);
+                rawCurrent = GuestReadS8(rdram, kGuestCurrentOverlay);
+                rawOverlay = GuestReadS16(rdram, kGuestOverlayState);
+                rawOutstanding = GuestReadU16(rdram, kGuestPendingFrames);
+            }
+            sssvnx_log("[diag] host t_ms=%llu polls=%u vi=%u gfx=%u pend=%d pmax_t=%d drop_t=%d skip=%d "
+                       "tr=%d rintro=%d rcount=%d rpend=%d rcur=%d rov=%d rebc=%d",
                 static_cast<unsigned long long>((now_ns - host_start_ns) / 1'000'000ULL),
                 g_poll_count.load(std::memory_order_relaxed),
                 g_vi_count.load(std::memory_order_relaxed),
@@ -648,7 +755,9 @@ namespace {
                 sssvnx_runtime_pending_screen_updates(),
                 sssvnx_runtime_max_pending_screen_updates(),
                 sssvnx_runtime_dropped_screen_updates(),
-                sssvnx_runtime_screen_update_skip_enabled() ? 1 : 0);
+                sssvnx_runtime_screen_update_skip_enabled() ? 1 : 0,
+                g_trace_active.load(std::memory_order_relaxed) ? 1 : 0,
+                rawIntro, rawCount, rawPending, rawCurrent, rawOverlay, rawOutstanding);
         }
 
         if (sssvnx::input::ConsumeQuitRequest()) {
@@ -1405,6 +1514,13 @@ int main(int argc, char **argv) {
     const bool idle_work = !((idle_work_text == "off") || (idle_work_text == "0"));
     sssvnx::SetIdleWorkEnabled(idle_work);
 
+    // M04 title-exit transition trace (2026-12-13). Default off. When requested
+    // it arms once, at the title-exit countdown, and stops on its own after a
+    // fixed line budget or wall-clock window. Read-only, no guest state change.
+    const std::string trace_transition_text = ArgValue(argc, argv, "--trace-transition=");
+    const bool trace_transition = (trace_transition_text == "on") || (trace_transition_text == "1");
+    g_trace_requested.store(trace_transition, std::memory_order_release);
+
     const bool no_readback = HasFlag(argc, argv, "--no-readback");
     const bool readback = HasFlag(argc, argv, "--readback");
     if (readback && !no_readback) {
@@ -1450,6 +1566,7 @@ int main(int argc, char **argv) {
     sssvnx_log("[i] stale screen-update skip: %s", screen_skip ? "on" : "off");
     sssvnx_log("[i] single-pass candidate: %s", single_pass ? "requested" : "off");
     sssvnx_log("[i] RT64 idle GPU work: %s", idle_work ? "on" : "off");
+    sssvnx_log("[i] transition trace: %s", trace_transition ? "on (diagnostic)" : "off");
     sssvnx_log("[i] frame readback: %s", (readback && !no_readback) ? "enabled (diagnostic)" : "disabled");
 
     if (HasFlag(argc, argv, "--mem-probe")) {
@@ -1719,6 +1836,11 @@ int main(int argc, char **argv) {
 
     g_runtime_returned.store(true, std::memory_order_release);
     sssvnx_log("[runtime] recomp::start returned");
+
+    // Safety net: if the trace window never elapsed, dump what was recorded.
+    // The network and guest threads are idle here, so this cannot perturb them.
+    g_trace_active.store(false, std::memory_order_release);
+    sssvnx_trace_dump("exit");
 
     lifecycle.join();
     watchdog.join();

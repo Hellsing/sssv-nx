@@ -48,6 +48,7 @@ checkout is the build source; the patches are the authoritative diff):
 | `docs/m03/patches/0002-n64modernruntime-switch-rdram.patch` | `39EBEB1CE84FFFF31A10352C68BA30B3FC0BE53C1F1159FE4BA56FAEC032A825` | Horizon RDRAM allocation, `mem_size` (64 MiB under `__SWITCH__`), thread hooks, renderer-failure join guards |
 | `docs/m03/patches/0003-n64recomp-switch-weak-functions.patch` | `386F094D90B547D0CAC2DDD0F03EAFCE30FCA2B7F06B0ADABB2D14551D4C76E6` | `RECOMP_FUNC` weak on `__SWITCH__` so recompiled patch functions can interpose on the base functions (applies inside the nested `N64Recomp` tool copy; its headers are used, the tool is not built) |
 | `docs/m03/patches/0004-n64modernruntime-switch-save-finalize.patch` | `4BAAA03980C48D119B7B99F25CC10EE26C5073969AD7018FD3F90E65D040BE6F` | `__SWITCH__` save/config finalization by rename rotation (`copy_file` `EEXIST` from libnx zero `st_dev`/`st_ino`; `fchmod` `ENOSYS` second), expected temp/primary size, last-valid-backup preservation, short-read fallback, write/flush/close propagation, saving-thread shutdown drain; desktop branch unchanged. See [`m03/t06/persistence.md`](m03/t06/persistence.md) |
+| `docs/m03/patches/0006-n64modernruntime-switch-transition-trace.patch` | `E1FE0DF2238801D1A61B689750BF0D5925596F663F572FD363F25C13ECBCD5FA` | Bounded, in-memory, I/O-free read-only trace of message queues, SI round trip, graphics task boundaries, overlay PI DMA and raw guest state. Inert unless the application calls `sssvnx_trace_arm`; default off (`--trace-transition=on`). Applied after `0001`/`0002`/`0004`/`0005`; that combination reproduces the checkout byte-for-byte. See [`m04/transition-trace.md`](m04/transition-trace.md) |
 | `docs/m03/patches/0005-n64modernruntime-switch-screen-update-skip.patch` | `893B18A5E29EDE6F41FE64C113C213438E30089285C9DCA06BD15E4A44C14CBC` | `ScreenUpdateAction` backlog counters plus the reference stale-update skip (MegaMan64Recomp-NX `3970135` behavior); **skip default off**, `--perf-screen-skip=on` is the A/B candidate. No `SpTaskAction`, VI/AI message or SP/DP completion is skipped. See [`m04/performance.md`](m04/performance.md) |
 
 RT64 staging for the game build uses the pinned `9166076` plus the
@@ -61,8 +62,14 @@ RT64 staging for the game build uses the pinned `9166076` plus the
 `0004-rt64-single-pass-candidate.patch`
 (`37DAB9899D2F682DCCB9E9E9CDB0175A1ACF8AF60C1A9F2649636602C67B6675`), applied
 by `tools/m03/t05b/stage_rt64.py`. The current experiment tree is
-`out/rt64-frame-sp/src`; its `.sssvnx-stage.json` records
-all four hashes. The earlier tested trees remain frozen evidence:
+`out/rt64-frame-sp/src`. **Correction (2026-12-13):** that tree's
+`.sssvnx-stage.json` (and the frozen copy in
+`out/frozen/m04-sp-20261213/host/rt64-stage.json`) records
+`0004 = e7ec9f3e…`, which is stale. Re-staging the pin with the four tracked
+patches reproduces the tree byte-for-byte, and both the tracked and frozen
+`0004` files hash `37DAB989…`, so the effective code identity of artifact
+`C07DF972…` is the `37DAB989` patch. The earlier tested trees remain frozen
+evidence:
 `out/rt64-frame-dl1/src` (artifact `563E9D6D...`, patches 0001-0003) and
 `out/rt64-frame-perf/src` (artifact `A7F2568D...`, patches 0001+0002).
 `patches-production/README.md` records the tree-level equivalence of the

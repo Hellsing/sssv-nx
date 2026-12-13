@@ -317,17 +317,74 @@ blocks acceptance. **Original game speed: BLOCKED.** M04 remains `ACTIVE`.
 
 ---
 
-## 11. Next exact action
+## 11. Next exact action (superseded by §12 — see there)
 
-1. **Localize the title-exit stall.** Add guest-side boundary markers around the
-   transition (`func_80298F1C_63C5BC`, `func_8012A400`, the overlay load and the
-   scheduler message types received) and repeat the same state-guided 200 s
-   session in single-pass mode. The defect is a blocked guest, so the marker
-   that is *not* reached names the blocked call. Do not mask it by re-enabling
-   the second renderer and do not patch guest state.
+1. ~~Localize the title-exit stall~~ **Done in §12: the stall is reproduced and
+   its failing edge is verified. It is not a blocked call.**
 2. Only after that, re-measure the level with matched level-relative windows and
    decide whether the heavy multi-pair batches need their own treatment.
 3. Separately, instrument the shader compilation attempt (pop -> `respv` ->
    `vkCreateGraphicsPipelines`) before proposing any specialized-shader change.
+   The read-only audit in §12.4 already shows `waitForAll` is unreachable here.
 4. Do not re-test `--perf-idle-work=off`.
+
+---
+
+## 12. Title-exit stall: reproduced and localized (2026-12-13, later session)
+
+Full record: [`transition-trace.md`](transition-trace.md). Frozen:
+`out/frozen/m04-sp-trace-20261213/`.
+
+### 12.1 Instrumentation
+
+Runtime patch `0006` (`E1FE0DF2…BCD5FA`) adds a bounded transition trace: message
+queues (dispatch, acknowledgement, scheduler client, `sc->cmdQ`, `sc->interruptQ`,
+PI completion, SI event), SI round trip, graphics task boundaries
+(`TASK_ENQ`/`TASK_DEQ`/`SP_GFX`/`DP_GFX`/`DL_IN`/`DL_OUT`), overlay PI DMA, and a
+60 Hz raw guest-state line. Marking is lock-free and performs no I/O; the ring is
+dumped once after the window. Off by default; `--trace-transition=on` arms it.
+
+### 12.2 Runs (same save `2713D2A6…`, isolated folder, handheld, idle work on)
+
+| Run | Configuration | Outcome |
+|---|---|---|
+| r5 | single-pass, trace v1 | passed to gameplay |
+| r6 | single-pass, trace v2 | passed to gameplay |
+| r7 | single-pass, trace v3 | **STALL** `D_80152EBC=65534`, overlay not yet switched |
+| r8 | **full renderer** (control) | passed |
+| r9 | single-pass, trace v4 | **STALL** `D_80152EBC=65535`, overlay switched |
+| r10 | single-pass, trace v5 | **STALL** `D_80152EBC=65535`, overlay switched |
+
+All runs `APP_EXIT=clean`, `forced=0`, `grace=0`, on-card hash match, netloader
+restored. The runner reports `verdict: PASS` for stalled runs too; that verdict
+is a launch/identity/exit predicate, not a progression predicate.
+
+### 12.3 Verified failing edge
+
+In r10, guest thread 6 posted graphics task `80162658` to `sc->cmdQ` once
+(t=79918). The guest scheduler started **four** graphics tasks (79927, 79938,
+79948, 79971) for those three posts, and the runtime completed four tasks with
+exactly one `SP_GFX` and one `DP_GFX` each (79937, 79948, 79958, 79979). The
+scheduler posted **five** done messages to `D_8028D060` (79918, 79948, 79948,
+79960, 79979). `D_80152EBC` then read 0 (79954) → **65535** (79960) → 0 (79961,
+next frame's `+1`) → **65535** (79979) → frozen.
+
+The recompiled gate is `0x80129FB8 lhu $t5,0($s2)` followed by
+`0x80129FBC slti $at,$t5,2` — a **signed** compare of the zero-extended
+halfword — so 65535 is not less than 2 and the frame path at `thread6.c:313`
+never reopens. The guest keeps servicing retrace messages; the host VI continues
+at ~60/s with `pend=0` and no new presents. That is the frozen R3/R4 signature.
+
+### 12.4 Disposition
+
+| Item | Status |
+|---|---|
+| Stall reproduced under instrumentation | **PASS** — 3 of 6 bounded runs |
+| Blocked-call hypothesis | **REFUTED** — the guest is gated, not blocked |
+| Runtime completion accounting | **BALANCED** — one SP and one DP per dequeued task |
+| Duplicate graphics-task start | **VERIFIED** — 4 starts for 3 posts |
+| Mechanism producing the duplicate | **OPEN** — leading candidate: early SP completion at `TASK_DEQ` |
+| Shader cache as a cause | **REFUTED for this build** — `waitForAll` unreachable (`State::inspect` is compiled out on Switch, no `set_graphics_config` caller), worker cannot block the guest |
+| Source fix | **NONE LANDED** — candidate patch `0007` is the next controlled experiment |
+| Single-pass candidate | **PARTIAL** — unchanged; full renderer remains the shippable baseline |
 

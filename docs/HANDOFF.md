@@ -28,10 +28,26 @@ not shippable.** The second full-scene render is gone from GPU execution and the
 VI is presented from the guest-visible RDRAM framebuffer. Title throughput rose
 from 19.05 to 28.55 display lists/s with the native render unchanged; the level
 rose from 6.57 to 11.94 DL/s overall with healthy windows at 20-28 DL/s. However
-the **guest stalls at the title exit** (`intro 3->10`, `intro=10 count=1`) in 2
-of 3 single-pass runs, while the host renderer stays healthy and the app exits
-cleanly. That is a progression regression, so single-pass is **PARTIAL**. Original
-speed remains **BLOCKED**.
+the **guest stalls at the title exit** in 2 of 3 single-pass runs, while the host
+renderer stays healthy and the app exits cleanly. That is a progression
+regression, so single-pass is **PARTIAL**. Original speed remains **BLOCKED**.
+
+**2026-12-13 (later): the stall is reproduced and its failing edge is verified.**
+It is **not a blocked call**. Runtime patch `0006` adds a bounded, in-memory,
+I/O-free trace (message queues, SI round trip, graphics task boundaries, overlay
+PI DMA, 60 Hz raw guest state), armed only by `--trace-transition=on`. Six
+bounded runs on the trace artifact family reproduced the stall three times
+(`r7` `D_80152EBC=65534`; `r9`/`r10` `=65535`). The guest keeps servicing
+retrace messages while `thread6.c:313`'s frame gate stays closed: the guest
+scheduler started **four** graphics tasks for **three** client posts and posted
+**five** done messages for four runtime completions, so `thread6.c:366`
+underflowed the u16 counter, and the recompiled gate (`0x80129FB8 lhu` +
+`0x80129FBC slti 2`, signed compare) never reopens. The runtime side is balanced
+(one `SP_GFX` + one `DP_GFX` per dequeued task). The mechanism that duplicates
+the start is **open**; the leading candidate is the runtime's early SP completion
+at `TASK_DEQ`. No source fix landed. Record:
+[`m04/transition-trace.md`](m04/transition-trace.md); frozen
+`out/frozen/m04-sp-trace-20261213/`.
 
 A second, independent finding: **RT64's idle GPU work must stay enabled.** The
 controlled idle-off run degraded into 3.2 s and 6.5 s display lists, the guest
@@ -368,15 +384,21 @@ Do not weaken this.
 
 ## Immediate next action
 
-**One action:** add guest-side transition markers (the title-exit sequence:
-`func_80298F1C_63C5BC`, `func_8012A400`, the overlay load, and the scheduler
-message types received) and repeat the **same** 200 s single-pass state-guided
-run to name the call the guest is blocked in. The stall is 2 of 3 single-pass
-runs at `intro=10 count=1`; the host renderer is healthy and the app exits
-cleanly. Do **not** re-enable the second renderer to mask it, do **not** patch
-guest state, and do **not** retest `--perf-idle-work=off` (it hangs the console).
-Keep the full-renderer configuration as the shippable baseline until the stall
-is understood.
+**One action:** build runtime patch `0007` — graphics `SP` completion moved from
+`TASK_DEQ` to after `send_dl`, paired with `DP_GFX`, audio SP unchanged — as a
+separate diagnostic artifact, then run the same 200 s single-pass reproducer with
+`--trace-transition=on`. Predicate: `TASK_ENQ` count equals the `sc->cmdQ` post
+count and `D_80152EBC` never exceeds the in-flight task count. Do **not**
+re-enable the second renderer to mask it, do **not** patch guest state, and do
+**not** retest `--perf-idle-work=off` (it hangs the console). Keep the
+full-renderer configuration as the shippable baseline until the duplicate-start
+mechanism is explained.
+
+The trace facility is already in the tree (runtime patch `0006`, default off):
+`--trace-transition=on` arms at the title-exit countdown, records into a fixed
+in-memory ring (no I/O, no lock), and dumps once after 6 s or 8192 records.
+`tools/m04/title_gate_run.py --trace-transition on` forwards it and records the
+argument in `title_gate_summary.json`.
 
 ## Control-plane rules
 

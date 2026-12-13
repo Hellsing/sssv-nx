@@ -1,0 +1,435 @@
+# SSSVRecomp-NX M04 title-exit transition trace (2026-12-13).
+# Target: N64ModernRuntime ca568b6ad79b9029d14077f0c3ffa757727c5559, applied
+# after docs/m03/patches/0001, 0002, 0004 and 0005 (0003 touches the nested
+# N64Recomp header copy and does not conflict).
+#
+# Read-only diagnostic: when the application arms it, message queue, graphics
+# task, SI round trip and PI DMA boundaries are recorded with a common timebase
+# into a fixed in-memory ring and dumped after the window. Marking performs no
+# I/O and takes no lock, so the measured guest frame is not perturbed. Nothing
+# changes ordering, blocking, delivery or queue contents, and the runtime is
+# inert unless armed. Default off; the application arms it only with
+# --trace-transition=on during the title-exit countdown.
+diff --git a/librecomp/src/pi.cpp b/librecomp/src/pi.cpp
+--- a/librecomp/src/pi.cpp
++++ b/librecomp/src/pi.cpp
+@@ -11,6 +11,10 @@
+ #include "librecomp/files.hpp"
+ #include <ultramodern/ultra64.h>
+ #include <ultramodern/ultramodern.hpp>
++
++// SSSVRecomp-NX M04 title-exit transition trace (2026-12-13), defined in
++// ultramodern/src/mesgqueue.cpp. Inert unless the application arms it.
++extern "C" void sssvnx_trace_mark(const char* tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+ 
+ static std::vector<uint8_t> rom;
+ 
+@@ -328,6 +332,12 @@
+ void do_dma(RDRAM_ARG PTR(OSMesgQueue) mq, gpr rdram_address, uint32_t physical_addr, uint32_t size, uint32_t direction) {
+     // TODO asynchronous transfer
+     // TODO implement unaligned DMA correctly
++    // SSSVRecomp-NX M04 title-exit transition trace (2026-12-13): the guest's
++    // overlay load is a PI DMA, so its destination and size identify the actual
++    // load of a requested overlay. Small asset DMAs are not recorded.
++    if (size >= 0x4000u) {
++        sssvnx_trace_mark("ROM_READ", static_cast<uint32_t>(rdram_address), physical_addr, size, direction);
++    }
+     if (direction == 0) {
+         if (physical_addr >= recomp::rom_base) {
+             // read cart rom
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -19,6 +19,13 @@
+ #include "ultramodern/renderer_context.hpp"
+ 
+ static ultramodern::events::callbacks_t events_callbacks{};
++
++// SSSVRecomp-NX M04 title-exit transition trace (2026-12-13), defined in
++// mesgqueue.cpp. Inert unless the application arms it; the graphics-task
++// boundaries are recorded so a guest that stops submitting can be separated
++// from a host that stops consuming.
++extern "C" void sssvnx_trace_mark(const char* tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
++extern "C" void sssvnx_trace_si_queue(uint32_t mq);
+ 
+ void ultramodern::events::set_callbacks(const ultramodern::events::callbacks_t& callbacks) {
+     events_callbacks = callbacks;
+@@ -141,6 +148,17 @@
+     return &events_context.vi.update_screen_regs;
+ }
+ 
++// SSSVRecomp-NX M04 title-exit transition trace (2026-12-13). Returns the guest
++// thread id for trace lines, or -1 on a host thread. Defined here because
++// events.cpp owns the RDRAM base pointer.
++extern "C" int sssvnx_trace_current_tid() {
++    if (!ultramodern::is_game_thread()) {
++        return -1;
++    }
++    uint8_t* rdram = events_context.rdram;
++    return TO_PTR(OSThread, ultramodern::this_thread())->id;
++}
++
+ extern "C" void osSetEventMesg(RDRAM_ARG OSEvent event_id, PTR(OSMesgQueue) mq_, OSMesg msg) {
+     std::lock_guard lock{ events_context.message_mutex };
+ 
+@@ -160,6 +178,9 @@
+         case OS_EVENT_SI:
+             events_context.si.msg = msg;
+             events_context.si.mq = mq_;
++            // The trace must recognize the game's own SI queue by address.
++            sssvnx_trace_si_queue(mq_);
++            break;
+     }
+ }
+ 
+@@ -304,6 +325,9 @@
+     }
+ }
+ 
++// The SP completion is shared by the graphics and audio task threads. Only the
++// graphics caller is traced (SP_GFX in the gfx thread body), so audio traffic
++// cannot drown the transition.
+ void sp_complete() {
+     uint8_t* rdram = events_context.rdram;
+     std::lock_guard lock{ events_context.message_mutex };
+@@ -412,17 +436,25 @@
+                 // start another graphics task until the RDP is also complete. Games usually preserve the RSP inputs until the RDP
+                 // is finished as well, so sending this early shouldn't be an issue in most cases.
+                 // If this causes issues then the logic can be replaced with responding to yield requests.
++                const uint32_t traceTask = static_cast<uint32_t>(task_action->task.t.data_ptr);
++                sssvnx_trace_mark("TASK_DEQ", traceTask, 0, 0, 0);
+                 sp_complete();
++                sssvnx_trace_mark("SP_GFX", traceTask, 0, 0, 0);
+                 ultramodern::measure_input_latency();
+ 
+                 PTR(u64) displaylist = task_action->task.t.data_ptr;
+                 ultramodern::extensions::on_displaylist_submitted(displaylist);
+ 
++                sssvnx_trace_mark("DL_IN", traceTask, 0, 0, 0);
+                 [[maybe_unused]] auto renderer_start = std::chrono::high_resolution_clock::now();
+                 renderer_context->send_dl(&task_action->task);
+                 [[maybe_unused]] auto renderer_end = std::chrono::high_resolution_clock::now();
++                sssvnx_trace_mark("DL_OUT", traceTask,
++                                  static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(renderer_end - renderer_start).count()),
++                                  0, 0);
+ 
+                 dp_complete();
++                sssvnx_trace_mark("DP_GFX", traceTask, 0, 0, 0);
+                 // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
+                 ultramodern::extensions::on_displaylist_parsed(displaylist);
+                 ultramodern::extensions::on_displaylist_completed(displaylist);
+@@ -621,6 +653,7 @@
+ 
+     // Send gfx tasks to the graphics action queue
+     if (task->t.type == M_GFXTASK) {
++        sssvnx_trace_mark("TASK_ENQ", static_cast<uint32_t>(task->t.data_ptr), 0, 0, 0);
+         events_context.action_queue.enqueue(SpTaskAction{ *task });
+     }
+     // Set all other tasks as the RSP task
+diff --git a/ultramodern/src/input.cpp b/ultramodern/src/input.cpp
+--- a/ultramodern/src/input.cpp
++++ b/ultramodern/src/input.cpp
+@@ -4,6 +4,11 @@
+ #include "ultramodern/input.hpp"
+ #include "ultramodern/ultra64.h"
+ #include "ultramodern/ultramodern.hpp"
++
++// SSSVRecomp-NX M04 title-exit transition trace (2026-12-13), defined in
++// mesgqueue.cpp. Marks the controller read round trip, which is the first wait
++// of every guest frame in the SSSV main loop.
++extern "C" void sssvnx_trace_mark(const char* tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+ 
+ static ultramodern::input::callbacks_t input_callbacks {};
+ 
+@@ -99,6 +104,7 @@
+ }
+ 
+ extern "C" s32 osContStartQuery(RDRAM_ARG PTR(OSMesgQueue) mq) {
++    sssvnx_trace_mark("SI_QUERY", mq, 0, 0, 0);
+     ultramodern::send_si_message();
+ 
+     return 0;
+@@ -110,6 +116,7 @@
+     }
+     update_poll_time();
+ 
++    sssvnx_trace_mark("SI_TX", mq, 0, 0, 0);
+     ultramodern::send_si_message();
+ 
+     return 0;
+@@ -151,6 +158,7 @@
+ }
+ 
+ extern "C" void osContGetReadData(OSContPad *data) {
++    sssvnx_trace_mark("SI_DATA", 0, 0, 0, 0);
+     for (int controller = 0; controller < max_controllers; controller++) {
+         uint16_t buttons = 0;
+         float x = 0.0f;
+diff --git a/ultramodern/src/mesgqueue.cpp b/ultramodern/src/mesgqueue.cpp
+--- a/ultramodern/src/mesgqueue.cpp
++++ b/ultramodern/src/mesgqueue.cpp
+@@ -1,9 +1,166 @@
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <mutex>
+ #include <thread>
+ 
+ #include "blockingconcurrentqueue.h"
+ 
+ #include "ultramodern/ultra64.h"
+ #include "ultramodern/ultramodern.hpp"
++
++// SSSVRecomp-NX M04 title-exit transition trace (2026-12-13).
++//
++// Read-only instrumentation used to localize a guest transition that stops
++// progressing while the host renderer stays healthy. It is inert unless the
++// application arms it explicitly: when disarmed the entire cost is one relaxed
++// atomic load per message operation.
++//
++// Marking never performs I/O and never takes a lock: a writer claims one slot
++// with a fetch_add and stores into it, so a guest thread is not slowed or
++// serialized inside the window being measured. The buffer is dumped once, after
++// disarming, by the application. A fixed capacity bounds the trace.
++//
++// Nothing here changes ordering, blocking, message delivery or queue contents.
++
++// Defined in events.cpp, which owns the RDRAM base pointer the guest thread
++// handle must be resolved against.
++extern "C" int sssvnx_trace_current_tid();
++
++namespace {
++    constexpr uint32_t kTraceCapacity = 8192;
++
++    struct TraceRecord {
++        uint64_t t_ms;
++        const char* tag;
++        uint32_t seq;
++        int32_t tid;
++        uint32_t a;
++        uint32_t b;
++        uint32_t c;
++        uint32_t d;
++    };
++
++    // Written once by the arm call before the release-store of trace_armed, and
++    // read only by threads that observed the acquire-load.
++    uint64_t trace_base_ms = 0;
++    std::chrono::steady_clock::time_point trace_arm_time{};
++    std::atomic_bool trace_armed{false};
++    std::atomic<uint32_t> trace_count{0};
++    std::atomic<uint32_t> trace_si_mq{0};
++    std::atomic_bool trace_dumping{false};
++    TraceRecord trace_ring[kTraceCapacity];
++    std::mutex trace_dump_mutex;
++
++    // The queues that carry the title-exit transition: the thread 6 -> thread 7
++    // dispatch and its acknowledgement, the scheduler client queue the game
++    // receives retrace/done messages on, the guest scheduler command queue a
++    // task is posted to, the PI completion queue dma_read blocks on, and the SI
++    // event queue the game registers itself. Addresses are the US 1.0
++    // datasyms (`sc` 0x801603D0; `cmdQ` = sc + 0x78).
++    bool trace_queue_interesting(uint32_t mq) {
++        switch (mq) {
++        case 0x80160410u: // scheduler interrupt queue: VI / SP done / DP done / preNMI
++        case 0x80160448u:
++        case 0x8028D048u:
++        case 0x8028D060u:
++        case 0x8028D078u:
++        case 0x80291060u:
++        case 0x80291078u:
++            return true;
++        default:
++            return (mq != 0) && (mq == trace_si_mq.load(std::memory_order_relaxed));
++        }
++    }
++
++    int trace_current_tid() {
++        return sssvnx_trace_current_tid();
++    }
++
++    bool trace_wants(uint32_t mq) {
++        return trace_armed.load(std::memory_order_relaxed) && trace_queue_interesting(mq);
++    }
++}
++
++extern "C" void sssvnx_trace_arm(uint32_t capacity, uint32_t base_t_ms) {
++    const uint32_t clamped = (capacity < kTraceCapacity) ? capacity : kTraceCapacity;
++    trace_base_ms = base_t_ms;
++    trace_arm_time = std::chrono::steady_clock::now();
++    trace_count.store(0, std::memory_order_relaxed);
++    trace_dumping.store(false, std::memory_order_relaxed);
++    trace_armed.store(true, std::memory_order_release);
++    std::fprintf(stderr, "[tr] trace armed capacity=%u base_t_ms=%u\n",
++                 static_cast<unsigned>(clamped), static_cast<unsigned>(base_t_ms));
++    std::fflush(stderr);
++}
++
++extern "C" void sssvnx_trace_disarm(const char *reason) {
++    if (trace_armed.exchange(false, std::memory_order_acq_rel)) {
++        std::fprintf(stderr, "[tr] trace stopped reason=%s\n",
++                     reason != nullptr ? reason : "?");
++        std::fflush(stderr);
++    }
++}
++
++// Prints the recorded window in sequence order. Called once, after the guest
++// window of interest, so the I/O is never inside the measured interval.
++extern "C" void sssvnx_trace_dump(const char *reason) {
++    std::lock_guard<std::mutex> lock(trace_dump_mutex);
++    if (trace_dumping.exchange(true, std::memory_order_acq_rel)) {
++        return;
++    }
++    trace_armed.store(false, std::memory_order_release);
++
++    uint32_t recorded = trace_count.load(std::memory_order_relaxed);
++    if (recorded > kTraceCapacity) {
++        recorded = kTraceCapacity;
++    }
++    std::fprintf(stderr, "[tr] trace dump reason=%s records=%u\n",
++                 reason != nullptr ? reason : "?", static_cast<unsigned>(recorded));
++    for (uint32_t i = 0; i < recorded; i++) {
++        const TraceRecord& rec = trace_ring[i];
++        std::fprintf(stderr, "[tr] seq=%u t_ms=%llu tid=%d %s a=%08X b=%08X c=%08X d=%08X\n",
++                     static_cast<unsigned>(rec.seq),
++                     static_cast<unsigned long long>(rec.t_ms), rec.tid,
++                     rec.tag != nullptr ? rec.tag : "?",
++                     static_cast<unsigned>(rec.a), static_cast<unsigned>(rec.b),
++                     static_cast<unsigned>(rec.c), static_cast<unsigned>(rec.d));
++    }
++    std::fflush(stderr);
++    trace_count.store(0, std::memory_order_relaxed);
++}
++
++extern "C" int sssvnx_trace_remaining() {
++    const uint32_t used = trace_count.load(std::memory_order_relaxed);
++    return (used < kTraceCapacity) ? static_cast<int>(kTraceCapacity - used) : 0;
++}
++
++extern "C" void sssvnx_trace_si_queue(uint32_t mq) {
++    trace_si_mq.store(mq, std::memory_order_relaxed);
++}
++
++extern "C" void sssvnx_trace_mark(const char *tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
++    if (!trace_armed.load(std::memory_order_relaxed)) {
++        return;
++    }
++
++    const uint32_t index = trace_count.fetch_add(1, std::memory_order_relaxed);
++    if (index >= kTraceCapacity) {
++        return;
++    }
++
++    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now() - trace_arm_time).count();
++    TraceRecord& rec = trace_ring[index];
++    rec.t_ms = trace_base_ms + static_cast<uint64_t>(elapsed);
++    rec.tag = tag;
++    rec.seq = index + 1;
++    rec.tid = trace_current_tid();
++    rec.a = a;
++    rec.b = b;
++    rec.c = c;
++    rec.d = d;
++}
+ 
+ struct QueuedMessage {
+     PTR(OSMesgQueue) mq;
+@@ -24,8 +181,16 @@
+     QueuedMessage to_send;
+     std::vector<QueuedMessage> requeued_messages{};
+     while (external_messages.try_dequeue(to_send)) {
+-        if (!do_send(PASS_RDRAM to_send.mq, to_send.mesg, to_send.jam, false) && to_send.requeue_if_blocked) {
+-            requeued_messages.push_back(to_send);
++        if (!do_send(PASS_RDRAM to_send.mq, to_send.mesg, to_send.jam, false)) {
++            if (to_send.requeue_if_blocked) {
++                requeued_messages.push_back(to_send);
++            }
++            else if (to_send.mq != NULLPTR) {
++                // A full destination queue drops this message permanently. The
++                // retrace messages are documented as droppable, so record it
++                // instead of changing behaviour.
++                sssvnx_trace_mark("EXT_DROP", to_send.mq, 0, 0, 0);
++            }
+         }
+     }
+     for (QueuedMessage& cur_mesg : requeued_messages) {
+@@ -74,6 +239,15 @@
+ 
+ bool do_send(RDRAM_ARG PTR(OSMesgQueue) mq_, OSMesg msg, bool jam, bool block) {
+     OSMesgQueue* mq = TO_PTR(OSMesgQueue, mq_);
++    const bool trace_this = (mq_ != NULLPTR) && trace_wants(mq_);
++    if (trace_this) {
++        // c carries the message identity: the guest scheduler posts the same
++        // pointer for every retrace and the per-task pointer for a completion,
++        // so the trace separates message types without reading guest state.
++        sssvnx_trace_mark(block ? "SEND_B" : "SEND_NB", mq_,
++                          static_cast<uint32_t>(MQ_GET_COUNT(mq)),
++                          static_cast<uint32_t>(msg), 0);
++    }
+     if (!block) {
+         // If non-blocking, fail if the queue is full.
+         if (MQ_IS_FULL(mq)) {
+@@ -82,7 +256,12 @@
+     }
+     else {
+         // Otherwise, yield this thread until the queue has room.
++        bool reported_block = false;
+         while (MQ_IS_FULL(mq)) {
++            if (trace_this && !reported_block) {
++                reported_block = true;
++                sssvnx_trace_mark("SEND_FULL", mq_, 0, 0, 0);
++            }
+             debug_printf("[Message Queue] Thread %d is blocked on send\n", TO_PTR(OSThread, ultramodern::this_thread())->id);
+             ultramodern::thread_queue_insert(PASS_RDRAM GET_MEMBER(OSMesgQueue, mq_, blocked_on_send), ultramodern::this_thread());
+             ultramodern::run_next_thread_and_wait(PASS_RDRAM1);
+@@ -113,6 +292,11 @@
+ 
+ bool do_recv(RDRAM_ARG PTR(OSMesgQueue) mq_, PTR(OSMesg) msg_, bool block) {
+     OSMesgQueue* mq = TO_PTR(OSMesgQueue, mq_);
++    const bool trace_this = (mq_ != NULLPTR) && trace_wants(mq_);
++    if (trace_this) {
++        sssvnx_trace_mark(block ? "RECV_B" : "RECV_NB", mq_,
++                          static_cast<uint32_t>(MQ_GET_COUNT(mq)), 0, 0);
++    }
+     if (!block) {
+         // If non-blocking, fail if the queue is empty
+         if (MQ_IS_EMPTY(mq)) {
+@@ -120,19 +304,34 @@
+         }
+     } else {
+         // Otherwise, yield this thread in a loop until the queue is no longer full
++        bool reported_block = false;
+         while (MQ_IS_EMPTY(mq)) {
++            if (trace_this && !reported_block) {
++                reported_block = true;
++                sssvnx_trace_mark("RECV_STUCK", mq_, 0, 0, 0);
++            }
+             debug_printf("[Message Queue] Thread %d is blocked on receive\n", TO_PTR(OSThread, ultramodern::this_thread())->id);
+             ultramodern::thread_queue_insert(PASS_RDRAM GET_MEMBER(OSMesgQueue, mq_, blocked_on_recv), ultramodern::this_thread());
+             ultramodern::run_next_thread_and_wait(PASS_RDRAM1);
+         }
+-    }
+-
++        if (trace_this && reported_block) {
++            sssvnx_trace_mark("RECV_WAKE", mq_, 0, 0, 0);
++        }
++    }
++
++    OSMesg received = (OSMesg)0;
+     if (msg_ != NULLPTR) {
+-        *TO_PTR(OSMesg, msg_) = TO_PTR(OSMesg, mq->msg)[mq->first];
++        received = TO_PTR(OSMesg, mq->msg)[mq->first];
++        *TO_PTR(OSMesg, msg_) = received;
+     }
+     
+     mq->first = (mq->first + 1) % mq->msgCount;
+     mq->validCount--;
++
++    if (trace_this) {
++        sssvnx_trace_mark("RECV_GOT", mq_,
++                          static_cast<uint32_t>(received), 0, 0);
++    }
+ 
+     // If any threads were blocked on sending to this message queue, pop the first one and schedule it.
+     PTR(PTR(OSThread)) blocked_queue = GET_MEMBER(OSMesgQueue, mq_, blocked_on_send);

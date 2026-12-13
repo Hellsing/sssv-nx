@@ -318,3 +318,26 @@ pipeline; no specialized-shader performance is claimed.
 M04 remains `ACTIVE`. Original game speed remains `BLOCKED`. Record:
 [`../m04/single-pass.md`](../m04/single-pass.md); frozen evidence:
 `out/frozen/m04-sp-20261213/`.
+
+## Title-exit stall: failing edge verified (2026-12-13, later session)
+
+Runtime patch `0006` adds a bounded, in-memory, I/O-free transition trace (message
+queues, SI round trip, graphics task boundaries, overlay PI DMA, 60 Hz raw guest
+state), armed only by `--trace-transition=on`. Six bounded runs on the trace
+artifact family reproduced the stall three times.
+
+The stall is **not a blocked call**. `D_80152EBC` (u16, `thread6.c:33`) wraps to
+65535/65534 because the guest scheduler starts one more graphics task than thread
+6 posts (four `TASK_ENQ` for three `sc->cmdQ` posts) and posts one extra done
+message; the runtime side is balanced (one `SP_GFX` and one `DP_GFX` per dequeued
+task). The recompiled gate at `0x80129FB8`/`0x80129FBC` (`lhu` then a signed
+`slti 2`) then closes `thread6.c:313`'s frame path permanently: no poll, no
+display list, host VI continues, clean watchdog exit.
+
+The mechanism that duplicates the start is **open**; the leading candidate is the
+runtime's early SP completion at `TASK_DEQ`. No source fix was landed. Next:
+patch `0007` (move the graphics SP completion after `send_dl`) as a separate
+diagnostic artifact, predicate `TASK_ENQ == posts` and bounded `D_80152EBC`.
+Record: [`../m04/transition-trace.md`](../m04/transition-trace.md); frozen
+`out/frozen/m04-sp-trace-20261213/`. Single-pass remains **PARTIAL**; the full
+renderer remains the shippable baseline.

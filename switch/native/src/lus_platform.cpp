@@ -8,10 +8,9 @@
  * controller layout, archive paths and audio settings are added as the game
  * pieces land; defaults are used where no binding exists yet.
  *
- * STATUS: NOT COMPILED on this host. libultraship-nx's Switch build requires
- * switch-sdl2, which is not installed (see docs/m04a/native-source-route.md).
- * This file exists so the production target has a single, reviewable engine
- * boot site; it is verified by the first build after the dependency gate.
+ * STATUS: compiled and linked on this host (N03 completed; switch-sdl2 and the
+ * other portlibs are installed). Console boot has NOT been performed. This
+ * file remains the single, reviewable engine boot site.
  */
 
 #include <cstdio>

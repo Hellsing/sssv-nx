@@ -17,11 +17,13 @@
  * and pumps the renderer owner from the main thread.
  */
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
 #include "gfx_bridge.h"
 #include "platform.h"
+#include "run_state.h"
 #include "sssvnx_rom.h"
 
 extern "C" {
@@ -32,23 +34,35 @@ void func_80125950(int arg0);
 void sssvnx_gfx_token_init(void);
 void sssvnx_register_static_symbols(void);
 void sssvnx_register_asset_symbols(void);
+void sssvnx_gfx_register_be_range(const void* base, size_t bytes);
 /* gfx_submit.cpp */
 int sssv_native_gfx_pump(uint64_t timeout_ns);
 void sssv_native_gfx_report(void);
 int sssv_native_gfx_failed(void);
 const char* sssv_native_gfx_failure_reason(void);
+/* ROM-loaded segment buffers (src.us/buffers). */
+extern unsigned char gfxdlist[320000];
+extern unsigned char gfxanim[95520];
+extern unsigned char gfxspecific[16000];
 }
 
 extern "C" int sssv_native_game_boot(void) {
     sssvnx_gfx_token_init();
     sssvnx_register_static_symbols();
     sssvnx_register_asset_symbols();
-    sssv_native_gfx_job_init();
+
+    /* These buffers are filled from the big-endian cartridge image by
+       load_ingame_objects/load_data_section. The translator must read their
+       display lists and structured operands as big-endian. */
+    sssvnx_gfx_register_be_range(gfxdlist, sizeof(gfxdlist));
+    sssvnx_gfx_register_be_range(gfxanim, sizeof(gfxanim));
+    sssvnx_gfx_register_be_range(gfxspecific, sizeof(gfxspecific));
 
     if (sssv_native_rom_load() != 0) {
         /* Without the verified cartridge image no segment can be read; fail
            closed with the exact reason instead of booting on zero bytes. */
         sssv_native_platform_log("SSSV_NATIVE_GAME boot=rom-rejected", sssv_native_rom_problem());
+        sssv_run_state_fail("game-boot-rom-rejected");
         return 1;
     }
     sssv_native_platform_log("SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native",
@@ -66,18 +80,36 @@ extern "C" int sssv_native_game_run_frame(void) {
     if (sssv_native_gfx_failed()) {
         printf("SSSV_NATIVE_GAME failure reason=%s\n", sssv_native_gfx_failure_reason());
         fflush(stdout);
+        sssv_run_state_fail("game-gfx");
         return 1;
     }
     if (sssv_native_scheduler_failed()) {
         printf("SSSV_NATIVE_GAME failure reason=scheduler\n");
         fflush(stdout);
+        sssv_run_state_fail("game-scheduler");
         return 1;
     }
     /* A rejected DMA read zeroes the destination; let it stop the run instead
-       of letting the game interpret zeroed segments as data. */
+       of letting the game interpret zeroed segments as data. The DMA counter is
+       owned by the PI wrapper, not by rom_loader.c. */
+    if (sssv_native_dma_failures() != 0) {
+        printf("SSSV_NATIVE_GAME failure reason=dma failures=%u\n",
+               (unsigned)sssv_native_dma_failures());
+        fflush(stdout);
+        sssv_run_state_fail("game-dma");
+        return 1;
+    }
     if (sssv_native_rom_failures() != 0) {
         printf("SSSV_NATIVE_GAME failure reason=rom-read failures=%u\n",
                (unsigned)sssv_native_rom_failures());
+        fflush(stdout);
+        sssv_run_state_fail("game-rom-read");
+        return 1;
+    }
+    if (sssv_run_state_failed()) {
+        char reason[192];
+        sssv_run_state_reason(reason, sizeof(reason));
+        printf("SSSV_NATIVE_GAME failure reason=%s\n", reason);
         fflush(stdout);
         return 1;
     }
@@ -87,4 +119,10 @@ extern "C" int sssv_native_game_run_frame(void) {
 extern "C" void sssv_native_game_report(void) {
     sssv_native_gfx_report();
     sssvnx_gfx_token_report();
+    char reason[192];
+    sssv_run_state_reason(reason, sizeof(reason));
+    printf("SSSV_NATIVE_GAME_REPORT failures=%u first=%s dma=%u rom=%u\n",
+           (unsigned)sssv_run_state_count(), reason,
+           (unsigned)sssv_native_dma_failures(), (unsigned)sssv_native_rom_failures());
+    fflush(stdout);
 }

@@ -37,8 +37,8 @@ records stay valid for their artifact.
 | N02 | `NintendoSwitch` toolchain, native build target, fresh-dir build, link audit | N01 | **DONE (host, platform image)** |
 | N03 | libultraship-nx platform boot (Context, lifecycle/window, Fast3D/deko3d, ControlDeck, audio, config/CVars, shader cache, file APIs, ImGui, ResourceManager) | N02 + `switch-sdl2` | **DONE (host)** - builds and links; console run NOT PERFORMED |
 | N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; token transform and two address-model sites done; asset/ROM link closure DONE (332 arrays, 686 absolute segments); overlays/levels not executed |
-| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; S2DEX executor and CPU-visible framebuffer remain; first frame blocked at deployment |
-| N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - host oracle 26/26; done message now follows actual execution only; hardware oracle not re-run |
+| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; ABI and big-endian list/operand contracts fixed; Sprite2D/S2DEX fail closed; overlay-2 link closure open; first frame blocked at deployment |
+| N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - host oracle 38/38; the staged drain uses the tested production rule; done message follows actual execution only; hardware oracle not re-run |
 | N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` - explicitly deferred for the first native run (audio disabled) |
 | N08 | Bounded hardware verification and evidence freeze | N03-N07 | `PENDING` - NRO deployment stalled at ~5.65 MB; no game run |
 
@@ -491,3 +491,70 @@ Restore a verified netloader and transfer the 12.3 MB NRO by a working path
 (either a receiver that accepts it, or the documented FTP/file-browser fallback
 with a durable SD log), then one bounded run. The first log line will state
 whether the ROM is present; the app refuses to boot without it.
+
+---
+
+## Corrective integration pass (2026-12-13, session 5)
+
+Baseline HEAD `3bff27d`, clean. Pins re-verified clean:
+`mkst/sssv` `1ed404c...09e3`, `libultraship-nx` `90af8e5...a4bc`. ADR 0004 and
+the native-source route are unchanged. No hardware run was attempted.
+
+### Confirmed and corrected
+
+* **Packet ABI.** The staged `Gsetcolor.color` and `TexRect` words were still
+  `unsigned long`; game `Gfx` measured 16 bytes while the reader stepped by 8.
+  The stage now fixes both widths. `Gfx=8`, `Gsetcolor=8`, `color` at +4,
+  `TexRect=16`, `Mtx=64` in both targets, `OSContPad=6`, `Vtx=16`, `Vp=16`.
+* **Task/controller storage.** `submit_graphics_task` carries `void *msg` and
+  `uintptr_t data_ptr`; `FrameContext.tasks` is exactly 12 x 160 bytes; the
+  LUS 20-byte pads are converted to the game's 6-byte pads through a
+  main-thread snapshot; the game's 24-byte array can no longer be overrun.
+* **Verdict and DMA.** One sticky first-failure record, a monotonic deadline,
+  a stall watchdog, zero-frame/early-exit failures, and one completion per DMA
+  request. A rejected DMA is now visible to the run verdict.
+* **Scheduler.** The staged `func_8012A400` calls the same tested drain rule;
+  the `u16` counter helpers clamp/record instead of wrapping; the worker
+  checks the completion send; shutdown aborts the pending job and stops the
+  scheduler threads before libultraship teardown.
+* **Translation.** Unsupported opcodes fail at their exact source offset,
+  including nested lists. Sprite2D and S2DEX are distinct and fail closed.
+  ROM-backed (big-endian) lists, `Vtx`, `Mtx` and viewport operands are handled.
+* **Overlay dispatch.** ID 1 -> overlay 1, ID 0 -> overlay 2, host-tested.
+  Overlay 2 is **not linked by default**: its entry pulls an incomplete
+  overlay-2 data closure. The gate is explicit and records
+  `overlay2-not-linked` at runtime.
+
+### Evidence
+
+`out/native/build-m04a-fix`:
+
+```
+SSSVNX_BUILD_NATIVE=ON SSSVNX_NATIVE_LUS=ON
+SSSVNX_NATIVE_LINK_GAME=ON SSSVNX_BUILD_GAME=OFF
+AUDIT phase=native result=PASS  map=14,522,148 B
+nm -u = 0
+NRO  7F90B7AA...842995A8  12,304,440 B
+ELF  D7040ED8...02412929  26,767,520 B
+host: gfx 61/61, sched 38/38, verdict 19/19, dma 32/32, overlay 4/4, f3dex accept 22/22
+```
+
+The legacy N64ModernRuntime requirement is gated behind
+`SSSVNX_BUILD_GAME`; a configure with a nonexistent runtime path and both game
+targets OFF succeeds. The frozen legacy build itself needs its staged RT64 and
+shader arguments and was not re-run.
+
+### Remaining blockers
+
+1. Sprite2D executor/translation (overlay 1 uses it on the title/attract path).
+2. Overlay-2 data closure (the gameplay entry cannot link).
+3. ROM-backed texture/font endianness against Fast3D's importer.
+4. CPU-visible RGBA5551 framebuffer (`ReadFramebufferToCPU` evaluated, not
+   wired: no public game-frame accessor and no 320x240 downsample).
+5. Hardware boot/frame/input/progression: **NOT PERFORMED**.
+
+### Next action
+
+Implement Sprite2D as a translator expansion to standard F3DEX/RDP commands,
+host-test the overlay-1 sprite shape, rebuild, then run one bounded title-only
+session. Do not attempt gameplay until the overlay-2 data closure is defined.

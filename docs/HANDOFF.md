@@ -12,75 +12,75 @@ Overwritten each handoff. Not a log.
 D-73**), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1).
 
 `mkst/sssv` `1ed404c` and `libultraship-nx` `90af8e5` are pinned out-of-tree and
-verified clean at configure time. HEAD before this session's commit is `3dc0784`;
-the tree carries the session's source changes (see the commit).
+verified clean at configure time. Baseline for the corrective pass was
+`3bff27d`; the tree now contains the session's source and documentation changes.
 
 ## What this session established
 
-1. **The 169-symbol link boundary is closed.** `switch/native/tools/
-   gen_rom_segments.py` derives **686** absolute `_<name>SegmentRomStart/End`
-   symbols for 343 segments from the pinned yaml + ld, validates every range
-   against the verified ROM, and cross-checks all 20 published
-   `symbol_addrs.us.txt` values (0 mismatches). The ROM SHA-256
-   `B125BF0D...` is enforced at configure and the header CRC/name/country are
-   re-checked at boot.
-2. **The asset closure is measured, not assumed.** `gen_game_assets.py` emits
-   **332** image arrays (176 raw, 102 RNC, 54 TLUT; 941,261 B). Every raw array
-   is byte-identical to the ROM slice, every RNC header/size matches its declared
-   dimensions, and all 332 arrays in the ELF `.rodata` match the staged blobs.
-   The dict-form images (`{ name: img/eyes, ... }`) and all `*_pal` TLUTs are
-   included; all 218 code-referenced `img_*` identifiers are defined.
-3. **The LP64 RNC and DMA contracts are fixed.** `pp.h` `ULONG` is 32 bits (static
-   assertion); `core/dma.c` receives into an `OSMesg` instead of a four-byte
-   `s32`; `osPiStartDma` performs bounded reads and delivers exactly one
-   completion on success and failure; a rejected read is counted and fails the
-   run at the next pump.
-4. **Audio is disabled for this run (N07 deferred).** `initialise_audio` is not
-   called, `gAudioInitialized` stays 0, and every unguarded game path only passes
-   NULL to no-op stubs. The AL stubs use the exact SDK signatures; dead-section
-   elimination removed 44 of 56 definitions. No PCM is claimed.
-5. **The graphics hook exists.** `sssv_native_gfx_submit_task` translates one
-   `OSScTask` on the guest worker and hands it to the main thread, which owns
-   Fast3D/deko3d. A task is retired **only** after
-   `DrawAndRunGraphicsCommands` executed and presented it. The opcode scan uses
-   `w0 >> 24`; `G_LOAD_UCODE` is classified by the game's own ucode identifiers;
-   `K0_TO_PHYS` interns full host pointers; S2DEX fails closed with the exact
-   opcode; the CPU framebuffer is explicitly unavailable.
-6. **Build, audit and host proofs pass.** `nm -u` = 0, `AUDIT phase=native
-   result=PASS`, 332 image symbols and 686 absolute segment symbols; NRO
-   `F0698BBB...` (12,296,248 B), ELF `6791F70F...`; `gfx_translate_test` 44/44,
-   `sched_core_test` 26/26, `rom_identity_test` 11/11.
-7. **Two independent ECC reviews were applied.** The ROM name-trim bug, the
-   unenforced SHA-256 gate, the wrong opcode byte, the null ucode classifier,
-   `K0_TO_PHYS`, the dropped dict/palette assets, the AL signature mismatches and
-   the shutdown/producer guards are fixed. Open: CPU framebuffer, S2DEX executor,
-   `SEGMENT_OFFSET` fallback, shared-stage wipe, `--whole-archive` audit.
+1. **The ABI is now a compile-time contract.** devkitA64 measurements before the
+   fix: game `Gfx` 16, `Gsetcolor` 16/8, `TexRect` 32, `OSScTask` 160 vs a
+   120-byte `FrameContext` slot, compat `Mtx` 128. After the fix: `Gfx` 8,
+   `Gsetcolor` 8/4, `TexRect` 16, `Mtx` 64 in both targets, `OSContPad` 6,
+   `OSScTask`/slot/stride 160, `FrameContext.dl` at 0x780. Both target compile
+   units assert this; the game target pre-fix failed exactly on the reported
+   types.
+2. **Failure is decisive.** `native_main.cpp` uses one `SssvRunFacts` verdict.
+   A non-zero `sssv_native_game_run_frame()`, zero frames, an early exit, a
+   stall after the first frame, or any recorded failure cannot produce PASS.
+   The first reason is sticky and is re-read after shutdown.
+3. **DMA is observable.** The portable `dma_contract.c` posts exactly one
+   completion per request (including rejection), zeroes a rejected
+   destination, and increments a counter the run frame checks. The old private
+   `s_dma_failures` is gone.
+4. **The real scheduler now uses the tested rule.** Staged `func_8012A400`
+   calls `sssv_native_transition_drain`; `thread6` uses the production `u16`
+   counter helpers. The done message is posted only after execution, and a
+   full completion queue is a visible failure.
+5. **Controller storage is typed.** LUS's 20-byte pads live in the bridge; the
+   game's 6-byte pads are filled from a main-thread snapshot. The previous
+   `osContGetReadData` overran the game's 24-byte array by 56 bytes.
+6. **Translation is stricter and endian-aware.** Unsupported opcodes fail at
+   their exact source offset, including nested lists. Sprite2D and S2DEX are
+   distinct and fail closed. ROM-backed lists, `Vtx`, `Mtx` and viewport
+   operands are read/swapped as big-endian; host operands are untouched.
+7. **Overlay dispatch is explicit.** ID 1 selects overlay 1, ID 0 selects
+   overlay 2, host-tested. Overlay 2 is not linked by default because its entry
+   pulls an incomplete overlay-2 data closure; the runtime records
+   `overlay2-not-linked` instead of running the wrong overlay.
+8. **Build and audit pass.** Fresh `out/native/build-m04a-fix`:
+   `SSSVNX_BUILD_NATIVE=ON`, `SSSVNX_NATIVE_LUS=ON`,
+   `SSSVNX_NATIVE_LINK_GAME=ON`, `SSSVNX_BUILD_GAME=OFF`,
+   `SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`; `AUDIT phase=native result=PASS`,
+   map 14,522,148 B; `nm -u` = 0. NRO
+   `7F90B7AA79482E5391F6F7CB1816DACEB64E552794FCFA0A9BD1DFA2842995A8`
+   (12,304,440 B), ELF
+   `D7040ED8BD9A4B00C60C40F044907DEB2A93D2D6AEE21DB845801BA802412929`.
+   Host tests: gfx 61/61, sched 38/38, verdict 19/19, DMA 32/32, overlay 4/4, f3dex accept 22/22.
+9. **The legacy N64ModernRuntime requirement is gated.** With
+   `SSSVNX_BUILD_GAME=OFF` and a deliberately nonexistent runtime path, configure
+   succeeds. The frozen legacy build itself still needs its staged RT64/shader
+   arguments and was not re-run.
 
 ## The exact boundary
 
-The regular NRO is **built and audits clean**, but it has not been executed on the
-console. Three bounded nxlink runs were attempted:
+**Hardware: NOT PERFORMED in this pass.** No NRO was transferred or launched.
+The previous nxlink stall at ~5.65 MB is unresolved; the new NRO is 12.3 MB and
+needs a receiver path that completes. No boot, frame, input or overlay
+progression is claimed.
 
-- `m04a-native-20261213-1` (`2C05EAE8...`) reached an on-card hash match but had no
-  host log because that NRO predated `nxlinkStdio`.
-- `m04a-native-20261213-2/3` (`F0698BBB...`) stalled at 5,653,737 / 5,650,130 B
-  (45.98 % / 46.01 % of 12.3 MB) for 300 s and timed out.
-
-No `RUN_ID` or `RESULT` line was received. **No game boot, frame, image, title,
-menu, level or audio result is claimed.**
-
-The black screen / `0xe0ce` captures after the last run were a **Sphaira-not-closed
-state (owner clarification)**, not an app failure. The console is back at HOME
-with Sphaira suspended and input cleared; the ROM's presence on the SD card is
-unverified.
+The first title/attract frame will hit **Sprite2D** (`init_sprite2d_render` /
+`draw_sprite` in overlay 1). The translator now fails closed there with the
+list offset and `Sprite2D microcode`; it does not present a partial frame. The
+gameplay overlay is additionally blocked by its **data closure** and is not
+linked by default.
 
 ## The one thing to know
 
-**Do not treat a console capture failure as an app result.** Sphaira's NXLink
-receiver must be in a verified ready state and the transfer must complete before
-any runtime claim. Run 1 proved the receiver can accept the file, but the app's
-log was not connected; the current NRO calls `nxlinkStdio`, so the next successful
-transfer will show `RUN_ID=...` and `RESULT: ...`.
+**Do not treat a console capture failure as an app result, and do not treat a
+compile/link as a frame.** The verdict now distinguishes `PASS`, `FAIL` and
+`PLATFORM_ONLY`; a game PASS requires at least one frame actually executed and
+presented by Fast3D and a clean bounded run. The first failure reason survives
+shutdown and is printed as `SSSV_NATIVE_FIRST_FAILURE`.
 
 ## Control-plane rules (unchanged)
 
@@ -94,10 +94,10 @@ transfer will show `RUN_ID=...` and `RESULT: ...`.
 
 ## Immediate next action
 
-**One action:** restore a verified netloader and transfer the 12.3 MB
-`F0698BBB...` NRO by a path that completes (a receiver that accepts >6 MB, or the
-documented FTP/file-browser fallback with a durable SD log), then run one bounded
-`--seconds=120` session with `RUN_ID`/`RESULT` capture. The first log line states
-whether the ROM is on the card; the app refuses to boot without it. Full record:
-[`m04a/native-source-route.md`](m04a/native-source-route.md) §12; milestone:
+**One action:** implement Sprite2D as a translator expansion to standard
+F3DEX/RDP commands (texture load + scaled/flipped textured rectangle), host-test
+the overlay-1 sprite shape, rebuild through `build_native.ps1 -LinkGame`, then
+run one bounded title-only session through the authorized nxlink path. Do not
+attempt a gameplay run until the overlay-2 data closure is defined. Full record:
+[`m04a/native-source-route.md`](m04a/native-source-route.md) §13; milestone:
 [`M04A`](milestones/M04A-native-source-route.md).

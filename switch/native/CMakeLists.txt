@@ -32,6 +32,8 @@ set(SSSVNX_NATIVE_LINK_GAME OFF CACHE BOOL
     "Link the game objects into the executable. Requires the address model and the extracted data pipeline (N04)")
 set(SSSVNX_NATIVE_BUILD_ADDRESS_MODEL_PROBE OFF CACHE BOOL
     "Also build the two address-model files that still assume 32-bit pointer-in-int storage (expected to fail)")
+option(SSSVNX_NATIVE_OVERLAY2_LINKED
+    "Link the gameplay overlay 2 entry (blocked on the overlay data closure)" OFF)
 set(SSSVNX_STAGE_GAME_SOURCES ON CACHE BOOL
     "Stage the pinned game source (tokens, address-model fixes) into a build-owned tree")
 set(SSSVNX_GAME_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/staged/sssv"
@@ -302,6 +304,8 @@ endfunction()
 
 add_library(sssvnx_game STATIC ${SSSVNX_SSSV_ALL_SOURCES})
 sssvnx_configure_game_target(sssvnx_game)
+# Compile-time game/ABI contract: packet, matrix, pad and task storage.
+target_sources(sssvnx_game PRIVATE src/abi_game_contract.c)
 # Runtime mirror of the staged data transform. Data files use gs* (constant
 # tokens) and do not need it, but the same target also owns the 144 code files
 # that build runtime lists with g* macros.
@@ -406,8 +410,15 @@ add_library(sssvnx_libultra_compat STATIC
     src/gu_compat.c
     src/rom_loader.c
     src/gfx_bridge.c
+    src/controller_compat.c
+    src/dma_contract.c
+    src/run_state.c
+    src/abi_game_contract.c
 )
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
+if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+    target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_NATIVE_OVERLAY2_LINKED=1)
+endif()
 target_compile_options(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_OPTIONS})
 set_target_properties(sssvnx_libultra_compat PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 # libultra_compat.c needs the game's SDK headers for exact ABI types, but not
@@ -425,9 +436,23 @@ target_include_directories(sssvnx_libultra_compat PRIVATE
 
 # The game SDK dir ships its own stdarg.h (IDO macro form). It must be searched
 # after newlib so <stdio.h> can see __gnuc_va_list.
+#
+# The staged SDK headers must come first, exactly as they do for the game
+# target: gu_compat.c and every other game-ABI file must see the fixed-width
+# Mtx/Gfx layout, not the pinned `long` types. -idirafter keeps newlib's
+# stdarg/stdlib/string ahead of the IDO copies.
+if(SSSVNX_STAGE_GAME_SOURCES)
+    # CMake de-duplicates identical compile options, which would collapse the
+    # repeated -idirafter flag. SHELL: keeps each directory in its own argv
+    # pair and preserves the search order.
+    target_compile_options(sssvnx_libultra_compat PRIVATE
+        "SHELL:-idirafter ${SSSVNX_GAME_STAGE_DIR}/include"
+        "SHELL:-idirafter ${SSSVNX_GAME_STAGE_DIR}/include/2.0I"
+    )
+endif()
 target_compile_options(sssvnx_libultra_compat PRIVATE
-    -idirafter "${SSSVNX_SSSV_SRC}/include/2.0I"
-    -idirafter "${SSSVNX_SSSV_SRC}/include"
+    "SHELL:-idirafter ${SSSVNX_SSSV_SRC}/include/2.0I"
+    "SHELL:-idirafter ${SSSVNX_SSSV_SRC}/include"
 )
 target_link_libraries(sssvnx_libultra_compat PUBLIC nx)
 
@@ -448,6 +473,7 @@ add_executable(sssvnx-native
     src/gfx_translate.cpp
     src/gfx_token.c
     src/sched_core.c
+    src/run_verdict.c
 )
 
 target_include_directories(sssvnx-native PRIVATE
@@ -626,7 +652,7 @@ if(SSSVNX_NATIVE_LUS)
     if(TARGET prism)
         set_target_properties(prism PROPERTIES POSITION_INDEPENDENT_CODE ON)
     endif()
-    target_sources(sssvnx-native PRIVATE src/lus_platform.cpp)
+    target_sources(sssvnx-native PRIVATE src/lus_platform.cpp src/controller_bridge.cpp)
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_WITH_LIBULTRASHIP=1)
     target_link_libraries(sssvnx-native PRIVATE libultraship)
     # libultraship always defines ENABLE_OPENGL outside iOS. Fast3dWindow then
@@ -648,6 +674,9 @@ if(SSSVNX_NATIVE_LUS)
         osSetEventMesg=lus_osSetEventMesg
         osPiStartDma=lus_osPiStartDma
         osCreatePiManager=lus_osCreatePiManager
+        osContInit=lus_osContInit
+        osContStartReadData=lus_osContStartReadData
+        osContGetReadData=lus_osContGetReadData
     )
 endif()
 

@@ -12,6 +12,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "sssvnx_abi_contract.h"
+
 static void zero_mtx(float mf[4][4]) {
     memset(mf, 0, sizeof(float) * 16);
 }

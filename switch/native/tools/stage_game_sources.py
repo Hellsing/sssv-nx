@@ -309,6 +309,18 @@ def main():
         "/* 0x28 */ uintptr_t object; // full-width opaque sound identity (N04)",
         "Sound.object",
     )
+    # The game writes a full LP64 OSScTask through `(OSScTask *)&fc->tasks[idx]`.
+    # struct031 was sized for the 32-bit N64 layout (0x78 on this build) while
+    # the real OSScTask is 0xA0, so adjacent slots and the display-list block
+    # were overwritten. Make the storage exactly one task per slot; the contract
+    # translation unit asserts the equality.
+    structs = replace_once(
+        structs,
+        "    /* 0x00000 */ struct031 tasks[12]; // OSScTask_s\n    /* 0x004E0 */ DisplayList dl;",
+        "    /* 0x00000 */ u8 tasks[12][0xA0]; // OSScTask storage (160 bytes each on LP64 AArch64)\n"
+        "    /* 0x00780 */ DisplayList dl;",
+        "FrameContext task storage",
+    )
     with open(os.path.join(stage, "include", "structs.h"), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(structs)
 
@@ -317,7 +329,7 @@ def main():
     functions = replace_once(
         functions,
         "void submit_graphics_task(FrameContext *arg0, s32 data_ptr, s32 data_size, s8 type, s32 msg, s32 flags);",
-        "void submit_graphics_task(FrameContext *arg0, uintptr_t data_ptr, s32 data_size, s8 type, s32 msg, s32 flags);",
+        "void submit_graphics_task(FrameContext *arg0, uintptr_t data_ptr, s32 data_size, s8 type, void *msg, s32 flags);",
         "submit_graphics_task prototype",
     )
     functions = replace_once(
@@ -337,6 +349,22 @@ def main():
     with open(gbi_path, encoding="utf-8") as handle:
         gbi = handle.read()
     gbi = replace_once(gbi, "typedef long\tMtx_t[4][4];", "typedef s32\tMtx_t[4][4];", "Mtx_t width")
+    # Gsetcolor and TexRect also use `unsigned long` for packet words. On LP64
+    # that widens one 8-byte packet to 16 bytes (Gsetcolor) and the 16-byte
+    # TexRect to 32 bytes. The translator reads 8-byte Gfx packets, so the game
+    # and the reader must agree on the original N64 widths.
+    gbi = replace_once(
+        gbi,
+        "\t\tunsigned long\tcolor;",
+        "\t\tunsigned int\tcolor;",
+        "Gsetcolor.color width",
+    )
+    gbi = replace_once(
+        gbi,
+        "    unsigned long w0;\n    unsigned long w1;\n    unsigned long w2;\n    unsigned long w3;",
+        "    unsigned int w0;\n    unsigned int w1;\n    unsigned int w2;\n    unsigned int w3;",
+        "TexRect word width",
+    )
     with open(gbi_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(gbi)
 
@@ -458,11 +486,41 @@ def main():
         return dst
 
     stage_code("main_C770.c", [
-        ("#include <ultra64.h>\n", "#include <ultra64.h>\n#include <stdint.h>\n", "stdint"),
+        ("#include <ultra64.h>\n", "#include <ultra64.h>\n#include <stdint.h>\n\n"
+         "extern void sssv_native_gfx_mark_failure(const char *reason);\n", "stdint"),
         (
-            "void submit_graphics_task(FrameContext *fc, s32 data_ptr, s32 data_size, s8 type, s32 msg, s32 flags) {",
-            "void submit_graphics_task(FrameContext *fc, uintptr_t data_ptr, s32 data_size, s8 type, s32 msg, s32 flags) {",
-            "data_ptr width",
+            "void submit_graphics_task(FrameContext *fc, s32 data_ptr, s32 data_size, s8 type, s32 msg, s32 flags) {\n"
+            "    struct OSScTask_s *task;\n"
+            "\n"
+            "    gMainDL = fc->dl.mainDL;\n"
+            "    // FIXME: use correct struct instead of struct031\n"
+            "    task = (struct OSScTask_s *)&fc->tasks[taskIdx];\n",
+            "void submit_graphics_task(FrameContext *fc, uintptr_t data_ptr, s32 data_size, s8 type, void *msg, s32 flags) {\n"
+            "    struct OSScTask_s *task;\n"
+            "\n"
+            "    if (taskIdx >= 12 || data_size <= 0 || (data_size & 7) != 0) {\n"
+            "        sssv_native_gfx_mark_failure(\"submit-task-invalid\");\n"
+            "        return;\n"
+            "    }\n"
+            "\n"
+            "    gMainDL = fc->dl.mainDL;\n"
+            "    task = (struct OSScTask_s *)&fc->tasks[taskIdx];\n",
+            "full-width task submission",
+        ),
+        (
+            "    task->msg = (OSMesg) msg; /* always 2 */",
+            "    task->msg = (OSMesg) msg; /* full-width completion pointer */",
+            "completion pointer",
+        ),
+        (
+            "    osSendMesg(osScGetCmdQ(&sc), task, 1);\n"
+            "    taskIdx++;",
+            "    if (osSendMesg(osScGetCmdQ(&sc), task, OS_MESG_NOBLOCK) != 0) {\n"
+            "        sssv_native_gfx_mark_failure(\"submit-queue-full\");\n"
+            "        return;\n"
+            "    }\n"
+            "    taskIdx++;",
+            "submit queue result",
         ),
     ])
 
@@ -524,8 +582,14 @@ def main():
     # its ordering, drop only the copy.
     stage_code("main_7770.c", [
         (
+            "#include <ultra64.h>\n",
+            "#include <ultra64.h>\n\n"
+            "extern void sssv_native_overlay_load(u8 overlay_id);\n",
+            "overlay load declaration",
+        ),
+        (
             "void load_overlay(u8 id) {\n    s32 pad UNUSED;\n\n    stop_all_sounds();",
-            "void load_overlay(u8 id) {\n    (void)id;\n    stop_all_sounds();\n\n#if 0\n    /* Native route: overlay code is linked at its final host address. */",
+            "void load_overlay(u8 id) {\n    (void)id;\n    sssv_native_overlay_load(id);\n    stop_all_sounds();\n\n#if 0\n    /* Native route: overlay code is linked at its final host address. */",
             "overlay stub open",
         ),
         (
@@ -626,6 +690,17 @@ def main():
     # valid while the AL layer is inert.
     stage_code("core/thread6.c", [
         (
+            "#include <ultra64.h>\n",
+            "#include <ultra64.h>\n"
+            "\n"
+            "/* Shared, host-tested scheduler accounting and overlay dispatch. */\n"
+            "extern u16 sssv_sched_counter_submit(u16 counter);\n"
+            "extern u16 sssv_sched_counter_done(u16 counter);\n"
+            "extern void sssv_native_transition_drain(OSMesgQueue *queue, OSMesg *message, u16 *counter);\n"
+            "extern void sssv_native_overlay_frame(s8 overlay_id);\n",
+            "native scheduler declarations",
+        ),
+        (
             "    initialise_audio((s32 *)&D_80286328);",
             "    /* N07 deferred: the AL synthesis half is a MIPS libultra_rom.a.\n"
             "       Skipping the initialiser keeps gAudioInitialized == 0, so the\n"
@@ -633,6 +708,50 @@ def main():
             "       own state intact. See switch/native/src/al_stubs.c. */\n"
             "    osSyncPrintf(\"SSSV_NATIVE audio=disabled reason=n07-deferred\\n\");",
             "audio initialisation",
+        ),
+        (
+            "                D_80152EBC += 1;",
+            "                D_80152EBC = sssv_sched_counter_submit(D_80152EBC);",
+            "submit counter",
+        ),
+        (
+            "            D_80152EBC -= 1;",
+            "            D_80152EBC = sssv_sched_counter_done(D_80152EBC);",
+            "done counter",
+        ),
+        (
+            "        if (D_80152E9C == 0) {\n"
+            "            func_80294E50_6384F0(); // call overlay1 entrypoint\n"
+            "        } else {",
+            "        if (D_80152E9C == 0) {\n"
+            "            /* Overlay 1 is the menu/attract overlay; overlay 2 owns the\n"
+            "               gameplay entry. Dispatch by the selected overlay, not by\n"
+            "               the decompiler's overlay1 symbol name. */\n"
+            "            sssv_native_overlay_frame(D_80152E90);\n"
+            "        } else {",
+            "overlay dispatch",
+        ),
+        (
+            "void func_8012A400(void) {\n"
+            "    s16 i;\n"
+            "\n"
+            "    for (i = 0; i < 4; i++) {\n"
+            "        osRecvMesg(&D_8028D060, (OSMesg *)&D_80204298, OS_MESG_BLOCK);\n"
+            "        if (D_80204298->type == 2) {\n"
+            "            i = 100; // thats more than 4!\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    D_80152EBC = 0;\n"
+            "}",
+            "void func_8012A400(void) {\n"
+            "    /* The original loop consumed up to four messages and then cleared\n"
+            "       D_80152EBC unconditionally, discarding a frame still in flight.\n"
+            "       The shared drain subtracts only the done messages it actually\n"
+            "       consumed. See sched_core.c and sched_core_test.cpp. */\n"
+            "    sssv_native_transition_drain(&D_8028D060, (OSMesg *)&D_80204298, &D_80152EBC);\n"
+            "}",
+            "transition drain",
         ),
     ])
 

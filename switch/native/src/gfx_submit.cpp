@@ -26,18 +26,16 @@
 #include <fast/Fast3dWindow.h>
 #include <fast/interpreter.h>
 
+#include "controller_bridge.h"
+#include "f3dex_accept.h"
 #include "gfx_bridge.h"
 #include "gfx_translate.h"
+#include "run_state.h"
 #include "sssv_native_gfx_task.h"
 
 extern "C" {
 #include "sssvnx_gfx_token.h"
 }
-
-namespace Fast {
-/* Declared by interpreter.cpp; not exposed in a header at the pin. */
-const char* GfxGetOpcodeName(int8_t opcode);
-}  // namespace Fast
 
 namespace {
 
@@ -54,8 +52,6 @@ uint32_t g_game_frames;
 int g_last_microcode = -1;
 int g_logged_microcode_transitions;
 int g_logged_tasks;
-int g_logged_opcode;
-int g_unsupported_seen;
 int g_fb_notice;
 
 void* ResolveToken(void* /*user*/, uint32_t token) {
@@ -73,29 +69,25 @@ int Reject(const char* reason, const char* detail, uint32_t value) {
     return -1;
 }
 
-/*
- * The interpreter's own opcode table decides whether a command can execute.
- * Scanning before execution reports the exact first unsupported command
- * instead of letting a partially drawn frame look successful.
- */
-int ScanOpcodes(const uint64_t* words, size_t word_count, int8_t* first_bad) {
-    const size_t packets = word_count / 2;
-    for (size_t i = 0; i < packets; ++i) {
-        /* GBI/F3DGfx packet opcode: the top byte of w0. The interpreter uses
-           the same extraction (interpreter.cpp `cmd->words.w0 >> 24`). */
-        const uint8_t opcode = (uint8_t)((words[i * 2] >> 24) & 0xFFu);
-        if (Fast::GfxGetOpcodeName((int8_t)opcode) == nullptr) {
-            if (first_bad != nullptr) {
-                *first_bad = (int8_t)opcode;
-            }
-            return -1;
-        }
-    }
-    return 0;
+int ClassifyUcode(void* /*user*/, const void* text) {
+    return sssv_native_gfx_classify_ucode(text);
 }
 
-bool IsS2DexUcode(void* /*user*/, const void* text) {
-    return sssv_native_gfx_ucode_is_s2dex(text) != 0;
+int IsBigEndian(void* /*user*/, const void* target) {
+    return sssvnx_gfx_is_big_endian(target);
+}
+
+/*
+ * The translator asks this for every emitted command, including nested lists.
+ * This table mirrors the pinned `f3dexHandlers` + `rdpHandlers` sets, but it is
+ * static and safe to call from the guest worker. `GfxGetOpcodeName` reads the
+ * interpreter's mutable ucode index, which the worker must not race with the
+ * renderer's frame. An unsupported command fails at its source offset instead
+ * of being silently dropped by the interpreter.
+ */
+int AcceptOpcode(void* /*user*/, uint32_t opcode, sssv_native::Microcode microcode) {
+    (void)microcode;
+    return sssv_native::AcceptF3dexOpcode(static_cast<int8_t>(opcode));
 }
 
 int RenderJob(const SssvNativeGfxJob& job) {
@@ -108,7 +100,7 @@ int RenderJob(const SssvNativeGfxJob& job) {
         return Reject("renderer", "no-window", 0);
     }
 
-    window->SetRendererUCode(job.s2dex ? ucode_s2dex : ucode_f3dex);
+    window->SetRendererUCode(ucode_f3dex);
 
     /* A not-ready window means DrawAndRunGraphicsCommands would return without
        executing the list. Retry briefly; never retire a frame that was not
@@ -126,28 +118,8 @@ int RenderJob(const SssvNativeGfxJob& job) {
         return Reject("frame-not-ready", "window", 0);
     }
 
-    int8_t first_bad = 0;
-    if (ScanOpcodes(job.words, job.word_count, &first_bad) != 0) {
-        char detail[64];
-        std::snprintf(detail, sizeof(detail), "opcode=0x%02X", (uint8_t)first_bad);
-        if (job.s2dex) {
-            /* The pinned Fast3D tree has no sprite2d executor for the S2DEX1
-               commands this game emits; a partial sprite frame must not be
-               reported as a consumed frame. */
-            return Reject("unsupported-s2dex", detail, (uint32_t)(uint8_t)first_bad);
-        }
-        /* F3DEX: record the exact command but let the interpreter decide. It
-           logs the same opcode as unhandled and drops only that command. */
-        ++g_unsupported_seen;
-        if (g_logged_opcode < 8) {
-            ++g_logged_opcode;
-            std::printf("SSSV_NATIVE_GFX_UNSUPPORTED microcode=f3dex %s seq=%u\n",
-                        detail, (unsigned)job.sequence);
-            std::fflush(stdout);
-        }
-    }
-
     window->HandleEvents();
+    sssv_native_input_pump();
     const bool frame_ready = window->DrawAndRunGraphicsCommands(
         reinterpret_cast<Gfx*>(job.words), std::unordered_map<Mtx*, MtxF>{});
     if (!frame_ready) {
@@ -188,6 +160,12 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     }
     ++g_accepted;
 
+    if (task.microcode == SSSVNX_GFX_SPRITE2D) {
+        return Reject("microcode", "sprite2d-unsupported", 0);
+    }
+    if (task.microcode == SSSVNX_GFX_S2DEX) {
+        return Reject("microcode", "s2dex-unsupported", 0);
+    }
     if (task.microcode == SSSVNX_GFX_OTHER) {
         return Reject("microcode", "unclassified", 0);
     }
@@ -202,10 +180,20 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         }
     }
 
-    sssv_native::TokenResolver resolver;
+    /* The translated lists live in one shared arena. Do not start translating
+       the next task while the renderer still owns a list from the previous
+       frame: wait until the bridge is idle before touching the arena. */
+    if (sssv_native_gfx_job_wait_idle() != 0) {
+        return -1;
+    }
+
+    sssv_native::TokenResolver resolver{};
     resolver.user = nullptr;
     resolver.resolve = &ResolveToken;
-    resolver.is_s2dex_ucode = &IsS2DexUcode;
+    resolver.is_s2dex_ucode = nullptr;
+    resolver.classify_ucode = &ClassifyUcode;
+    resolver.is_big_endian = &IsBigEndian;
+    resolver.accept_opcode = &AcceptOpcode;
 
     sssv_native::Diagnostics diag;
     std::memset(&diag, 0, sizeof(diag));
@@ -213,9 +201,7 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     std::memset(&translated, 0, sizeof(translated));
     size_t used = 0;
 
-    const sssv_native::Microcode initial =
-        task.microcode == SSSVNX_GFX_S2DEX ? sssv_native::Microcode::S2DEX
-                                           : sssv_native::Microcode::F3DEX;
+    const sssv_native::Microcode initial = sssv_native::Microcode::F3DEX;
     if (!sssv_native::TranslateList(task.list, task.list_bytes, resolver, g_arena, kArenaWords,
                                     &used, &translated, initial, &diag,
                                     /*emit_ucode_header=*/true)) {
@@ -227,6 +213,7 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         std::fflush(stdout);
         sssv_native_gfx_mark_failure("gfx-translate");
         ++g_rejected;
+        sssv_native_gfx_job_cancel();
         return -1;
     }
     ++g_translated;
@@ -245,7 +232,7 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     job.word_count = (uint32_t)translated.word_count;
     job.framebuffer = task.framebuffer;
     job.flags = task.flags;
-    job.s2dex = task.microcode == SSSVNX_GFX_S2DEX ? 1 : 0;
+    job.s2dex = 0;
     return sssv_native_gfx_job_run(&job);
 }
 
@@ -261,6 +248,7 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
             auto window = context->GetWindow();
             if (window != nullptr) {
                 window->HandleEvents();
+                sssv_native_input_pump();
             }
         }
         return 0;
@@ -277,11 +265,10 @@ extern "C" int sssv_native_game_frames(void) {
 /* Report the four distinguished stages, never a merged "ok". */
 extern "C" void sssv_native_gfx_report(void) {
     std::printf("SSSV_NATIVE_GFX_REPORT accepted=%u translated=%u executed=%u presented=%u "
-                "dropped=%u rejected=%u unsupported=%d frames=%u fb_cpu=%s failed=%d reason=%s\n",
+                "dropped=%u rejected=%u frames=%u fb_cpu=%s failed=%d reason=%s\n",
                 (unsigned)g_accepted, (unsigned)g_translated, (unsigned)g_executed,
                 (unsigned)g_presented, (unsigned)g_dropped, (unsigned)g_rejected,
-                g_unsupported_seen, (unsigned)g_game_frames,
-                g_fb_notice ? "unavailable" : "untested", sssv_native_gfx_failed(),
-                sssv_native_gfx_failure_reason());
+                (unsigned)g_game_frames, g_fb_notice ? "unavailable" : "untested",
+                sssv_native_gfx_failed(), sssv_native_gfx_failure_reason());
     std::fflush(stdout);
 }

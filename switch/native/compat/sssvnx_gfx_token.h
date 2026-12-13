@@ -43,6 +43,12 @@ void sssvnx_gfx_register_symbol_host(uintptr_t host, uint32_t vram);
    for a registered host symbol, or masks a 32-bit N64 token. */
 uint32_t sssvnx_segment_offset(uintptr_t value);
 
+/* Register a host buffer whose bytes came from the big-endian cartridge image
+   (segment buffers, animation banks). The translator reads display lists and
+   structured operands in that range as big-endian. */
+void sssvnx_gfx_register_be_range(const void* base, size_t bytes);
+int sssvnx_gfx_is_big_endian(const void* target);
+
 void sssvnx_gfx_token_report(void);
 
 #ifdef __cplusplus

@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "gfx_bridge.h"
+#include "run_state.h"
 
 static Mutex g_mutex;
 static CondVar g_jobReady;
@@ -32,6 +33,7 @@ static char g_failure[192];
 static uint32_t g_sequence;
 static int g_stop;
 static int g_producerActive;
+static int g_translationOwned;
 
 static void ensure_sync(void) {
     if (!g_syncReady) {
@@ -53,6 +55,7 @@ void sssv_native_gfx_job_init(void) {
     g_sequence = 0;
     g_stop = 0;
     g_producerActive = 0;
+    g_translationOwned = 0;
     memset(&g_job, 0, sizeof(g_job));
     mutexUnlock(&g_mutex);
 }
@@ -74,6 +77,9 @@ void sssv_native_gfx_mark_failure(const char* reason) {
         snprintf(g_failure, sizeof(g_failure), "%s", reason != NULL ? reason : "unspecified");
     }
     mutexUnlock(&g_mutex);
+    /* One run verdict owns the sticky first failure; the local flag above is
+       only the graphics report's own counter. */
+    sssv_run_state_fail(reason);
 }
 
 int sssv_native_gfx_failed(void) {
@@ -98,26 +104,71 @@ uint32_t sssv_native_gfx_failure_count(void) {
  * owner reports the consumer result. Returns 0 only when the frame was
  * executed; the caller must not post a done message otherwise.
  */
-int sssv_native_gfx_job_run(const SssvNativeGfxJob* job) {
+int sssv_native_gfx_job_wait_idle(void) {
     ensure_sync();
     mutexLock(&g_mutex);
     if (g_stop) {
         mutexUnlock(&g_mutex);
         return -1;
     }
-    if (g_producerActive) {
-        /* The one-producer invariant is enforced, not assumed: a second guest
-           thread would otherwise steal the first result. */
+    if (g_producerActive || g_translationOwned) {
         mutexUnlock(&g_mutex);
         sssv_native_gfx_mark_failure("gfx-second-producer");
         return -1;
     }
-    g_producerActive = 1;
     while (g_hasJob && !g_stop) {
         condvarWait(&g_jobDone, &g_mutex);
     }
     if (g_stop) {
+        mutexUnlock(&g_mutex);
+        return -1;
+    }
+    /* Reserve the producer while the caller translates into the shared arena.
+       This prevents a second producer from overwriting a list that is about to
+       be published. */
+    g_translationOwned = 1;
+    mutexUnlock(&g_mutex);
+    return 0;
+}
+
+void sssv_native_gfx_job_cancel(void) {
+    ensure_sync();
+    mutexLock(&g_mutex);
+    g_translationOwned = 0;
+    if (!g_hasJob) {
         g_producerActive = 0;
+    }
+    mutexUnlock(&g_mutex);
+}
+
+int sssv_native_gfx_job_run(const SssvNativeGfxJob* job) {
+    ensure_sync();
+    mutexLock(&g_mutex);
+    if (g_stop) {
+        g_translationOwned = 0;
+        g_producerActive = 0;
+        mutexUnlock(&g_mutex);
+        return -1;
+    }
+    if (g_translationOwned) {
+        g_translationOwned = 0;
+        g_producerActive = 1;
+    } else {
+        if (g_producerActive) {
+            /* The one-producer invariant is enforced, not assumed: a second
+               guest thread would otherwise steal the first result. */
+            mutexUnlock(&g_mutex);
+            sssv_native_gfx_mark_failure("gfx-second-producer");
+            return -1;
+        }
+        g_producerActive = 1;
+        while (g_hasJob && !g_stop) {
+            condvarWait(&g_jobDone, &g_mutex);
+        }
+    }
+    if (g_stop) {
+        g_producerActive = 0;
+        g_translationOwned = 0;
         mutexUnlock(&g_mutex);
         return -1;
     }

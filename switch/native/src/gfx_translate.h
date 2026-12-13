@@ -67,15 +67,25 @@ enum GbiMoveWordIndex : uint32_t {
 enum class Microcode : uint8_t {
     F3DEX = 0,
     S2DEX = 1,
+    /* The legacy Sprite2D ucode (`gspSprite2D_*`), not S2DEX
+       (`gspS2DEX_fifo_*`). The pinned Fast3D tree has no Sprite2D handler. */
+    SPRITE2D = 2,
 };
 
 /* One resolved address source. Returning nullptr is a hard failure. */
 struct TokenResolver {
     void* user;
     void* (*resolve)(void* user, uint32_t token);
-    /* Optional: classify a G_LOAD_UCODE text pointer. When null, the current
-       microcode is kept and the load is reported as unsupported. */
+    /* Optional legacy classifier: true means S2DEX, false means F3DEX. */
     bool (*is_s2dex_ucode)(void* user, const void* text);
+    /* Optional classifier: returns 0 F3DEX, 1 S2DEX, 2 SPRITE2D, -1 unknown. */
+    int (*classify_ucode)(void* user, const void* text);
+    /* Optional byte-order query for a source list or an address operand. */
+    int (*is_big_endian)(void* user, const void* target);
+    /* Optional opcode acceptance. Return nonzero to accept. The translator
+       calls this for every emitted command, including nested lists, so an
+       unsupported command fails at its exact source offset. */
+    int (*accept_opcode)(void* user, uint32_t opcode, Microcode microcode);
 };
 
 struct Diagnostics {

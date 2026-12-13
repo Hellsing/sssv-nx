@@ -23,7 +23,10 @@
 #include <PR/sched.h>
 #include <PR/ultralog.h>
 
+#include "overlay_dispatch.h"
 #include "platform.h"
+#include "run_state.h"
+#include "sched_core.h"
 #include "sssvnx_gfx_token.h"
 
 #define SSSVNX_MAX_THREADS 16
@@ -62,6 +65,17 @@ static int g_initialized = 0;
 /* Implemented by the native game glue when the renderer path is wired. Returns
    0 only when the frame was consumed by the renderer. */
 extern int sssv_native_gfx_submit_task(void* task) __attribute__((weak));
+
+/* Overlay entry points are linked from overlay1_6384F0.c / overlay2_6A6500.c.
+   Declared here instead of including functions.us.h: that header declares
+   libc names with the IDO signatures, which conflict with newlib in this TU.
+   Overlay 2 is gated: referencing its entry pulls an incomplete overlay data
+   closure (see docs/m04a/native-source-route.md). Until that closure exists,
+   the game build fails the run explicitly when gameplay is entered. */
+void func_80294E50_6384F0(void);
+#if defined(SSSVNX_NATIVE_OVERLAY2_LINKED)
+void func_80294E50_6A6500(void);
+#endif
 
 static void ensure_mq_lock(void) {
     if (!g_mqReady) {
@@ -229,6 +243,63 @@ static void scheduler_retrace_thread(void* arg) {
     }
 }
 
+/*
+ * The real transition drain. `func_8012A400` in the staged game calls this with
+ * its own client queue, message slot and u16 counter. The loop and the
+ * subtraction are the shared, host-tested rule in sched_core.c.
+ */
+void sssv_native_transition_drain(OSMesgQueue* queue, OSMesg* message, u16* counter) {
+    if (queue == NULL || message == NULL || counter == NULL) {
+        sssv_run_state_fail("transition-drain-invalid");
+        return;
+    }
+
+    uint32_t dones = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (osRecvMesg(queue, message, OS_MESG_BLOCK) != 0) {
+            sssv_run_state_fail("transition-drain-recv");
+            return;
+        }
+        OSScMsg* received = (OSScMsg*)*message;
+        if (received != NULL && received->type == 2) {
+            ++dones;
+            break;
+        }
+    }
+    *counter = sssv_sched_counter_drain(*counter, dones);
+    if (dones > 0) {
+        printf("SSSV_NATIVE_SCHED drain dones=%u counter=%u\n", (unsigned)dones,
+               (unsigned)*counter);
+        fflush(stdout);
+    }
+}
+
+void sssv_native_overlay_load(u8 overlay_id) {
+#if defined(SSSVNX_NATIVE_OVERLAY2_LINKED)
+    const char* state = "linked";
+#else
+    const char* state = overlay_id == 0 ? "gameplay-unlinked" : "linked";
+#endif
+    printf("SSSV_NATIVE_OVERLAY load=%u state=%s entry=%d\n", (unsigned)overlay_id, state,
+           sssv_overlay_entry_for_id(overlay_id));
+    fflush(stdout);
+}
+
+void sssv_native_overlay_frame(s8 overlay_id) {
+    if (sssv_overlay_entry_for_id(overlay_id) == 2) {
+#if defined(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        func_80294E50_6A6500();
+#else
+        /* The overlay-2 entry references data symbols the decomp cannot yet
+           define without the overlay data closure. Fail the run at the first
+           gameplay frame instead of calling a different overlay's code. */
+        sssv_run_state_fail("overlay2-not-linked");
+#endif
+        return;
+    }
+    func_80294E50_6384F0();
+}
+
 static void scheduler_worker_thread(void* arg) {
     (void)arg;
     while (!g_schedulerStop) {
@@ -253,14 +324,31 @@ static void scheduler_worker_thread(void* arg) {
            consumed frame may retire the task: posting done after a failed
            submission would advance the guest as if the frame existed. */
         if (status == 0) {
-            if (task->msgQ != NULL && task->msg != NULL) {
-                osSendMesg(task->msgQ, task->msg, OS_MESG_NOBLOCK);
+            if (task->msgQ == NULL || task->msg == NULL) {
+                if (!g_schedulerFatal) {
+                    g_schedulerFatal = 1;
+                    printf("SSSV_NATIVE_FATAL gfx_completion_missing task_type=%d\n",
+                           (int)task->list.t.type);
+                    fflush(stdout);
+                    sssv_run_state_fail("gfx-completion-missing");
+                }
+            } else if (osSendMesg(task->msgQ, task->msg, OS_MESG_NOBLOCK) != 0) {
+                /* A full completion queue would strand thread6 forever. Record
+                   it and stop the run instead of silently losing the done. */
+                if (!g_schedulerFatal) {
+                    g_schedulerFatal = 1;
+                    printf("SSSV_NATIVE_FATAL gfx_completion_queue_full type=%d\n",
+                           (int)task->list.t.type);
+                    fflush(stdout);
+                    sssv_run_state_fail("gfx-completion-queue-full");
+                }
             }
         } else if (!g_schedulerFatal) {
             g_schedulerFatal = 1;
             printf("SSSV_NATIVE_FATAL gfx_task_failed status=%d type=%d\n",
                    status, (int)task->list.t.type);
             fflush(stdout);
+            sssv_run_state_fail("gfx-task-failed");
         }
     }
 }
@@ -480,6 +568,41 @@ void osSetThreadPri(OSThread* t, OSPri p) {
  * stacks stay owned by libnx and are reclaimed by process teardown.
  */
 #define SSSVNX_THREAD_JOIN_TIMEOUT_NS 250000000ULL /* 250 ms */
+
+/*
+ * Stop the retrace and worker threads before libultraship destroys the window.
+ * The worker may be blocked in the graphics hand-off; the caller aborts that
+ * job first so this join is bounded.
+ */
+void sssv_native_scheduler_shutdown(void) {
+    if (!g_schedulerStarted) {
+        return;
+    }
+
+    g_schedulerStop = 1;
+    /* Wake the worker's blocking osRecvMesg. The sentinel is ignored once the
+       stop flag is observed. */
+    (void)osSendMesg(&g_schedulerCmdQ, (OSMesg)1, OS_MESG_NOBLOCK);
+    ensure_mq_lock();
+    mutexLock(&g_mqMutex);
+    condvarWakeAll(&g_mqCond);
+    mutexUnlock(&g_mqMutex);
+
+    Thread* threads[2] = {&g_retraceThread, &g_workerThread};
+    for (int i = 0; i < 2; ++i) {
+        s32 index = 0;
+        Result rc = svcWaitSynchronization(&index, &threads[i]->handle, 1,
+                                           500000000ULL /* 500 ms */);
+        if (R_SUCCEEDED(rc)) {
+            threadClose(threads[i]);
+        } else {
+            printf("SSSV_NATIVE_SCHED still-running slot=%d rc=0x%x\n", i, (unsigned)rc);
+            fflush(stdout);
+            sssv_run_state_fail("scheduler-still-running");
+        }
+    }
+    g_schedulerStarted = 0;
+}
 
 void sssv_native_threads_shutdown(void) {
     for (int i = 0; i < SSSVNX_MAX_THREADS; ++i) {

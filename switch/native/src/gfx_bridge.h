@@ -23,7 +23,17 @@ void sssv_native_gfx_job_init(void);
    worker blocked on a pending frame can leave instead of waiting forever. */
 void sssv_native_gfx_job_abort(void);
 
-/* Worker: translate + submit one frame. Returns 0 only after execution. */
+/* Worker: wait until no job is in flight. The caller may then translate into
+   the shared arena without overwriting a list the renderer still owns.
+   Returns 0 when idle, -1 when shutdown has begun. */
+int sssv_native_gfx_job_wait_idle(void);
+
+/* Release a reservation taken by wait_idle() when translation fails and no
+   job will be published. */
+void sssv_native_gfx_job_cancel(void);
+
+/* Worker: publish one already-translated frame. Returns 0 only after
+   execution; the arena must not be reused until this returns. */
 int sssv_native_gfx_job_run(const SssvNativeGfxJob* job);
 
 /* Owner: wait for a job (0 = timeout). */

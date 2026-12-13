@@ -15,6 +15,8 @@
 #include <string.h>
 #include <switch.h>
 
+#include "dma_contract.h"
+#include "run_state.h"
 #include "sssvnx_rom.h"
 
 s32 osTvType = OS_TV_NTSC;
@@ -42,6 +44,8 @@ long long int gspSprite2D_fifoTextStart[1] = { 0x53324458 };
 long long int gspSprite2D_fifoDataStart[1] = { 0x53324458 };
 long long int gspSprite2DTextStart[1] = { 0x533244 };
 long long int gspSprite2DDataStart[1] = { 0x533244 };
+long long int gspS2DEX_fifoTextStart[1] = { 0x53324445 };
+long long int gspS2DEX_fifoDataStart[1] = { 0x53324445 };
 long long int gspMainTextStart[1] = { 0x4D41494E };
 long long int gspMainDataStart[1] = { 0x4D41494E };
 long long int aspMainTextStart[1] = { 0x4153504D };
@@ -92,58 +96,66 @@ u32 osSetIntMask(u32 mask) {
 /* because the N64 message word is 32 bits; the staged copy uses OSMesg.      */
 /* ------------------------------------------------------------------------- */
 
+typedef struct {
+    OSMesgQueue* queue;
+    OSMesg message;
+    u32 dev_addr;
+} DmaCompletion;
+
+static void PostDmaCompletion(void* context, int status) {
+    DmaCompletion* completion = (DmaCompletion*)context;
+    if (completion == NULL || completion->queue == NULL) {
+        return;
+    }
+    /* Blocking send: the queue is sized by the game to match its own request
+       pattern (core/thread6.c creates the DMA queue with one slot and
+       dma_read waits immediately). Exactly one completion is posted. */
+    if (osSendMesg(completion->queue, completion->message, OS_MESG_BLOCK) != 0) {
+        printf("SSSV_NATIVE_FATAL dma_completion_dropped offset=0x%08X\n",
+               (unsigned)completion->dev_addr);
+        fflush(stdout);
+        sssv_run_state_fail("dma-completion-dropped");
+        appletExit();
+    }
+    (void)status;
+}
+
+static u32 g_dma_failures;
+static u32 g_dma_logged;
+
+u32 sssv_native_dma_failures(void) {
+    return g_dma_failures;
+}
+
 s32 osPiStartDma(OSIoMesg* mb, s32 priority, s32 direction, u32 devAddr,
                  void* vAddr, u32 nbytes, OSMesgQueue* mq) {
     (void)priority;
     (void)direction;
 
-    static u32 s_dma_failures;
-    static u32 s_dma_logged;
+    const int rom_status = sssv_native_rom_load();
+    DmaCompletion completion;
+    completion.queue = mq;
+    completion.message = (OSMesg)mb;
+    completion.dev_addr = devAddr;
 
-    int status = 0;
-    if (sssv_native_rom_load() != 0) {
-        status = -1;
-    } else if (vAddr == NULL && nbytes != 0) {
-        status = -1;
-    } else if (devAddr > sssv_native_rom_size() ||
-               nbytes > sssv_native_rom_size() - devAddr) {
-        status = -1;
-    }
+    const int status = sssv_dma_transfer(
+        devAddr, vAddr, nbytes,
+        rom_status == 0 ? sssv_native_rom_data() : NULL,
+        rom_status == 0 ? sssv_native_rom_size() : 0,
+        &PostDmaCompletion, &completion, &g_dma_failures);
 
     if (status != 0) {
-        ++s_dma_failures;
-        if (s_dma_logged < 8) {
-            ++s_dma_logged;
+        if (g_dma_logged < 8) {
+            ++g_dma_logged;
             printf("SSSV_NATIVE_DMA_REJECT offset=0x%08X bytes=%u rom=%u reason=%s failures=%u\n",
                    (unsigned)devAddr, (unsigned)nbytes, (unsigned)sssv_native_rom_size(),
-                   sssv_native_rom_problem(), (unsigned)s_dma_failures);
+                   sssv_native_rom_problem(), (unsigned)g_dma_failures);
             fflush(stdout);
         }
-        if (vAddr != NULL && nbytes != 0) {
-            memset(vAddr, 0, nbytes);
-        }
-    } else if (nbytes != 0) {
-        if (sssv_native_rom_read(devAddr, vAddr, nbytes) != 0) {
-            /* Cannot happen after the range check above; keep the contract
-               explicit rather than copying from an unknown address. */
-            memset(vAddr, 0, nbytes);
-            ++s_dma_failures;
-            status = -1;
-        }
-    }
-
-    if (mq != NULL) {
-        /* Blocking send: the queue is sized by the game to match its own
-           request pattern (core/thread6.c creates the DMA queue with one
-           slot and dma_read waits immediately). A full queue here would mean
-           the caller issued overlapping reads, which the original PI manager
-           would also have serialized. */
-        if (osSendMesg(mq, (OSMesg)mb, OS_MESG_BLOCK) != 0) {
-            printf("SSSV_NATIVE_FATAL dma_completion_dropped offset=0x%08X\n",
-                   (unsigned)devAddr);
-            fflush(stdout);
-            appletExit();
-        }
+        char reason[160];
+        snprintf(reason, sizeof(reason), "dma-reject offset=0x%08X bytes=%u",
+                 (unsigned)devAddr, (unsigned)nbytes);
+        sssv_run_state_fail(reason);
     }
     return status;
 }

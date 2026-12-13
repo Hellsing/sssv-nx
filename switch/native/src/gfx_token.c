@@ -57,6 +57,13 @@ static StaticRange g_static[SSSVNX_MAX_STATIC_RANGES];
 static size_t g_static_count;
 static SymbolHost g_symbols[SSSVNX_MAX_SYMBOL_HOSTS];
 static size_t g_symbol_count;
+
+typedef struct {
+    uintptr_t start;
+    uintptr_t end;
+} BigEndianRange;
+static BigEndianRange g_big_endian[16];
+static size_t g_big_endian_count;
 static uint32_t g_next_token = SSSVNX_TOKEN_DYNAMIC_BASE;
 static Mutex g_lock;
 static int g_lock_ready;
@@ -79,6 +86,7 @@ void sssvnx_gfx_token_init(void) {
     g_dynamic_count = 0;
     g_static_count = 0;
     g_symbol_count = 0;
+    g_big_endian_count = 0;
     g_next_token = SSSVNX_TOKEN_DYNAMIC_BASE;
     g_low_pointer_count = 0;
     unlock_registry();
@@ -229,6 +237,40 @@ void sssvnx_gfx_register_static(uint32_t vram, const void* host, size_t size) {
     unlock_registry();
 }
 
+void sssvnx_gfx_register_be_range(const void* base, size_t bytes) {
+    if (base == NULL || bytes == 0) {
+        return;
+    }
+    const uintptr_t start = (uintptr_t)base;
+    lock_registry();
+    if (g_big_endian_count < sizeof(g_big_endian) / sizeof(g_big_endian[0])) {
+        g_big_endian[g_big_endian_count].start = start;
+        g_big_endian[g_big_endian_count].end = start + bytes;
+        ++g_big_endian_count;
+    } else {
+        printf("SSSV_NATIVE_FATAL big_endian_table_full base=%p bytes=%zu\n", base, bytes);
+        fflush(stdout);
+        appletExit();
+    }
+    unlock_registry();
+}
+
+int sssvnx_gfx_is_big_endian(const void* target) {
+    if (target == NULL) {
+        return 0;
+    }
+    const uintptr_t value = (uintptr_t)target;
+    lock_registry();
+    for (size_t i = 0; i < g_big_endian_count; ++i) {
+        if (value >= g_big_endian[i].start && value < g_big_endian[i].end) {
+            unlock_registry();
+            return 1;
+        }
+    }
+    unlock_registry();
+    return 0;
+}
+
 void sssvnx_gfx_register_symbol_host(uintptr_t host, uint32_t vram) {
     if (host == 0 || vram == 0) {
         return;
@@ -279,8 +321,10 @@ uint32_t sssvnx_segment_offset(uintptr_t value) {
 
 void sssvnx_gfx_token_report(void) {
     lock_registry();
-    printf("SSSV_NATIVE_TOKENS dynamic=%zu static=%zu symbols=%zu next=0x%08X low_pointers=%zu\n",
-           g_dynamic_count, g_static_count, g_symbol_count, g_next_token, g_low_pointer_count);
+    printf("SSSV_NATIVE_TOKENS dynamic=%zu static=%zu symbols=%zu big_endian=%zu next=0x%08X "
+           "low_pointers=%zu\n",
+           g_dynamic_count, g_static_count, g_symbol_count, g_big_endian_count, g_next_token,
+           g_low_pointer_count);
     fflush(stdout);
     unlock_registry();
 }

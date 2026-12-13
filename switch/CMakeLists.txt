@@ -63,7 +63,13 @@ target_link_libraries(sssvnx-stub PRIVATE nx)
 # Source lists mirror upstream CMakeLists files; host-only tools and LiveRecomp
 # (sljit) are deliberately not built. Mod support is compiled but its final
 # link is decided at T06.
+#
+# ADR 0004: these are LEGACY (Recompile) dependencies. The native source route
+# must configure and build without the N64ModernRuntime checkout.
 # -----------------------------------------------------------------------------
+option(SSSVNX_BUILD_GAME "Build the legacy Recompile game application (frozen reference)" OFF)
+
+if(SSSVNX_BUILD_GAME)
 set(SSSVNX_N64_RUNTIME "${CMAKE_CURRENT_SOURCE_DIR}/../../SSSV-upstream/lib/N64ModernRuntime" CACHE PATH "Pinned N64ModernRuntime checkout")
 if(NOT EXISTS "${SSSVNX_N64_RUNTIME}/ultramodern")
     message(FATAL_ERROR "SSSVNX_N64_RUNTIME does not point at N64ModernRuntime: ${SSSVNX_N64_RUNTIME}")
@@ -166,6 +172,7 @@ target_include_directories(sssvnx_librecomp PUBLIC
 target_compile_definitions(sssvnx_librecomp PRIVATE __SWITCH__ _GNU_SOURCE)
 target_compile_options(sssvnx_librecomp PRIVATE ${SSSVNX_ARCH_FLAGS} -O2 -g -Wno-unused-parameter)
 target_link_libraries(sssvnx_librecomp PUBLIC sssvnx_ultramodern)
+endif()  # SSSVNX_BUILD_GAME (legacy N64ModernRuntime)
 
 if(NOT NX_NACPTOOL_EXE)
     find_program(NX_NACPTOOL_EXE NAMES nacptool HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH)
@@ -190,9 +197,9 @@ add_custom_command(TARGET sssvnx-stub POST_BUILD
 # M03-T06: native SSSV application (local experimental artifact).
 # Enabled explicitly because it needs the staged RT64 tree, NVK SDK and the
 # locally generated game code. This is the LEGACY Recompile route; ADR 0004
-# makes the native source route the regular path.
+# makes the native source route the regular path. The option is declared above
+# so the legacy dependency block can be skipped cleanly.
 # -----------------------------------------------------------------------------
-option(SSSVNX_BUILD_GAME "Build the legacy Recompile game application (frozen reference)" OFF)
 
 # -----------------------------------------------------------------------------
 # ADR 0004 / D-73: the native source route is the regular game path. It

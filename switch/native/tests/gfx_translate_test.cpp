@@ -34,6 +34,9 @@ void Check(bool condition, const char* what) {
 struct Fixture {
     std::map<uint32_t, void*> tokens;
     void* s2dex_text = nullptr;
+    void* sprite2d_text = nullptr;
+    const uint8_t* be_begin = nullptr;
+    const uint8_t* be_end = nullptr;
 
     static void* Resolve(void* user, uint32_t token) {
         auto* self = static_cast<Fixture*>(user);
@@ -46,14 +49,54 @@ struct Fixture {
         return self->s2dex_text != nullptr && self->s2dex_text == text;
     }
 
+    static int Classify(void* user, const void* text) {
+        auto* self = static_cast<Fixture*>(user);
+        if (self->s2dex_text == text) {
+            return 1;
+        }
+        if (self->sprite2d_text == text) {
+            return 2;
+        }
+        return 0;
+    }
+
+    static int IsBigEndian(void* user, const void* target) {
+        auto* self = static_cast<Fixture*>(user);
+        const auto* p = static_cast<const uint8_t*>(target);
+        return (self->be_begin != nullptr && p >= self->be_begin && p < self->be_end) ? 1 : 0;
+    }
+
+    static int Accept(void* /*user*/, uint32_t opcode, Microcode /*microcode*/) {
+        /* 0xF0 is deliberately not an F3DEX command. */
+        return opcode != 0xF0u ? 1 : 0;
+    }
+
     TokenResolver Resolver() {
-        return TokenResolver{this, &Fixture::Resolve, &Fixture::IsS2D};
+        TokenResolver resolver{};
+        resolver.user = this;
+        resolver.resolve = &Fixture::Resolve;
+        resolver.is_s2dex_ucode = &Fixture::IsS2D;
+        resolver.classify_ucode = &Fixture::Classify;
+        resolver.is_big_endian = &Fixture::IsBigEndian;
+        resolver.accept_opcode = &Fixture::Accept;
+        return resolver;
     }
 };
 
 void WritePacket(uint8_t* at, uint32_t w0, uint32_t w1) {
     std::memcpy(at, &w0, 4);
     std::memcpy(at + 4, &w1, 4);
+}
+
+void WritePacketBigEndian(uint8_t* at, uint32_t w0, uint32_t w1) {
+    at[0] = static_cast<uint8_t>(w0 >> 24);
+    at[1] = static_cast<uint8_t>(w0 >> 16);
+    at[2] = static_cast<uint8_t>(w0 >> 8);
+    at[3] = static_cast<uint8_t>(w0);
+    at[4] = static_cast<uint8_t>(w1 >> 24);
+    at[5] = static_cast<uint8_t>(w1 >> 16);
+    at[6] = static_cast<uint8_t>(w1 >> 8);
+    at[7] = static_cast<uint8_t>(w1);
 }
 
 uint32_t MoveWordSegment(uint32_t segment) {
@@ -234,7 +277,10 @@ int main() {
     Check(std::strstr(noClassifier.message, "cannot be classified") != nullptr,
           "diagnostic names the unclassified ucode load");
 
-    // --- 9. S2DEX switch and S2D address operand ----------------------------
+    // --- 9. S2DEX is a distinct, unsupported switch -------------------------
+    // The pinned Fast3D s2dexHandlers table uses F3DEX2 opcode numbers, while
+    // this game emits GBI1 S2DEX. Failing at the switch is truthful; silently
+    // reinterpreting the opcode would not be.
     fixture.s2dex_text = external + 0x400;
     WritePacket(bankA + 0x100, Op(kGbiRdpHalf1), 0x10004000u);
     WritePacket(bankA + 0x108, Op(kGbiLoadUcode), 0x10004010u);
@@ -245,14 +291,27 @@ int main() {
     ok = TranslateList(bankA + 0x100, 0x28, fixture.Resolver(), arena,
                        sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
                        Microcode::F3DEX, &diag);
-    Check(ok, "S2DEX switch list translates");
-    if (ok) {
-        Check(translated.final_microcode == Microcode::S2DEX, "final microcode is S2DEX");
-        Check(translated.microcode_changed, "microcode change is reported");
-        Check(translated.word_count == 6, "ucode load packets are consumed");
-        Check(translated.words[3] == reinterpret_cast<uintptr_t>(bankB + 0x10),
-              "S2DEX BG operand resolves through segment 1");
-    }
+    Check(!ok, "S2DEX switch fails closed");
+    Check(std::strstr(diag.message, "S2DEX microcode") != nullptr,
+          "S2DEX failure names the microcode");
+
+    // --- 9b. Sprite2D is not S2DEX ----------------------------------------
+    fixture.s2dex_text = nullptr;
+    fixture.sprite2d_text = external + 0x410;
+    fixture.tokens[0x10004020u] = external + 0x410;
+    WritePacket(bankA + 0x130, Op(kGbiRdpHalf1), 0x10004000u);
+    WritePacket(bankA + 0x138, Op(kGbiLoadUcode), 0x10004020u);
+    WritePacket(bankA + 0x140, Op(kGbiSprite2DBase), 0x10004010u);
+    WritePacket(bankA + 0x148, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankA + 0x130, 0x20, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(!ok, "Sprite2D switch fails closed");
+    Check(std::strstr(diag.message, "Sprite2D microcode") != nullptr,
+          "Sprite2D failure is distinct from S2DEX");
+    Check(diag.source_offset == 8, "Sprite2D failure points at the ucode load");
+    fixture.sprite2d_text = nullptr;
 
     // --- 10. nested cycle fails closed --------------------------------------
     WritePacket(bankA + 0x140, MoveWordSegment(1), tokenA);
@@ -300,6 +359,104 @@ int main() {
         Check(translated.words[4] == MoveWordSegment(1),
               "first real command follows the header");
     }
+
+    // --- 13. ROM-backed lists are big-endian --------------------------------
+    // The game loads segment 1/4/5 from the big-endian cartridge. A list of
+    // gDPPipeSync (E7) followed by gSPEndDisplayList (B8) must translate to
+    // E7 B8, not E7 00 B8, and no scalar word may be byte-swapped twice.
+    alignas(16) uint8_t bankC[0x400];
+    std::memset(bankC, 0, sizeof(bankC));
+    const uint32_t tokenC = 0x10005000u;
+    fixture.tokens[tokenC] = bankC;
+    fixture.be_begin = bankC;
+    fixture.be_end = bankC + sizeof(bankC);
+
+    WritePacketBigEndian(bankC + 0x00, 0xE7000000u, 0x00000000u);
+    WritePacketBigEndian(bankC + 0x08, 0xFC000000u, 0x12345678u);
+    WritePacketBigEndian(bankC + 0x10, 0xB8000000u, 0x00000000u);
+    arena_used = 0;
+    ok = TranslateList(bankC, 0x18, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian list translates");
+    if (ok) {
+        Check(translated.word_count == 6, "big-endian list command count");
+        Check(translated.words[0] == 0xE7000000u && translated.words[1] == 0,
+              "E7 survives as E7, not E7 00 B8");
+        Check(translated.words[2] == 0xFC000000u && translated.words[3] == 0x12345678u,
+              "big-endian scalar words are swapped exactly once");
+        Check(translated.words[4] == 0xB8000000u, "B8 is the end of the list");
+    }
+
+    // --- 14. big-endian structured operands get a host copy -----------------
+    // The vertex lives inside the registered big-endian range (bankC).
+    uint8_t* beVtx = bankC + 0x80;
+    std::memset(beVtx, 0, 16);
+    beVtx[0] = 0x12;
+    beVtx[1] = 0x34; /* x = 0x1234 */
+    const uint32_t beVtxToken = 0x10006000u;
+    fixture.tokens[beVtxToken] = beVtx;
+    WritePacketBigEndian(bankC + 0x20, Op(kGbiVtx) | (1u << 12), beVtxToken);
+    WritePacketBigEndian(bankC + 0x28, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankC + 0x20, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian Vtx list translates");
+    if (ok) {
+        auto* copied = reinterpret_cast<const int16_t*>(translated.words[1]);
+        Check(copied != reinterpret_cast<const int16_t*>(beVtx),
+              "big-endian Vtx is copied, not handed to Fast3D");
+        Check(copied[0] == 0x1234, "Vtx x is host order in the copy");
+    }
+
+    // --- 15. a big-endian list may reference a host-order operand -----------
+    alignas(8) int16_t hostVtx[8] = {0x1234, 0, 0, 0, 0, 0, 0, 0};
+    const uint32_t hostVtxToken = 0x10007000u;
+    fixture.tokens[hostVtxToken] = hostVtx;
+    WritePacketBigEndian(bankC + 0x40, Op(kGbiVtx) | (1u << 12), hostVtxToken);
+    WritePacketBigEndian(bankC + 0x48, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankC + 0x40, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian list with a host operand translates");
+    if (ok) {
+        Check(translated.words[1] == reinterpret_cast<uintptr_t>(hostVtx),
+              "host-order operand is not byte-swapped");
+    }
+
+    // --- 16. a host list may reference a big-endian operand -----------------
+    WritePacket(bankA + 0x200, Op(kGbiVtx) | (1u << 12), beVtxToken);
+    WritePacket(bankA + 0x208, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankA + 0x200, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "host list with a big-endian operand translates");
+    if (ok) {
+        auto* copied = reinterpret_cast<const int16_t*>(translated.words[1]);
+        Check(copied != reinterpret_cast<const int16_t*>(beVtx),
+              "big-endian operand from a host list is copied");
+        Check(copied[0] == 0x1234, "host-list big-endian operand is host order");
+    }
+
+    // --- 17. unsupported opcodes fail in nested lists -----------------------
+    // A renderer-side scan of the top-level list cannot see this command.
+    fixture.tokens[0x10008000u] = bankA + 0x260;
+    WritePacket(bankA + 0x240, Op(kGbiDl), 0x10008000u);
+    WritePacket(bankA + 0x248, Op(kGbiEndDl), 0);
+    WritePacket(bankA + 0x260, 0xF0000000u, 0);
+    WritePacket(bankA + 0x268, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    ok = TranslateList(bankA + 0x240, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(!ok, "nested unsupported opcode fails closed");
+    Check(diag.opcode == 0xF0, "nested failure carries the child opcode");
+    Check(diag.source_offset == 0, "nested failure carries the child offset");
+    Check(std::strstr(diag.message, "not supported") != nullptr,
+          "nested failure reason is explicit");
 
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

@@ -29,6 +29,16 @@ void sssv_native_lus_shutdown(void);
    threads that signalled completion within a bounded wait. */
 void sssv_native_threads_shutdown(void);
 
+/* Stop the scheduler retrace/worker threads before the renderer is destroyed. */
+void sssv_native_scheduler_shutdown(void);
+
+/* Shared first-failure record (run_state.c). */
+int sssv_run_state_fail(const char* reason);
+int sssv_run_state_failed(void);
+
+/* Implemented in libultra_native_extra.c; diagnostic counter only. */
+uint32_t sssv_native_dma_failures(void);
+
 /* Set when the scheduler worker had no graphics hook and retired a task
    without producing a frame. A native PASS is invalid while this is set. */
 int sssv_native_scheduler_failed(void);

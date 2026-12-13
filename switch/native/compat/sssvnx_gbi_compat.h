@@ -18,6 +18,7 @@
 #include <PR/gbi.h>
 
 #include "sssvnx_gfx_token.h"
+#include "sssvnx_abi_contract.h"
 
 #define SSSVNX_GFX_ADDR(x) ((unsigned int)sssvnx_gfx_token_from_ptr((const void *)(uintptr_t)(x)))
 

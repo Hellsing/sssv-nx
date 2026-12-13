@@ -11,7 +11,8 @@ extern "C" {
 enum {
     SSSVNX_GFX_F3DEX = 0,
     SSSVNX_GFX_S2DEX = 1,
-    SSSVNX_GFX_OTHER = 2,
+    SSSVNX_GFX_SPRITE2D = 2,
+    SSSVNX_GFX_OTHER = 3,
 };
 
 typedef struct {
@@ -26,6 +27,8 @@ typedef struct {
 int sssv_native_gfx_task_from_ossc(void* task, SssvNativeGfxTask* out);
 const char* sssv_native_gfx_microcode_name(int microcode);
 int sssv_native_gfx_ucode_is_s2dex(const void* text);
+/* 0 F3DEX, 1 S2DEX, 2 Sprite2D, -1 unknown. */
+int sssv_native_gfx_classify_ucode(const void* text);
 
 #ifdef __cplusplus
 }

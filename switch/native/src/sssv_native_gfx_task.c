@@ -8,14 +8,30 @@
 
 #include "sssv_native_gfx_task.h"
 
+#include <stddef.h>
+
 #include <ultra64.h>
 #include <PR/sched.h>
+
+#include "structs.h"
+
+/* The game writes an OSScTask through &FrameContext.tasks[idx]. Both sides of
+   the bridge compile against the same headers; this is the compile-time proof. */
+_Static_assert(sizeof(OSScTask) == 0xA0, "OSScTask must be 160 bytes on LP64");
+_Static_assert(sizeof(((FrameContext *)0)->tasks[0]) == sizeof(OSScTask),
+               "FrameContext task storage must hold one OSScTask");
+_Static_assert(offsetof(FrameContext, tasks[1]) - offsetof(FrameContext, tasks[0]) ==
+                   sizeof(OSScTask),
+               "FrameContext task slots must not overlap");
+_Static_assert(sizeof(((OSScTask *)0)->msg) == sizeof(void *),
+               "OSScTask.msg must be a full-width completion pointer");
 
 /* Distinct identifiers defined by libultra_native_extra.c; the game compares
    them and so does this bridge. No instruction bytes are involved. */
 extern long long int gspF3DEX_fifoTextStart[1];
 extern long long int gspSprite2DTextStart[1];
 extern long long int gspSprite2D_fifoTextStart[1];
+extern long long int gspS2DEX_fifoTextStart[1];
 extern long long int gspF3DEX_fifoDataStart[1];
 
 #define SSSVNX_GFX_MAX_BYTES 0x400000u /* 4 MiB: far above the 4000-command DL */
@@ -35,7 +51,8 @@ int sssv_native_gfx_task_from_ossc(void* task_ptr, SssvNativeGfxTask* out) {
     out->microcode = SSSVNX_GFX_OTHER;
 
     if (list->ucode == (u64*)gspSprite2DTextStart || list->ucode == (u64*)gspSprite2D_fifoTextStart) {
-        out->microcode = SSSVNX_GFX_S2DEX;
+        /* Legacy Sprite2D, not S2DEX. The pinned Fast3D tree has no executor. */
+        out->microcode = SSSVNX_GFX_SPRITE2D;
     } else if (list->ucode == (u64*)gspF3DEX_fifoTextStart) {
         out->microcode = SSSVNX_GFX_F3DEX;
     }
@@ -56,14 +73,29 @@ const char* sssv_native_gfx_microcode_name(int microcode) {
             return "f3dex";
         case SSSVNX_GFX_S2DEX:
             return "s2dex";
+        case SSSVNX_GFX_SPRITE2D:
+            return "sprite2d";
         default:
             return "other";
     }
 }
 
-/* Used by the translator's G_LOAD_UCODE classifier. Pointer identity is the
-   same signal the game itself uses to choose its microcode. */
+int sssv_native_gfx_classify_ucode(const void* text) {
+    if (text == (const void*)gspF3DEX_fifoTextStart) {
+        return SSSVNX_GFX_F3DEX;
+    }
+    if (text == (const void*)gspS2DEX_fifoTextStart) {
+        return SSSVNX_GFX_S2DEX;
+    }
+    if (text == (const void*)gspSprite2DTextStart ||
+        text == (const void*)gspSprite2D_fifoTextStart) {
+        return SSSVNX_GFX_SPRITE2D;
+    }
+    return -1;
+}
+
+/* Legacy boolean classifier kept for the host translator's compatibility
+   path: only S2DEX is true; Sprite2D is a different microcode. */
 int sssv_native_gfx_ucode_is_s2dex(const void* text) {
-    return text == (const void*)gspSprite2DTextStart ||
-           text == (const void*)gspSprite2D_fifoTextStart;
+    return text == (const void*)gspS2DEX_fifoTextStart;
 }

@@ -2,6 +2,48 @@
 
 #include <string.h>
 
+static uint32_t g_underflow;
+static uint32_t g_overflow;
+
+void sssv_sched_underflow_reset(void) {
+    g_underflow = 0;
+    g_overflow = 0;
+}
+
+uint32_t sssv_sched_underflow_count(void) {
+    return g_underflow;
+}
+
+uint32_t sssv_sched_overflow_count(void) {
+    return g_overflow;
+}
+
+uint16_t sssv_sched_counter_submit(uint16_t counter) {
+    if (counter == 0xFFFFu) {
+        ++g_overflow;
+        return counter;
+    }
+    ++counter;
+    return counter;
+}
+
+uint16_t sssv_sched_counter_done(uint16_t counter) {
+    if (counter == 0) {
+        ++g_underflow;
+        return 0;
+    }
+    --counter;
+    return counter;
+}
+
+uint16_t sssv_sched_counter_drain(uint16_t counter, uint32_t dones) {
+    if (dones > counter) {
+        ++g_underflow;
+        return 0;
+    }
+    return (uint16_t)(counter - dones);
+}
+
 void sssv_sched_core_init(SssvSchedCore* core) {
     memset(core, 0, sizeof(*core));
 }

@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "run_state.h"
 #include "sssvnx_rom.h"
 
 #if defined(SSSVNX_HAVE_ROM_EXPECTED)
@@ -43,6 +44,9 @@ static int fail(const char* reason) {
     snprintf(g_rom_problem, sizeof(g_rom_problem), "%s", reason);
     printf("SSSV_NATIVE_ROM_REJECT reason=%s path=%s\n", reason, g_rom_path);
     fflush(stdout);
+    char sticky[160];
+    snprintf(sticky, sizeof(sticky), "rom-%s", reason);
+    sssv_run_state_fail(sticky);
     return -1;
 }
 
@@ -181,10 +185,12 @@ const char* sssv_native_rom_problem(void) {
 int sssv_native_rom_read(u32 offset, void* destination, u32 bytes) {
     if (g_rom == NULL || destination == NULL) {
         ++g_rom_failures;
+        sssv_run_state_fail("rom-read-unavailable");
         return -1;
     }
     if (offset > g_rom_size || bytes > g_rom_size - offset) {
         ++g_rom_failures;
+        sssv_run_state_fail("rom-read-range");
         return -1;
     }
     memcpy(destination, g_rom + offset, bytes);

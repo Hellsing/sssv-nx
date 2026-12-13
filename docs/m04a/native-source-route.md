@@ -699,3 +699,237 @@ file-browser fallback with a durable log), then one bounded run.
 * Level/overlay path: `objects.c` token conversion is staged and idempotent, but
   no level has been executed.
 * `--whole-archive` link audit for the 785-member game archive: not performed.
+
+## 13. Corrective integration pass (2026-12-13, session 5)
+
+**Verified starting state.** HEAD `3bff27d7c535af69a6a33585cde399755a5c41f5`,
+tree clean before this pass. Pins re-verified at configure:
+`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` and
+`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, both tracked-clean.
+The legacy Recompile/RT64 artifact and both frozen evidence sets were not
+modified. No architecture decision changed: ADR 0004 and the M04A native-source
+route remain the production path.
+
+### 13.1 ABI measurements with devkitA64
+
+The reviewed findings were re-measured with the real target compiler
+(`aarch64-none-elf-gcc 16.1.0`) and each target's actual include order and
+defines. Each array below is one `sizeof()`; sizes come from
+`aarch64-none-elf-nm -S` on the object.
+
+| Type / expression | Before | After | Requirement |
+|---|---:|---:|---|
+| `sizeof(Gfx)` | **16** | **8** | one N64 GBI1 packet |
+| `sizeof(Gsetcolor)` / `color` | **16** / **8** | **8** / **4** | one packet; colour at +4 |
+| `sizeof(TexRect)` | **32** | **16** | two packets |
+| `sizeof(Mtx)` game target | 64 | 64 | 4x4 s15.16 |
+| `sizeof(Mtx)` libultra compat target | **128** | **64** | same ABI as the game |
+| `sizeof(OSContPad)` game | 6 | 6 | N64 pad |
+| `sizeof(OSScTask)` | 160 | 160 | LP64 task |
+| `FrameContext.tasks[0]` | **120** | **160** | one full task per slot |
+| task slot stride | **120** | **160** | no overlap |
+| `offsetof(FrameContext, dl)` | **0x5A0** | **0x780** | after all 12 slots |
+
+Root causes, each fixed at its source:
+
+1. Staged `PR/gbi.h` still typed `Gsetcolor.color` and the four `TexRect`
+   words as `unsigned long`. On LP64 that made the game's `Gfx` union 16 bytes
+   while `gfx_translate.cpp` steps by 8. `gDPPipeSync` + `gSPEndDisplayList`
+   therefore decoded as `E7 00 B8`. The staging transform now types both as
+   32-bit.
+2. `FrameContext` stored `struct031 tasks[12]` (120 bytes on LP64) while the
+   game writes a 160-byte `OSScTask` through it. The stage now uses
+   `u8 tasks[12][0xA0]` and `abi_game_contract.c` asserts the exact equality.
+3. The libultra compatibility target searched the pinned SDK before the staged
+   SDK, so `gu_compat.c` saw a 128-byte `Mtx` while the game saw 64. The staged
+   headers are now the first `-idirafter` dirs for that target. CMake
+   de-duplicates identical options, so each `-idirafter` is emitted as a
+   `SHELL:` pair; the raw compile line shows four distinct pairs.
+
+`switch/native/src/abi_game_contract.c` is compiled into both `sssvnx_game` and
+`sssvnx_libultra_compat`. The representative devkitA64 check is:
+
+```powershell
+& C:\devkitPro\devkitA64\bin\aarch64-none-elf-gcc.exe `
+  -D__SWITCH__ -D_FINALROM -DF3DEX_GBI ... `
+  <game include order: compat, staged include, staged 2.0I, pinned ...> `
+  -c switch/native/src/abi_game_contract.c
+# pre-fix: static assertion failed: "Gfx must be the 8-byte N64 GBI1 packet",
+#          "Gsetcolor must be one 8-byte packet",
+#          "TexRect must be two 8-byte packets",
+#          "FrameContext task storage must be exactly one OSScTask"
+# compat target additionally: "Mtx must be the N64 s15.16 4x4 matrix (64 bytes)"
+# post-fix: rc=0 in both targets
+```
+
+The pre-fix compile failed with exactly those assertions; the post-fix compile
+passes in both.
+
+### 13.2 Failure verdict and DMA observation
+
+* `native_main.cpp` now computes one `SssvRunFacts` and calls the pure
+  `sssv_run_verdict()`. A non-zero `sssv_native_game_run_frame()` records
+  `game-run-frame` and cannot produce PASS.
+* `run_state.c` is one sticky, mutex-protected first-failure record shared by
+  ROM, DMA, graphics, scheduler and the main loop. The reason is copied before
+  shutdown and re-read after shutdown; a teardown failure changes the final
+  verdict, and the first reason is printed as `SSSV_NATIVE_FIRST_FAILURE`.
+* `dma_contract.c` is the new portable PI contract. Every request posts
+  **exactly one** completion, including a rejection; a rejected read zeroes the
+  destination and increments a counter that `sssv_native_game_run_frame()`
+  observes. The old private `s_dma_failures` is gone.
+* The run loop uses a monotonic deadline and a stall watchdog
+  (`--stall-seconds`, default 20). A run with zero `run_frame` calls, zero
+  presented frames, an early exit, or a stall after the first frame is FAIL.
+  `--platform-checkpoint` is the only way to get `PLATFORM_ONLY`, and it never
+  reports `PASS`.
+* Logging has one owner: `platform_init()` opens the socket and nxlink; the
+  duplicate calls in `main()` were removed. `RUN_ID` is printed after logging
+  exists.
+
+### 13.3 Task, completion and controller storage
+
+* Staged `submit_graphics_task` takes `uintptr_t data_ptr` and `void *msg`;
+  the prototype, definition, call and receive path all carry the full pointer.
+  `OSScTask.msg` is asserted to be pointer-width.
+* The task slot is exactly 160 bytes; `sssv_native_gfx_task.c` asserts the
+  `OSScTask` size, one-task slot, non-overlapping stride and `FrameContext.dl`
+  position.
+* The queue send result is checked in `submit_graphics_task` and in the
+  scheduler worker. A full queue or a missing completion pointer records a
+  failure and stops the run instead of silently losing the done message.
+* The shared translation arena is protected by
+  `sssv_native_gfx_job_wait_idle()`: the worker waits until the renderer has
+  released the previous job before translating the next list. Two
+  double-buffered frame contexts can otherwise submit a second task while the
+  first display list is still owned by Fast3D.
+* Controller input now has an explicit typed bridge:
+  `controller_bridge.cpp` owns the 20-byte LUS `OSContPad[4]`, drains SDL on the
+  renderer owner thread, and publishes four 6-byte `SssvPadInput` snapshots.
+  `controller_compat.c` implements the game-ABI `osContInit`,
+  `osContStartReadData` and `osContGetReadData`; the LUS copies of those three
+  symbols are renamed in the CMake target. The game's 24-byte pad array can no
+  longer receive an 80-byte write.
+
+### 13.4 Scheduler drain and shutdown
+
+* The staged `func_8012A400` now calls `sssv_native_transition_drain()`.
+  It consumes up to four client messages, stops on a done, and calls the same
+  `u16` counter rule the host test exercises. It no longer zeroes
+  `D_80152EBC` with a frame in flight.
+* `thread6` case 1 and case 2 use `sssv_sched_counter_submit` /
+  `sssv_sched_counter_done`. The helpers clamp at 0/0xFFFF and record
+  underflow/overflow instead of wrapping.
+* `native_main` shutdown order is: abort the pending graphics job, stop and
+  join the scheduler retrace/worker threads, stop the guest threads, destroy
+  libultraship, then exit the platform. A thread that does not join in the
+  bounded window is reported.
+
+### 13.5 Rendering, byte order and overlays
+
+* `gfx_translate.cpp` now accepts a `classify_ucode`, `is_big_endian` and
+  `accept_opcode` callback. `accept_opcode` is called for every emitted
+  command, **including nested lists**, so an unsupported opcode fails at its
+  exact source offset instead of being dropped by the interpreter. The
+  renderer-side pre-scan was removed. The acceptance table mirrors the pinned
+  `f3dexHandlers` + `rdpHandlers` sets and is static, so the guest worker does
+  not read the interpreter's mutable ucode index while the renderer runs.
+* `Sprite2D` (`gspSprite2D_*`) is now a distinct microcode from `S2DEX`
+  (`gspS2DEX_fifo_*`). Both fail closed at the `G_LOAD_UCODE` with a distinct
+  name. The pinned Fast3D F3DEX handler has no
+  `G_SPRITE2D_BASE/SCALEFLIP/DRAW` entries, and its S2DEX table uses F3DEX2
+  opcode numbers while this game emits GBI1.
+* ROM-loaded segment buffers (`gfxdlist`, `gfxanim`, `gfxspecific`) are
+  registered as big-endian. The translator reads their lists as BE, swaps
+  scalar words once, and copies/swaps BE `Vtx`, `Mtx` and viewport operands
+  into the arena. A host list may still reference a BE operand and vice versa.
+  The `E7 ... B8` fixture now translates to exactly `E7 B8`.
+* Overlay dispatch is explicit: ID 1 selects the menu/attract entry, ID 0
+  selects gameplay. The mapping is host-tested across 1 -> 0 -> 1.
+* **Overlay 2 is not linked by default.** Referencing
+  `func_80294E50_6A6500` pulls an incomplete overlay-2 data closure
+  (`D_803B...`, `D_803A...` symbols the decomp declares but does not define).
+  `SSSVNX_NATIVE_OVERLAY2_LINKED` defaults OFF; when the game selects overlay 0
+  the dispatcher records `overlay2-not-linked` and returns. This is a truthful
+  blocker, not a silent fallback to overlay 1.
+
+### 13.6 Build and verification evidence
+
+Fresh directory `out/native/build-m04a-fix`, built through
+`switch/native/tools/build_native.ps1 -LinkGame`:
+
+```
+SSSVNX_BUILD_NATIVE=ON
+SSSVNX_NATIVE_LUS=ON
+SSSVNX_NATIVE_LINK_GAME=ON
+SSSVNX_BUILD_GAME=OFF
+SSSVNX_NATIVE_OVERLAY2_LINKED=OFF
+AUDIT phase=native result=PASS map=sssvnx-native.map bytes=14,522,148
+```
+
+| Artifact | SHA-256 | Bytes |
+|---|---|---:|
+| `sssvnx-native.nro` | `7F90B7AA79482E5391F6F7CB1816DACEB64E552794FCFA0A9BD1DFA2842995A8` | 12,304,440 |
+| `sssvnx-native.elf` | `D7040ED8BD9A4B00C60C40F044907DEB2A93D2D6AEE21DB845801BA802412929` | 26,767,520 |
+
+ELF: `ELF64`, `DYN (Position-Independent Executable)`, `Machine: AArch64`.
+`nm -u` reports **0** undefined symbols. The ELF contains
+`sssv_native_game_boot`, `sssv_native_game_run_frame`,
+`sssv_native_gfx_submit_task`, `sssv_native_overlay_frame`,
+`sssv_native_scheduler_shutdown`, `sssv_native_input_pump`,
+`sssvnx_gfx_register_be_range`, `sssvnx_gfx_is_big_endian`,
+`sssv_native_dma_failures` and `sssv_native_gfx_classify_ucode`.
+`func_80294E50_6384F0` is linked; `func_80294E50_6A6500` is intentionally
+absent under the default overlay-2 gate. The map has no Recompile, RT64,
+plume, NVK driver or MIPS libultra content.
+
+Host regressions (MSVC x64, same source as the target):
+
+```
+gfx_translate_test    RESULT: PASS checks=61 failures=0
+sched_core_test       RESULT: PASS checks=38 failures=0
+run_verdict_test      RESULT: PASS checks=19 failures=0
+dma_contract_test     RESULT: PASS checks=32 failures=0
+overlay_dispatch_test RESULT: PASS checks=4  failures=0
+f3dex_accept_test    RESULT: PASS checks=22 failures=0
+```
+
+The legacy N64ModernRuntime gate was verified independently: with
+`SSSVNX_BUILD_GAME=OFF`, `SSSVNX_BUILD_NATIVE=OFF` and a deliberately
+nonexistent `SSSVNX_N64_RUNTIME`, configure succeeds and reports the variable
+unused. The frozen legacy target with `SSSVNX_BUILD_GAME=ON` still requires its
+full staged RT64/shader arguments; that configuration was not re-run here.
+
+### 13.7 Hardware and remaining blockers
+
+**Hardware: NOT PERFORMED.** No NRO was transferred or launched in this pass.
+The previous transfer stall at ~5.65 MB is unresolved and is a deployment
+blocker, not an application result. The new artifact is 12,304,440 bytes, so it
+still needs a receiver path that accepts >6 MB.
+
+Open, in priority order:
+
+1. **Sprite2D executor/translation.** Overlay 1 uses
+   `init_sprite2d_render` + `draw_sprite` on the title/attract path. With the
+   new fail-closed rule the first sprite frame records
+   `gfx-translate` and the run ends instead of presenting a partial frame.
+2. **Overlay-2 data closure.** The gameplay entry cannot be linked until the
+   missing overlay-2 data symbols have definitions; the gate stays OFF and
+   `overlay2-not-linked` is the runtime verdict if gameplay is entered.
+3. **BE texture/font payloads.** Display lists and structured operands are
+   handled; ROM-backed texture/font bytes are copied unchanged and their
+   endianness has not been validated against Fast3D's importer.
+4. **CPU-visible RGBA5551 framebuffer.** deko3d's
+   `ReadFramebufferToCPU` exists, but the interpreter exposes no game-frame
+   accessor and the readback is an internal-resolution copy, not a 320x240
+   downsample. `fb_cpu=unavailable` remains truthful.
+5. **Hardware acceptance.** Boot, first presented frame, input and overlay
+   progression are all unverified on the physical console.
+
+### 13.8 Next action
+
+Implement Sprite2D as a translator expansion to standard F3DEX/RDP commands
+(texture load + scaled/flipped textured rectangle), host-test it against the
+overlay-1 sprite shape, then rebuild and run one bounded title-only session
+through the authorized nxlink path. Do not attempt a gameplay run until the
+overlay-2 data closure is defined.

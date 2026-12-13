@@ -36,6 +36,15 @@ typedef struct {
     int underflow;
 } SssvSchedCore;
 
+/* Production counter rules. These are the exact functions the staged game
+   calls, so the host test and the guest share one implementation. */
+uint16_t sssv_sched_counter_submit(uint16_t counter);
+uint16_t sssv_sched_counter_done(uint16_t counter);
+uint16_t sssv_sched_counter_drain(uint16_t counter, uint32_t dones);
+uint32_t sssv_sched_underflow_count(void);
+uint32_t sssv_sched_overflow_count(void);
+void sssv_sched_underflow_reset(void);
+
 void sssv_sched_core_init(SssvSchedCore* core);
 
 /* A VI retrace. This never changes the in-flight count. */

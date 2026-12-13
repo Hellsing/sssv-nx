@@ -10,9 +10,15 @@ namespace {
 
 constexpr size_t kGfxPacketBytes = 8;
 constexpr size_t kF3DGfxPacketBytes = 16;
+constexpr size_t kN64VtxBytes = 16;
+constexpr size_t kN64MtxBytes = 64;
+constexpr size_t kN64VpBytes = 16;
 constexpr int kMaxDepth = 32;
 constexpr size_t kMaxNestedPackets = 65536;
 constexpr size_t kMaxSourcePackets = 1024 * 1024;
+
+static_assert(kF3DGfxPacketBytes == 2 * sizeof(uintptr_t),
+              "one Fast3D packet is two native pointer-width words");
 
 struct SegmentState {
     const uint8_t* base[16];
@@ -28,12 +34,22 @@ struct Context {
     SegmentState segments;
     Microcode microcode;
     bool microcode_changed;
+    bool big_endian;
 };
 
-uint32_t ReadWord(const uint8_t* p) {
+uint16_t Swap16(uint16_t value) {
+    return static_cast<uint16_t>((value >> 8) | (value << 8));
+}
+
+uint32_t Swap32(uint32_t value) {
+    return (value >> 24) | ((value >> 8) & 0x0000FF00u) | ((value << 8) & 0x00FF0000u) |
+           (value << 24);
+}
+
+uint32_t ReadWord(const uint8_t* p, bool big_endian) {
     uint32_t value;
     memcpy(&value, p, sizeof(value));
-    return value;
+    return big_endian ? Swap32(value) : value;
 }
 
 void StoreWord(uint8_t* p, uint32_t value) {
@@ -41,7 +57,26 @@ void StoreWord(uint8_t* p, uint32_t value) {
 }
 
 const char* MicrocodeName(Microcode microcode) {
-    return microcode == Microcode::S2DEX ? "S2DEX" : "F3DEX";
+    switch (microcode) {
+        case Microcode::S2DEX:
+            return "S2DEX";
+        case Microcode::SPRITE2D:
+            return "Sprite2D";
+        default:
+            return "F3DEX";
+    }
+}
+
+bool IsBigEndian(const Context& ctx, const void* target) {
+    return ctx.resolver.is_big_endian != nullptr &&
+           ctx.resolver.is_big_endian(ctx.resolver.user, target) != 0;
+}
+
+bool AcceptOpcode(Context& ctx, uint32_t opcode) {
+    if (ctx.resolver.accept_opcode == nullptr) {
+        return true;
+    }
+    return ctx.resolver.accept_opcode(ctx.resolver.user, opcode, ctx.microcode) != 0;
 }
 
 bool Fail(Context& ctx, const void* list, size_t source_offset, uint32_t opcode,
@@ -116,8 +151,49 @@ bool IsS2dexAddressOpcode(uint32_t opcode) {
 }
 
 bool IsAddressOpcode(uint32_t opcode, Microcode microcode) {
-    return microcode == Microcode::S2DEX ? IsS2dexAddressOpcode(opcode)
-                                         : IsF3dexAddressOpcode(opcode);
+    switch (microcode) {
+        case Microcode::S2DEX:
+            return IsS2dexAddressOpcode(opcode);
+        case Microcode::SPRITE2D:
+        case Microcode::F3DEX:
+        default:
+            return IsF3dexAddressOpcode(opcode);
+    }
+}
+
+/* Copy a big-endian N64 array into host order in the translation arena.
+   `unit` is 2 for Vtx/Vp and 4 for Mtx. The returned pointer stays valid until
+   the renderer has consumed the translated list. */
+void* CopyBigEndian(Context& ctx, const void* source, size_t bytes, size_t unit,
+                    const char** error) {
+    if (source == nullptr || bytes == 0 || (bytes % unit) != 0) {
+        *error = "invalid big-endian operand size";
+        return nullptr;
+    }
+    const size_t words = (bytes + 7) / 8;
+    uint64_t* copy = ArenaAlloc(ctx, words == 0 ? 1 : words);
+    if (copy == nullptr) {
+        *error = "translation arena exhausted for a big-endian operand";
+        return nullptr;
+    }
+    memcpy(copy, source, bytes);
+    uint8_t* bytes_ptr = reinterpret_cast<uint8_t*>(copy);
+    if (unit == 2) {
+        for (size_t i = 0; i < bytes; i += 2) {
+            uint16_t value;
+            memcpy(&value, bytes_ptr + i, 2);
+            value = Swap16(value);
+            memcpy(bytes_ptr + i, &value, 2);
+        }
+    } else {
+        for (size_t i = 0; i < bytes; i += 4) {
+            uint32_t value;
+            memcpy(&value, bytes_ptr + i, 4);
+            value = Swap32(value);
+            memcpy(bytes_ptr + i, &value, 4);
+        }
+    }
+    return copy;
 }
 
 /*
@@ -160,7 +236,7 @@ void* ResolveToken(Context& ctx, const void* list, size_t source_offset,
 }
 
 bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
-                      bool bounded, std::vector<uint64_t>& out,
+                      bool bounded, bool big_endian, std::vector<uint64_t>& out,
                       const void* list_id, int depth, const void** active_lists,
                       int active_count, bool* ended);
 
@@ -181,9 +257,10 @@ bool TranslateChild(Context& ctx, const void* target, const void* list_id,
     active_lists[active_count] = target;
     std::vector<uint64_t> child;
     bool child_ended = false;
+    const bool child_big_endian = IsBigEndian(ctx, target);
     if (!TranslatePackets(ctx, static_cast<const uint8_t*>(target),
-                          kMaxNestedPackets * kGfxPacketBytes, false, child, target,
-                          depth + 1, active_lists, active_count + 1, &child_ended)) {
+                          kMaxNestedPackets * kGfxPacketBytes, false, child_big_endian, child,
+                          target, depth + 1, active_lists, active_count + 1, &child_ended)) {
         return false;
     }
     if (!child_ended) {
@@ -208,43 +285,62 @@ bool TranslateChild(Context& ctx, const void* target, const void* list_id,
 }
 
 bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
-                      bool bounded, std::vector<uint64_t>& out,
+                      bool bounded, bool big_endian, std::vector<uint64_t>& out,
                       const void* list_id, int depth, const void** active_lists,
                       int active_count, bool* ended) {
     size_t offset = 0;
     size_t packets = 0;
+    const bool saved_big_endian = ctx.big_endian;
+    ctx.big_endian = big_endian;
     *ended = false;
 
     while (true) {
         if (bounded) {
             if (offset + kGfxPacketBytes > byte_limit) {
+                ctx.big_endian = saved_big_endian;
                 return Fail(ctx, list_id, offset, 0, 0,
                             "source list ended without G_ENDDL (%zu bytes)", byte_limit);
             }
         } else if (packets >= kMaxNestedPackets) {
+            ctx.big_endian = saved_big_endian;
             return Fail(ctx, list_id, offset, 0, 0,
                         "nested list exceeded %zu packets without G_ENDDL",
                         kMaxNestedPackets);
         }
         if (packets++ >= kMaxSourcePackets) {
+            ctx.big_endian = saved_big_endian;
             return Fail(ctx, list_id, offset, 0, 0,
                         "source list exceeded %zu packets", kMaxSourcePackets);
         }
 
-        const uint32_t w0 = ReadWord(source + offset);
-        const uint32_t w1 = ReadWord(source + offset + 4);
+        const uint32_t w0 = ReadWord(source + offset, big_endian);
+        const uint32_t w1 = ReadWord(source + offset + 4, big_endian);
         const uint32_t opcode = w0 >> 24;
 
         if (opcode == kGbiEndDl) {
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+            }
             Emit(out, w0, w1);
             *ended = true;
+            ctx.big_endian = saved_big_endian;
             return true;
         }
 
         if (opcode == kGbiDl) {
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+            }
             const char* error = nullptr;
             void* target = ResolveToken(ctx, list_id, offset, opcode, w1, &error);
             if (target == nullptr) {
+                ctx.big_endian = saved_big_endian;
                 return Fail(ctx, list_id, offset, opcode, w1,
                             "G_DL target 0x%08X is unresolved: %s", w1,
                             error != nullptr ? error : "null target");
@@ -254,6 +350,7 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
             if (!TranslateChild(ctx, target, list_id, offset, opcode, depth,
                                 active_lists, active_count, &native)) {
                 ctx.used = used_before;
+                ctx.big_endian = saved_big_endian;
                 return false;
             }
             Emit(out, w0, reinterpret_cast<uintptr_t>(native));
@@ -266,10 +363,17 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
                pointer immediately before G_LOAD_UCODE. Fast3D does not execute
                the MIPS ucode, so both packets are consumed by the translator. */
             const bool has_next = (!bounded || offset + 2 * kGfxPacketBytes <= byte_limit);
-            const uint32_t next_opcode = has_next ? ReadWord(source + offset + kGfxPacketBytes) >> 24 : 0;
+            const uint32_t next_opcode =
+                has_next ? ReadWord(source + offset + kGfxPacketBytes, big_endian) >> 24 : 0;
             if (has_next && next_opcode == kGbiLoadUcode) {
                 offset += kGfxPacketBytes;
                 continue;
+            }
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
             }
             Emit(out, w0, w1);
             offset += kGfxPacketBytes;
@@ -280,17 +384,35 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
             const char* error = nullptr;
             void* text = ResolveToken(ctx, list_id, offset, opcode, w1, &error);
             if (text == nullptr) {
+                ctx.big_endian = saved_big_endian;
                 return Fail(ctx, list_id, offset, opcode, w1,
                             "ucode text pointer 0x%08X is unresolved: %s", w1,
                             error != nullptr ? error : "null pointer");
             }
-            if (ctx.resolver.is_s2dex_ucode == nullptr) {
+            Microcode next = ctx.microcode;
+            if (ctx.resolver.classify_ucode != nullptr) {
+                const int classified = ctx.resolver.classify_ucode(ctx.resolver.user, text);
+                if (classified < 0 || classified > 2) {
+                    ctx.big_endian = saved_big_endian;
+                    return Fail(ctx, list_id, offset, opcode, w1,
+                                "G_LOAD_UCODE pointer %p has an unknown identity", text);
+                }
+                next = static_cast<Microcode>(classified);
+            } else if (ctx.resolver.is_s2dex_ucode != nullptr) {
+                next = ctx.resolver.is_s2dex_ucode(ctx.resolver.user, text) ? Microcode::S2DEX
+                                                                           : Microcode::F3DEX;
+            } else {
+                ctx.big_endian = saved_big_endian;
                 return Fail(ctx, list_id, offset, opcode, w1,
                             "G_LOAD_UCODE cannot be classified (no ucode classifier)");
             }
-            const Microcode next =
-                ctx.resolver.is_s2dex_ucode(ctx.resolver.user, text) ? Microcode::S2DEX
-                                                                      : Microcode::F3DEX;
+            if (next != Microcode::F3DEX) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s microcode is not supported by the pinned GBI1 Fast3D "
+                            "handler (pointer %p)",
+                            MicrocodeName(next), text);
+            }
             if (next != ctx.microcode) {
                 ctx.microcode = next;
                 ctx.microcode_changed = true;
@@ -300,18 +422,26 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
         }
 
         if (opcode == kGbiMoveWord) {
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+            }
             /* GBI1 gImmp21: offset in bits 8..23, index in bits 0..7. */
             const uint32_t index = w0 & 0xFFu;
             const uint32_t moveword_offset = (w0 >> 8) & 0xFFFFu;
             if (index == kGbiMwSegment) {
                 const uint32_t segment = moveword_offset / 4u;
                 if (segment >= 16) {
+                    ctx.big_endian = saved_big_endian;
                     return Fail(ctx, list_id, offset, opcode, w1,
                                 "G_MOVEWORD segment index %u is out of range", segment);
                 }
                 const char* error = nullptr;
                 void* base = ResolveToken(ctx, list_id, offset, opcode, w1, &error);
                 if (w1 != 0 && base == nullptr) {
+                    ctx.big_endian = saved_big_endian;
                     return Fail(ctx, list_id, offset, opcode, w1,
                                 "segment %u base 0x%08X is unresolved: %s", segment, w1,
                                 error != nullptr ? error : "null base");
@@ -328,7 +458,14 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
         }
 
         if (IsAddressOpcode(opcode, ctx.microcode)) {
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+            }
             if (w1 == 0) {
+                ctx.big_endian = saved_big_endian;
                 return Fail(ctx, list_id, offset, opcode, w1,
                             "%s has a null address operand (%s)",
                             Gbi1OpcodeName(opcode, ctx.microcode),
@@ -337,18 +474,65 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
             const char* error = nullptr;
             void* resolved = ResolveToken(ctx, list_id, offset, opcode, w1, &error);
             if (resolved == nullptr) {
+                ctx.big_endian = saved_big_endian;
                 return Fail(ctx, list_id, offset, opcode, w1,
                             "%s operand 0x%08X is unresolved: %s (%s)",
                             Gbi1OpcodeName(opcode, ctx.microcode), w1,
                             error != nullptr ? error : "null pointer",
                             MicrocodeName(ctx.microcode));
             }
-            Emit(out, w0, reinterpret_cast<uintptr_t>(resolved));
+
+            void* operand = resolved;
+            if (IsBigEndian(ctx, resolved)) {
+                const char* copy_error = nullptr;
+                if (opcode == kGbiVtx) {
+                    const uint32_t count = (w0 >> 12) & 0xFFu;
+                    if (count > 32) {
+                        ctx.big_endian = saved_big_endian;
+                        return Fail(ctx, list_id, offset, opcode, w1,
+                                    "G_VTX vertex count %u is out of range", count);
+                    }
+                    operand = CopyBigEndian(ctx, resolved, count * kN64VtxBytes, 2, &copy_error);
+                } else if (opcode == kGbiMtx) {
+                    const size_t bytes = (static_cast<size_t>((w0 >> 8) & 0xFFu) + 1) * 8;
+                    if (bytes != kN64MtxBytes) {
+                        ctx.big_endian = saved_big_endian;
+                        return Fail(ctx, list_id, offset, opcode, w1,
+                                    "G_MTX length %zu is not one 64-byte matrix", bytes);
+                    }
+                    operand = CopyBigEndian(ctx, resolved, bytes, 4, &copy_error);
+                } else if (opcode == kGbiMovemem) {
+                    const uint32_t index = (w0 >> 16) & 0xFFu;
+                    const size_t bytes = w0 & 0xFFFFu;
+                    if (index == 8 && bytes == kN64VpBytes) {
+                        operand = CopyBigEndian(ctx, resolved, bytes, 2, &copy_error);
+                    } else {
+                        ctx.big_endian = saved_big_endian;
+                        return Fail(ctx, list_id, offset, opcode, w1,
+                                    "big-endian G_MOVEMEM index %u length %zu is not supported",
+                                    index, bytes);
+                    }
+                }
+                if (operand == nullptr) {
+                    ctx.big_endian = saved_big_endian;
+                    return Fail(ctx, list_id, offset, opcode, w1,
+                                "big-endian %s copy failed: %s",
+                                Gbi1OpcodeName(opcode, ctx.microcode),
+                                copy_error != nullptr ? copy_error : "unknown error");
+                }
+            }
+            Emit(out, w0, reinterpret_cast<uintptr_t>(operand));
             offset += kGfxPacketBytes;
             continue;
         }
 
         /* Scalar command: both words are data, not addresses. */
+        if (!AcceptOpcode(ctx, opcode)) {
+            ctx.big_endian = saved_big_endian;
+            return Fail(ctx, list_id, offset, opcode, w1,
+                        "%s opcode 0x%02X is not supported by the active handler",
+                        Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+        }
         Emit(out, w0, w1);
         offset += kGfxPacketBytes;
     }
@@ -414,17 +598,26 @@ bool TranslateList(const void* source, size_t list_bytes,
         }
         return false;
     }
+    if (initial_microcode != Microcode::F3DEX) {
+        diag->failed = true;
+        snprintf(diag->message, sizeof(diag->message),
+                 "%s microcode is not supported by the pinned GBI1 Fast3D handler",
+                 MicrocodeName(initial_microcode));
+        return false;
+    }
 
     const size_t saved_used = *arena_used;
-    Context ctx{resolver, arena, arena_words, saved_used, diag, {}, initial_microcode, false};
+    Context ctx{resolver, arena, arena_words, saved_used, diag, {}, initial_microcode, false,
+                false};
     memset(&ctx.segments, 0, sizeof(ctx.segments));
 
     std::vector<uint64_t> translated;
     const void* active[kMaxDepth] = {};
     active[0] = source;
     bool ended = false;
+    const bool source_big_endian = IsBigEndian(ctx, source);
     if (!TranslatePackets(ctx, static_cast<const uint8_t*>(source), list_bytes, true,
-                          translated, source, 0, active, 1, &ended)) {
+                          source_big_endian, translated, source, 0, active, 1, &ended)) {
         *arena_used = saved_used;
         return false;
     }
@@ -445,8 +638,7 @@ bool TranslateList(const void* source, size_t list_bytes,
         /* libultraship's F3DEX2 G_LOAD_UCODE path sets ucode_handler_index and
            skips the next command. Emit the load plus a dummy command, then the
            translated list, so the first real command is not consumed. */
-        const uint32_t ucode_index =
-            initial_microcode == Microcode::S2DEX ? 5u : 2u; /* ucode_s2dex / ucode_f3dex */
+        const uint32_t ucode_index = 2u; /* ucode_f3dex */
         stable[0] = (0xDDu << 24) | ucode_index;
         stable[1] = 0;
         stable[2] = 0; /* skipped data command */

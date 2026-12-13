@@ -1,0 +1,35 @@
+#pragma once
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct SssvNativeBootOptions {
+    const char* route;
+    const char* build_id;
+    const char* sssv_pin;
+    const char* lus_pin;
+    const char* rom_path;
+    const char* asset_dir;
+    int seconds;
+} SssvNativeBootOptions;
+
+int sssv_native_platform_init(const SssvNativeBootOptions* options);
+void sssv_native_platform_log(const char* fmt, const char* arg);
+void sssv_native_platform_shutdown(void);
+void sssv_native_request_exit(void);
+
+/* Implemented in lus_platform.cpp when SSSVNX_WITH_LIBULTRASHIP is defined. */
+int sssv_native_lus_init(void);
+void sssv_native_lus_shutdown(void);
+
+/* Weak hook implemented by the game glue once the address model and data
+   pipeline are wired (N04). The bring-up image has no definition. */
+int sssv_native_game_boot(void);
+int sssv_native_game_run_frame(void);
+
+#ifdef __cplusplus
+}
+#endif

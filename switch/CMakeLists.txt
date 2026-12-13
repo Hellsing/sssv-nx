@@ -80,6 +80,7 @@ set(SSSVNX_ULTRA_SRC
 )
 
 add_library(sssvnx_ultramodern STATIC ${SSSVNX_ULTRA_SRC})
+set_target_properties(sssvnx_ultramodern PROPERTIES EXCLUDE_FROM_ALL TRUE)
 target_include_directories(sssvnx_ultramodern PUBLIC
     "${SSSVNX_N64_RUNTIME}/ultramodern/include"
     "${SSSVNX_N64_RUNTIME}/thirdparty"
@@ -133,6 +134,7 @@ file(MAKE_DIRECTORY "${SSSVNX_GENERATED_DIR}")
 file(WRITE "${SSSVNX_GENERATED_DIR}/miniz_export.h" "#ifndef MINIZ_EXPORT\n#define MINIZ_EXPORT\n#endif\n")
 
 add_library(sssvnx_librecomp STATIC ${SSSVNX_LIBRECOMP_SRC})
+set_target_properties(sssvnx_librecomp PROPERTIES EXCLUDE_FROM_ALL TRUE)
 target_include_directories(sssvnx_librecomp PUBLIC
     "${SSSVNX_N64_RUNTIME}/librecomp/include"
     "${SSSVNX_N64_RUNTIME}/librecomp/include/librecomp"
@@ -179,9 +181,23 @@ add_custom_command(TARGET sssvnx-stub POST_BUILD
 # -----------------------------------------------------------------------------
 # M03-T06: native SSSV application (local experimental artifact).
 # Enabled explicitly because it needs the staged RT64 tree, NVK SDK and the
-# locally generated game code.
+# locally generated game code. This is the LEGACY Recompile route; ADR 0004
+# makes the native source route the regular path.
 # -----------------------------------------------------------------------------
-option(SSSVNX_BUILD_GAME "Build the native SSSV game application (T06)" OFF)
+option(SSSVNX_BUILD_GAME "Build the legacy Recompile game application (frozen reference)" OFF)
+
+# -----------------------------------------------------------------------------
+# ADR 0004 / D-73: the native source route is the regular game path. It
+# compiles the pinned mkst/sssv C for AArch64 Horizon OS and hosts it on
+# libultraship-nx. The default is ON; the legacy target above stays available
+# for reproducing the frozen Recompile evidence.
+# -----------------------------------------------------------------------------
+option(SSSVNX_BUILD_NATIVE "Build the native source route (production path)" ON)
+
+if(SSSVNX_BUILD_NATIVE)
+    add_subdirectory(native)
+endif()
+
 if(SSSVNX_BUILD_GAME)
     add_subdirectory(game)
 endif()

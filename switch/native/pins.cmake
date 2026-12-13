@@ -1,0 +1,45 @@
+# Native-route dependency pins.
+#
+# Every pin is verified with `git rev-parse HEAD` at configure time. A checkout
+# that does not match fails the configure instead of silently building a
+# different revision. The checkouts are out-of-tree; nothing here is committed
+# or vendored into the public repository.
+
+set(SSSVNX_SSSV_PIN "1ed404c386dba09450502b96b631643e343b09e3" CACHE STRING "mkst/sssv source revision")
+set(SSSVNX_LUS_PIN "90af8e5d52e0999048d5a24256c2d242e5a3a4bc" CACHE STRING "MintCarasique/libultraship-nx revision")
+set(SSSVNX_SHIPWRIGHT_REF "ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac" CACHE STRING "Shipwright-NX integration reference (not a dependency)")
+set(SSSVNX_BM64_REF "41ae3937a72963cc666fb9661bf82d9d7efe88a6" CACHE STRING "BM64Switch display-list/framebuffer reference (not a dependency)")
+set(SSSVNX_PCPORT_REF "7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9" CACHE STRING "SSSV PC port behavior reference (not a dependency)")
+
+set(SSSVNX_SSSV_REFERENCE_PIN "e02cd903909083ad03d18253f7c7c4b37f4b7e4d" CACHE STRING "mkst/sssv revision previously used as a behavior reference")
+
+function(sssvnx_verify_git_pin label path expected)
+    if(NOT EXISTS "${path}")
+        message(FATAL_ERROR "${label}: path does not exist: ${path}")
+    endif()
+    find_package(Git QUIET)
+    if(NOT GIT_EXECUTABLE)
+        message(WARNING "${label}: git not found, cannot verify pin ${expected}")
+        return()
+    endif()
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${path}" rev-parse HEAD
+        OUTPUT_VARIABLE actual
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_VARIABLE err
+        RESULT_VARIABLE rc
+    )
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "${label}: git rev-parse failed in ${path}: ${err}")
+    endif()
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR
+            "${label}: revision mismatch.\n"
+            "  path:     ${path}\n"
+            "  expected: ${expected}\n"
+            "  actual:   ${actual}\n"
+            "Check out the pinned revision or override the corresponding "
+            "${label}_PIN cache variable deliberately.")
+    endif()
+    message(STATUS "${label}: ${actual}")
+endfunction()

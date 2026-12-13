@@ -30,7 +30,8 @@ Every milestone has exactly one state:
 | M01 | Toolchain smoke test | Cross-compile a `sssvnx-smoke.nro` | `DONE` |
 | M02 | Desktop baseline | Reproduce upstream build with ROM | `DONE` |
 | M03 | ARM64 compile, stub entrypoint | ELF links against real runtime | `DONE` (accepted 2026-12-12; exit criterion amended in T05 closure) |
-| M04 | Runtime bring-up | Boots on hardware, 60 s stable | `ACTIVE` |
+| M04 | Runtime bring-up | Boots on hardware, 60 s stable | `ACTIVE` (legacy Recompile artifact; frozen as the N06 oracle) |
+| M04A | Native source route | `mkst/sssv` C compiled for ARM64 + libultraship-nx; title -> Game Select -> Level 1 | `ACTIVE` (ADR 0004 / D-73) |
 | M05 | **Renderer PoC** | F3DEX + S2DEX correct on device | `PENDING` — **project gate** |
 | M06 | First playable | One level completed by a human | `PENDING` |
 | M07 | Persistence & lifecycle | Save survives power cycle | `PENDING` |
@@ -93,6 +94,7 @@ Detailed task breakdowns are written **just-in-time** at each milestone's planni
 | M02 | [milestones/M02-desktop-baseline.md](milestones/M02-desktop-baseline.md) |
 | M03 | [milestones/M03-arm64-stub.md](milestones/M03-arm64-stub.md) |
 | M04 | [milestones/M04-runtime-bringup.md](milestones/M04-runtime-bringup.md) |
+| M04A | [milestones/M04A-native-source-route.md](milestones/M04A-native-source-route.md) |
 | M05…M11 | Written when the milestone becomes `ACTIVE` |
 
 This is deliberate: a task list for work two months out is fiction that has to be rewritten.
@@ -117,6 +119,13 @@ Any of these reopens a decision rather than patching around it:
 ---
 
 ## Deferred technology evaluation - libultraship (recorded 2026-12-12)
+
+> **Superseded 2026-12-13 by ADR 0004 / D-73.** libultraship-nx is now the
+> production host for the native source route (Fast3D/deko3d, ControlDeck,
+> audio, config, ImGui). The RT64/plume/NVK route below describes the **legacy**
+> Recompile target, which is frozen as the M06/N06 regression reference. The
+> "not authorized" list is retained as history; the owner directive authorized
+> the migration explicitly.
 
 This is **not** a milestone and does **not** change the accepted renderer. It
 records the owner/Technical Lead disposition so a future session does not

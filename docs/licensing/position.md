@@ -218,3 +218,34 @@ Conditions:
 - [x] Third-party notices file present at the repo root (`THIRD_PARTY_NOTICES.md`, 2026-12-10) — ships with any future artifact
 - [x] Licence texts present in `LICENSES/` — GPL-3.0, MIT, Zlib, MPL-2.0, ISC
 - [x] Patch files carry dated modification notices (GPL-3.0 §5(a), zlib clause 2)
+
+---
+
+## 9. Native source route boundary (2026-12-13)
+
+ADR 0004 / D-73 changes the production foundation. The licensing position
+changes as follows; the ROM prohibition in §3 and the distribution position in
+§4 are unchanged.
+
+| Component | Licence at pin | How it is used |
+|---|---|---|
+| `mkst/sssv` `1ed404c` | **CC0-1.0** (`LICENSE.md`) | Game source compiled locally for ARM64. The checkout stays **out-of-tree** and pinned; no game source is committed. The game itself remains copyrighted; CC0 covers the decompilation project's contribution |
+| `MintCarasique/libultraship-nx` `90af8e5` | **MIT** | Switch host (Context, Fast3D/deko3d, ControlDeck, audio, config, ImGui). GPL-compatible and distributable with its notice |
+| `Shipwright-NX` `ac8b23a` | no root licence file found | **Reference only.** No code is copied; the staged-init pattern is re-implemented against the libultraship API |
+| `BM64Switch` `41ae393` | no root licence at pin | **Reference only** (display-list/framebuffer behaviour) |
+| `SSSV-PCPort` `7a4a7d0` | no root licence; fork of `SSSV_Recomp` | **Behaviour reference only**, and only for optional improvements after vanilla gameplay is stable |
+| `mkst/sssv` `lib/libultra_rom.a` | MIPS binary from the SDK | **Not linked** on ARM64. Not distributed |
+
+The GPL-3.0 obligations of §4.2 no longer attach to the production executable
+(no GPL runtime is linked there). The legacy Recompile target still links the
+GPL-3.0 `N64ModernRuntime`; its notices remain in place for as long as it can
+be built. `LICENSES/` and `THIRD_PARTY_NOTICES.md` must gain the libultraship
+MIT notice before any binary is distributed.
+
+**ROM-derived data.** The 637 generated data segments, extracted textures and
+any `.inc.c` output remain local and gitignored. The decomp checkout's own
+`assets/` pipeline output is treated the same way.
+
+**Public source scope (D-14) is unchanged:** original docs, tooling, the Switch
+platform/compat code and patches against permissively licensed upstreams. No
+game source, no ROM-derived data, no binaries.

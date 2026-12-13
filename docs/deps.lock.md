@@ -338,3 +338,70 @@ only because of line endings). No new dependency was acquired.
 
 The commit is a full 40-character hash; the repository publishes no tags or release assets. The
 local checkout is shallow (`--depth 1`) and is identified by `git rev-parse HEAD`.
+
+---
+
+## 10. Native source route (M04A, 2026-12-13)
+
+ADR 0004 / D-73 makes the native source route the production path. Every pin
+below is verified by `switch/native/pins.cmake` at configure time
+(`git rev-parse HEAD` must equal the pin, otherwise configure fails). The
+checkouts are **out-of-tree** and never committed.
+
+### 10.1 Production pins
+
+| Item | Value |
+|---|---|
+| Game source | `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (`master`), CC0-1.0 (`LICENSE.md`) |
+| Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
+| Switch host | `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` (branch `switch`), MIT (`LICENSE`) |
+| Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
+| Display-list/framebuffer reference | `paulodiasred/BM64Switch` `41ae3937a72963cc666fb9661bf82d9d7efe88a6`; no root licence at the pin - reference only |
+| Behaviour reference (optional improvements only) | `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort` `7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; no root licence at the pin; it is a fork of `SSSV_Recomp` (recompilation), **not** a source port |
+| Local checkouts | `C:\Users\laris\OneDrive\Dokumente\sssv-native\{sssv,libultraship-nx,shipwright,pcport}` (untracked) |
+
+`mkst/sssv` carries the original game C plus its own copy of the SGI SDK
+headers and a MIPS `lib/libultra_rom.a`. The ARM64 link cannot use that
+archive; all libultra services come from libultraship, libnx or project code.
+
+### 10.2 Toolchain state
+
+| Item | Value |
+|---|---|
+| Compiler | devkitA64 GCC `16.1.0-1`, binutils `2.46.0-1`, newlib `4.6.0.20260123-4` (unchanged) |
+| Platform identity | **legacy** `switch/toolchain.cmake` states `CMAKE_SYSTEM_NAME Generic`; **native** `switch/toolchain-nintendo-switch.cmake` states `NintendoSwitch` (libultraship gates its Switch code on it) |
+| Platform module | `switch/cmake/Platform/NintendoSwitch.cmake` (project). devkitPro's module injects `-ftls-model=local-exec` into the link line, which libnx 4.12's `switch.ld` rejects on a PIE link |
+| `-specs` | stated exactly once, in each executable's link options. Passing it twice duplicates the link script and produces `.tls.align LMA overlaps .text` |
+| NRO packaging | `nacptool` + `elf2nro` from `C:\devkitPro\tools\bin` (unchanged) |
+
+### 10.3 Switch portlibs needed by libultraship-nx
+
+`C:\devkitPro\portlibs\switch` currently contains only `bin`. The pinned
+libultraship-nx's Switch dependency file requires SDL2 first
+(`find_package(SDL2 REQUIRED)`), then its CMake fetches ImGui, spdlog,
+tinyxml2, libzip, nlohmann_json, stb, prism, monocypher and ThreadPool. `uam`
+and `deko3d` are installed; `switch-sdl2` is not.
+
+Requested set (owner-gated; installing devkitPro packages is approval-gated):
+
+```
+dkp-pacman -S switch-sdl2 switch-sdl2_net switch-zlib switch-libpng switch-glad
+```
+
+`switch-mesa` may be needed for the SDL OpenGL fallback. Record the exact
+`pacman -Q` versions here when installed; the 2026-12-10 baseline archive
+(`out/dkp-packages.txt`, 173 packages) must be updated in the same change.
+
+### 10.4 Verification commands used 2026-12-13
+
+```
+git ls-remote https://github.com/mkst/sssv.git            # HEAD = 1ed404c...
+git ls-remote https://github.com/MintCarasique/libultraship-nx.git  # switch = 90af8e5...
+cmake -S switch -B out/native/build-fresh-20261213 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=<abs>/switch/toolchain-nintendo-switch.cmake \
+  -DSSSVNX_BUILD_GAME=OFF -DSSSVNX_NATIVE_LUS=OFF
+cmake --build out/native/build-fresh-20261213
+```
+
+Result: 153 steps, 0 errors, 144 game objects, `AUDIT phase=platform result=PASS`.
+Full record: [`m04a/native-source-route.md`](m04a/native-source-route.md).

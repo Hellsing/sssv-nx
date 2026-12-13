@@ -328,9 +328,15 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
         }
 
         if (IsAddressOpcode(opcode, ctx.microcode)) {
+            if (w1 == 0) {
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s has a null address operand (%s)",
+                            Gbi1OpcodeName(opcode, ctx.microcode),
+                            MicrocodeName(ctx.microcode));
+            }
             const char* error = nullptr;
             void* resolved = ResolveToken(ctx, list_id, offset, opcode, w1, &error);
-            if (resolved == nullptr && w1 != 0) {
+            if (resolved == nullptr) {
                 return Fail(ctx, list_id, offset, opcode, w1,
                             "%s operand 0x%08X is unresolved: %s (%s)",
                             Gbi1OpcodeName(opcode, ctx.microcode), w1,

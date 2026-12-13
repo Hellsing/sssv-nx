@@ -268,7 +268,7 @@ void guPerspective(Mtx* m, u16* perspNorm, float fovy, float aspect, float near,
 }
 
 int guRandom(void) {
-    static u32 seed = 0x12345u;
+    static u32 seed = 0x12345678u;
     seed = seed * 1103515245u + 12345u;
     return (int)((seed >> 16) & 0x7FFF);
 }

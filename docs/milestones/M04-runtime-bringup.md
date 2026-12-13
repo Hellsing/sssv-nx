@@ -51,7 +51,7 @@ and log predicates still have to be measured on the accepted artifact.
 | T01 | Native controller input through the existing Runtime callbacks | M03 | **PARTIAL** - detection, digital and analog PASS; title gate/exit, menu/level and a few seconds of owner-controlled movement reached; post-input freeze remains |
 | T02 | Official 60 s stability + threads/VI/timers evidence + clean `nxlink` log | T01 | agent, hardware |
 | T03 | M04 closure record and owner acceptance | T01/T02 | user accepts |
-| T04 | Performance recovery: restore the source cadence and frame pacing | M03/T01 | **PARTIAL** - nested timing measured; dominant cost is the GPU fence wait, not CPU; render-to-RAM-off diagnostic 3.2x but not production; 30/s still ~2x away |
+| T04 | Performance recovery: restore the source cadence and frame pacing | M03/T01 | **PARTIAL** - single-pass verified and faster; title **19.05 -> 28.55 DL/s**, level **6.57 -> 11.94 DL/s**. The title-exit wrap is root-caused to the guest drain `func_8012A400` zeroing `D_80152EBC` with a frame in flight; patch `0007` is rejected; the local accounting correction prevents the wrap and reaches level 1 but is game code and is not committed. 30/s still ~2x away |
 
 T01 is the Technical Lead's immediate priority because the missing controller
 is the first visible blocker to interacting with the game. It is a prerequisite
@@ -258,8 +258,35 @@ Full table: [`../m04/performance.md`](../m04/performance.md) and
   diagnostic with visual verification. Frozen `out/frozen/m04-dl1-hw-20261213/`.
 - The old `dlCpuProfiler` plan is withdrawn because that profiler is inclusive.
 
+**Phase III root cause and correction (2026-12-13, later).**
+
+The title-exit stall is **not** a renderer defect and **not** a duplicate
+graphics-task start. The runtime publishes one SP and one DP per accepted task;
+the earlier "4 starts for 3 posts" omitted a pre-window post and treated the two
+double-buffered display-list pointers as duplicate generations. A gate-armed
+trace (`m04-sp-drain-r11b-20261213-1`, baseline `7659E1FA...`) observed the guest
+title-exit drain `func_8012A400` consuming **four retrace messages and zero done
+messages**, then executing its unconditional `D_80152EBC = 0` while an fc0
+frame was still in flight. The lost increment let the frame gate admit a third
+task (reusing the live fc1 OSScTask/display list) and the last legitimate done
+wrapped `0 -> 65535` at 79692.
+
+Patch `0007` (move the graphics SP publication after `send_dl`) is **rejected**:
+it cannot affect the guest zero store and removes the intended SP/DP overlap
+used by the reference. The smallest correction - subtract the type-2 dones the
+drain consumed instead of zeroing - was verified in local artifact
+`F738106C...` (run `m04-sp-drain-r12-fix-20261213-1`): counter 1 after the same
+drain, no wrap, overlay 2 at 80300, level 1 at 90005, `imode=0`, `dl_n` 4-30 to
+200 s, `RESULT: PASS`/clean/on-card match. The correction is generated game code
+and is **not committed**; the pinned generated code was restored and the
+baseline reproduced exactly. Single-pass stays `PARTIAL`; the full renderer
+stays the shippable baseline. Record:
+[`../m04/transition-trace.md`](../m04/transition-trace.md); frozen
+`out/frozen/m04-sp-drain-20261213/`.
+
 **Evidence.** [`../m04/performance.md`](../m04/performance.md),
-[`../m04/performance-dl1.md`](../m04/performance-dl1.md), frozen artifacts and
+[`../m04/performance-dl1.md`](../m04/performance-dl1.md),
+[`../m04/transition-trace.md`](../m04/transition-trace.md), frozen artifacts and
 run logs.
 
 ---

@@ -23,31 +23,36 @@ framebuffer render, a 63.6 ms second scene render for presentation, and <3 % CPU
 inside `send_dl`. Phase III implemented the **single-pass candidate** through the
 existing RT64 mechanisms and measured it on hardware.
 
-**Result: the mechanism is verified and materially faster, but the candidate is
-not shippable.** The second full-scene render is gone from GPU execution and the
-VI is presented from the guest-visible RDRAM framebuffer. Title throughput rose
-from 19.05 to 28.55 display lists/s with the native render unchanged; the level
-rose from 6.57 to 11.94 DL/s overall with healthy windows at 20-28 DL/s. However
-the **guest stalls at the title exit** in 2 of 3 single-pass runs, while the host
-renderer stays healthy and the app exits cleanly. That is a progression
-regression, so single-pass is **PARTIAL**. Original speed remains **BLOCKED**.
+**Result: the mechanism is verified and materially faster, and the title-exit
+wrap is now explained.** The second full-scene render is gone from GPU execution
+and the VI is presented from the guest-visible RDRAM framebuffer. Title
+throughput rose from 19.05 to 28.55 display lists/s with the native render
+unchanged; the level rose from 6.57 to 11.94 DL/s overall with healthy windows
+at 20-28 DL/s. The guest's title-exit stall is **not** a renderer defect: the
+guest drain `func_8012A400` zeroes `D_80152EBC` with a frame in flight, and the
+lost increment eventually wraps the counter. A local accounting correction
+prevents the wrap and restores progression in a diagnostic artifact, but it is
+generated game code and is not landable without an owner decision. Single-pass
+is therefore **PARTIAL**; original speed remains **BLOCKED**.
 
-**2026-12-13 (later): the stall is reproduced and its failing edge is verified.**
-It is **not a blocked call**. Runtime patch `0006` adds a bounded, in-memory,
-I/O-free trace (message queues, SI round trip, graphics task boundaries, overlay
-PI DMA, 60 Hz raw guest state), armed only by `--trace-transition=on`. Six
-bounded runs on the trace artifact family reproduced the stall three times
-(`r7` `D_80152EBC=65534`; `r9`/`r10` `=65535`). The guest keeps servicing
-retrace messages while `thread6.c:313`'s frame gate stays closed: the guest
-scheduler started **four** graphics tasks for **three** client posts and posted
-**five** done messages for four runtime completions, so `thread6.c:366`
-underflowed the u16 counter, and the recompiled gate (`0x80129FB8 lhu` +
-`0x80129FBC slti 2`, signed compare) never reopens. The runtime side is balanced
-(one `SP_GFX` + one `DP_GFX` per dequeued task). The mechanism that duplicates
-the start is **open**; the leading candidate is the runtime's early SP completion
-at `TASK_DEQ`. No source fix landed. Record:
+**2026-12-13 (later): the stall is root-caused and the smallest correction is
+verified locally.** It is **not a blocked call** and **not a duplicate graphics
+start**. A gate-armed trace shows the guest title-exit drain `func_8012A400`
+consuming four retrace messages and zero done messages, then executing its
+unconditional `D_80152EBC = 0` while an fc0 frame is still in flight. The lost
+increment lets the frame gate admit a third outstanding task (reusing the live
+fc1 OSScTask and display list), and the last legitimate done wraps
+`0 → 65535` at 79692. The runtime is balanced (one SP + one DP per accepted
+task); the earlier "4 starts for 3 posts" omitted the pre-window post and
+treated the two double-buffered display-list pointers as duplicates. **Patch
+0007 is rejected.** The smallest correction — subtract the type-2 dones the
+drain consumed instead of zeroing — was verified in local artifact
+`F738106C…`: counter 1 after the same drain, no wrap, overlay 2 at 80300,
+level 1 at 90005, `imode=0`, `RESULT: PASS`/clean/on-card match. The correction
+is **generated game code and is not committed**; the pinned code was restored
+and baseline `7659E1FA…` reproduced exactly. Record:
 [`m04/transition-trace.md`](m04/transition-trace.md); frozen
-`out/frozen/m04-sp-trace-20261213/`.
+`out/frozen/m04-sp-drain-20261213/`.
 
 A second, independent finding: **RT64's idle GPU work must stay enabled.** The
 controlled idle-off run degraded into 3.2 s and 6.5 s display lists, the guest
@@ -227,18 +232,22 @@ Frozen paths:
 **The old `gOverlayState=4` oracle is wrong; do not resurrect it.**
 `gIntroSceneState` is u8, scene 3 is the title, and the exit is
 `intro 3 -> 10 -> pending -> D_80152E90=0`. The title exit, overlay load, menu
-action and a few seconds of player control are real; the remaining blocker is
-the **post-input guest freeze**, not the title/menu gate.
+action and a few seconds of player control are real.
 
-**Do not run more console tests now.** The four-run A/B authorization was
-consumed and is complete. The single nested-timing run needs a **new explicit
-authorization**; its prepared form is `docs/m04/performance-dl1.md` §7. The A/B
-**refuted** the opt-in screen-update skip (title 9.863/s off vs 9.860/s on;
-level ~6/s both); keep it off and do not claim it fixed anything. The frozen
-`m04-title-play-20261212-1` log and the owner's screenshot remain the freeze
-inputs. Do not claim the owner's screenshot was inspected; it is owner-held.
-Do not claim gameplay-progress persistence, stable gameplay, audio or
-original-speed performance.
+**The title-exit wrap is the guest's `func_8012A400`, not the runtime.** That
+title-screen Start handler drains up to four client messages (breaking on the
+first type-2 done) and then zeroes `D_80152EBC` unconditionally. When the drain
+sees four retraces and no done while a frame is in flight, the increment is
+lost; the gate then admits a third task and the last legitimate done wraps the
+counter. The runtime publishes one SP and one DP per accepted task. Do **not**
+pursue patch `0007` (early SP publication): it cannot affect the guest zero
+store and removes the intended SP/DP overlap. The verified correction is a
+guest accounting change (subtract the drained dones); it is **not committed**
+because it is generated game code.
+
+**Do not claim original speed, stable gameplay, audio or gameplay-progress
+persistence.** Single-pass remains `PARTIAL`; the full renderer is the shippable
+baseline. RT64 idle work must stay enabled (the idle-off run hung the console).
 
 **`send_dl` wall time is not proof of CPU work.** The function contains
 `framebufferGraphicsWorker->execute(); wait();` and copies native framebuffers
@@ -350,10 +359,11 @@ Do not weaken this.
   (healthy windows 20-28 DL/s), but a guest stall at the title exit blocks
   acceptance. The render-to-RAM-off diagnostic remains withdrawn. Do not claim
   original speed.
-- **Single-pass title-exit stall** - the guest stops 1.2-1.9 s after
-  `intro 3->10` at `intro=10 count=1` in R3 and R4, with a healthy host renderer
-  and a clean exit; R3b passes. Not localized; guest-side transition markers are
-  the next action. Frozen `out/frozen/m04-sp-20261213/`.
+- **Single-pass title-exit stall** - root-caused to `func_8012A400` zeroing
+  `D_80152EBC` with a frame in flight (four retraces, no done); the local
+  accounting correction prevents the wrap and reaches overlay 2/level 1. The
+  correction is generated game code and is **not committed**; single-pass stays
+  `PARTIAL`. Frozen `out/frozen/m04-sp-drain-20261213/`.
 - **Idle work** - must stay enabled. The controlled idle-off run degraded into
   3.2 s/6.5 s display lists and hung the console (hard power cycle). Incident
   record frozen.
@@ -384,21 +394,19 @@ Do not weaken this.
 
 ## Immediate next action
 
-**One action:** build runtime patch `0007` — graphics `SP` completion moved from
-`TASK_DEQ` to after `send_dl`, paired with `DP_GFX`, audio SP unchanged — as a
-separate diagnostic artifact, then run the same 200 s single-pass reproducer with
-`--trace-transition=on`. Predicate: `TASK_ENQ` count equals the `sc->cmdQ` post
-count and `D_80152EBC` never exceeds the in-flight task count. Do **not**
-re-enable the second renderer to mask it, do **not** patch guest state, and do
-**not** retest `--perf-idle-work=off` (it hangs the console). Keep the
-full-renderer configuration as the shippable baseline until the duplicate-start
-mechanism is explained.
+**One action:** write the source-only guest-patch proposal for `func_8012A400`
+(subtract the type-2 completions the title-exit drain consumed instead of
+zeroing `D_80152EBC`) as a `RECOMP_PATCH` against the pinned upstream patch
+layer, with the licensing/scope options, and ask the owner to authorize or
+reject carrying game code. Keep the full renderer as the shippable baseline; do
+**not** ship single-pass while the correction is unlanded. Do **not** re-run
+patch `0007`, do **not** patch guest state, and do **not** retest
+`--perf-idle-work=off` (it hangs the console).
 
-The trace facility is already in the tree (runtime patch `0006`, default off):
-`--trace-transition=on` arms at the title-exit countdown, records into a fixed
-in-memory ring (no I/O, no lock), and dumps once after 6 s or 8192 records.
-`tools/m04/title_gate_run.py --trace-transition on` forwards it and records the
-argument in `title_gate_summary.json`.
+The gate-armed trace change is already in the tree
+(`switch/game/src/main.cpp`): `--trace-transition=on` now arms at the title gate
+as well as the countdown tail, so the drain is captured. The local correction
+diff and both frozen artifacts are in `out/frozen/m04-sp-drain-20261213/`.
 
 ## Control-plane rules
 

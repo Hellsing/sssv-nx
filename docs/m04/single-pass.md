@@ -319,8 +319,9 @@ blocks acceptance. **Original game speed: BLOCKED.** M04 remains `ACTIVE`.
 
 ## 11. Next exact action (superseded by §12 — see there)
 
-1. ~~Localize the title-exit stall~~ **Done in §12: the stall is reproduced and
-   its failing edge is verified. It is not a blocked call.**
+1. ~~Localize the title-exit stall~~ **Done in §12: root-caused to the guest
+   drain `func_8012A400` zeroing `D_80152EBC` with a frame in flight; the
+   smallest accounting correction is verified in a local diagnostic artifact.**
 2. Only after that, re-measure the level with matched level-relative windows and
    decide whether the heavy multi-pair batches need their own treatment.
 3. Separately, instrument the shader compilation attempt (pop -> `respv` ->
@@ -354,26 +355,39 @@ dumped once after the window. Off by default; `--trace-transition=on` arms it.
 | r8 | **full renderer** (control) | passed |
 | r9 | single-pass, trace v4 | **STALL** `D_80152EBC=65535`, overlay switched |
 | r10 | single-pass, trace v5 | **STALL** `D_80152EBC=65535`, overlay switched |
+| r11b | single-pass, gate-armed trace, baseline accounting | **STALL** wrap at 79692; no level; `dl_n=0` to the watchdog |
+| r12 | same, local guest accounting correction | **PASS through the title exit**; overlay 2 at 80300, level 1 at 90005, `imode=0` |
 
 All runs `APP_EXIT=clean`, `forced=0`, `grace=0`, on-card hash match, netloader
 restored. The runner reports `verdict: PASS` for stalled runs too; that verdict
 is a launch/identity/exit predicate, not a progression predicate.
 
-### 12.3 Verified failing edge
+### 12.3 Root cause (corrected 2026-12-13, later)
 
-In r10, guest thread 6 posted graphics task `80162658` to `sc->cmdQ` once
-(t=79918). The guest scheduler started **four** graphics tasks (79927, 79938,
-79948, 79971) for those three posts, and the runtime completed four tasks with
-exactly one `SP_GFX` and one `DP_GFX` each (79937, 79948, 79958, 79979). The
-scheduler posted **five** done messages to `D_8028D060` (79918, 79948, 79948,
-79960, 79979). `D_80152EBC` then read 0 (79954) → **65535** (79960) → 0 (79961,
-next frame's `+1`) → **65535** (79979) → frozen.
+The earlier "four starts for three posts" reading is **withdrawn**. It counted
+only posts inside the trace window; the 79927 start is a pre-window fc1 post,
+and the repeating `8019E728`/`80162B38` pointers are the two double-buffered
+FrameContexts, not duplicate generations. The runtime is balanced (four `ENQ` =
+four `DEQ` = four `SP_GFX` = four `DP_GFX`).
 
-The recompiled gate is `0x80129FB8 lhu $t5,0($s2)` followed by
-`0x80129FBC slti $at,$t5,2` — a **signed** compare of the zero-extended
-halfword — so 65535 is not less than 2 and the frame path at `thread6.c:313`
-never reopens. The guest keeps servicing retrace messages; the host VI continues
-at ~60/s with `pend=0` and no new presents. That is the frozen R3/R4 signature.
+The failing agent is the guest title-exit drain `func_8012A400`, called on the
+title-screen Start press. It consumes up to four client-queue messages, breaks
+on the first type-2 done, and then executes an unconditional
+`D_80152EBC = 0` without inspecting `curRSPTask`, `curRDPTask` or the gfx list.
+A gate-armed run (`m04-sp-drain-r11b-20261213-1`) observed the drain receiving
+**four retrace messages and zero done messages** (78364/78381/78397/78414) while
+an fc0 frame task was still in flight; the zeroing discarded that frame's
+increment. The counter then read 0 with one frame outstanding, the gate admitted
+a third task (reusing the live fc1 OSScTask and display list), and the last
+legitimate done wrapped 0 → 65535 at 79692.
+
+The smallest correction — subtract the type-2 completions the drain actually
+consumed instead of zeroing — was verified in a local diagnostic artifact
+(`m04-sp-drain-r12-fix-20261213-1`): the counter stays 1 after the same
+four-retrace drain, no wrap occurs, the title exit completes (overlay 2 at
+80300) and level 1 is reached at 90005 with `imode=0` and healthy `dl_n`. The
+correction is **not committed**: it is generated game code, outside this
+repository's permitted content.
 
 ### 12.4 Disposition
 
@@ -382,9 +396,10 @@ at ~60/s with `pend=0` and no new presents. That is the frozen R3/R4 signature.
 | Stall reproduced under instrumentation | **PASS** — 3 of 6 bounded runs |
 | Blocked-call hypothesis | **REFUTED** — the guest is gated, not blocked |
 | Runtime completion accounting | **BALANCED** — one SP and one DP per dequeued task |
-| Duplicate graphics-task start | **VERIFIED** — 4 starts for 3 posts |
-| Mechanism producing the duplicate | **OPEN** — leading candidate: early SP completion at `TASK_DEQ` |
+| Duplicate graphics-task start | **REFUTED** — 4 starts = 4 accepted posts (one pre-window) |
+| Early-SP candidate / patch 0007 | **REJECTED** — cannot affect the guest zero store; the reference publishes SP before `send_dl` deliberately |
+| Root cause | **FOUND** — `func_8012A400` zeroes `D_80152EBC` with a frame in flight (four retraces, no done) |
 | Shader cache as a cause | **REFUTED for this build** — `waitForAll` unreachable (`State::inspect` is compiled out on Switch, no `set_graphics_config` caller), worker cannot block the guest |
-| Source fix | **NONE LANDED** — candidate patch `0007` is the next controlled experiment |
-| Single-pass candidate | **PARTIAL** — unchanged; full renderer remains the shippable baseline |
+| Source fix | **CORRECTED & VERIFIED LOCALLY; NOT LANDED** — guest-code accounting patch; owner decision on a game-code `RECOMP_PATCH` required |
+| Single-pass candidate | **PARTIAL** — the mechanism is explained and the correction works, but it is not shippable without the game patch; full renderer remains the baseline |
 

@@ -375,7 +375,11 @@ namespace {
         return MEM_W(0, reg);
     }
 
-    // Arms the runtime transition trace once, at the title-exit countdown. The
+    // Arms the runtime transition trace once. The original predicate covered
+    // only the final countdown frames, which starts after the title-exit drain in
+    // func_8012A400 has already run. The decisive window for the counter reset is
+    // the open title gate (intro==3, count==0, spin==0) plus the Start press, so
+    // arm there as well; the countdown predicate is kept for compatibility. The
     // predicates are raw guest values (not the overlay-gated diagnostic values),
     // so arming cannot be confused by a stale overlay window.
     void MaybeArmTransitionTrace(uint8_t *rdram, uint64_t t_ms) {
@@ -386,19 +390,27 @@ namespace {
 
         const int raw_intro = GuestReadU8(rdram, kGuestIntroSceneState);
         const int raw_count = GuestReadU8(rdram, kGuestIntroTransitionCountdown);
+        const int raw_spin = GuestReadU8(rdram, kGuestIntroBootSpin);
+        const int16_t raw_connected = GuestReadS16(rdram, kGuestControllerConnected);
+        // Same predicate the runner uses for TITLE_GATE_OPEN, without the button,
+        // so arming happens on the gate frame and not after the Start drain.
+        const bool gate_open = (raw_intro == 3) && (raw_count == 0) &&
+                               (raw_spin == 0) && (raw_connected != 0);
         // Arm a few frames before the final countdown frame. The observed stall
         // can strike on the frame that renders count 2 -> 1 or count 1 -> 0, so a
         // predicate that only covers count <= 1 misses it.
-        if ((raw_intro != 10) || (raw_count > 3)) {
+        const bool countdown_tail = (raw_intro == 10) && (raw_count <= 3);
+        if (!gate_open && !countdown_tail) {
             return;
         }
 
         g_trace_arm_ns.store(armTicksToNs(armGetSystemTick()), std::memory_order_release);
         g_trace_active.store(true, std::memory_order_release);
         sssvnx_trace_arm(kTraceCapacity, static_cast<uint32_t>(t_ms));
-        sssvnx_log("[tr] host arm t_ms=%llu intro=%d count=%d capacity=%u window_ms=%llu",
-            static_cast<unsigned long long>(t_ms), raw_intro, raw_count,
-            kTraceCapacity, static_cast<unsigned long long>(kTraceWindowMs));
+        sssvnx_log("[tr] host arm t_ms=%llu intro=%d count=%d spin=%d gate=%d capacity=%u window_ms=%llu",
+            static_cast<unsigned long long>(t_ms), raw_intro, raw_count, raw_spin,
+            gate_open ? 1 : 0, kTraceCapacity,
+            static_cast<unsigned long long>(kTraceWindowMs));
     }
 
     // 60 Hz raw guest-state timeline while the trace is armed. Reads only; the

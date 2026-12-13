@@ -340,6 +340,72 @@ def main():
     with open(gbi_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(gbi)
 
+    # `ULONG` is documented as 32-bit in pp.h, but the upstream typedef is
+    # `unsigned long`, i.e. 64 bits on LP64. The RNC header offsets (Id 3 +
+    # Method 1 + UncompressedSize at 4 + CompressedSize at 8 + 6 reserved)
+    # only hold with a 32-bit type; UnpackRNC reads those fields through a
+    # pointer cast, so an 8-byte ULONG reads padding instead of the size.
+    pp_path = os.path.join(stage, "include", "pp.h")
+    with open(pp_path, encoding="utf-8", errors="replace") as handle:
+        pp = handle.read()
+    pp = replace_once(
+        pp,
+        "typedef unsigned long  ULONG;       // 32-bits",
+        "typedef unsigned int   ULONG;       // 32-bits (LP64-safe; see renderer route)",
+        "ULONG width",
+    )
+    pp = replace_once(
+        pp,
+        "#define ULONG_MAX 0xFFFFFFFF",
+        "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n"
+        "_Static_assert(sizeof(ULONG) == 4, \"RNC header requires a 32-bit ULONG\");\n"
+        "#endif\n"
+        "#define ULONG_MAX 0xFFFFFFFFu",
+        "ULONG width assertion",
+    )
+    with open(pp_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(pp)
+
+    # SEGMENT_OFFSET(a) is `(u32)a & 0x00ffffff` in the original SDK. The game
+    # also applies it to host symbols (images and Vtx arrays) before adding a
+    # segment base; the masked host address is meaningless. Recover the
+    # original 24-bit offset from the registered symbol table instead.
+    mbi_path = os.path.join(stage, "include", "2.0I", "PR", "mbi.h")
+    with open(mbi_path, encoding="utf-8", errors="replace") as handle:
+        mbi = handle.read()
+    mbi = replace_once(
+        mbi,
+        "#define\tSEGMENT_OFFSET(a)\t((unsigned int)(a) & 0x00ffffff)",
+        "#include <stdint.h>\n"
+        "#include \"sssvnx_gfx_token.h\"\n"
+        "/* SSSV-NX N04: the operand may be a full-width host symbol. */\n"
+        "#undef SEGMENT_OFFSET\n"
+        "#define\tSEGMENT_OFFSET(a)\tsssvnx_segment_offset((uintptr_t)(a))",
+        "SEGMENT_OFFSET",
+    )
+    with open(mbi_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(mbi)
+
+    # K0_TO_PHYS is the same class of operand as OS_K0_TO_PHYSICAL: the game
+    # applies it to real host objects before putting the result in a display
+    # list (fonts, Vtx pools, overlay2 vertex banks). Masking a 64-bit host
+    # pointer to 29 bits interns a bogus address; keep the full pointer as a
+    # token instead.
+    r4300_path = os.path.join(stage, "include", "2.0I", "PR", "R4300.h")
+    with open(r4300_path, encoding="utf-8", errors="replace") as handle:
+        r4300 = handle.read()
+    r4300 = replace_once(
+        r4300,
+        "#define\tK0_TO_PHYS(x)\t((u32)(x)&0x1FFFFFFF)\t/* kseg0 to physical */",
+        "/* SSSV-NX N04: preserve the full host pointer as a 32-bit token. */\n"
+        "#include \"sssvnx_gfx_token.h\"\n"
+        "#undef K0_TO_PHYS\n"
+        "#define\tK0_TO_PHYS(x)\t((u32)sssvnx_gfx_token_from_ptr((const void *)(x)))\t/* kseg0 to physical */",
+        "K0_TO_PHYS",
+    )
+    with open(r4300_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(r4300)
+
     # The project address-model header is copied next to the game headers so
     # quoted includes from common.h and the patched files find it.
     for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h"):
@@ -527,6 +593,71 @@ def main():
         ("_fontbufferSegmentStart", "fontbuffer", "fontbuffer start"),
     ])
 
+    # core/dma.c receives a completion into a four-byte s32. On the N64 the
+    # message word is 32 bits so that is exact; on AArch64 an OSMesg is 8
+    # bytes and osRecvMesg would write past the slot. Use the SDK's own type
+    # and verify the copied header after the 0x20 read.
+    stage_code("core/dma.c", [
+        (
+            "void read_rom_header(void) {\n    dma_read((void*)32, &D_80204240, 32);\n}",
+            "extern int sssv_native_rom_header_check(const void *bytes);\n\n"
+            "void read_rom_header(void) {\n"
+            "    dma_read((void*)32, &D_80204240, 32);\n"
+            "    /* Verify offset 0x20, the copied bytes and the country code. */\n"
+            "    (void)sssv_native_rom_header_check(&D_80204240);\n"
+            "}",
+            "header verification",
+        ),
+        (
+            "void dma_read(u8 *devAddr, void *vAddr, s32 nbytes) {\n    s32 mesg;",
+            "void dma_read(u8 *devAddr, void *vAddr, s32 nbytes) {\n    OSMesg mesg;",
+            "receive slot width",
+        ),
+        (
+            "osRecvMesg(&D_8028D078, (OSMesg)&mesg, OS_MESG_BLOCK);",
+            "osRecvMesg(&D_8028D078, &mesg, OS_MESG_BLOCK);",
+            "receive call",
+        ),
+    ])
+
+    # N07 is deferred for the first native run. Not calling initialise_audio
+    # leaves gAudioInitialized == 0; every game-facing audio entry point
+    # guards on it (src.us/core/audiomgr.c), so the game-visible state stays
+    # valid while the AL layer is inert.
+    stage_code("core/thread6.c", [
+        (
+            "    initialise_audio((s32 *)&D_80286328);",
+            "    /* N07 deferred: the AL synthesis half is a MIPS libultra_rom.a.\n"
+            "       Skipping the initialiser keeps gAudioInitialized == 0, so the\n"
+            "       game-facing sound/music/volume calls return early with their\n"
+            "       own state intact. See switch/native/src/al_stubs.c. */\n"
+            "    osSyncPrintf(\"SSSV_NATIVE audio=disabled reason=n07-deferred\\n\");",
+            "audio initialisation",
+        ),
+    ])
+
+    # objects.c converts a level-segment collision token in place. The original
+    # test/cast narrows a host pointer to s32, which truncates on LP64 and makes
+    # a second load misclassify an already-converted pointer.
+    stage_code("sssv/objects.c", [
+        (
+            "#include <ultra64.h>\n",
+            "#include <ultra64.h>\n#include <stdint.h>\n",
+            "stdint",
+        ),
+        (
+            "        if ((obj->collision != NULL) && (((s32)obj->collision & 0xF0000000) == 0)) {\n"
+            "            obj->collision = gSegment1Base + SEGMENT_OFFSET((s32)obj->collision);\n"
+            "        }",
+            "        if ((obj->collision != NULL) &&\n"
+            "            ((((uintptr_t)obj->collision) & 0xF0000000u) == 0)) {\n"
+            "            obj->collision = (Collision *)(gSegment1Base +\n"
+            "                SEGMENT_OFFSET((uintptr_t)obj->collision));\n"
+            "        }",
+            "collision token width",
+        ),
+    ])
+
     # --- generated data -----------------------------------------------------
     symbols = {}
     with open(os.path.join(args.sssv, "symbol_addrs.us.txt"), encoding="utf-8", errors="replace") as handle:
@@ -572,6 +703,24 @@ def main():
     for symbol, token in report["static"]:
         static_pairs[token] = symbol
     ordered = sorted(static_pairs.items())
+    # SEGMENT_OFFSET() operands that are host symbols: the original 24-bit
+    # offset is recovered from symbol_addrs or from the `D_XXXXXXXX_...` name.
+    segment_symbols = set()
+    segment_pattern = re.compile(r"SEGMENT_OFFSET\s*\(\s*([A-Za-z_]\w*)")
+    for base, _, files in os.walk(os.path.join(args.sssv, "src.us")):
+        for name in files:
+            if not name.endswith(".c"):
+                continue
+            with open(os.path.join(base, name), encoding="utf-8", errors="replace") as handle:
+                for ident in segment_pattern.findall(handle.read()):
+                    if ident.startswith("img_"):
+                        continue
+                    if ident in symbols:
+                        segment_symbols.add((ident, symbols[ident]))
+                    else:
+                        match = re.match(r"D_([0-9A-Fa-f]{8})_", ident)
+                        if match:
+                            segment_symbols.add((ident, int(match.group(1), 16)))
     static_lines = [
         "/* Generated by stage_game_sources.py. Do not edit. */",
         "#include \"sssvnx_gfx_token.h\"",
@@ -579,6 +728,8 @@ def main():
     ]
     for token, symbol in ordered:
         static_lines.append("extern unsigned char %s[];" % symbol)
+    for ident, _ in sorted(segment_symbols):
+        static_lines.append("extern unsigned char %s[];" % ident)
     static_lines.append("")
     static_lines.append("void sssvnx_register_static_symbols(void) {")
     for index, (token, symbol) in enumerate(ordered):
@@ -588,6 +739,10 @@ def main():
             span = 0x1000
         static_lines.append(
             "    sssvnx_gfx_register_static(0x%08Xu, %s, 0x%Xu);" % (token, symbol, span)
+        )
+    for ident, vram in sorted(segment_symbols):
+        static_lines.append(
+            "    sssvnx_gfx_register_symbol_host((uintptr_t)%s, 0x%08Xu);" % (ident, vram)
         )
     static_lines.append("}")
     static_lines.append("")
@@ -615,6 +770,9 @@ def main():
             "src.us/sssv/animinit.c",
             "src.us/core/fontinit.c",
             "src.us/main_78F0.c",
+            "src.us/core/dma.c",
+            "src.us/core/thread6.c",
+            "src.us/sssv/objects.c",
         ],
     }
     with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as handle:

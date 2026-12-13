@@ -35,6 +35,14 @@ void* sssvnx_gfx_resolve(uint32_t token);
    (for the 0x80xxxxxx Vtx arrays in the extracted data). */
 void sssvnx_gfx_register_static(uint32_t vram, const void* host, size_t size);
 
+/* Register one exact host symbol and the N64 virtual address it occupied, so
+   SEGMENT_OFFSET(symbol) recovers the original 24-bit segment offset. */
+void sssvnx_gfx_register_symbol_host(uintptr_t host, uint32_t vram);
+
+/* Replacement for the SDK's SEGMENT_OFFSET: returns the original low 24 bits
+   for a registered host symbol, or masks a 32-bit N64 token. */
+uint32_t sssvnx_segment_offset(uintptr_t value);
+
 void sssvnx_gfx_token_report(void);
 
 #ifdef __cplusplus

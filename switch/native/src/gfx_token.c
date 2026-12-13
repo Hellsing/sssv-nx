@@ -32,6 +32,7 @@
 #define SSSVNX_TOKEN_SPAN 0x10000u
 #define SSSVNX_MAX_DYNAMIC_RANGES 4096
 #define SSSVNX_MAX_STATIC_RANGES 1024
+#define SSSVNX_MAX_SYMBOL_HOSTS 2048
 
 typedef struct {
     uintptr_t host;
@@ -45,10 +46,17 @@ typedef struct {
     uint32_t span;
 } StaticRange;
 
+typedef struct {
+    uintptr_t host;
+    uint32_t vram;
+} SymbolHost;
+
 static DynamicRange g_dynamic[SSSVNX_MAX_DYNAMIC_RANGES];
 static size_t g_dynamic_count;
 static StaticRange g_static[SSSVNX_MAX_STATIC_RANGES];
 static size_t g_static_count;
+static SymbolHost g_symbols[SSSVNX_MAX_SYMBOL_HOSTS];
+static size_t g_symbol_count;
 static uint32_t g_next_token = SSSVNX_TOKEN_DYNAMIC_BASE;
 static Mutex g_lock;
 static int g_lock_ready;
@@ -70,6 +78,7 @@ void sssvnx_gfx_token_init(void) {
     lock_registry();
     g_dynamic_count = 0;
     g_static_count = 0;
+    g_symbol_count = 0;
     g_next_token = SSSVNX_TOKEN_DYNAMIC_BASE;
     g_low_pointer_count = 0;
     unlock_registry();
@@ -220,10 +229,58 @@ void sssvnx_gfx_register_static(uint32_t vram, const void* host, size_t size) {
     unlock_registry();
 }
 
+void sssvnx_gfx_register_symbol_host(uintptr_t host, uint32_t vram) {
+    if (host == 0 || vram == 0) {
+        return;
+    }
+    lock_registry();
+    for (size_t i = 0; i < g_symbol_count; ++i) {
+        if (g_symbols[i].host == host) {
+            g_symbols[i].vram = vram;
+            unlock_registry();
+            return;
+        }
+    }
+    if (g_symbol_count >= SSSVNX_MAX_SYMBOL_HOSTS) {
+        unlock_registry();
+        printf("SSSV_NATIVE_FATAL symbol_host_table_full host=%p\n", (void*)host);
+        fflush(stdout);
+        appletExit();
+    }
+    g_symbols[g_symbol_count].host = host;
+    g_symbols[g_symbol_count].vram = vram;
+    ++g_symbol_count;
+    unlock_registry();
+}
+
+/*
+ * SEGMENT_OFFSET(a) in the original SDK is `(u32)a & 0x00ffffff`: the low 24
+ * bits of a segmented N64 address. The game also applies it to a *host*
+ * pointer (an image or vertex array symbol) before adding it to a segment
+ * base. The original 24-bit offset is recovered from the registered symbol
+ * table so `base + SEGMENT_OFFSET(img_x)` still lands on the same relative
+ * position as the N64 build. A plain 32-bit N64 token falls back to masking.
+ */
+uint32_t sssvnx_segment_offset(uintptr_t value) {
+    if (value == 0) {
+        return 0;
+    }
+    lock_registry();
+    for (size_t i = 0; i < g_symbol_count; ++i) {
+        if (g_symbols[i].host == value) {
+            const uint32_t vram = g_symbols[i].vram;
+            unlock_registry();
+            return vram & 0x00FFFFFFu;
+        }
+    }
+    unlock_registry();
+    return (uint32_t)value & 0x00FFFFFFu;
+}
+
 void sssvnx_gfx_token_report(void) {
     lock_registry();
-    printf("SSSV_NATIVE_TOKENS dynamic=%zu static=%zu next=0x%08X low_pointers=%zu\n",
-           g_dynamic_count, g_static_count, g_next_token, g_low_pointer_count);
+    printf("SSSV_NATIVE_TOKENS dynamic=%zu static=%zu symbols=%zu next=0x%08X low_pointers=%zu\n",
+           g_dynamic_count, g_static_count, g_symbol_count, g_next_token, g_low_pointer_count);
     fflush(stdout);
     unlock_registry();
 }

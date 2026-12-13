@@ -13,6 +13,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <switch.h>
+
+#include "sssvnx_rom.h"
 
 s32 osTvType = OS_TV_NTSC;
 s32 osRomType = 0;
@@ -75,74 +78,74 @@ u32 osSetIntMask(u32 mask) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* PI DMA from a user-supplied US 1.0 ROM image.                              */
+/* PI DMA from the verified US 1.0 ROM image.                                 */
 /*                                                                            */
-/* The game passes a ROM byte offset (the decomp's *_SegmentRomStart values)  */
-/* as a u8*. The ROM is big-endian; this copy preserves the ROM bytes exactly. */
-/* Byte order at a destination is a separate concern, tracked by N04/N05.     */
+/* The game passes a ROM byte offset (the *_SegmentRomStart values, absolute  */
+/* .set symbols) as a u8*. The contract implemented here is:                 */
+/*   * devAddr/nbytes are unsigned byte offsets into the cartridge image;     */
+/*   * the range is checked with overflow-safe arithmetic before any copy;    */
+/*   * the ROM bytes are copied unchanged (the image stays big-endian);       */
+/*   * exactly ONE completion message is posted per request, including a      */
+/*     failed one, so dma_read() can never block forever;                     */
+/*   * a failed read zeroes the destination and is counted as a run failure.  */
+/* The original core/dma.c receives into a four-byte s32, which is only safe  */
+/* because the N64 message word is 32 bits; the staged copy uses OSMesg.      */
 /* ------------------------------------------------------------------------- */
-
-static u8* g_rom;
-static size_t g_rom_size;
-static int g_rom_attempted;
-static int g_rom_warned;
-
-static void load_rom_once(void) {
-    if (g_rom_attempted) {
-        return;
-    }
-    g_rom_attempted = 1;
-    FILE* file = fopen("sdmc:/switch/sssv/rom.z64", "rb");
-    if (file == NULL) {
-        printf("SSSV_NATIVE_WARN rom_missing path=sdmc:/switch/sssv/rom.z64\n");
-        fflush(stdout);
-        return;
-    }
-    if (fseek(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        return;
-    }
-    const long size = ftell(file);
-    if (size <= 0 || fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
-        return;
-    }
-    g_rom = (u8*)malloc((size_t)size);
-    if (g_rom == NULL) {
-        fclose(file);
-        return;
-    }
-    g_rom_size = fread(g_rom, 1, (size_t)size, file);
-    fclose(file);
-    if (g_rom_size == 0) {
-        free(g_rom);
-        g_rom = NULL;
-    } else {
-        printf("SSSV_NATIVE_ROM loaded bytes=%zu\n", g_rom_size);
-        fflush(stdout);
-    }
-}
 
 s32 osPiStartDma(OSIoMesg* mb, s32 priority, s32 direction, u32 devAddr,
                  void* vAddr, u32 nbytes, OSMesgQueue* mq) {
     (void)priority;
     (void)direction;
-    load_rom_once();
-    if (g_rom == NULL || devAddr > g_rom_size || nbytes > g_rom_size - devAddr) {
-        if (!g_rom_warned) {
-            g_rom_warned = 1;
-            printf("SSSV_NATIVE_WARN dma_unavailable offset=0x%lX bytes=%u\n",
-                   (unsigned long)devAddr, (unsigned)nbytes);
+
+    static u32 s_dma_failures;
+    static u32 s_dma_logged;
+
+    int status = 0;
+    if (sssv_native_rom_load() != 0) {
+        status = -1;
+    } else if (vAddr == NULL && nbytes != 0) {
+        status = -1;
+    } else if (devAddr > sssv_native_rom_size() ||
+               nbytes > sssv_native_rom_size() - devAddr) {
+        status = -1;
+    }
+
+    if (status != 0) {
+        ++s_dma_failures;
+        if (s_dma_logged < 8) {
+            ++s_dma_logged;
+            printf("SSSV_NATIVE_DMA_REJECT offset=0x%08X bytes=%u rom=%u reason=%s failures=%u\n",
+                   (unsigned)devAddr, (unsigned)nbytes, (unsigned)sssv_native_rom_size(),
+                   sssv_native_rom_problem(), (unsigned)s_dma_failures);
             fflush(stdout);
         }
-        memset(vAddr, 0, nbytes);
-    } else {
-        memcpy(vAddr, g_rom + devAddr, nbytes);
+        if (vAddr != NULL && nbytes != 0) {
+            memset(vAddr, 0, nbytes);
+        }
+    } else if (nbytes != 0) {
+        if (sssv_native_rom_read(devAddr, vAddr, nbytes) != 0) {
+            /* Cannot happen after the range check above; keep the contract
+               explicit rather than copying from an unknown address. */
+            memset(vAddr, 0, nbytes);
+            ++s_dma_failures;
+            status = -1;
+        }
     }
-    if (mb != NULL && mq != NULL) {
-        osSendMesg(mq, (OSMesg)mb, OS_MESG_NOBLOCK);
+
+    if (mq != NULL) {
+        /* Blocking send: the queue is sized by the game to match its own
+           request pattern (core/thread6.c creates the DMA queue with one
+           slot and dma_read waits immediately). A full queue here would mean
+           the caller issued overlapping reads, which the original PI manager
+           would also have serialized. */
+        if (osSendMesg(mq, (OSMesg)mb, OS_MESG_BLOCK) != 0) {
+            printf("SSSV_NATIVE_FATAL dma_completion_dropped offset=0x%08X\n",
+                   (unsigned)devAddr);
+            fflush(stdout);
+            appletExit();
+        }
     }
-    return 0;
+    return status;
 }
 
 void osCreatePiManager(OSPri pri, OSMesgQueue* cmdQ, OSMesg* cmdBuf, int cmdMsgCnt) {

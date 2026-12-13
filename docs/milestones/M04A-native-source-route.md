@@ -36,11 +36,11 @@ records stay valid for their artifact.
 | N01 | Pins, licence audit, reference checkpoint, governance | - | **DONE (host)** |
 | N02 | `NintendoSwitch` toolchain, native build target, fresh-dir build, link audit | N01 | **DONE (host, platform image)** |
 | N03 | libultraship-nx platform boot (Context, lifecycle/window, Fast3D/deko3d, ControlDeck, audio, config/CVars, shader cache, file APIs, ImGui, ResourceManager) | N02 + `switch-sdl2` | **DONE (host)** - builds and links; console run NOT PERFORMED |
-| N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; token transform and two address-model sites done on the host; asset/ROM closure remains |
-| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - token model, translator and host proof done; runtime renderer hook and S2D executor remain |
-| N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - scheduler boundary and accounting oracle done on the host; mailbox/renderer completion path remains |
-| N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` |
-| N08 | Bounded hardware verification and evidence freeze | N03-N07 | `PENDING` |
+| N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; token transform and two address-model sites done; asset/ROM link closure DONE (332 arrays, 686 absolute segments); overlays/levels not executed |
+| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; S2DEX executor and CPU-visible framebuffer remain; first frame blocked at deployment |
+| N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - host oracle 26/26; done message now follows actual execution only; hardware oracle not re-run |
+| N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` - explicitly deferred for the first native run (audio disabled) |
+| N08 | Bounded hardware verification and evidence freeze | N03-N07 | `PENDING` - NRO deployment stalled at ~5.65 MB; no game run |
 
 ---
 
@@ -411,3 +411,83 @@ image cannot be mistaken for a runnable game by its metadata.
 Final link run: `out/native/build-n05/build-log13.txt`, 169 unique undefined
 symbols (32/56/81, zero other). Platform regression after the final code changes:
 `AUDIT phase=platform result=PASS`.
+
+---
+
+## N04/N05/N06 closure and the first hardware attempt (2026-12-13, session 4)
+
+Baseline HEAD `3dc0784`, clean. Pins re-verified and clean:
+`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`,
+`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`. The frozen N06 oracle
+(29 + 20 entries) still verifies with 0 mismatches.
+
+### What was implemented
+
+* **ROM/asset closure.** `gen_rom_segments.py` derives 686 absolute segment
+  symbols from the pinned yaml + ld, validates every range against the verified
+  ROM (XXH3-64 `912a068aadb0d0c5`, SHA-256 `B125BF0D...`, now enforced at
+  configure), and cross-checks all 20 published `symbol_addrs` values (0
+  mismatches). `gen_game_assets.py` generates **332** image arrays (176 raw + 102
+  RNC + 54 TLUT, 941,261 B): every raw array is byte-identical to the ROM slice,
+  every RNC header/size agrees with the declared dimensions, and all 332 ELF
+  arrays match the staged blobs.
+* **LP64 RNC.** `pp.h` `ULONG` is 32 bits with a static assertion; the header
+  offsets (4/8) are correct and the generator parses the same layout.
+* **DMA contract.** `core/dma.c` receives into an `OSMesg` (the original 4-byte
+  s32 slot is N64-only); `osPiStartDma` performs bounded reads and delivers
+  exactly one completion on success and failure; a failed read zeroes the
+  destination, is counted, and fails the run at the next pump.
+* **Audio disabled (N07 deferred).** `initialise_audio` is not called;
+  `gAudioInitialized` stays 0; the unguarded game paths only pass NULL to no-op
+  stubs. The AL stubs use the exact SDK signatures (including `seqp.h`/`cseq.h`
+  internals); dead-section elimination removed 44 of 56 stub definitions.
+* **Graphics hook.** `sssv_native_gfx_submit_task` translates one task on the
+  guest worker and hands it to the main thread, which owns Fast3D/deko3d. A task
+  is retired only after `DrawAndRunGraphicsCommands` actually executed and
+  presented it. The opcode scan uses `w0 >> 24`; `G_LOAD_UCODE` is classified by
+  the game's own ucode identifiers; `K0_TO_PHYS` preserves full host pointers as
+  tokens; S2DEX fails closed with the exact opcode; the CPU framebuffer is
+  explicitly unavailable.
+
+### Evidence
+
+```
+SSSV_NATIVE_ROM_SEGMENTS segments=343 assets=3510 images=332 published_checked=20
+SSSV_NATIVE_ASSETS raw=176 rnc=102 palette=54 bytes=941261
+AUDIT phase=native result=PASS
+nm -u: 0, R img_*: 332, A segments: 686
+host: gfx 44/44, sched 26/26, rom identity 11/11
+```
+
+Artifacts: NRO `F0698BBB...F36DC` (12,296,248 B), ELF `6791F70F...7BB36`
+(26,318,376 B), map `9BEF352B...995EB`. The map contains the game archive,
+Fast3D/deko3d and uam; no Recompile/RT64/plume/NVK/MIPS content.
+
+### Independent reviews
+
+`cpp-build-resolver` and `cpp-reviewer` reviewed the three boundaries. Applied:
+the ROM name trim bug, the unenforced SHA-256 gate, the wrong opcode byte, the
+null ucode classifier, `K0_TO_PHYS`, the dropped dict-form/palette assets, the
+AL signature mismatches, the shutdown/pending-job and producer guards, and the
+dropped-frame success path. Open: CPU framebuffer write-back, the S2DEX
+executor, `SEGMENT_OFFSET`'s silent fallback for unregistered pointers, the
+shared stage directory wipe, and a future `--whole-archive` audit (the 44 image
+symbols it would expose are now generated).
+
+### Hardware attempt (bounded, authorized)
+
+The netloader was verified ready from Sphaira. Three nxlink runs were attempted:
+`m04a-native-20261213-1` (`2C05EAE8...`) reached an on-card hash match but had no
+host log because that NRO predated `nxlinkStdio`; runs 2 and 3 (`F0698BBB...`)
+stalled deterministically at ~5.65 MB (45.98 %/46.01 %) and timed out at 300 s.
+No `RUN_ID` or `RESULT` was received, so no game boot/frame is claimed. The black
+screen and `0xe0ce` captures after the last run were a Sphaira-not-closed state
+(owner clarification), not app evidence. The console is back at HOME with
+Sphaira suspended and input cleared.
+
+### Next action
+
+Restore a verified netloader and transfer the 12.3 MB NRO by a working path
+(either a receiver that accepts it, or the documented FTP/file-browser fallback
+with a durable SD log), then one bounded run. The first log line will state
+whether the ROM is present; the app refuses to boot without it.

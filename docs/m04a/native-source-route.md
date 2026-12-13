@@ -481,3 +481,221 @@ submitted. This is the next hard boundary after the display-list tokens.
   the platform image; deferred to the native-phase link).
 * N06 frame ownership: the frozen Recompile oracle is unchanged and the native
   design is not yet exercised. **NOT PERFORMED**.
+
+## 12. N04 asset/ROM closure, audio boundary, graphics hook (2026-12-13, session 4)
+
+**Verified starting state.** HEAD `3dc0784f1ce26d8035eecad51a5b7192e1de70ec`, tree clean
+before this session's edits. Both pins re-verified by `switch/native/pins.cmake` at
+every configure: `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` and
+`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, both tracked-clean.
+The frozen Recompile oracle sets (`out/frozen/m04-sp-trace-20261213`, 29 entries;
+`out/frozen/m04-sp-drain-20261213`, 20 entries) still verify with 0 mismatches and
+the generated game code still carries the baseline `D_80152EBC = 0` store. The
+previous link log (`out/native/build-n05/build-log13.txt`) has exactly 169 unique
+undefined symbols: 32 `img_*`, 56 AL, 81 `*_SegmentRomStart/End`, zero others.
+
+### 12.1 ROM identity, enforced at build and boot
+
+| Property | Value |
+|---|---|
+| Size | 8,388,608 B |
+| XXH3-64 | `912a068aadb0d0c5` |
+| SHA-256 | `B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473` |
+| Header CRC1/CRC2 | read from the image and emitted into `sssvnx_rom_expected.h` |
+| Name / country | `Silicon Valley` (space-padded), `E` (US) |
+
+`gen_rom_segments.py --expected-sha256` now fails configure on any other image; a
+negative run with an all-zero expected hash rejects the real ROM, so the gate is
+not a recorded constant only. At runtime `rom_loader.c` re-checks size, the
+big-endian PI magic, the header CRC1/CRC2, the trimmed image name and the country
+code, and refuses to boot without them. The 32-byte read at offset `0x20` is
+compared against the ROM bytes; the disassembly of `read_rom_header` shows the
+`osRecvMesg` completion slot is 8 bytes and the header check is the tail call.
+
+`rom_identity_test.exe` (host, MSVC) repeats the same predicates against the local
+ROM: **RESULT: PASS checks=11 failures=0** (`ROM name: 'Silicon Valley' (14 bytes
+trimmed, expected 14)`). This is the test that caught the previous
+space-padded-vs-trimmed comparison, which would have rejected the real cartridge.
+
+### 12.2 ROM layout: 343 segments, 686 absolute symbols
+
+`gen_rom_segments.py` parses `sssv.us.yaml` and `sssv.us.ld` (the ld supplies the
+authoritative symbol spelling and order), validates every range against the ROM,
+and cross-checks all published values in `symbol_addrs.us.txt` (**20 checked, 0
+mismatches**). Output: 343 segments, 686 `_<name>SegmentRomStart/End` absolute
+symbols. All 81 names the old link needed are produced.
+
+The values and the relocations were verified in the actual PIE:
+
+* `_fontsSegmentRomStart = 0x12A390`, `_fontsSegmentRomEnd = 0x12EDC0`; the ELF GOT
+  holds `90 a3 12 00 00 00 00 00` and `c0 ed 12 00 00 00 00 00` at the slots
+  `font_init` loads, so the game receives the original offsets.
+* The symbols are `SHN_ABS`; `readelf -r` contains no relocation against any of
+  them (they are resolved at static link time).
+* `font_init` passes `x0=0x12A390`, `x1=scratch`, `x2=0x4A30` to `dma_read`.
+
+### 12.3 Assets: 332 arrays, byte-checked against the ROM
+
+`gen_game_assets.py` materializes every non-mipmap image object the linker script
+names (the current link references 32; the full set keeps future pulled objects
+linkable):
+
+| Kind | Count | Validation |
+|---|---|---|
+| raw (`rgba16`/`i8`/`i4`/`ia16`/`ci4`/`ci8`) | 176 | `image_converter.py` output is **byte-identical to the ROM slice** |
+| RNC (`*.rgba16.rnc` etc.) | 102 | signature/method, compressed length fits the gap, header decoded size equals the declared w*h*bpp/8 |
+| palettes (`*_pal`) | 54 | gap-exact big-endian TLUT slices, even length, <= 2048 B |
+| total | 332 | 941,261 B |
+
+The generated `.rodata.sssvnx_assets` was dumped from the ELF and compared to the
+staged blobs: **332/332 match, 0 mismatches, 16-byte aligned**. All 218 `img_*`
+identifiers referenced by the pinned C are now defined (the yaml dict form
+`{ name: img/eyes, type: ci4, ... }` and the palette objects were previously
+dropped silently; both are parsed now).
+
+**RNC on LP64.** The staged `pp.h` types `ULONG` as 32 bits with a
+`_Static_assert(sizeof(ULONG) == 4)`. The header offsets are therefore ID 0-2,
+method 3, uncompressed size 4, compressed size 8, reserved 12-17, data 18;
+`UnpackRNC` reads the sizes through member addresses, and the generator parses the
+same offsets. No `sizeof(rncfile)` is used.
+
+### 12.4 DMA boundary and the receive ABI
+
+* `core/dma.c` is staged: the completion is received into `OSMesg mesg` (the
+  original four-byte `s32` is only exact where a message word is 32 bits).
+  Disassembly shows the receive slot at `sp+0x38` in a 64-byte frame.
+* `osPiStartDma` treats `devAddr`/`nbytes` as unsigned cartridge offsets, checks
+  the range with overflow-safe arithmetic, copies the ROM bytes unchanged, and
+  posts **exactly one** completion on both success and failure (`mq == NULL`
+  posts nothing). A failed read zeroes the destination, logs, and increments a
+  sticky counter.
+* `sssv_native_game_run_frame` fails the run when that counter is non-zero, so a
+  rejected read cannot silently feed zeroed segments to the game.
+
+### 12.5 Audio: N07 deferred, gAudioInitialized stays 0
+
+The staged `core/thread6.c` no longer calls `initialise_audio`; it logs
+`SSSV_NATIVE audio=disabled reason=n07-deferred`. Every game-facing audio entry
+point guards on `gAudioInitialized` (verified in `audiomgr.c`): the unguarded
+paths (`func_8013364C`, `play_sound_by_slot`, `func_8013328C`) only pass NULL
+state to the no-op AL stubs. `al_stubs.c` uses the exact SDK signatures, including
+the library-internal `__` functions from `seqp.h`/`cseq.h` (the previous
+`u8`/`s32` mismatches were corrected against those headers). Initialisation and
+synthesis stubs abort visibly if called; runtime no-ops return safe values.
+`--gc-sections` removed 44 of the 56 stub definitions and the whole inactive AL
+closure; 12 runtime no-ops remain. No PCM output exists on this route.
+
+### 12.6 Graphics hook
+
+`sssv_native_gfx_submit_task` (worker) converts the game's `OSScTask`, translates
+the 8-byte GBI1 stream to 16-byte `F3DGfx` packets, and hands one job to the main
+thread, which owns the Horizon window. The worker blocks until the main thread
+reports the consumer result; only then is the task's done message posted. A
+failure returns non-zero, the worker does not retire the task, and the run ends
+with a named reason instead of advancing.
+
+Fixed against the independent review before the final build:
+
+| Finding | Fix |
+|---|---|
+| opcode pre-scan read the low byte of `w0` | `w0 >> 24`, the interpreter's own extraction |
+| `is_s2dex_ucode` was null, so every `G_LOAD_UCODE` failed translation | classifier compares the text pointer with the game's S2DEX identifiers |
+| `K0_TO_PHYS` still masked host pointers to 29 bits | staged `R4300.h` interns the full pointer as a token |
+| dict-form images and palettes never generated | yaml `name` normalized to `path`; 54 TLUTs generated |
+| a not-ready window returned success without executing | bounded retry, then failure; a frame is retired only after `DrawAndRunGraphicsCommands` returns true |
+| pending job at shutdown could block the worker forever | `sssv_native_gfx_job_abort` before renderer teardown |
+| two producers could overwrite one result | explicit producer guard |
+| idle frames never pumped window events | `HandleEvents()` on pump timeout |
+
+The opcode scan reports the first unsupported command. F3DEX unknown commands are
+recorded and execution continues (the interpreter drops only that command); S2DEX
+is **fail-closed** with the exact opcode because the pinned Fast3D tree has no
+`SPRITE2D_BASE/SCALEFLIP/DRAW` handlers.
+
+**CPU-visible framebuffer: not implemented.** Fast3D owns the presented surface;
+the game's RDRAM framebuffer (`gFramebuffer[0/1]`) is not written back, so the
+transition `memcpy` and any CPU pixel read are unsupported. This is logged once as
+`SSSV_NATIVE_GFX fb_cpu=unavailable owner=fast3d` and is not claimed as rendered.
+
+### 12.7 Build and audit
+
+Fresh directory `out/native/build-n05g`, configured and built with the recorded
+`switch/native/tools/build_native.ps1 -LinkGame` path (PATH composition unchanged):
+
+```
+SSSV_NATIVE_ROM_SEGMENTS segments=343 assets=3510 images=332 published_checked=20
+SSSV_NATIVE_ASSETS raw=176 rnc=102 palette=54 bytes=941261
+AUDIT phase=native result=PASS
+```
+
+| Artifact | SHA-256 | Bytes |
+|---|---|---|
+| `sssvnx-native.nro` | `F0698BBB6967A259B69CFEA6B6983BD0A12EB07003E6FF6C6F85DDFEA85F36DC` | 12,296,248 |
+| `sssvnx-native.elf` | `6791F70F08ADBC454965BC4013453BA900C75FCF8D0E57227237FB074D47BB36` | 26,318,376 |
+| `sssvnx-native.map` | `9BEF352B64A8EC4DA9C7C5C29FD75A072B4CA5DD99A8CEB37589E322F71995EB` | 14,655,004 |
+
+ELF: `ELF64`, `DYN (Position-Independent Executable)`, `Machine: AArch64`. `nm -u`
+reports **0** undefined symbols; 332 `R img_*` and 686 `A _...SegmentRom...`
+symbols; one strong `osVirtualToPhysical` and one `osPiStartDma`. The map contains
+the game archive members (`thread6.c.obj`, `main_1050.c.obj`,
+`submit_graphics_task`, `read_rom_header`), libultraship's `Fast3dWindow` /
+`gfx_deko3d`, and `uam`; the audit finds no Recompile, RT64, plume, NVK or MIPS
+libultra content.
+
+Host proofs re-run: `gfx_translate_test` **44/44**, `sched_core_test` **26/26**
+(includes the delayed completion and the retrace-only drain with a frame
+outstanding), `rom_identity_test` **11/11**.
+
+### 12.8 Independent review disposition
+
+Two independent ECC agents reviewed the boundaries (build/link and
+ROM/audio/graphics). Their actionable findings were all applied before the final
+build except those listed as open. Notable ones:
+
+* The ROM image-name comparison was length-limited against the padded literal and
+  would have rejected the real ROM; fixed with a trimmed-length comparison and
+  proven by `rom_identity_test`.
+* The expected ROM hash was recorded but not enforced; SHA-256 is now enforced at
+  configure (`--expected-sha256`).
+* `K0_TO_PHYS`, the dict-form assets, the opcode byte and the ucode classifier
+  were real defects; all fixed.
+* Open: a `--whole-archive` audit would expose the 44 image symbols that the
+  static archive currently hides for unpulled level/animal objects (all are now
+  generated, so the next level link should resolve them); `SEGMENT_OFFSET` still
+  masks an unregistered host pointer instead of failing; the stage directory is
+  shared between build trees and is wiped on configure.
+
+### 12.9 Hardware: bounded runs attempted, deployment blocked
+
+The authorized HIL path was exercised with the existing exclusive lock and native
+nxlink. The receiver was made ready from Sphaira (UDP discovery replied
+`626f6f746e78` = `bootnx`). Results:
+
+| Run | Artifact | Outcome |
+|---|---|---|
+| `m04a-native-20261213-1` | `2C05EAE8...` | on-card hash matched; no `RUN_ID`/`RESULT` in the host log (that NRO predated `nxlinkStdio`); app not observable |
+| `m04a-native-20261213-2` | `F0698BBB...` | nxlink stalled at **5,653,737/12,296,248 B (45.98 %)** for 300 s; on-card hash unchanged; no marker |
+| `m04a-native-20261213-3` | `F0698BBB...` | same stall at **5,650,130 B (46.01 %)**; no marker |
+
+The transfer stall is deterministic at ~5.65 MB for this receiver and is a
+deployment failure, not an application result. After the last run Sphaira was not
+closed cleanly; the black screen / `0xe0ce` capture failures that followed are
+that console state (owner clarification) and are **not** app-failure evidence.
+The console was returned to HOME, Sphaira left suspended, input cleared; the
+netloader is not currently in a verified ready state.
+
+**No game boot, frame, image or progression is claimed.** The runtime is
+**NOT PERFORMED**, blocked at NRO deployment. The ROM's presence on the SD card
+is also unverified (the app would report it in its first log line), so the
+smallest next action is a working >6 MB transfer path (or a documented FTP /
+file-browser fallback with a durable log), then one bounded run.
+
+### 12.10 Not performed / open
+
+* First original-game frame on hardware: **NOT PERFORMED** (deployment stall).
+* S2DEX sprite executor: open; the hook fails closed with the exact opcode.
+* CPU-visible RGBA5551 framebuffer write-back: open (Fast3D surface only).
+* N07 synthesis/PCM: deferred; audio is disabled for this run.
+* Level/overlay path: `objects.c` token conversion is staged and idempotent, but
+  no level has been executed.
+* `--whole-archive` link audit for the 785-member game archive: not performed.

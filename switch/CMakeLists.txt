@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SSSVRecompiledNX LANGUAGES C CXX)
+enable_language(ASM)
 
 # Platform identity. devkitPro's own platform module puts __SWITCH__ on the
 # compile line; this project's minimal module does not, and the legacy targets

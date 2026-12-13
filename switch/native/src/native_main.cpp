@@ -16,6 +16,8 @@
 #include <string.h>
 
 #include "platform.h"
+#include "gfx_bridge.h"
+#include "sssvnx_rom.h"
 
 #ifndef SSSVNX_BUILD_ID
 #define SSSVNX_BUILD_ID "m04a-native-bringup"
@@ -42,8 +44,15 @@ static int parse_int_arg(const char* value, int fallback) {
 extern "C" int sssv_native_game_boot(void) __attribute__((weak));
 extern "C" int sssv_native_game_run_frame(void) __attribute__((weak));
 extern "C" int sssv_native_game_frames(void) __attribute__((weak));
+extern "C" void sssv_native_game_report(void) __attribute__((weak));
 
 int main(int argc, char** argv) {
+    /* Live logging policy: the app owns the nxlink connection so the run
+       marker and result reach the host even when the app dies early. A missing
+       host is not fatal. */
+    socketInitializeDefault();
+    (void)nxlinkStdio();
+
     SssvNativeBootOptions options;
     memset(&options, 0, sizeof(options));
     options.route = "native-source";
@@ -54,6 +63,7 @@ int main(int argc, char** argv) {
     options.asset_dir = "sdmc:/switch/sssv/data";
     options.seconds = 5;
     int allow_platform_only = 0;
+    const char* run_id = "";
 
     for (int i = 1; i < argc; ++i) {
         if (strncmp(argv[i], "--seconds=", 10) == 0) {
@@ -62,12 +72,21 @@ int main(int argc, char** argv) {
             options.rom_path = argv[i] + 6;
         } else if (strncmp(argv[i], "--assets=", 9) == 0) {
             options.asset_dir = argv[i] + 9;
+        } else if (strncmp(argv[i], "--run-id=", 9) == 0) {
+            run_id = argv[i] + 9;
         } else if (strcmp(argv[i], "--platform-checkpoint") == 0) {
             /* Explicit opt-in: the image has no game linked, so a PASS only
                means the platform booted. Production runs must not set this. */
             allow_platform_only = 1;
         }
     }
+    if (run_id[0] != '\0') {
+        printf("RUN_ID=%s\n", run_id);
+        fflush(stdout);
+    }
+
+    sssv_native_rom_set_path(options.rom_path);
+    sssv_native_gfx_job_init();
 
     if (sssv_native_platform_init(&options) != 0) {
         return 1;
@@ -97,7 +116,15 @@ int main(int argc, char** argv) {
         if (sssv_native_game_boot() != 0) {
             rc = 1;
         } else {
-            for (int frame = 0; frame < options.seconds * 60; ++frame) {
+            if (run_id[0] != '\0') {
+                printf("HOLD_START=%s\n", run_id);
+                fflush(stdout);
+            }
+            /* The guest submits at most one graphics task per 60 Hz retrace.
+               Pumping at ~125 Hz halves the hand-off latency without changing
+               the guest's cadence. */
+            const int iterations = options.seconds * 125;
+            for (int frame = 0; frame < iterations; ++frame) {
                 if (sssv_native_game_run_frame == NULL) {
                     break;
                 }
@@ -105,7 +132,7 @@ int main(int argc, char** argv) {
                 if (sssv_native_game_run_frame() != 0) {
                     break;
                 }
-                svcSleepThread(16666666ULL); /* ~60 Hz pacing for the checkpoint */
+                svcSleepThread(8000000ULL);
             }
         }
     } else {
@@ -134,6 +161,12 @@ int main(int argc, char** argv) {
         fflush(stdout);
         rc = 1;
     }
+    if (has_game && sssv_native_game_report != NULL) {
+        sssv_native_game_report();
+    }
+    /* Stop the hand-off before destroying the renderer: a worker waiting for a
+       pending frame must not wait forever on a destroyed window. */
+    sssv_native_gfx_job_abort();
 
 #if defined(SSSVNX_WITH_LIBULTRASHIP)
     sssv_native_lus_shutdown();
@@ -142,6 +175,7 @@ int main(int argc, char** argv) {
     sssv_native_threads_shutdown();
 
     printf("SSSV_NATIVE_RESULT %s\n", rc == 0 ? "PASS" : "FAIL");
+    printf("RESULT: %s\n", rc == 0 ? "PASS" : "FAIL");
     fflush(stdout);
     sssv_native_platform_shutdown();
     return rc;

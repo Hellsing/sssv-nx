@@ -59,8 +59,9 @@ static volatile int g_schedulerFatal = 0;
 static u8 g_contChannels = 1;
 static int g_initialized = 0;
 
-/* Implemented by the native game glue when the renderer path is wired. */
-extern void sssv_native_gfx_submit_task(void* task) __attribute__((weak));
+/* Implemented by the native game glue when the renderer path is wired. Returns
+   0 only when the frame was consumed by the renderer. */
+extern int sssv_native_gfx_submit_task(void* task) __attribute__((weak));
 
 static void ensure_mq_lock(void) {
     if (!g_mqReady) {
@@ -236,23 +237,30 @@ static void scheduler_worker_thread(void* arg) {
             continue;
         }
         OSScTask* task = (OSScTask*)msg;
+        int status = -1;
         if (sssv_native_gfx_submit_task != NULL) {
-            sssv_native_gfx_submit_task(task);
-        } else {
+            status = sssv_native_gfx_submit_task(task);
+        } else if (!g_schedulerFatal) {
             /* No hook means no frame was produced. Never let this look like a
-               successful native run: keep the task retirement moving so the
-               guest does not deadlock, but fail the run at the top level. */
-            if (!g_schedulerFatal) {
-                g_schedulerFatal = 1;
-                printf("SSSV_NATIVE_FATAL gfx_hook_missing task_type=%d\n",
-                       (int)task->list.t.type);
-                fflush(stdout);
-            }
+               successful native run. */
+            g_schedulerFatal = 1;
+            printf("SSSV_NATIVE_FATAL gfx_hook_missing task_type=%d\n",
+                   (int)task->list.t.type);
+            fflush(stdout);
         }
         /* The task's msg is an OSScMsg with type OS_SC_DONE_MSG (2 in this
-           game's OSScMsg numbering). It must follow execution. */
-        if (task->msgQ != NULL && task->msg != NULL) {
-            osSendMesg(task->msgQ, task->msg, OS_MESG_NOBLOCK);
+           game's OSScMsg numbering). It must follow execution, and only a
+           consumed frame may retire the task: posting done after a failed
+           submission would advance the guest as if the frame existed. */
+        if (status == 0) {
+            if (task->msgQ != NULL && task->msg != NULL) {
+                osSendMesg(task->msgQ, task->msg, OS_MESG_NOBLOCK);
+            }
+        } else if (!g_schedulerFatal) {
+            g_schedulerFatal = 1;
+            printf("SSSV_NATIVE_FATAL gfx_task_failed status=%d type=%d\n",
+                   status, (int)task->list.t.type);
+            fflush(stdout);
         }
     }
 }

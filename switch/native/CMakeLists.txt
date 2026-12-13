@@ -82,6 +82,112 @@ function(sssvnx_stage_source out_var source)
 endfunction()
 
 # -----------------------------------------------------------------------------
+# N04: ROM layout symbols and image assets
+#
+# The game addresses cartridge data through absolute linker values
+# (`_fontsSegmentRomStart`, ...) and through `img_*` byte arrays. Both are
+# derived from the pinned Splat metadata and validated against the verified
+# US 1.0 image. The bytes stay in the build-owned stage; nothing is committed.
+# -----------------------------------------------------------------------------
+set(SSSVNX_ROM_PATH
+    "${CMAKE_CURRENT_LIST_DIR}/../../rom/SpaceStation Silicon Valley (USA).z64"
+    CACHE FILEPATH "Verified US 1.0 ROM (.z64)")
+set(SSSVNX_EXPECTED_ROM_XXH3 "912a068aadb0d0c5"
+    CACHE STRING "XXH3-64 of the verified US 1.0 ROM")
+set(SSSVNX_EXPECTED_ROM_SHA256
+    "B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473"
+    CACHE STRING "SHA-256 of the verified US 1.0 ROM (enforced at configure time)")
+set(SSSVNX_IMAGE_PYTHON
+    "${CMAKE_CURRENT_LIST_DIR}/../../out/native/tools/venv-splat310/Scripts/python.exe"
+    CACHE FILEPATH "Python interpreter with pypng for the decomp image_converter")
+
+if(SSSVNX_NATIVE_LINK_GAME)
+    if(NOT EXISTS "${SSSVNX_ROM_PATH}")
+        if(EXISTS "${SSSVNX_SSSV_SRC}/baserom.us.z64")
+            set(SSSVNX_ROM_PATH "${SSSVNX_SSSV_SRC}/baserom.us.z64")
+        else()
+            message(FATAL_ERROR
+                "SSSVNX_NATIVE_LINK_GAME=ON needs the verified US 1.0 ROM.\n"
+                "Set -DSSSVNX_ROM_PATH=<path>. Nothing ROM-derived is committed.")
+        endif()
+    endif()
+    if(NOT EXISTS "${SSSVNX_IMAGE_PYTHON}")
+        message(FATAL_ERROR
+            "image_converter.py needs a Python with pypng; ${SSSVNX_IMAGE_PYTHON} "
+            "does not exist. Run switch/native/tools/stage_game_data.py first or set "
+            "-DSSSVNX_IMAGE_PYTHON=<python.exe>.")
+    endif()
+    set(SSSVNX_ROM_STAGE_DIR "${SSSVNX_GAME_STAGE_DIR}/rom")
+    set(SSSVNX_ASSET_STAGE_DIR "${SSSVNX_GAME_STAGE_DIR}/assets")
+
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/gen_rom_segments.py"
+                --sssv "${SSSVNX_SSSV_SRC}"
+                --rom "${SSSVNX_ROM_PATH}"
+                --out-dir "${SSSVNX_ROM_STAGE_DIR}"
+                --expected-xxh3 "${SSSVNX_EXPECTED_ROM_XXH3}"
+                --expected-sha256 "${SSSVNX_EXPECTED_ROM_SHA256}"
+                --all-images
+        RESULT_VARIABLE _sssvnx_segments_rc
+        OUTPUT_VARIABLE _sssvnx_segments_out
+        ERROR_VARIABLE _sssvnx_segments_err
+    )
+    if(NOT _sssvnx_segments_rc EQUAL 0)
+        message(FATAL_ERROR "ROM segment generation failed (rc=${_sssvnx_segments_rc}):\n"
+            "${_sssvnx_segments_out}\n${_sssvnx_segments_err}")
+    endif()
+    string(STRIP "${_sssvnx_segments_out}" _sssvnx_segments_out)
+    message(STATUS "${_sssvnx_segments_out}")
+
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/gen_game_assets.py"
+                --table "${SSSVNX_ROM_STAGE_DIR}/rom_assets.json"
+                --rom "${SSSVNX_ROM_PATH}"
+                --sssv "${SSSVNX_SSSV_SRC}"
+                --out-dir "${SSSVNX_ASSET_STAGE_DIR}"
+                --python "${SSSVNX_IMAGE_PYTHON}"
+                --manifest "${SSSVNX_ASSET_STAGE_DIR}/assets.json"
+        RESULT_VARIABLE _sssvnx_assets_rc
+        OUTPUT_VARIABLE _sssvnx_assets_out
+        ERROR_VARIABLE _sssvnx_assets_err
+    )
+    if(NOT _sssvnx_assets_rc EQUAL 0)
+        message(FATAL_ERROR "game asset generation failed (rc=${_sssvnx_assets_rc}):\n"
+            "${_sssvnx_assets_out}\n${_sssvnx_assets_err}")
+    endif()
+    string(STRIP "${_sssvnx_assets_out}" _sssvnx_assets_out)
+    message(STATUS "${_sssvnx_assets_out}")
+
+    # Regenerate when the tools, metadata or ROM change. The .incbin paths are
+    # host-absolute, so a stage move still needs a reconfigure.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_rom_segments.py"
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_game_assets.py"
+        "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
+        "${SSSVNX_SSSV_SRC}/sssv.us.yaml"
+        "${SSSVNX_SSSV_SRC}/sssv.us.ld"
+        "${SSSVNX_SSSV_SRC}/symbol_addrs.us.txt"
+        "${SSSVNX_ROM_PATH}"
+    )
+endif()
+
+# The 12 patched translation units must come from the stage. The fallback in
+# sssvnx_stage_source is correct for untouched files; for these it would build
+# the unpatched pin silently.
+if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
+    foreach(_sssvnx_rel IN ITEMS
+            main_C770.c overlay2_78E970.c overlay1_6384F0.c
+            core/audiomgr.c main_7770.c sssv/init.c sssv/animinit.c
+            core/fontinit.c main_78F0.c core/dma.c core/thread6.c sssv/objects.c)
+        if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
+            message(FATAL_ERROR
+                "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "
+                "The build would silently compile the unpatched pinned file.")
+        endif()
+    endforeach()
+endif()
+
+# -----------------------------------------------------------------------------
 # Game source set
 #
 # 785 C files: 637 are generated data segments (they include ROM-derived
@@ -250,7 +356,7 @@ if(SSSVNX_NATIVE_LINK_GAME)
                 "N05 staging failed: ${src} still contains a non-constant "
                 "(u32)&symbol display-list initializer.")
         endif()
-        file(STRINGS "${src}" _tok REGEX "gs[A-Za-z0-9_]+\\(\\s*0x[0-9A-Fa-f]{8}u")
+        file(STRINGS "${src}" _tok REGEX "gs[A-Za-z0-9_]+\\([ \t]*0x[0-9A-Fa-f]{8}u")
         if(_tok)
             math(EXPR _sssvnx_token_files "${_sssvnx_token_files} + 1")
         endif()
@@ -298,6 +404,8 @@ add_library(sssvnx_libultra_compat STATIC
     src/libultra_compat.c
     src/libultra_native_extra.c
     src/gu_compat.c
+    src/rom_loader.c
+    src/gfx_bridge.c
 )
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
 target_compile_options(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_OPTIONS})
@@ -310,6 +418,7 @@ set_target_properties(sssvnx_libultra_compat PROPERTIES C_STANDARD 17 C_EXTENSIO
 target_include_directories(sssvnx_libultra_compat PRIVATE
     src
     "${SSSVNX_NATIVE_COMPAT_INCLUDE}"
+    "${SSSVNX_SSSV_SRC}/src.us/libultra/audio"
     "${DEVKITPRO}/libnx/include"
     "${DEVKITPRO}/portlibs/switch/include"
 )
@@ -321,6 +430,17 @@ target_compile_options(sssvnx_libultra_compat PRIVATE
     -idirafter "${SSSVNX_SSSV_SRC}/include"
 )
 target_link_libraries(sssvnx_libultra_compat PUBLIC nx)
+
+if(SSSVNX_NATIVE_LINK_GAME)
+    # Game-ABI-only stubs (AL boundary) and the OSScTask bridge need the game's
+    # SDK headers, so they live in this target.
+    target_sources(sssvnx_libultra_compat PRIVATE
+        src/al_stubs.c
+        src/sssv_native_gfx_task.c
+    )
+    target_include_directories(sssvnx_libultra_compat PRIVATE "${SSSVNX_ROM_STAGE_DIR}")
+    target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_HAVE_ROM_EXPECTED=1)
+endif()
 
 add_executable(sssvnx-native
     src/native_main.cpp
@@ -339,7 +459,13 @@ target_include_directories(sssvnx-native PRIVATE
 
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     target_sources(sssvnx-native PRIVATE
-        "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_static_tokens.c")
+        "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_static_tokens.c"
+        "${SSSVNX_ROM_STAGE_DIR}/sssvnx_rom_segments.s"
+        "${SSSVNX_ASSET_STAGE_DIR}/sssvnx_game_assets.s"
+        "${SSSVNX_ASSET_STAGE_DIR}/sssvnx_asset_symbols.c"
+        src/gfx_submit.cpp)
+    target_include_directories(sssvnx-native PRIVATE "${SSSVNX_ROM_STAGE_DIR}")
+    target_compile_definitions(sssvnx-native PRIVATE SSSVNX_HAVE_ROM_EXPECTED=1)
 endif()
 target_compile_definitions(sssvnx-native PRIVATE __SWITCH__)
 target_compile_options(sssvnx-native PRIVATE -O2 -g -Wall)
@@ -526,6 +652,11 @@ if(SSSVNX_NATIVE_LUS)
 endif()
 
 if(SSSVNX_NATIVE_LINK_GAME)
+    if(NOT SSSVNX_NATIVE_LUS)
+        message(FATAL_ERROR
+            "SSSVNX_NATIVE_LINK_GAME=ON needs the libultraship renderer "
+            "(SSSVNX_NATIVE_LUS=ON): the graphics submission hook is Fast3D.")
+    endif()
     target_link_libraries(sssvnx-native PRIVATE sssvnx_game)
     # Static-library resolution order: the game archive is after libultraship
     # and the compat archive, so both are named again after it. Otherwise a

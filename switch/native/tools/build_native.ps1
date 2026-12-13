@@ -34,6 +34,9 @@ param(
     [switch]$ProbeTools,
     [string]$Seed = '',
     [string]$Target = '',
+    [switch]$LinkGame,
+    [string]$RomPath = '',
+    [string]$ImagePython = '',
     [int]$Jobs = 0
 )
 
@@ -84,6 +87,11 @@ if ($ProbeTools) {
 }
 
 $buildPath = if ([System.IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $repo $BuildDir }
+$buildPath = [System.IO.Path]::GetFullPath($buildPath)
+$allowedRoot = [System.IO.Path]::GetFullPath((Join-Path $repo 'out'))
+if (-not $buildPath.StartsWith($allowedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "BuildDir must be inside $allowedRoot (got: $buildPath); refusing to create or delete outside the project out/ tree"
+}
 if ($Fresh -and (Test-Path $buildPath)) {
     Write-Host "removing build directory $buildPath"
     Remove-Item -Recurse -Force $buildPath
@@ -110,6 +118,11 @@ $configureArgs = @(
     '-DSSSVNX_NATIVE_LUS=ON'
 )
 if ($Seed) { $configureArgs += "-DSSSVNX_IMGUI_SEED=$Seed" }
+# Always state the mode: relying on a cached value makes the same command line
+# mean different things in different build directories.
+$configureArgs += "-DSSSVNX_NATIVE_LINK_GAME=$($(if ($LinkGame) { 'ON' } else { 'OFF' }))"
+if ($RomPath) { $configureArgs += "-DSSSVNX_ROM_PATH=$RomPath" }
+if ($ImagePython) { $configureArgs += "-DSSSVNX_IMAGE_PYTHON=$ImagePython" }
 
 if (-not $NoConfigure) {
     Write-Host "--- configure ---"

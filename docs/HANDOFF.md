@@ -12,87 +12,64 @@ Overwritten each handoff. Not a log.
 D-73**), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1).
 
 `mkst/sssv` `1ed404c` and `libultraship-nx` `90af8e5` are pinned out-of-tree and
-verified clean at configure time. The owner installed the Switch portlibs.
+verified clean at configure time. HEAD is `7e93247`; the tree is clean before
+this session's source changes.
 
 ## What this session established
 
-1. **N03 is complete on the host.** The regular native build now compiles and
-   links libultraship-nx (Context, Fast3D/deko3d, ControlDeck, SDL2 window,
-   audio, config/CVars, ImGui, uam + DKSH cache) together with
-   `switch/native/src/lus_platform.cpp`. Fresh configure from an empty
-   directory, then reconfigure and rebuild in the same directory, both pass:
-   `AUDIT phase=platform result=PASS`. Artifacts NRO `9F06CF11...`,
-   ELF `0E9CC200...` (`ELF64 DYN`, `Machine: AArch64`), map `385EE587...`.
-2. **ImGui patch failure root-caused.** Global `core.autocrlf=true` plus no
-   `.gitattributes` in libultraship-nx makes its patch CRLF (5145 B,
-   `9F3F01B0...`) while pinned ImGui `4806a192...` is LF; canonical blob is
-   5033 B `DBFC9D14...`. `git apply --check` and `--reverse --check` fail on all
-   four files; the LF blob applies. Fixed with `switch/native/tools/stage_imgui.py`
-   and `FETCHCONTENT_SOURCE_DIR_IMGUI`. **Both pins untouched.**
-3. **Toolchain environment is now explicit.** `switch/native/tools/build_native.ps1`
-   puts Git for Windows, VS CMake/Ninja and `C:\devkitPro\msys2\usr\bin` on the
-   configure/Ninja PATH. `sh`/`awk`/`grep` resolve to MSYS2 GNU tools; the
-   default PATH had none and an Embarcadero grep.
-4. **uam isolation verified:** 3578 private symbols renamed to `uamp_*`, the 3
-   public `uam::` symbols retained, 0 leaks.
-5. **Seven real build defects fixed** (see the record §11.4), including
-   `__SWITCH__` missing from the whole dependency subtree (which had compiled
-   libultraship's Switch port out), prism's non-PIC flags, and the
-   `osSetThreadPri` handle bug. Thread handles now close only after a bounded
-   completion wait.
-6. **N04 data pipeline is reproducible:**
-   `switch/native/tools/stage_game_data.py` verifies the ROM (XXH3-64
-   `912a068aadb0d0c5`), runs splat 0.40.1 + spimdisasm 1.40.3 twice with
-   `fixup_tlut.py`, produces 1,857 `.inc.c`, and leaves the pin tracked-clean.
+1. **N04/N05 data transform is done and measured.** `switch/native/tools/
+   stage_game_sources.py` stages a build-owned copy of the include tree, the
+   nine patched code files and all 637 generated data segments. Every
+   address-position symbol is replaced by its original 32-bit N64 token:
+   **2,181 replacements**, **637/637 data files compile for AArch64**, and
+   **0** `(u32)&symbol` initializers survive. The pin is unchanged.
+2. **The two address-model sites are resolved in the stage.**
+   `main_C770.c` takes `uintptr_t data_ptr`; `audiomgr.c` uses
+   `uintptr_t Sound.object` plus a collision-free literal namespace;
+   `overlay2_78E970.c` keeps the original `0x803B5750` token. `Mtx_t` is `s32`,
+   restoring the 64-byte `Mtx`.
+3. **The F3DEX -> `F3DGfx` translator exists and is host-proven.**
+   `gfx_translate.{h,cpp}` walks 8-byte GBI1 packets, resolves segmented,
+   absolute and dynamic tokens, recurses through `G_DL`, consumes the two
+   `gSPLoadUcodeEx` packets, and fails with list/offset/opcode/token/microcode
+   diagnostics. `gfx_token.c` interns full 64-bit host pointers. The host test
+   passes **39/39** checks.
+4. **The N06 scheduler boundary exists.** Blocking message queues, a 60 Hz
+   retrace thread, client queues, and a worker that posts done after the weak
+   `sssv_native_gfx_submit_task` hook. The host oracle passes **23/23** checks,
+   including four retraces with zero done and a delayed completion.
+5. **The regular link is source-complete and stops at exactly 169 symbols.**
+   `SSSVNX_NATIVE_LINK_GAME=ON` compiles every game/data/audio source and
+   reaches the final link. The unresolved set is 32 `img_*` assets, 56 AL
+   audio/synthesis symbols and 81 `*_SegmentRomStart/End` offsets. There are
+   **no** OS, gu, ucode or font-buffer symbols left.
 
-## The boundary that stops the game link
+## The exact boundary
 
-**579 of 637 data segments embed `(u32)&symbol` inside static `Gfx`
-initializers** (`gsSPDisplayList`, `gsSPVertex`, `gsDPLoadTextureBlock`, ...).
-On a 64-bit PIE that is not a constant, and the truncated host pointer is not
-the original N64 VRAM address. This is N05: the display-list address-token model
-plus translation to libultraship's `F3DGfx` stream and a segment table so
-`SegAddr` resolves. `-DSSSVNX_NATIVE_LINK_GAME=ON` measures the count at
-configure time and fails closed; `-DSSSVNX_NATIVE_DEFER_DL_DATA=ON` links the
-rest only to measure the undefined-symbol closure (not runnable).
+No ELF/NRO exists yet, so `AUDIT phase=native` is **NOT PERFORMED**. The link
+log is `out/native/build-n05/build-log10.txt`; the full record is
+[`m04a/native-source-route.md`](m04a/native-source-route.md) §12.
 
-After that: libultraship has **no N64 scheduler** (`osCreateScheduler`,
-`osScAddClient`, `osScGetCmdQ`, `osSpTaskStartGo`). The project stub returns an
-empty queue, so thread 6 has no retrace/work source. That is the second half of
-N05.
+Two runtime gaps remain after the link closes:
 
-## The two pointer-in-s32 sites (traced, not fixed)
+- `sssv_native_gfx_submit_task` is not implemented. The scheduler worker has a
+  valid mailbox but currently retires the task without translating/drawing it.
+- libultraship's `s2dexHandlers` has no `G_SPRITE2D_BASE`, `SCALEFLIP` or
+  `DRAW`. The title/menu/HUD path needs a project sprite2d executor.
 
-- `overlay2_78E970.c:17` `s32 D_803B5764_7C6E14[1] = {D_803B5750_7C6E00};` is a
-  32-bit N64 address token table; its only consumer
-  (`empty_8037D32C_78E9DC` at `overlay2_6A6500.c:260`) is an empty stub.
-- `overlay1_6384F0.c:970` `func_8013328C(0x2C23, ...)`: the first parameter
-  reaches `get_sound_by_object_and_id(s32)` and is compared with `Sound.object`
-  (`s32` at `structs.h:1080`). It is an opaque audio-source identity token,
-  never dereferenced.
-
-Both need an explicit token type applied to a disposable staged copy of the pin
-(the pinned checkout must stay clean). Do not paper over with casts.
+Do **not** call a 169-symbol image runnable. Do **not** fabricate an N04 asset
+or N07 synthesis claim.
 
 ## The one thing to know
 
 **The regular build is the native route, and the decomp is out-of-tree.**
 Do not commit game source, `.inc.c` files, assets, ROM data, saves or builds.
 `switch/native/pins.cmake` fails configure on a pin mismatch.
-`switch/native/tools/audit_link.py` fails the build if Recompile, RT64, plume,
-NVK or MIPS libultra code enters the native executable (its `nvk`/`rt64`/`plume`
-patterns are boundary-aware so deko3d's `NvKind` does not false-positive).
-
-**The Recompile evidence is the N06 oracle, not a fallback.** Baseline
-`7659E1FA...` shows four retraces and zero done messages before
-`func_8012A400` clears `D_80152EBC` with fc0 outstanding, then the wrap at
-79692 and no Level 1. Corrected `F738106C...` keeps the counter at 1 after the
-same drain and reaches Level 1 at 90005. The native frame design must exercise
-both the zero-done and real-completion cases. Nothing in this session changed
-that evidence.
-
-**Do not re-run patch `0007`, do not patch guest state, and do not retest
-`--perf-idle-work=off`.** RT64 idle work must stay enabled.
+`switch/native/tools/audit_link.py` is map-text only; on a failed link it has
+no map, so this session's evidence is the compiler/link log and the host tests.
+The Recompile evidence remains the N06 oracle: baseline `7659E1FA...` (four
+retraces, zero done, wrap at 79692) and corrected `F738106C...` (counter 1
+after the same drain, overlay 2 at 80300, Level 1 at 90005).
 
 ## Control-plane rules (unchanged)
 
@@ -100,18 +77,18 @@ that evidence.
   native nxlink, bounded watchdog, isolated save, netloader restore. No
   firmware, bootloader, NAND, sysmodule, clock or HIL-permission change. A new
   explicit stop is obeyed immediately.
-- **No HIL run was performed this session** because the regular build is not yet
-  a runnable game.
+- **No HIL run was performed this session** because there is no ELF/NRO.
 - B-only wake; never use HOME as a wake button. `0xe0ce` = capture unavailable,
   not sleep. Always `clear` input after failures.
 - No push, no release. Public source only (D-14).
 
 ## Immediate next action
 
-**One action:** implement N05's display-list address-token model: make the 579
-data segments carry the original N64 VRAM tokens (derived from their symbol
-names), translate the token stream to libultraship's `F3DGfx` at the
-Fast3dWindow/deko3d boundary, and set the segment table `SegAddr` needs. Then
-add the N64 scheduler so thread 6 can run. Full record:
-[`m04a/native-source-route.md`](m04a/native-source-route.md) §11; milestone:
+**One action:** close the 169-symbol boundary in this order: (1) generate the
+81 segment offsets from `sssv.us.yaml` + `symbol_addrs.us.txt` (or a decomp ROM
+map where a name is not derivable), (2) generate the 32 `img_*` arrays from the
+extracted `assets/`, (3) mute `initialise_audio` and add the minimum
+N07-deferred AL stubs. Then re-link and audit. Only after that, implement
+`sssv_native_gfx_submit_task` and the S2DEX executor. Full record:
+[`m04a/native-source-route.md`](m04a/native-source-route.md) §12; milestone:
 [`M04A`](milestones/M04A-native-source-route.md).

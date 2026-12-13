@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""Stage the pinned mkst/sssv tree for the native ARM64 build.
+
+This is the N04/N05 source transform. It never modifies the pinned checkout.
+
+What it does
+------------
+1. Verifies the pinned revision and that the checkout has no tracked changes.
+2. Copies the include tree (about 1 MB) into the build-owned stage directory and
+   applies the explicit native address-model changes to copies:
+     * structs.h          Sound.object becomes uintptr_t
+     * functions.us.h     submit_graphics_task data_ptr becomes uintptr_t;
+                          get_sound_by_object_and_id takes uintptr_t
+     * PR/os.h            OS_K0_TO_PHYSICAL no longer narrows a host pointer
+     * common.h           pulls in the project address-model header
+3. Copies and patches the nine code files that need a source-level change:
+     * main_C770.c        full-width data_ptr
+     * overlay2_78E970.c  original 32-bit address-token table
+     * overlay1_6384F0.c  collision-free sound identity literal
+     * audiomgr.c         sound identity is a full-width token
+     * main_7770.c        overlay code is linked, not DMA'd over a code buffer
+     * init.c / animinit.c / fontinit.c
+                          segment buffers are the linked arrays, not linker
+                          symbols the native link does not define
+4. Copies every generated data/*.c and replaces address-position symbol
+   operands with the original 32-bit N64 token. The pinned headers, the
+   extracted asset fragments and all Vtx/Mtx/texture arrays are untouched.
+5. Writes a manifest with the pin, hashes and counts.
+
+The transformed data files are still 8-byte N64 Gfx streams. They are not
+"fixed" by casting or by widening packets. gfx_translate.cpp converts them at
+the renderer boundary.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+
+ADDRESS_MACROS = {
+    # name: zero-based index of the address argument
+    "gsSPDisplayList": 0,
+    "gsSPBranchList": 0,
+    "gsSPVertex": 0,
+    "gsSPMatrix": 0,
+    "gsSPViewport": 0,
+    "gsSPForceMatrix": 0,
+    "gsSPLight": 0,
+    "gsDPSetTextureImage": 3,
+    "gsDPSetColorImage": 3,
+    "gsDPSetDepthImage": 0,
+    "gsSPSegment": 1,
+    "gsSPBgRectCopy": 0,
+    "gsSPBgRect1Cyc": 0,
+    "gsSPObjSprite": 0,
+    "gsSPObjRectangle": 0,
+    "gsSPObjRectangleR": 0,
+    "gsSPObjMatrix": 0,
+    "gsSPObjSubMatrix": 0,
+    "gsSPObjLoadTxtr": 0,
+    "gsSPObjLoadTxSprite": 0,
+    "gsSPObjLoadTxRect": 0,
+    "gsSPObjLoadTxRectR": 0,
+    # Composite load macros: the first argument is the texture/TLUT address.
+    "gsDPLoadTextureBlock": 0,
+    "gsDPLoadTextureBlockS": 0,
+    "_gsDPLoadTextureBlock": 0,
+    "_gsDPLoadTextureBlockTile": 0,
+    "gsDPLoadMultiBlock": 0,
+    "gsDPLoadMultiBlockS": 0,
+    "gsDPLoadTextureBlock_4b": 0,
+    "gsDPLoadTextureBlock_4bS": 0,
+    "gsDPLoadMultiBlock_4b": 0,
+    "gsDPLoadMultiBlock_4bS": 0,
+    "_gsDPLoadTextureBlock_4b": 0,
+    "gsDPLoadTextureTile": 0,
+    "gsDPLoadTextureTile_4b": 0,
+    "gsDPLoadMultiTile": 0,
+    "gsDPLoadMultiTile_4b": 0,
+    "gsDPLoadTLUT": 2,
+    "gsDPLoadTLUT_pal16": 1,
+    "gsDPLoadTLUT_pal256": 0,
+}
+
+SYMBOL_SUFFIX = re.compile(r"(?:^|_)D_([0-9A-Fa-f]{8})(?:_|$)")
+ANY_SUFFIX = re.compile(r"_([0-9A-Fa-f]{8})(?:_|$)")
+IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+GPU_TYPES = {"rgba16", "rgba32", "i4", "i8", "ia16", "ci4", "ci8"}
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().upper()
+
+
+def ensure(condition, message):
+    if not condition:
+        raise SystemExit("stage_game_sources: " + message)
+
+
+def token_from_symbol(name, symbols):
+    if name in symbols:
+        return symbols[name]
+    match = SYMBOL_SUFFIX.search(name)
+    if match:
+        return int(match.group(1), 16)
+    match = ANY_SUFFIX.search(name)
+    if match:
+        return int(match.group(1), 16)
+    return None
+
+
+def asset_symbols_from_yaml(path):
+    """Return {asset symbol: segmented/VRAM token} from splat's yaml.
+
+    Handles the subsegment list form `- [0xOFFSET, type, path, ...]` and the
+    dict form `- { name: path, start: 0x..., type: ... }`. Only entries inside a
+    code segment with a vram base are mapped.
+    """
+    result = {}
+    vram = None
+    start = None
+    in_segment = False
+    pending_dict = None
+
+    def add(asset_type, asset_path, offset):
+        if vram is None or start is None or offset is None:
+            return
+        token = vram + (offset - start)
+        base = asset_path.replace("/", "_")
+        if asset_type == "palette":
+            result.setdefault(base + "_pal", token)
+        elif asset_type in GPU_TYPES:
+            result.setdefault(base + "_" + asset_type + "__png", token)
+        elif asset_type == "rgba16_rnc":
+            result.setdefault(base + "_rgba16_rnc_rgba16__rnc", token)
+        elif asset_type == "rgba16_rnc.png":
+            result.setdefault(base + "_rgba16_rnc_rgba16__rnc", token)
+
+    for raw in open(path, encoding="utf-8", errors="replace"):
+        line = raw.rstrip("\n")
+        m = re.match(r"^  - name: (.+)$", line)
+        if m:
+            in_segment = True
+            vram = None
+            start = None
+            pending_dict = None
+            continue
+        m = re.match(r"^    vram: (0x[0-9A-Fa-f]+)", line)
+        if m and in_segment:
+            vram = int(m.group(1), 16)
+            continue
+        m = re.match(r"^    start: (0x[0-9A-Fa-f]+)", line)
+        if m and in_segment:
+            start = int(m.group(1), 16)
+            continue
+        m = re.match(r"^      - \[(0x[0-9A-Fa-f]+),\s*([^,\]]+)(?:,\s*([^,\]]+))?", line)
+        if m and in_segment:
+            offset = int(m.group(1), 16)
+            typ = m.group(2).strip()
+            asset = (m.group(3) or "").strip()
+            if asset.startswith("img/"):
+                add(typ, asset, offset)
+            continue
+        m = re.match(r"^      - \{\s*name:\s*([^,]+),", line)
+        if m and in_segment:
+            pending_dict = m.group(1).strip()
+            continue
+        if pending_dict:
+            m = re.match(r"^\s+start:\s*(0x[0-9A-Fa-f]+),", line)
+            if m:
+                offset = int(m.group(1), 16)
+                add("rgba16" if pending_dict.endswith("rgba16") else "", pending_dict, offset)
+            m = re.match(r"^\s+type:\s*([A-Za-z0-9_]+),", line)
+            if m:
+                # The dict form in this yaml puts name on the first line and
+                # start/type later. Re-evaluate with the collected type.
+                pass
+            if line.strip().startswith("}"):
+                pending_dict = None
+            continue
+    return result
+
+
+def split_args(text, open_index):
+    """Return ([(arg_text, start, end)], close_index) for a call at open_index."""
+    depth = 1
+    i = open_index + 1
+    start = i
+    args = []
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                args.append((text[start:i], start, i))
+                return args, i
+        elif ch == "," and depth == 1:
+            args.append((text[start:i], start, i))
+            start = i + 1
+        i += 1
+    return None, None
+
+
+def transform_data_file(text, symbols, assets, report):
+    """Replace address-position symbol operands with 32-bit N64 tokens."""
+    replacements = []
+    for match in re.finditer(r"\b(gs[A-Za-z0-9_]+)\s*\(", text):
+        macro = match.group(1)
+        if macro not in ADDRESS_MACROS:
+            continue
+        args, close = split_args(text, match.end() - 1)
+        if args is None:
+            continue
+        index = ADDRESS_MACROS[macro]
+        if index >= len(args):
+            continue
+        arg, arg_start, arg_end = args[index]
+        stripped = arg.strip()
+        if not IDENT.match(stripped):
+            if re.match(r"^0[xX][0-9A-Fa-f]+u?$", stripped):
+                continue
+            report["non_identifier"].append((macro, stripped))
+            continue
+        token = symbols.get(stripped)
+        if token is None:
+            token = assets.get(stripped)
+        if token is None:
+            token = token_from_symbol(stripped, symbols)
+        if token is None:
+            report["unresolved"].append((macro, stripped))
+            continue
+        # Preserve the leading/trailing whitespace of the argument.
+        leading = arg[: len(arg) - len(arg.lstrip())]
+        trailing = arg[len(arg.rstrip()):]
+        replacements.append((arg_start, arg_end, leading + "0x%08Xu" % token + trailing))
+        report["replacements"] += 1
+        report["tokens"][("%08X" % token)] = report["tokens"].get("%08X" % token, 0) + 1
+        if (token >> 24) >= 0x80:
+            report["static"].append((stripped, token))
+
+    for start, end, new in reversed(replacements):
+        text = text[:start] + new + text[end:]
+    return text
+
+
+def replace_once(text, old, new, label):
+    ensure(old in text, "expected text not found: " + label)
+    return text.replace(old, new, 1)
+
+
+def copy_tree(src, dst):
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sssv", required=True)
+    parser.add_argument("--stage", required=True)
+    parser.add_argument("--pin", required=True)
+    parser.add_argument("--repo", required=True)
+    args = parser.parse_args()
+
+    pin_file = os.path.join(args.sssv, ".git", "HEAD")
+    ensure(os.path.isdir(os.path.join(args.sssv, "src.us")), "not an mkst/sssv checkout")
+    ensure(os.path.isdir(os.path.join(args.repo, "switch", "native")), "not the SSSV-NX repo")
+
+    head = None
+    with open(os.path.join(args.sssv, ".git", "HEAD"), encoding="utf-8") as handle:
+        value = handle.read().strip()
+    if value.startswith("ref: "):
+        with open(os.path.join(args.sssv, ".git", value[5:]), encoding="utf-8") as handle:
+            head = handle.read().strip()
+    else:
+        head = value
+    ensure(head == args.pin, "pinned checkout is %s, expected %s" % (head, args.pin))
+
+    # The pin must be clean. `git diff --quiet` ignores untracked files because
+    # generated .inc.c files are intentionally untracked in the pin.
+    import subprocess
+    diff = subprocess.run(["git", "-C", args.sssv, "diff", "--ignore-cr-at-eol", "--quiet"])
+    ensure(diff.returncode == 0, "pinned checkout has tracked modifications")
+
+    stage = os.path.abspath(args.stage)
+    if os.path.isdir(stage):
+        shutil.rmtree(stage)
+    os.makedirs(os.path.join(stage, "include"), exist_ok=True)
+    os.makedirs(os.path.join(stage, "src.us"), exist_ok=True)
+
+    # --- include tree -------------------------------------------------------
+    copy_tree(os.path.join(args.sssv, "include"), os.path.join(stage, "include"))
+
+    with open(os.path.join(stage, "include", "structs.h"), encoding="utf-8") as handle:
+        structs = handle.read()
+    structs = replace_once(
+        structs,
+        "/* 0x28 */ s32 object; // ptr?",
+        "/* 0x28 */ uintptr_t object; // full-width opaque sound identity (N04)",
+        "Sound.object",
+    )
+    with open(os.path.join(stage, "include", "structs.h"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(structs)
+
+    with open(os.path.join(stage, "include", "functions.us.h"), encoding="utf-8") as handle:
+        functions = handle.read()
+    functions = replace_once(
+        functions,
+        "void submit_graphics_task(FrameContext *arg0, s32 data_ptr, s32 data_size, s8 type, s32 msg, s32 flags);",
+        "void submit_graphics_task(FrameContext *arg0, uintptr_t data_ptr, s32 data_size, s8 type, s32 msg, s32 flags);",
+        "submit_graphics_task prototype",
+    )
+    functions = replace_once(
+        functions,
+        "Sound *get_sound_by_object_and_id(s32 arg0, s16 id);",
+        "Sound *get_sound_by_object_and_id(uintptr_t arg0, s16 id);",
+        "get_sound_by_object_and_id prototype",
+    )
+    with open(os.path.join(stage, "include", "functions.us.h"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(functions)
+
+    # N64 Mtx is 64 bytes (s15.16). The SGI header types it as `long`, which is
+    # 128 bits... no, 64 bits on LP64, doubling every matrix and breaking
+    # gSPMatrix's sizeof(Mtx). Use the same fixed-width type as libultraship's
+    # F3DMtx.
+    gbi_path = os.path.join(stage, "include", "2.0I", "PR", "gbi.h")
+    with open(gbi_path, encoding="utf-8") as handle:
+        gbi = handle.read()
+    gbi = replace_once(gbi, "typedef long\tMtx_t[4][4];", "typedef s32\tMtx_t[4][4];", "Mtx_t width")
+    with open(gbi_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(gbi)
+
+    # The project address-model header is copied next to the game headers so
+    # quoted includes from common.h and the patched files find it.
+    for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h"):
+        src = os.path.join(args.repo, "switch", "native", "compat", name)
+        ensure(os.path.exists(src), "missing project header " + src)
+        shutil.copyfile(src, os.path.join(stage, "include", name))
+
+    with open(os.path.join(stage, "include", "common.h"), encoding="utf-8") as handle:
+        common = handle.read()
+    marker = '#include "states.h"'
+    ensure(marker in common, "common.h layout changed")
+    common = common.replace(marker, marker + '\n#include "sssvnx_address_model.h"', 1)
+    with open(os.path.join(stage, "include", "common.h"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(common)
+
+    # OS_K0_TO_PHYSICAL must preserve full width; the original macro subtracts
+    # 0x80000000 and narrows to u32 before the display-list macro sees it.
+    os_path = os.path.join(stage, "include", "2.0I", "PR", "os.h")
+    with open(os_path, encoding="utf-8") as handle:
+        os_h = handle.read()
+    ensure("#define\tOS_K0_TO_PHYSICAL(x)" in os_h or "#define OS_K0_TO_PHYSICAL(x)" in os_h,
+           "OS_K0_TO_PHYSICAL definition not found")
+    os_h += (
+        "\n/* SSSV-NX N04: keep the full host pointer and intern it as a 32-bit token. */\n"
+        "#include \"sssvnx_gfx_token.h\"\n"
+        "#undef OS_K0_TO_PHYSICAL\n"
+        "#define OS_K0_TO_PHYSICAL(x) ((u32)sssvnx_gfx_token_from_ptr((const void *)(x)))\n"
+        "#undef OS_PHYSICAL_TO_K0\n"
+        "#define OS_PHYSICAL_TO_K0(x) ((void *)(uintptr_t)(x))\n"
+    )
+    with open(os_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(os_h)
+
+    # --- code files ---------------------------------------------------------
+    code_dir = os.path.join(stage, "src.us")
+    os.makedirs(os.path.join(code_dir, "core"), exist_ok=True)
+
+    def stage_code(relative, patches):
+        src = os.path.join(args.sssv, "src.us", relative)
+        ensure(os.path.exists(src), "missing source " + src)
+        with open(src, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        for old, new, label in patches:
+            ensure(old in text, "expected text not found in %s: %s" % (relative, label))
+            text = text.replace(old, new)
+        dst = os.path.join(code_dir, relative)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        return dst
+
+    stage_code("main_C770.c", [
+        ("#include <ultra64.h>\n", "#include <ultra64.h>\n#include <stdint.h>\n", "stdint"),
+        (
+            "void submit_graphics_task(FrameContext *fc, s32 data_ptr, s32 data_size, s8 type, s32 msg, s32 flags) {",
+            "void submit_graphics_task(FrameContext *fc, uintptr_t data_ptr, s32 data_size, s8 type, s32 msg, s32 flags) {",
+            "data_ptr width",
+        ),
+    ])
+
+    stage_code("overlay2_78E970.c", [
+        (
+            "s32 D_803B5764_7C6E14[1] = {D_803B5750_7C6E00};",
+            "/* N04: the original 32-bit N64 address-token table. The symbol name\n"
+            "   D_803B5750_7C6E00 encodes the exact token; &symbol is not a constant\n"
+            "   on a 64-bit PIE and is not the original N64 operand either. Keep the\n"
+            "   original s32 declaration and the exact token bit pattern. */\n"
+            "s32 D_803B5764_7C6E14[1] = { (s32)0x803B5750u };",
+            "address-token table",
+        ),
+    ])
+
+    stage_code("overlay1_6384F0.c", [
+        (
+            "#include \"common.h\"\n",
+            "#include \"common.h\"\n#include \"sssvnx_address_model.h\"\n",
+            "address-model include",
+        ),
+        (
+            "func_8013328C(0x2C23, 0x9F, 0x40, 1.0f, (D_8029A014_63D6B4 * 100) + 0x1000, 0);",
+            "func_8013328C((void *)SSSVNX_SOUND_LITERAL(0x2C23), 0x9F, 0x40, 1.0f, (D_8029A014_63D6B4 * 100) + 0x1000, 0);",
+            "sound literal identity",
+        ),
+    ])
+
+    stage_code("core/audiomgr.c", [
+        (
+            "#include \"simple.h\"\n",
+            "#include \"simple.h\"\n#include \"sssvnx_address_model.h\"\n",
+            "address-model include",
+        ),
+        (
+            "Sound *get_sound_by_object_and_id(s32 arg0, s16 id) {",
+            "Sound *get_sound_by_object_and_id(uintptr_t arg0, s16 id) {",
+            "sound lookup width",
+        ),
+        (
+            "snd = get_sound_by_object_and_id(object, id);",
+            "snd = get_sound_by_object_and_id((uintptr_t)object, id);",
+            "sound lookup call",
+        ),
+        (
+            "newSnd.object = object;",
+            "newSnd.object = (uintptr_t)object;",
+            "sound identity store",
+        ),
+        (
+            "snd->sndID, snd->object, snd->counter",
+            "snd->sndID, (void *)snd->object, snd->counter",
+            "sound identity log",
+        ),
+    ])
+
+    # Overlay code is linked into the native image. The original DMA copy puts
+    # it in a code buffer that the native link does not use; keep the call and
+    # its ordering, drop only the copy.
+    stage_code("main_7770.c", [
+        (
+            "void load_overlay(u8 id) {\n    s32 pad UNUSED;\n\n    stop_all_sounds();",
+            "void load_overlay(u8 id) {\n    (void)id;\n    stop_all_sounds();\n\n#if 0\n    /* Native route: overlay code is linked at its final host address. */",
+            "overlay stub open",
+        ),
+        (
+            "#ifdef __sgi\n    if ((!pad) && (!pad)) {};\n#endif\n}",
+            "#endif\n    osSyncPrintf(\"SSSV_NATIVE overlay=%u linked=native\\n\", id);\n}",
+            "overlay stub close",
+        ),
+    ])
+
+    # Segment buffers: the native link owns real arrays; the decomp's linker
+    # symbols are not defined by the libnx link script.
+    stage_code("sssv/init.c", [
+        (
+            "#include \"common.h\"\n",
+            "#include \"common.h\"\n\nextern u8 gfxdlist[320000];\n",
+            "buffer extern",
+        ),
+        (
+            "SSSV_ASSERT(len < (_gfxdlistSegmentEnd - _gfxdlistSegmentStart), \"../src/init.c\", 93);\n    gSegment1Base = _gfxdlistSegmentStart;",
+            "SSSV_ASSERT(len <= sizeof(gfxdlist), \"../src/init.c\", 93);\n    gSegment1Base = gfxdlist;",
+            "segment1 buffer",
+        ),
+    ])
+
+    stage_code("sssv/animinit.c", [
+        (
+            "#include \"common.h\"\n",
+            "#include \"common.h\"\n\nextern u8 gfxanim[95520];\nextern u8 gfxspecific[16000];\n",
+            "buffer externs",
+        ),
+        (
+            "_gfxanimSegmentEnd - _gfxanimSegmentStart",
+            "(gfxanim + sizeof(gfxanim)) - gfxanim",
+            "gfxanim size",
+        ),
+        (
+            "_gfxspecificSegmentEnd - _gfxspecificSegmentStart",
+            "(gfxspecific + sizeof(gfxspecific)) - gfxspecific",
+            "gfxspecific size",
+        ),
+        ("_gfxanimSegmentStart", "gfxanim", "gfxanim start"),
+        ("_gfxspecificSegmentStart", "gfxspecific", "gfxspecific start"),
+    ])
+
+    stage_code("core/fontinit.c", [
+        (
+            "#include \"common.h\"\n",
+            "#include \"common.h\"\n\nextern u8 fontbuffer[57008];\n",
+            "fontbuffer extern",
+        ),
+        (
+            "_fontbufferSegmentEnd - _fontbufferSegmentStart",
+            "(fontbuffer + sizeof(fontbuffer)) - fontbuffer",
+            "fontbuffer size",
+        ),
+        ("_fontbufferSegmentStart", "fontbuffer", "fontbuffer start"),
+    ])
+
+    stage_code("main_78F0.c", [
+        (
+            "#include \"common.h\"\n",
+            "#include \"common.h\"\n\nextern u8 fontbuffer[57008];\n",
+            "fontbuffer extern",
+        ),
+        ("_fontbufferSegmentStart", "fontbuffer", "fontbuffer start"),
+    ])
+
+    # --- generated data -----------------------------------------------------
+    symbols = {}
+    with open(os.path.join(args.sssv, "symbol_addrs.us.txt"), encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            match = re.match(r"\s*([A-Za-z_]\w*)\s*=\s*(0x[0-9A-Fa-f]+)", line)
+            if match:
+                symbols[match.group(1)] = int(match.group(2), 16)
+    assets = asset_symbols_from_yaml(os.path.join(args.sssv, "sssv.us.yaml"))
+
+    data_src = os.path.join(args.sssv, "src.us", "data")
+    data_dst = os.path.join(code_dir, "data")
+    os.makedirs(data_dst, exist_ok=True)
+    report = {"files": 0, "replacements": 0, "non_identifier": [], "unresolved": [], "tokens": {}, "static": []}
+    # overlay1 also owns static Gfx arrays (gIntroRevealQuadDl, D_80299F38_...).
+    # Their address operands are host-pointer symbols in a static initializer,
+    # so they get the same token transform as the generated data segments.
+    overlay1_path = os.path.join(code_dir, "overlay1_6384F0.c")
+    with open(overlay1_path, encoding="utf-8", errors="replace") as handle:
+        overlay1 = handle.read()
+    overlay1 = transform_data_file(overlay1, symbols, assets, report)
+    with open(overlay1_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(overlay1)
+
+    data_files = sorted(f for f in os.listdir(data_src) if f.endswith(".c"))
+    for name in data_files:
+        src_path = os.path.join(data_src, name)
+        with open(src_path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        text = transform_data_file(text, symbols, assets, report)
+        with open(os.path.join(data_dst, name), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        report["files"] += 1
+
+    ensure(not report["unresolved"],
+           "unresolved address symbols: %s" % report["unresolved"][:10])
+    ensure(not report["non_identifier"],
+           "non-identifier address operands: %s" % report["non_identifier"][:10])
+
+    # Absolute 0x80xxxxxx operands point at linked host objects, not at a
+    # segment bank. Emit the range table so the runtime registry can resolve
+    # them without assuming a VRAM mapping.
+    static_pairs = {}
+    for symbol, token in report["static"]:
+        static_pairs[token] = symbol
+    ordered = sorted(static_pairs.items())
+    static_lines = [
+        "/* Generated by stage_game_sources.py. Do not edit. */",
+        "#include \"sssvnx_gfx_token.h\"",
+        "",
+    ]
+    for token, symbol in ordered:
+        static_lines.append("extern unsigned char %s[];" % symbol)
+    static_lines.append("")
+    static_lines.append("void sssvnx_register_static_symbols(void) {")
+    for index, (token, symbol) in enumerate(ordered):
+        if index + 1 < len(ordered):
+            span = max(1, min(ordered[index + 1][0] - token, 0x10000))
+        else:
+            span = 0x1000
+        static_lines.append(
+            "    sssvnx_gfx_register_static(0x%08Xu, %s, 0x%Xu);" % (token, symbol, span)
+        )
+    static_lines.append("}")
+    static_lines.append("")
+    static_dir = os.path.join(stage, "src")
+    os.makedirs(static_dir, exist_ok=True)
+    with open(os.path.join(static_dir, "sssvnx_static_tokens.c"),
+              "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(static_lines))
+
+    manifest = {
+        "pin": head,
+        "stage": stage,
+        "data_files": report["files"],
+        "address_replacements": report["replacements"],
+        "static_ranges": len(ordered),
+        "tokens": report["tokens"],
+        "include_files": sum(len(files) for _, _, files in os.walk(os.path.join(stage, "include"))),
+        "code_files": [
+            "src.us/main_C770.c",
+            "src.us/overlay2_78E970.c",
+            "src.us/overlay1_6384F0.c",
+            "src.us/core/audiomgr.c",
+            "src.us/main_7770.c",
+            "src.us/sssv/init.c",
+            "src.us/sssv/animinit.c",
+            "src.us/core/fontinit.c",
+            "src.us/main_78F0.c",
+        ],
+    }
+    with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+
+    print("SSSV_NATIVE_STAGE pin=%s data_files=%d replacements=%d include_files=%d"
+          % (head, report["files"], report["replacements"], manifest["include_files"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

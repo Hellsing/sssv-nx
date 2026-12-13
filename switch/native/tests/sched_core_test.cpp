@@ -1,0 +1,87 @@
+/*
+ * Host proof of the N06 scheduler accounting against the frozen Recompile
+ * oracle: four retraces, zero done messages, fc0 outstanding, then a delayed
+ * legitimate completion. The test fails if a task is retired twice, if the
+ * counter wraps, or if the transition drain zeroes a live frame.
+ */
+
+#include "../src/sched_core.h"
+
+#include <cstdio>
+
+namespace {
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(bool condition, const char* what) {
+    ++g_checks;
+    if (!condition) {
+        ++g_failures;
+        std::printf("FAIL: %s\n", what);
+    }
+}
+}  // namespace
+
+int main() {
+    SssvSchedCore core;
+    sssv_sched_core_init(&core);
+
+    // Baseline shape: fc0 is submitted and stays outstanding.
+    sssv_sched_core_submit(&core);
+    Check(core.inflight == 1, "fc0 is in flight after submit");
+    Check(core.guest_counter == 1, "D_80152EBC is 1 after submit");
+
+    // Four retraces and zero done messages (the frozen oracle's drain shape).
+    for (int i = 0; i < 4; ++i) {
+        sssv_sched_core_retrace(&core);
+    }
+    Check(core.retraces == 4, "four retraces were posted");
+    Check(core.completions == 0, "no completion was posted");
+    Check(core.inflight == 1, "fc0 is still in flight after four retraces");
+    Check(core.guest_counter == 1, "the drain has not yet consumed anything");
+
+    uint32_t retraces = 0;
+    uint32_t dones = 0;
+    sssv_sched_core_transition_drain(&core, 4, &retraces, &dones);
+    Check(retraces == 4 && dones == 0, "drain consumed four retraces and no done");
+    Check(core.guest_counter == 1,
+          "corrected drain keeps D_80152EBC at 1 with fc0 outstanding");
+    Check(core.inflight == 1, "the drain did not retire fc0");
+
+    // Delayed legitimate completion, then the normal thread6 case-2 receive.
+    sssv_sched_core_complete(&core);
+    Check(core.completions == 1, "one completion was posted");
+    Check(core.inflight == 0, "fc0 is retired once");
+    Check(core.guest_counter == 1,
+          "the counter is decremented on receipt, not on the post");
+    sssv_sched_core_receive_done(&core);
+    Check(core.guest_counter == 0, "receipt decrements D_80152EBC exactly once");
+
+    // A duplicate completion must be visible and must not underflow.
+    sssv_sched_core_complete(&core);
+    Check(core.retired_twice == 1, "duplicate done is recorded");
+    Check(core.guest_counter == 0, "duplicate done does not wrap the counter");
+    Check(core.underflow == 0, "no underflow occurred");
+
+    // Two frames may overlap; both retire once in order.
+    sssv_sched_core_submit(&core);
+    sssv_sched_core_submit(&core);
+    Check(core.guest_counter == 2, "two overlapping frames give counter 2");
+    Check(core.max_inflight == 2, "max in-flight tracks two frames");
+    sssv_sched_core_complete(&core);
+    sssv_sched_core_receive_done(&core);
+    Check(core.guest_counter == 1, "first overlapping frame retires");
+    sssv_sched_core_complete(&core);
+    sssv_sched_core_receive_done(&core);
+    Check(core.guest_counter == 0, "second overlapping frame retires");
+    Check(core.inflight == 0, "no frame remains in flight");
+
+    // A done message before any submit is rejected.
+    sssv_sched_core_complete(&core);
+    Check(core.retired_twice == 2, "done with no submit is recorded");
+    Check(core.guest_counter == 0, "done with no submit does not decrement");
+
+    std::printf("RESULT: %s checks=%d failures=%d\n",
+                g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

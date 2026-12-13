@@ -36,9 +36,9 @@ records stay valid for their artifact.
 | N01 | Pins, licence audit, reference checkpoint, governance | - | **DONE (host)** |
 | N02 | `NintendoSwitch` toolchain, native build target, fresh-dir build, link audit | N01 | **DONE (host, platform image)** |
 | N03 | libultraship-nx platform boot (Context, lifecycle/window, Fast3D/deko3d, ControlDeck, audio, config/CVars, shader cache, file APIs, ImGui, ResourceManager) | N02 + `switch-sdl2` | **DONE (host)** - builds and links; console run NOT PERFORMED |
-| N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; 579/637 DL data segments are the N05 boundary |
-| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | `PENDING` |
-| N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | `PENDING` |
+| N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; token transform and two address-model sites done on the host; asset/ROM closure remains |
+| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - token model, translator and host proof done; runtime renderer hook and S2D executor remain |
+| N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - scheduler boundary and accounting oracle done on the host; mailbox/renderer completion path remains |
 | N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` |
 | N08 | Bounded hardware verification and evidence freeze | N03-N07 | `PENDING` |
 
@@ -204,3 +204,144 @@ run ID, raw logs, scene, fixture, acceptance evidence, `APP_EXIT` and cleanup.
 | `switch-sdl2` version changes libultraship behaviour | Pin dkp package versions in deps.lock; re-run the audit | Build log |
 | Fast3D cannot consume F3DEX 1 opcodes | Verify per-command; translate at the producer or configure `GBI_UCODE` | Per-command coverage |
 | Audio synthesis has no source | Locate a compatible source-backed synth; otherwise record the blocker | Audio capture |
+
+---
+
+## N04/N05/N06 host progress (2026-12-13, session 3)
+
+Baseline HEAD `7e93247`, clean. Pins re-verified: `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, both tracked-clean.
+
+### What was implemented
+
+**Staged source transform (N04).** `switch/native/tools/stage_game_sources.py`
+copies the pinned include tree and the transform targets into a build-owned
+tree. It does not modify the pin. Measured:
+
+```
+SSSV_NATIVE_STAGE pin=1ed404c... data_files=637 replacements=2181 include_files=75
+```
+
+- 637/637 generated data segments compile for AArch64 after every
+  address-position symbol is replaced with its original 32-bit token. The
+  previous failure was 579/637; it is gone.
+- The 2,180 tokenized operands are the 2,173 direct list operands plus seven
+  composite `gsDPLoad*` operands. No `(u32)&symbol` survives in an address
+  position (configure-time check fails closed if one does).
+- Nine code files are staged and patched:
+  `main_C770.c` (full-width `uintptr_t data_ptr`), `overlay2_78E970.c`
+  (original `0x803B5750` token table), `overlay1_6384F0.c` (sound literal
+  namespace plus its static Gfx arrays), `core/audiomgr.c`
+  (`Sound.object` is `uintptr_t`, lookup takes `uintptr_t`), `main_7770.c`
+  (overlay code is linked, not DMA'd over a code buffer), `sssv/init.c`,
+  `sssv/animinit.c`, `core/fontinit.c`, `main_78F0.c` (segment buffers are the
+  linked arrays).
+- `2.0I/PR/gbi.h` is staged with `Mtx_t` changed from `long` to `s32`. On LP64
+  the original type doubles `Mtx` to 128 bytes and breaks `gSPMatrix`'s
+  `sizeof(Mtx)` and every extracted matrix.
+- All 9 staged code files pass the AArch64 syntax check.
+
+**Address contract (N05).** `switch/native/src/gfx_translate.{h,cpp}` converts
+8-byte N64 GBI1 packets to 16-byte `F3DGfx` packets. It resolves segmented
+tokens through the stream's own `G_MW_SEGMENT` state, absolute `0x80xxxxxx`
+tokens through the registry, and dynamic tokens through the project registry;
+it recurses through `G_DL`, guards cycles/depth, preserves scalar words
+exactly, consumes the two `gSPLoadUcodeEx` packets, and logs the list pointer,
+packet offset, opcode, token and microcode on failure. The game's GBI is
+verified against `libultraship-nx/include/fast/f3dex.h`: `G_MTX=1`, `G_VTX=4`,
+`G_DL=6`, `G_ENDDL=0xB8`, `G_TRI2=0xB1`; the architect's `F3DEX_GBI_2`
+concern does not apply to this compile.
+
+`switch/native/src/gfx_token.c` interns full 64-bit host pointers as
+`0x10000000`-range tokens and resolves static absolute ranges. Runtime macros
+in `compat/sssvnx_gbi_compat.h` tokenize only address positions
+(`G_DL/G_VTX/G_MTX/G_MOVEMEM/G_SPRITE2D_BASE/G_SET*IMG`, segment moveword,
+ucode loads); scalars and `G_POPMTX` stay numeric. `OS_K0_TO_PHYSICAL` is
+overridden before it can narrow a pointer.
+
+**Scheduler boundary (N06).** `libultra_compat.c` now provides blocking
+`osCreateMesgQueue/osSendMesg/osRecvMesg/osJamMesg/osSetEventMesg`, a 60 Hz
+retrace thread, a client queue table (`osScAddClient`, max 8), and a graphics
+worker that receives `OSScTask` from `osScGetCmdQ`, calls the weak
+`sssv_native_gfx_submit_task` hook, then posts `task->msg` to `task->msgQ`.
+The two libultraship implementations with the wrong contract are renamed to
+`lus_*` on that target. The worker posts done only after the hook returns.
+`libultra_native_extra.c` supplies `osViModeTable`, `osTvType`, the ucode
+identifier arrays, the ROM-file PI DMA path, and the small missing OS calls.
+`gu_compat.c` supplies the source-backed gu math. The full link now has no
+undefined OS, gu, ucode or font-buffer symbol.
+
+### Measured host proofs
+
+```
+gfx_translate_test  RESULT: PASS checks=39 failures=0
+sched_core_test     RESULT: PASS checks=23 failures=0
+staged data         637/637 compile (AArch64 -fsyntax-only)
+staged code         9/9 compile (AArch64 -fsyntax-only)
+```
+
+The scheduler test exercises the frozen N06 shape: submit fc0, four retraces
+with zero done messages, `func_8012A400` drains four retraces without zeroing a
+live frame, then a delayed legitimate completion; a duplicate done is recorded
+and never wraps the counter. The translator test covers a static nested list,
+the same token in two banks, an in-list rebind, a 0x80 token, exact scalar byte
+order, a full 64-bit native reference, unbound segment, unclassified ucode,
+S2DEX switch, nested cycle, and child rebind persistence.
+
+### The exact link boundary
+
+`cmake --build out/native/build-n05` compiles every game/data/audio source and
+reaches the final link. The remaining undefined set is **169 unique symbols**:
+
+| Category | Unique |
+|---|---|
+| `img_*` extracted image assets | 32 |
+| AL audio/synthesis (`al*`, `__vs*`, `__seqp*`, ...) | 56 |
+| `*_SegmentRomStart/End` ROM offsets | 81 |
+| anything else | **0** |
+
+This is a clean boundary, not a cast or a dropped segment. It is N04 asset
+staging (images and ROM layout) plus N07 audio synthesis. The link does not
+produce an ELF/NRO, so no `AUDIT phase=native` result is claimed.
+
+### Not performed
+
+- No `sssv_native_gfx_submit_task` implementation yet. The worker has a valid
+  mailbox and done ordering, but it does not translate/draw a task, so the
+  scheduler test is a core proof, not a rendered frame.
+- No S2DEX executor. libultraship's `s2dexHandlers` lacks
+  `G_SPRITE2D_BASE/SCALEFLIP/DRAW`; the title/menu/HUD path is not renderable
+  through Fast3D yet.
+- No host window or console run. No HIL run; the image has no ELF/NRO.
+- No N04 asset/ROM closure and no N07 audio.
+
+### Next action
+
+Close the 169-symbol boundary in this order: (1) generate the 81 segment
+offsets from `sssv.us.yaml` + `symbol_addrs.us.txt` (or a decomp ROM map when a
+name is not derivable), (2) generate the 32 image arrays from the extracted
+`assets/` in their declared formats, (3) mute `initialise_audio` and add the
+minimum N07-deferred AL stubs, then re-link and audit. After the link is clean,
+implement the graphics mailbox hook and the S2DEX executor before any hardware
+run. The work must stay in the build-owned stage; the pin stays clean.
+
+**Platform regression with staging on.** A fresh platform build
+(`out/native/build-platform-n05`, `LINK_GAME=OFF`) completed 632 steps with 0
+errors: `AUDIT phase=platform result=PASS`, map 14,050,738 B. Artifacts NRO
+`7F3D2D44...0746`, ELF `935BD87E...70FE`, map `5A642721...3E56`. The staged
+static-token table is guarded by `LINK_GAME=ON`, so the N03 image does not pull
+the game symbols. This is the N03 regression check; it is not a game image.
+
+**Static 0x80 table.** `stage_game_sources.py` also emits
+`out/native/staged/sssv/src/sssvnx_static_tokens.c` from the 60 absolute
+`0x80xxxxxx` operands found in the data and overlay1. `game_glue.cpp` registers
+the ranges before `func_80125950`; the table is built only when
+`SSSVNX_NATIVE_LINK_GAME=ON`.
+
+**Byte-order caveat for the next link step.** `osPiStartDma` currently copies
+the ROM bytes unchanged. The ROM is big-endian; a bank consumed by the
+translator must be byte-correct per data type (32-bit Gfx/Mtx, 16-bit Vtx and
+textures, bytewise CI4/CI8) or assembled from the staged host-endian arrays.
+This is not yet done, so a ROM-backed bank must not be called renderable. The
+staged static arrays are host-endian and are the safer first source.

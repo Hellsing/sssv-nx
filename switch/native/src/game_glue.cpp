@@ -27,9 +27,14 @@
 extern "C" {
 /* main_1050.c */
 void func_80125950(int arg0);
+/* staged static-token table and registry */
+void sssvnx_gfx_token_init(void);
+void sssvnx_register_static_symbols(void);
 }
 
 extern "C" int sssv_native_game_boot(void) {
+    sssvnx_gfx_token_init();
+    sssvnx_register_static_symbols();
     sssv_native_platform_log("SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native", nullptr);
     func_80125950(0);
     return 0;

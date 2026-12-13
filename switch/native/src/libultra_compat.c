@@ -24,8 +24,12 @@
 #include <PR/ultralog.h>
 
 #include "platform.h"
+#include "sssvnx_gfx_token.h"
 
 #define SSSVNX_MAX_THREADS 16
+#define SSSVNX_MAX_CLIENTS 8
+
+static int map_priority(OSPri p);
 
 typedef struct {
     OSThread* thread;
@@ -39,12 +43,36 @@ static Mutex g_threadMutex;
 static int g_threadMutexReady = 0;
 static OSMesgQueue g_schedulerCmdQ;
 static OSMesg g_schedulerCmdMessages[8];
+static OSMesgQueue* g_clientQueues[SSSVNX_MAX_CLIENTS];
+static int g_clientCount = 0;
+static OSScMsg g_retraceMsg;
+static OSMesgQueue* g_eventQueues[OS_NUM_EVENTS];
+static OSMesg g_eventMessages[OS_NUM_EVENTS];
+static Mutex g_mqMutex;
+static CondVar g_mqCond;
+static int g_mqReady = 0;
+static Thread g_retraceThread;
+static Thread g_workerThread;
+static int g_schedulerStarted = 0;
+static volatile int g_schedulerStop = 0;
 static u8 g_contChannels = 1;
 static int g_initialized = 0;
+
+/* Implemented by the native game glue when the renderer path is wired. */
+extern void sssv_native_gfx_submit_task(void* task) __attribute__((weak));
+
+static void ensure_mq_lock(void) {
+    if (!g_mqReady) {
+        mutexInit(&g_mqMutex);
+        condvarInit(&g_mqCond);
+        g_mqReady = 1;
+    }
+}
 
 void osInitialize(void) {
     if (!g_initialized) {
         g_initialized = 1;
+        ensure_mq_lock();
         printf("SSSV_NATIVE_LIBULTRA osInitialize\n");
         fflush(stdout);
     }
@@ -59,13 +87,10 @@ void osSyncPrintf(const char* fmt, ...) {
 }
 
 u32 osVirtualToPhysical(void* addr) {
-    uintptr_t value = (uintptr_t)addr;
-    if (value > 0xFFFFFFFFu) {
-        printf("SSSV_NATIVE_FATAL pointer_width addr=%p exceeds the 32-bit N64 address space\n", addr);
-        fflush(stdout);
-        appletExit();
-    }
-    return (u32)value;
+    /* N05: a game-visible 32-bit address is a token, never a truncated host
+       pointer. osVirtualToPhysical is known to receive a host pointer, so it
+       uses the exact interning path even for a value that looks like a token. */
+    return sssvnx_gfx_token_from_ptr_exact(addr);
 }
 
 s32 osContSetCh(u8 ch) {
@@ -87,34 +112,184 @@ void osLogEvent(OSLog* log, s16 code, s16 numArgs, ...) {
 }
 
 s32 osPfsInit(OSMesgQueue* mq, OSPfs* pfs, int channel) {
-    /* No Controller Pak is present. SSSV probes and takes its fallback path;
-       this must never claim a pak exists. */
     (void)mq;
     (void)pfs;
     (void)channel;
     return -1;
 }
 
+/* ------------------------------------------------------------------------- */
+/* N64 message queues with the blocking semantics the game requires.          */
+/* The pinned libultraship copy returns -1 instead of blocking; these symbols  */
+/* are renamed in that target so exactly one implementation exists.          */
+/* ------------------------------------------------------------------------- */
+
+void osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msgBuf, s32 count) {
+    mq->msgCount = count;
+    mq->validCount = 0;
+    mq->first = 0;
+    mq->msg = msgBuf;
+}
+
+s32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {
+    ensure_mq_lock();
+    mutexLock(&g_mqMutex);
+    while (mq->validCount >= mq->msgCount) {
+        if (flag == OS_MESG_NOBLOCK) {
+            mutexUnlock(&g_mqMutex);
+            return -1;
+        }
+        condvarWait(&g_mqCond, &g_mqMutex);
+    }
+    const s32 index = (mq->first + mq->validCount) % mq->msgCount;
+    mq->msg[index] = msg;
+    ++mq->validCount;
+    condvarWakeAll(&g_mqCond);
+    mutexUnlock(&g_mqMutex);
+    return 0;
+}
+
+s32 osJamMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {
+    ensure_mq_lock();
+    mutexLock(&g_mqMutex);
+    while (mq->validCount >= mq->msgCount) {
+        if (flag == OS_MESG_NOBLOCK) {
+            mutexUnlock(&g_mqMutex);
+            return -1;
+        }
+        condvarWait(&g_mqCond, &g_mqMutex);
+    }
+    mq->first = (mq->first + mq->msgCount - 1) % mq->msgCount;
+    mq->msg[mq->first] = msg;
+    ++mq->validCount;
+    condvarWakeAll(&g_mqCond);
+    mutexUnlock(&g_mqMutex);
+    return 0;
+}
+
+s32 osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flag) {
+    ensure_mq_lock();
+    mutexLock(&g_mqMutex);
+    while (mq->validCount == 0) {
+        if (flag == OS_MESG_NOBLOCK) {
+            mutexUnlock(&g_mqMutex);
+            return -1;
+        }
+        condvarWait(&g_mqCond, &g_mqMutex);
+    }
+    if (msg != NULL) {
+        *msg = mq->msg[mq->first];
+    }
+    mq->first = (mq->first + 1) % mq->msgCount;
+    --mq->validCount;
+    condvarWakeAll(&g_mqCond);
+    mutexUnlock(&g_mqMutex);
+    return 0;
+}
+
+void osSetEventMesg(OSEvent event, OSMesgQueue* mq, OSMesg msg) {
+    if ((u32)event < OS_NUM_EVENTS) {
+        g_eventQueues[event] = mq;
+        g_eventMessages[event] = msg;
+    }
+}
+
+void sssv_native_post_event(OSEvent event) {
+    if ((u32)event < OS_NUM_EVENTS && g_eventQueues[event] != NULL) {
+        osSendMesg(g_eventQueues[event], g_eventMessages[event], OS_MESG_NOBLOCK);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Native N64 scheduler boundary                                              */
+/* ------------------------------------------------------------------------- */
+
+static void scheduler_retrace_thread(void* arg) {
+    (void)arg;
+    while (!g_schedulerStop) {
+        for (int i = 0; i < g_clientCount; ++i) {
+            if (g_clientQueues[i] != NULL) {
+                osSendMesg(g_clientQueues[i], (OSMesg)&g_retraceMsg, OS_MESG_NOBLOCK);
+            }
+        }
+        /* SI is the only event the game's controller path waits on. */
+        sssv_native_post_event(OS_EVENT_SI);
+        svcSleepThread(16666666ULL);
+    }
+}
+
+static void scheduler_worker_thread(void* arg) {
+    (void)arg;
+    while (!g_schedulerStop) {
+        OSMesg msg = NULL;
+        if (osRecvMesg(&g_schedulerCmdQ, &msg, OS_MESG_BLOCK) != 0 || msg == NULL) {
+            continue;
+        }
+        OSScTask* task = (OSScTask*)msg;
+        if (sssv_native_gfx_submit_task != NULL) {
+            sssv_native_gfx_submit_task(task);
+        }
+        /* The task's msg is an OSScMsg with type OS_SC_DONE_MSG (2 in this
+           game's OSScMsg numbering). It must follow execution. */
+        if (task->msgQ != NULL && task->msg != NULL) {
+            osSendMesg(task->msgQ, task->msg, OS_MESG_NOBLOCK);
+        }
+    }
+}
+
 void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 numFields) {
     (void)sc;
     (void)stack;
-    (void)priority;
     (void)mode;
     (void)numFields;
 
-    g_schedulerCmdQ.msgCount = (s32)(sizeof(g_schedulerCmdMessages) / sizeof(g_schedulerCmdMessages[0]));
-    g_schedulerCmdQ.validCount = 0;
-    g_schedulerCmdQ.first = 0;
-    g_schedulerCmdQ.msg = g_schedulerCmdMessages;
+    osCreateMesgQueue(&g_schedulerCmdQ, g_schedulerCmdMessages,
+                      (s32)(sizeof(g_schedulerCmdMessages) / sizeof(g_schedulerCmdMessages[0])));
+    g_retraceMsg.type = OS_SC_RETRACE_MSG;
+    g_clientCount = 0;
+    g_schedulerStop = 0;
 
-    printf("SSSV_NATIVE_LIBULTRA osCreateScheduler cmdq=%d\n", (int)g_schedulerCmdQ.msgCount);
+    if (!g_schedulerStarted) {
+        const u32 prio = (u32)map_priority(priority);
+        Result rc = threadCreate(&g_retraceThread, scheduler_retrace_thread, NULL, NULL,
+                                 0x4000, prio, -2);
+        if (R_FAILED(rc)) {
+            printf("SSSV_NATIVE_FATAL scheduler retrace threadCreate rc=0x%x\n",
+                   (unsigned)rc);
+            fflush(stdout);
+            appletExit();
+        }
+        rc = threadCreate(&g_workerThread, scheduler_worker_thread, NULL, NULL,
+                          0x4000, prio, -2);
+        if (R_FAILED(rc)) {
+            printf("SSSV_NATIVE_FATAL scheduler worker threadCreate rc=0x%x\n",
+                   (unsigned)rc);
+            fflush(stdout);
+            appletExit();
+        }
+        threadStart(&g_retraceThread);
+        threadStart(&g_workerThread);
+        g_schedulerStarted = 1;
+    }
+
+    printf("SSSV_NATIVE_LIBULTRA osCreateScheduler cmdq=%d retrace=16.666ms\n",
+           (int)g_schedulerCmdQ.msgCount);
     fflush(stdout);
 }
 
 void osScAddClient(OSSched* sc, OSScClient* c, OSMesgQueue* msgQ) {
     (void)sc;
     (void)c;
-    (void)msgQ;
+    if (g_clientCount < SSSVNX_MAX_CLIENTS) {
+        g_clientQueues[g_clientCount++] = msgQ;
+        printf("SSSV_NATIVE_SCHED client=%d clients=%d\n", g_clientCount - 1,
+               g_clientCount);
+        fflush(stdout);
+    } else {
+        printf("SSSV_NATIVE_FATAL scheduler client table full\n");
+        fflush(stdout);
+        appletExit();
+    }
 }
 
 OSMesgQueue* osScGetCmdQ(OSSched* sc) {

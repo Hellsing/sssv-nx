@@ -430,3 +430,25 @@ cmake --build out/native/build-fresh-20261213
 
 Result: 153 steps, 0 errors, 144 game objects, `AUDIT phase=platform result=PASS`.
 Full record: [`m04a/native-source-route.md`](m04a/native-source-route.md).
+
+### 10.5 N04/N05 source staging (2026-12-13, session 3)
+
+No dependency pin changed. `switch/native/tools/stage_game_sources.py` is a
+new build-owned transform, not an external dependency. It verifies the pin
+(`git rev-parse HEAD` + tracked-clean) before writing
+`out/native/staged/sssv`, copies the 72-file include tree, patches nine code
+files, and tokenizes 2,181 address operands across all 637 generated data
+segments. Measured output:
+
+```
+SSSV_NATIVE_STAGE pin=1ed404c386dba09450502b96b631643e343b09e3
+  data_files=637 replacements=2181 include_files=75
+```
+
+Evidence this session: 637/637 staged data files and 9/9 staged code files pass
+an AArch64 `-fsyntax-only` compile; the translator host proof is 39/39 and the
+scheduler oracle is 23/23. The regular link reaches the final linker and has
+169 unresolved symbols: 32 `img_*` assets, 56 AL audio/synthesis symbols, 81
+`*_SegmentRomStart/End` offsets, **0** others. No ELF/NRO or native audit is
+claimed. Full record: [`m04a/native-source-route.md`](m04a/native-source-route.md)
+§12.

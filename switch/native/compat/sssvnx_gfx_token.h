@@ -1,0 +1,42 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+/*
+ * SSSV-NX 32-bit address tokens.
+ *
+ * The game's N64 display lists and structs store 32-bit addresses. On the
+ * 64-bit native host a full pointer is interned in a registry and only its
+ * 32-bit token enters the game-visible word. The translator resolves tokens
+ * back to the exact host pointer at the renderer boundary.
+ *
+ * Token ranges:
+ *   0x00000000..0x0FFFFFFF  segmented/absolute N64 token (unchanged)
+ *   0x80000000..0xFFFFFFFF  absolute N64 KSEG token (unchanged)
+ *   0x10000000..0x1FFFFFFF  project dynamic token for a host pointer
+ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void sssvnx_gfx_token_init(void);
+
+uint32_t sssvnx_gfx_token_from_ptr(const void* ptr);
+
+/* Always intern, even for values that look like low tokens. Used by
+   osVirtualToPhysical, which is known to receive a host pointer. */
+uint32_t sssvnx_gfx_token_from_ptr_exact(const void* ptr);
+
+void* sssvnx_gfx_resolve(uint32_t token);
+
+/* Register an original absolute N64 VRAM range backed by a native object
+   (for the 0x80xxxxxx Vtx arrays in the extracted data). */
+void sssvnx_gfx_register_static(uint32_t vram, const void* host, size_t size);
+
+void sssvnx_gfx_token_report(void);
+
+#ifdef __cplusplus
+}
+#endif

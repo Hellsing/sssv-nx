@@ -32,11 +32,54 @@ set(SSSVNX_NATIVE_LINK_GAME OFF CACHE BOOL
     "Link the game objects into the executable. Requires the address model and the extracted data pipeline (N04)")
 set(SSSVNX_NATIVE_BUILD_ADDRESS_MODEL_PROBE OFF CACHE BOOL
     "Also build the two address-model files that still assume 32-bit pointer-in-int storage (expected to fail)")
+set(SSSVNX_STAGE_GAME_SOURCES ON CACHE BOOL
+    "Stage the pinned game source (tokens, address-model fixes) into a build-owned tree")
+set(SSSVNX_GAME_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/staged/sssv"
+    CACHE PATH "Build-owned staged game source tree")
 
 sssvnx_verify_git_pin("SSSVNX_SSSV" "${SSSVNX_SSSV_SRC}" "${SSSVNX_SSSV_PIN}")
 if(SSSVNX_NATIVE_LUS)
     sssvnx_verify_git_pin("SSSVNX_LIBULTRASHIP" "${SSSVNX_LIBULTRASHIP_SRC}" "${SSSVNX_LUS_PIN}")
 endif()
+
+# -----------------------------------------------------------------------------
+# N04/N05 source staging
+#
+# The 579 data segments that embed (u32)&symbol in static Gfx initializers are
+# transformed to their original 32-bit N64 tokens in a build-owned copy. The
+# same script applies the two address-model sites, the full-width
+# submit_graphics_task data_ptr, the sound identity, and the native segment
+# buffer aliases. The pinned checkout is never modified.
+# -----------------------------------------------------------------------------
+if(SSSVNX_STAGE_GAME_SOURCES)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
+                --sssv "${SSSVNX_SSSV_SRC}"
+                --stage "${SSSVNX_GAME_STAGE_DIR}"
+                --pin "${SSSVNX_SSSV_PIN}"
+                --repo "${CMAKE_CURRENT_LIST_DIR}/../.."
+        RESULT_VARIABLE _sssvnx_stage_rc
+        OUTPUT_VARIABLE _sssvnx_stage_out
+        ERROR_VARIABLE _sssvnx_stage_err
+    )
+    if(NOT _sssvnx_stage_rc EQUAL 0)
+        message(FATAL_ERROR "game source staging failed (rc=${_sssvnx_stage_rc}):\n"
+            "${_sssvnx_stage_out}\n${_sssvnx_stage_err}")
+    endif()
+    string(STRIP "${_sssvnx_stage_out}" _sssvnx_stage_out)
+    message(STATUS "${_sssvnx_stage_out}")
+endif()
+
+function(sssvnx_stage_source out_var source)
+    if(SSSVNX_STAGE_GAME_SOURCES)
+        string(REPLACE "${SSSVNX_SSSV_SRC}/src.us/" "" _rel "${source}")
+        if(EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_rel}")
+            set(${out_var} "${SSSVNX_GAME_STAGE_DIR}/src.us/${_rel}" PARENT_SCOPE)
+            return()
+        endif()
+    endif()
+    set(${out_var} "${source}" PARENT_SCOPE)
+endfunction()
 
 # -----------------------------------------------------------------------------
 # Game source set
@@ -72,6 +115,27 @@ list(REMOVE_ITEM SSSVNX_SSSV_ALL_SOURCES ${SSSVNX_SSSV_DATA_SOURCES})
 list(REMOVE_ITEM SSSVNX_SSSV_ALL_SOURCES ${SSSVNX_SSSV_AUDIO_SOURCES})
 list(REMOVE_ITEM SSSVNX_SSSV_ALL_SOURCES ${SSSVNX_SSSV_ADDRESS_MODEL_SOURCES})
 
+# Use the staged copy where one exists. The data transform and the nine
+# patched code files live there; everything else compiles from the pin.
+if(SSSVNX_STAGE_GAME_SOURCES)
+    set(_sssvnx_mapped "")
+    foreach(src IN LISTS SSSVNX_SSSV_ALL_SOURCES SSSVNX_SSSV_DATA_SOURCES
+                       SSSVNX_SSSV_AUDIO_SOURCES SSSVNX_SSSV_ADDRESS_MODEL_SOURCES)
+        sssvnx_stage_source(_mapped "${src}")
+        list(APPEND _sssvnx_mapped "${_mapped}")
+    endforeach()
+    list(LENGTH SSSVNX_SSSV_ALL_SOURCES _n_all)
+    list(LENGTH SSSVNX_SSSV_DATA_SOURCES _n_data)
+    list(LENGTH SSSVNX_SSSV_AUDIO_SOURCES _n_audio)
+    list(LENGTH SSSVNX_SSSV_ADDRESS_MODEL_SOURCES _n_addr)
+    list(SUBLIST _sssvnx_mapped 0 ${_n_all} SSSVNX_SSSV_ALL_SOURCES)
+    list(SUBLIST _sssvnx_mapped ${_n_all} ${_n_data} SSSVNX_SSSV_DATA_SOURCES)
+    math(EXPR _off "${_n_all} + ${_n_data}")
+    list(SUBLIST _sssvnx_mapped ${_off} ${_n_audio} SSSVNX_SSSV_AUDIO_SOURCES)
+    math(EXPR _off "${_off} + ${_n_audio}")
+    list(SUBLIST _sssvnx_mapped ${_off} ${_n_addr} SSSVNX_SSSV_ADDRESS_MODEL_SOURCES)
+endif()
+
 list(LENGTH SSSVNX_SSSV_ALL_SOURCES SSSVNX_SSSV_CODE_COUNT)
 list(LENGTH SSSVNX_SSSV_DATA_SOURCES SSSVNX_SSSV_DATA_COUNT)
 message(STATUS "SSSV native: ${SSSVNX_SSSV_CODE_COUNT} game code files, "
@@ -96,10 +160,14 @@ set(SSSVNX_GAME_DEFINES
 set(SSSVNX_GAME_INCLUDES
     "${SSSVNX_NATIVE_COMPAT_INCLUDE}"
     "${SSSVNX_SSSV_SRC}"
+    "${SSSVNX_GAME_STAGE_DIR}/include"
+    "${SSSVNX_GAME_STAGE_DIR}/include/2.0I"
+    "${SSSVNX_GAME_STAGE_DIR}/include/2.0I/PR"
     "${SSSVNX_SSSV_SRC}/include"
     "${SSSVNX_SSSV_SRC}/include/2.0I"
     "${SSSVNX_SSSV_SRC}/include/2.0I/PR"
     "${SSSVNX_SSSV_SRC}/src.us"
+    "${SSSVNX_SSSV_SRC}/src.us/core"
     "${SSSVNX_SSSV_SRC}/src.us/libultra/audio"
 )
 
@@ -128,6 +196,11 @@ endfunction()
 
 add_library(sssvnx_game STATIC ${SSSVNX_SSSV_ALL_SOURCES})
 sssvnx_configure_game_target(sssvnx_game)
+# Runtime mirror of the staged data transform. Data files use gs* (constant
+# tokens) and do not need it, but the same target also owns the 144 code files
+# that build runtime lists with g* macros.
+target_compile_options(sssvnx_game PRIVATE
+    -include "${SSSVNX_NATIVE_COMPAT_INCLUDE}/sssvnx_gbi_compat.h")
 
 # -----------------------------------------------------------------------------
 # N04: game link sources
@@ -156,47 +229,49 @@ if(SSSVNX_NATIVE_LINK_GAME)
     # -------------------------------------------------------------------------
     # N05 boundary, measured at configure time.
     #
-    # A static Gfx array whose initializer uses gsSPDisplayList/gsSPVertex/...
-    # embeds (u32)&symbol. On a 64-bit PIE that is not a constant, so the file
-    # cannot compile; and the truncated host pointer is not the original N64
-    # VRAM address either. These segments must carry the original 32-bit address
-    # tokens and be translated to libultraship's F3DGfx stream (N05). The count
-    # is measured rather than assumed, and the link fails closed instead of
-    # silently dropping data.
+    # Before staging, 579 of 637 data segments embedded (u32)&symbol in static
+    # Gfx initializers, which is not a constant on a 64-bit PIE and is not the
+    # original N64 operand either. stage_game_sources.py now replaces every
+    # address-position symbol with its original 32-bit token. This check fails
+    # closed if any of those non-constant initializers survives, or if the
+    # original (unstaged) tree is used.
     # -------------------------------------------------------------------------
     set(_sssvnx_dl_data "")
+    set(_sssvnx_token_files 0)
     foreach(src IN LISTS SSSVNX_SSSV_DATA_SOURCES)
         file(STRINGS "${src}" _hits REGEX
             "gs(SPDisplayList|SPBranchList|SPVertex|SPMatrix|DPLoadTextureBlock|DPSetTextureImage|DPLoadTLUT)")
         if(_hits)
             list(APPEND _sssvnx_dl_data "${src}")
         endif()
+        file(STRINGS "${src}" _bad REGEX "\\(u32\\)&")
+        if(_bad)
+            message(FATAL_ERROR
+                "N05 staging failed: ${src} still contains a non-constant "
+                "(u32)&symbol display-list initializer.")
+        endif()
+        file(STRINGS "${src}" _tok REGEX "gs[A-Za-z0-9_]+\\(\\s*0x[0-9A-Fa-f]{8}u")
+        if(_tok)
+            math(EXPR _sssvnx_token_files "${_sssvnx_token_files} + 1")
+        endif()
     endforeach()
     list(LENGTH _sssvnx_dl_data _sssvnx_dl_count)
-    message(STATUS "SSSV native: ${_sssvnx_dl_count} of ${SSSVNX_SSSV_DATA_COUNT} "
-                   "data segments carry N64 display-list address tokens (N05)")
+    message(STATUS "SSSV native: ${_sssvnx_dl_count} data segments carry N64 display-list "
+                   "operands; ${_sssvnx_token_files} carry 32-bit address tokens")
+    if(NOT SSSVNX_STAGE_GAME_SOURCES)
+        message(FATAL_ERROR
+            "SSSVNX_NATIVE_LINK_GAME=ON needs SSSVNX_STAGE_GAME_SOURCES=ON. "
+            "The pinned data segments cannot compile without the N05 token transform.")
+    endif()
 
     option(SSSVNX_NATIVE_DEFER_DL_DATA
         "Exclude the N05 display-list data segments and link the remaining game sources (incomplete build)"
         OFF)
 
-    if(_sssvnx_dl_count GREATER 0 AND NOT SSSVNX_NATIVE_DEFER_DL_DATA)
-        message(FATAL_ERROR
-            "SSSVNX_NATIVE_LINK_GAME=ON cannot complete yet: "
-            "${_sssvnx_dl_count} of ${SSSVNX_SSSV_DATA_COUNT} data segments embed "
-            "(u32)&symbol inside static display-list initializers. That is the "
-            "N05 address-token/translation boundary, not a cast to paper over.\n"
-            "Options:\n"
-            "  * implement N05 and remove this guard, or\n"
-            "  * -DSSSVNX_NATIVE_DEFER_DL_DATA=ON to link the remaining sources "
-            "and measure the undefined-symbol closure (the result is not a "
-            "runnable game).")
-    endif()
-
     set(_kept "")
     foreach(src IN LISTS SSSVNX_GAME_LINK_SOURCES)
-        if(src IN_LIST _sssvnx_dl_data)
-            # deferred to N05
+        if(src IN_LIST _sssvnx_dl_data AND SSSVNX_NATIVE_DEFER_DL_DATA)
+            # diagnostic-only exclusion
         else()
             list(APPEND _kept "${src}")
         endif()
@@ -219,8 +294,14 @@ endif()
 # -----------------------------------------------------------------------------
 # Native executable
 # -----------------------------------------------------------------------------
-add_library(sssvnx_libultra_compat STATIC src/libultra_compat.c)
-sssvnx_configure_game_target(sssvnx_libultra_compat)
+add_library(sssvnx_libultra_compat STATIC
+    src/libultra_compat.c
+    src/libultra_native_extra.c
+    src/gu_compat.c
+)
+target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
+target_compile_options(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_OPTIONS})
+set_target_properties(sssvnx_libultra_compat PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 # libultra_compat.c needs the game's SDK headers for exact ABI types, but not
 # the IDO libc headers (2.0I ships its own stdarg.h/stdlib.h/string.h, which
 # would shadow newlib's and break <stdio.h>). The SDK dirs are searched after
@@ -228,6 +309,7 @@ sssvnx_configure_game_target(sssvnx_libultra_compat)
 # is a normal -I before them.
 target_include_directories(sssvnx_libultra_compat PRIVATE
     src
+    "${SSSVNX_NATIVE_COMPAT_INCLUDE}"
     "${DEVKITPRO}/libnx/include"
     "${DEVKITPRO}/portlibs/switch/include"
 )
@@ -243,13 +325,22 @@ target_link_libraries(sssvnx_libultra_compat PUBLIC nx)
 add_executable(sssvnx-native
     src/native_main.cpp
     src/platform_switch.c
+    src/gfx_translate.cpp
+    src/gfx_token.c
+    src/sched_core.c
 )
 
 target_include_directories(sssvnx-native PRIVATE
     src
+    "${SSSVNX_NATIVE_COMPAT_INCLUDE}"
     "${DEVKITPRO}/libnx/include"
     "${DEVKITPRO}/portlibs/switch/include"
 )
+
+if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
+    target_sources(sssvnx-native PRIVATE
+        "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_static_tokens.c")
+endif()
 target_compile_definitions(sssvnx-native PRIVATE __SWITCH__)
 target_compile_options(sssvnx-native PRIVATE -O2 -g -Wall)
 target_link_directories(sssvnx-native PRIVATE
@@ -422,11 +513,26 @@ if(SSSVNX_NATIVE_LUS)
     # return. The game's SDK header types it u32, and the project wrapper must
     # stay the fail-closed implementation. Rename libultraship's copy so exactly
     # one strong symbol exists at link time.
-    target_compile_definitions(libultraship PRIVATE osVirtualToPhysical=lus_osVirtualToPhysical)
+    target_compile_definitions(libultraship PRIVATE
+        osVirtualToPhysical=lus_osVirtualToPhysical
+        osCreateMesgQueue=lus_osCreateMesgQueue
+        osSendMesg=lus_osSendMesg
+        osRecvMesg=lus_osRecvMesg
+        osJamMesg=lus_osJamMesg
+        osSetEventMesg=lus_osSetEventMesg
+        osPiStartDma=lus_osPiStartDma
+        osCreatePiManager=lus_osCreatePiManager
+    )
 endif()
 
 if(SSSVNX_NATIVE_LINK_GAME)
     target_link_libraries(sssvnx-native PRIVATE sssvnx_game)
+    # Static-library resolution order: the game archive is after libultraship
+    # and the compat archive, so both are named again after it. Otherwise a
+    # game reference to osRecvMesg or osViModeTable is never seen by the
+    # archive scan.
+    target_link_libraries(sssvnx-native PRIVATE libultraship)
+    target_link_libraries(sssvnx-native PRIVATE sssvnx_libultra_compat)
     target_sources(sssvnx-native PRIVATE src/game_glue.cpp)
     set(SSSVNX_AUDIT_PHASE native)
 else()

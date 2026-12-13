@@ -1,0 +1,123 @@
+/*
+ * N64 F3DEX/F3DEX-GBI1 -> libultraship F3DGfx translation core.
+ *
+ * The original game builds 8-byte N64 Gfx packets and stores 32-bit N64
+ * addresses in them (segmented or absolute). libultraship's Fast3D consumes
+ * 16-byte F3DGfx packets whose operand words are native uintptr_t. This module
+ * owns the conversion. It is platform-neutral: it has no libultraship or
+ * Horizon dependency, so the address model can be proven on the host.
+ *
+ * Contract:
+ *   * Each source packet is exactly 8 bytes (two u32 words).
+ *   * Each destination packet is exactly 16 bytes (two uintptr_t words).
+ *   * Scalar words are copied verbatim. Only operands classified as addresses
+ *     by the active microcode are resolved.
+ *   * Segmented tokens (high byte 0x01..0x0f) are resolved against the segment
+ *     table that the stream itself sets with G_MOVEWORD/G_MW_SEGMENT.
+ *   * Absolute tokens (0x80xxxxxx etc.) and dynamic tokens (0x10000000+,
+ *     allocated by the game-side token registry for full-width host pointers)
+ *     are resolved through the supplied resolver.
+ *   * G_DL targets are translated recursively into the caller-provided arena,
+ *     so nested 8-byte lists never reach Fast3D.
+ *   * A failure is explicit: message, source offset, opcode, token, microcode.
+ *     No partially translated list is returned as success.
+ */
+
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace sssv_native {
+
+/* GBI1 (F3DEX, F3DEX_GBI without F3DEX_GBI_2) opcodes. */
+enum Gbi1Opcode : uint32_t {
+    kGbiMtx = 0x01,
+    kGbiMovemem = 0x03,
+    kGbiVtx = 0x04,
+    kGbiDl = 0x06,
+    kGbiSprite2DBase = 0x09,
+    kGbiLoadUcode = 0xAF,
+    kGbiRdpHalf1 = 0xB4,
+    kGbiEndDl = 0xB8,
+    kGbiMoveWord = 0xBC,
+    kGbiSetTImg = 0xFD,
+    kGbiSetZImg = 0xFE,
+    kGbiSetCImg = 0xFF,
+};
+
+/* S2DEX opcodes that carry an address in w1 (the game's gs2dex.h values). */
+enum GbiS2dOpcode : uint32_t {
+    kGbiS2dBg1Cyc = 0x01,
+    kGbiS2dBgCopy = 0x02,
+    kGbiS2dObjRectangle = 0x03,
+    kGbiS2dObjSprite = 0x04,
+    kGbiS2dObjMoveMem = 0x05,
+    kGbiS2dObjRectangleR = 0xB2,
+    kGbiS2dObjLoadTxtr = 0xC1,
+    kGbiS2dObjLoadTxSprite = 0xC2,
+    kGbiS2dObjLoadTxRect = 0xC3,
+    kGbiS2dObjLoadTxRectR = 0xC4,
+};
+
+enum GbiMoveWordIndex : uint32_t {
+    kGbiMwSegment = 0x06,
+};
+
+enum class Microcode : uint8_t {
+    F3DEX = 0,
+    S2DEX = 1,
+};
+
+/* One resolved address source. Returning nullptr is a hard failure. */
+struct TokenResolver {
+    void* user;
+    void* (*resolve)(void* user, uint32_t token);
+    /* Optional: classify a G_LOAD_UCODE text pointer. When null, the current
+       microcode is kept and the load is reported as unsupported. */
+    bool (*is_s2dex_ucode)(void* user, const void* text);
+};
+
+struct Diagnostics {
+    bool failed;
+    char message[512];
+    const void* list;
+    uint32_t source_offset;
+    uint32_t opcode;
+    uint32_t token;
+    Microcode microcode;
+};
+
+/* A translated list. words points into the caller's arena. */
+struct TranslatedList {
+    uint64_t* words;
+    size_t word_count;
+    Microcode final_microcode;
+    bool microcode_changed;
+};
+
+/*
+ * Translate a source list.
+ *
+ * source/list_bytes: top-level list; list_bytes must be a multiple of 8.
+ * arena/arena_words: stable storage for all translated lists (top level and
+ *                    every nested G_DL target). Must stay alive while Fast3D
+ *                    consumes the result.
+ * arena_used: in/out bump pointer. The caller may reuse the arena after the
+ *             renderer has finished with every list produced from it.
+ * out: receives the top-level list.
+ * initial_microcode: F3DEX for a normal graphics task.
+ *
+ * Returns false on the first unsupported or unresolved operand. The output is
+ * then invalid and *arena_used is unchanged.
+ */
+bool TranslateList(const void* source, size_t list_bytes,
+                   const TokenResolver& resolver,
+                   uint64_t* arena, size_t arena_words, size_t* arena_used,
+                   TranslatedList* out, Microcode initial_microcode,
+                   Diagnostics* diag);
+
+/* Human-readable opcode name for logs and tests. */
+const char* Gbi1OpcodeName(uint32_t opcode, Microcode microcode);
+
+}  // namespace sssv_native

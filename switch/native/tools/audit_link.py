@@ -37,9 +37,17 @@ FORBIDDEN_PATTERNS = (
 
 REQUIRED = {
     "platform": (),
-    "native-no-lus": ("/src.us/",),
+    "native-no-lus": (
+        "/src.us/",
+        "libsssvnx_game.a",
+        "thread6",
+        "submit_graphics_task",
+    ),
     "native": (
         "/src.us/",
+        "libsssvnx_game.a",
+        "thread6",
+        "submit_graphics_task",
         "libultraship",
         "fast3d",
         "deko3d",

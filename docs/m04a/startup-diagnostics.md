@@ -642,3 +642,49 @@ cleared from `result.json`; do not repeat the frozen title run.
   gameplay/audio result is claimed.
 - Legacy Recompile/RT64 artifact and frozen title artifact remain unchanged and
   preserved.
+
+---
+
+## 12. Reusable engineering lessons (ECC growth-log)
+
+### Fail-closed verdicts require ordering, not just sticky flags
+
+**Context:** a diagnostic failure that occurs while writing the final `VERDICT`
+record or notes after the verdict snapshot could still allow `RESULT: PASS` even
+though the diagnostic flag became sticky.  
+**Root cause:** checking a mutable failure flag before the last fallible side
+effect, then printing an irreversible result, leaves a time-of-check/time-of-use
+window.  
+**Pattern:** next time a diagnostic/evidence channel can fail and must gate a
+verdict, perform every fallible write and re-sample the failure state **after**
+the last write and **before** emitting any result/exit marker; make teardown
+writes non-fallible or move them into the pre-output phase; add a host test that
+fails the final verdict write and proves no PASS can be produced.  
+**Signal:** a sticky error flag is sampled, followed later by logging/file I/O,
+then a printed `PASS`/success line.
+
+### Use libnx `userAppInit` for pre-constructor diagnostics, not ad-hoc constructors
+
+**Context:** needing a durable marker before C++ static constructors and main on
+Horizon while avoiding unsafe early filesystem calls.  
+**Root cause:** the exact libnx v4.12.0 startup contract runs `__appInit`
+(`fsInitialize`, `fsdevMountSdmc`, `__libnx_init_cwd`) before
+`__libc_init_array`, and provides the weak `userAppInit()` hook at that boundary.  
+**Pattern:** next time an early Horizon checkpoint is required, hook
+`userAppInit()` and use direct libnx `fs*` calls plus allocation-free code; do
+not call stdio/malloc/libultraship from constructors or override `__appInit`
+unless service initialization itself is the subject.  
+**Signal:** "we need a log before main" on Switch/libnx.
+
+### Evidence-path policies must match the console filesystem semantics
+
+**Context:** HIL write-deny for `/switch/sssvnx-game/native-diag.log` and the
+production save was bypassable with uppercase or trailing-dot variants because
+FAT/exFAT is case-insensitive.  
+**Root cause:** policy comparisons used exact case on a case-insensitive SD
+filesystem.  
+**Pattern:** next time a host tool denies a path that lives on the console SD
+card, compare case-folded paths and ignore trailing dots/spaces, and test case
+and trailing-character variants alongside normal `..`/suffix/save denies.  
+**Signal:** an allow/deny list for device filesystem paths with string equality
+on a Windows-hosted FAT/exFAT card.

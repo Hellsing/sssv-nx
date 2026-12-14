@@ -89,6 +89,12 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   switch/native/src/controller_bridge.cpp switch/native/tests/controller_bridge_test.cpp ^
   /Fe:$out\controller_bridge_test.exe /Fo:$out\\"
 
+REM Session 16 big-endian language text decode (synthetic fixtures, no ROM bytes).
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
+  /I switch/native/src /I switch/native/compat ^
+  switch/native/src/text_compat.c switch/native/tests/text_compat_test.cpp ^
+  /Fe:$out\text_compat_test.exe /Fo:$out\\"
+
 REM Session 14 policy: bounded non-truncating ROM path and Horizon priority mask.
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
   switch/native/src/native_policy.c switch/native/tests/native_policy_test.cpp ^
@@ -127,6 +133,7 @@ python -m unittest switch\native\tests\test_audit_artifact.py
 .\out\native\tests\controller_bridge_test.exe
 .\out\native\tests\boot_store_integration_test.exe
 .\out\native\tests\control_core_test.exe
+.\out\native\tests\text_compat_test.exe
 ```
 
 `out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
@@ -156,6 +163,7 @@ RESULT: PASS checks=537 failures=0     # native_policy_test (session 14)
 RESULT: PASS checks=25  failures=0     # controller_bridge_test (session 15)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
+RESULT: PASS checks=61  failures=0     # text_compat_test (session 16)
 ```
 
 Session 12 adds `control_core_test` (42 checks) and the Python validator suite
@@ -164,9 +172,15 @@ MOD0/BSS/relocation/provider checks, audit_link gate). Session 14 adds
 `native_policy_test` (537 checks) for the bounded ROM path and Horizon thread
 priority policy. Session 15 adds `controller_bridge_test` (25 checks, fake LUS
 headers) for main-thread ControlDeck preinit, no-deck fail-closed behavior and
-guest-thread cached-mask handoff. Seventeen native C++ host suites now total
-**1,454 checks, 0 failures** (session 11's 14-suite baseline was 850; session
-12 was 892; session 14 was 1,429).
+guest-thread cached-mask handoff. Session 16 adds `text_compat_test` (61 checks,
+synthetic big-endian fixtures, no ROM-derived bytes) for the N64 language
+segment decode: BE32 offset 1064, BE16 message swap, original `dst+copied`
+layout, EOM requirement, bounds and safe EOM-only fallback. Eighteen native
+C++ host suites now total **1,515 checks, 0 failures** (session 11's 14-suite
+baseline was 850; session 12 was 892; session 14 was 1,429; session 15 was
+1,454). A local host probe against the RNC-decompressed lang34 output (not
+committed) returned 20 messages with offset14=666/offset16=712 and
+data[offset]=352/339 ending EOM=30000.
 The ABI contract is not an MSVC test.
 `switch/native/src/abi_game_contract.c` is compiled by devkitA64 with each
 target's real include order and fails the build if `Gfx != 8`, `TexRect != 16`,
@@ -339,6 +353,19 @@ append permission with 0x307202):
 | 3 | Guest-thread init after preinit returns the cached connected mask without re-initializing or reading the deck |
 | 4 | `sssv_native_input_pump` is a no-op before preinit and otherwise calls `WriteToPad` on main and publishes the converted 6-byte game-visible pad fields for all four ports |
 
+`text_compat_test` (session 16; RED commit `5b98086` = unresolved
+`sssv_native_decode_language` LNK2019/LNK1120; GREEN commit `bab8d86`):
+
+| # | Guarantee |
+|---|---|
+| 1 | A synthetic language-2 fixture whose header carries big-endian bytes `00 00 04 28` decodes at offset 1064 (never 0x28040000) |
+| 2 | The 12000-byte block is byteswapped to host s16 words (`0x015E` stored `5E 01`), with host-endian count 3 and length 6 |
+| 3 | Message offsets are cumulative byte counts `[0, 6, 10]`; data is copied at `data + copied` (s16 indexing) preserving gaps, and `data[offsets[id]]` resolves each message |
+| 4 | Zero-message segment succeeds with 0 and leaves data/offsets untouched (latent R49 for EU/lang0 stale table; US forces language 2 with 20 messages) |
+| 5 | Out-of-range language (9, -1), undersized decompressed/scratch/data buffers, wild header offset 0x28040000, count >350/negative/>caller capacity, odd/zero/negative/overrunning lengths, data overflow, missing EOM and null pointers all fail with exact reason tokens and never overrun |
+| 6 | Every failure clears the message table and installs an EOM-only safe fallback (data[0]=30000) so on failure stale font bytes cannot feed COPY_MESSAGE; zero-message success is the R49 exception (US path forces language 2) |
+| 7 | A 0/1-byte reason buffer is handled without overrun and a 1-byte buffer is NUL-terminated |
+
 `native_policy_test` (session 14; RED 281 checks / 12 failures before implementation):
 
 | # | Guarantee |
@@ -390,7 +417,8 @@ python switch/native/tools/stage_game_sources.py `
   --repo .
 ```
 
-Expected: `data_files=637 replacements=2181 include_files=75`.
+Expected (session 16): `data_files=637 replacements=2181 include_files=76`
+(75 plus `sssvnx_text.h`).
 
 The AArch64 syntax check for all 637 staged data files and the patched code is
 recorded in `docs/m04a/native-source-route.md` §12. It is not a committed

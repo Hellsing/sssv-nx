@@ -2320,3 +2320,126 @@ run one bounded hardware experiment of `out/native/build-m04a-inputfix2`
 and follow the new markers to the first graphics task/frame or next exact
 blocker. Never restart without fresh explicit owner instruction. Full
 evidence and independent review: `out/handoffs/session-15-supervisor-handoff.txt`.
+
+## 23. Session 16 - inputfix2 validated through overlay-1 frame entry; little-endian language-text defect fixed and next candidate built (2026-12-14)
+
+**Result.** One bounded run of the unchanged reviewed candidate
+`out/native/build-m04a-inputfix2` (`m04a-inputfix2-20261214`, NRO
+`9345B401...222046`, 12,341,304 B; ELF `1BAFEB7A...1E16F4`; map
+`BE8AA554...1CD373`; manifest `7DFAA3AA...A6C42C`) was made as
+`m04a-inputfix2-20261214-1934-1` with no `--rom=` override, remote
+`/switch/sssvnx-game/sssvnx-native-inputfix2.nro`, args
+`--seconds=60 --stall-seconds=30` + runner run ID once, timeout 90 s,
+`--no-restore`, no input/ROM/save transfer; on-card SHA matched local. The
+session-15 main-thread ControlDeck fix is hardware-validated: live
+`SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x0F` appeared before ROM
+load and the LUS config-save error was absent. Explicit startup markers show
+THREAD create/start id=1/6/7/9, `setprio=0x3b`, SCHED retrace/worker entry,
+`retrace=first clients=0` (expected before client registration; later
+delivery proven by overlay entry), `threads=started prio=0x38`,
+`osCreateScheduler cmdq=8 retrace=16.666ms`, audio skip, `client=0
+clients=1`, `SSSV_NATIVE_OVERLAY load=1 state=linked entry=1`,
+`SSSV_NATIVE overlay=1 linked=native`, **`SSSV_NATIVE_OVERLAY_FRAME enter
+id=1`**, and `SSSV_NATIVE_PUMP first_rc=0`. Then output stopped: no
+`OVERLAY_FRAME return id=1`, no thread6/thread7 handshake, no graphics task/
+frame, no 10 s `SSSV_NATIVE_PROGRESS`, no RESULT/exit. nxlink timed out at
+90,170.68 ms (exit 1, `timedOut=true`, `processLeaked=false`,
+`inputCleared=true`, `failureCategory=timeout`); no new crash/fatal report
+(newest 2026-12-11T07:16:32Z). `retrace=first clients=0` is expected and not a
+failure; `connected=0x0F` reflects LUS's four configured controller objects,
+not physical pad presence.
+
+**Preflight, logs and recovery.** Starting HEAD `0f85fdbaf2df0601f5ce3eef7c017f57c615359f`
+clean; pins and frozen artifacts unchanged; reviewed candidate hashes matched
+manifest; host baseline 17 suites 1,454/0, `rom_identity_test` 11/0, validator
+21, HIL offline 71, self-check 31/31. Preflight auth 401/200; FW 22.5.0 /
+Atmosphère 1.12.2 / sys-autopilot 1.6.0, battery 50 %; ready 17,637 s (19:33:17Z), status-before 17,643 s (19:33:23Z);
+read-only `--force-sphaira` screenshot classified `sphaira`; lock absent/port
+28771 free; metadata-only ROM hash under lock matched local `b125bf0d...ba473`
+/8,388,608; session-15 baseline logs matched; newest crash/fatal mtime
+1796973392. `ready --no-reboot --timeout 180` at 19:33:17Z returned `ok=true`,
+`canTransfer=true`, `state=netloader-ready`, reply `626f6f746e78`,
+`restartAuthorized=false`, uptime 17,637 s; run launched without re-probe.
+Runner capture and four delayed reads returned HTTP 404 for both
+`native-diag.log` and `native-boot.log` while the hung app stayed foreground.
+After the verified **non-restarting `close-app`** succeeded
+(`recovery-20261214-194245-xk91`: two unavailable frames, one HOME,
+active frame, X, dialog frame, A, verified HOME frame 156,726 B SHA
+`D03B60FB...45BF5`; `state=closed`, `ok=true`, input cleared, no restart), a
+lock-protected delayed read at 19:42:56Z recovered both logs with exact
+BUILD/RUN: `native-diag.log` 3,029 B SHA
+`1D40D87A...AB4C` (52 records ends `FIRST_GAME_FRAME_RETURN value=0`),
+`native-boot.log` 2,628 B SHA `E07AB92E...5CA9` (42 records ends
+`MAIN_ENTER`). Raw run evidence in
+`out/hil/runs/m04a-inputfix2-20261214-1934-1/`; preflight in
+`out/hil/evidence/session16-preflight/`; full traces in
+[`startup-diagnostics.md`](startup-diagnostics.md) §19 and the handoff.
+Uptime chain continuous: ready 17,637 s (19:33:17Z) -> status-before
+17,643 s (19:33:23Z) -> post-run 17,789 s -> close-app 18,205 s -> final
+18,445 s at 19:46:45Z (battery 47 %,
+lock absent/port free/nxlink gone, no restart, no ROM/save transfer).
+
+**Confirmed source defect reachable from the entered overlay-1 frame path (title_init/font_init/language-load execution not directly observed in inputfix2) and host fix (TDD).** Pinned
+`core/fontinit.c` writes the 18,992-byte fonts RNC into
+`D_8022E3F0.scratch` (14,000 B union inside 28,700-byte `LanguageData`),
+overwriting `messages[]`/`data[]`; then `func_802950B8_638758` calls
+`load_level_text_data(gEepromGlobal.language, 33, ...)` (US forces
+`LANG_ENGLISH=2`). Pinned `main_78F0.c` reads the decompressed big-endian
+header with `((s32*)src2)[language]`; on AArch64 LE bytes `00 00 04 28` read
+as `0x28040000` instead of `1064`, causing a wild 12,000-byte copy; the
+message count/lengths/s16 words are big-endian too. Stale `messages[]` from
+font RNC then feeds `COPY_MESSAGE` via `get_message_address_by_id`, risking
+wild BSS corruption. Host RNC probe (`out/native/evidence/session16-analysis/`,
+pinned `core/rnc.c`, staged `pp.h`) confirmed fonts/RNC streams result 0 and
+lang34 uncompressed 8,000 B, header offsets `[48,56,1064,2040,3128,4136,
+5216,5832,6904]`, language 2 = 20 messages (928 B, all EOM 30000; offsets
+14=666, 16=712). Implementation commits `5b98086` (RED host
+`text_compat_test`: unresolved `sssv_native_decode_language` LNK2019/LNK1120)
+and `bab8d86` (GREEN 61/0): new `switch/native/src/text_compat.c` +
+`switch/native/compat/sssvnx_text.h` decode BE32 header, byteswap the
+12,000-byte BE16 block into host order, preserve the original `dst+copied`
+layout, validate language/buffer/count/length/range/EOM and fail closed with
+cleared offsets + EOM-only data; `stage_game_sources.py` copies the header and
+patches staged `main_78F0.c` to check `UnpackRNC`, call the helper and report
+sticky `text-*` failure (`sssv_native_text_fail` in `game_glue.cpp`). A host
+probe on actual decompressed lang34 output returned 20 messages,
+offset14=666/offset16=712, data14=352/EOM, data16=339/EOM PASS. New targeted
+live markers cover overlay1 frame/title_init enter-return (guarded one-time) and per-call font_init/lang stages and
+main `SSSV_NATIVE_PUMP call=2..3 enter/rc` plus idle=1..3 enter/events_done/
+input_done/return to localize the missing main heartbeat and any second-stage
+stall.
+
+**New candidate (built/audited, NOT DEPLOYED).**
+`out/native/build-m04a-textfix`, build `m04a-textfix-20261214`, source
+commits `5b98086` + `bab8d86` on base `0f85fdb`; same flags
+(`SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`; build log SHA
+`E0643B3145B9554F238BB1800650485B52F0DD8C75C5839F14A2E6288AE2842E`).
+Artifacts: NRO
+`04F3E6B3A2640093B39BC52E31520D1AED4EDE0FE0F98EF876AE1DC517F18BFD`
+12,345,400 B; ELF
+`EC17CFDBFA9185EFEEEC62FD37277BCE237D8A5421856944795C046C524E884D`
+27,020,872 B; map
+`400EFC19169FB10D089D4B4FDF1CC638F15122D8AFD68B342B4AA6D13409A583`
+14,749,854 B; NACP `A319F8C6...B378`; manifest
+`57A4BDA2FB386AE0D72E779B656A2C9733E9884CD9775C091064D16B991AAA50`
+8,074 B. `audit_artifact.py --profile full-native --expect-build-id
+m04a-textfix-20261214` PASS errors=0 (nro_bytes=12345400, mapped=0x00F7B000,
+rela 74, relr_entries 805, relr_targets 30,902); `audit_link.py --phase
+native` PASS bytes=14,585,013; `nm -u` 0; disassembly confirms helper call
+and fail fallback in `load_level_text_data`. Host final: 18 suites
+**1,515/0** (plus `text_compat_test` 61), `rom_identity_test` 11/0, validator
+21, HIL offline 71, self-check 31/31. **Not deployed; no second hardware
+launch.** N08 remains OPEN; no first native frame/title claim.
+
+**Next action (one).** First establish non-restarting readiness (console is on
+HOME after verified close-app; `ready --no-reboot --timeout 180`, never
+restart under D-79; if safe readiness fails, stop/report). If positive
+(`canTransfer=true`, no re-probe), run exactly one bounded hardware experiment
+of the fresh-context-reviewed (NON-BLOCKING; R47/R48/R49 recorded)
+`out/native/build-m04a-textfix/sssvnx-native.nro`
+(`04F3E6B3...18BFD`, build `m04a-textfix-20261214`, unchanged, no `--rom=`,
+`--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`, remote
+`/switch/sssvnx-game/sssvnx-native-textfix.nro`, fresh unique run ID) to test
+the language-text fix and follow `SSSV_NATIVE_TEXT`/`TRACE`/`PUMP`/`GFX`
+markers to the first genuine graphics task/frame or next exact blocker; claim
+no frame/title without hardware evidence.

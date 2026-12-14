@@ -1043,3 +1043,70 @@ HOME observation); `final-observation.json` records device lock absent, port
 `final-fatal-reports.json` newest mtime 1796973392 = `2026-12-11T07:16:32Z`
 (no new report). Final foreground remains screen-unverified; safe readiness
 must be re-established without restarting before the next bounded run.
+
+### 11.9 Session 16 verified non-restarting close-app cleared the foreground and unlocked delayed logs (2026-12-14)
+
+**Run.** The unchanged reviewed `m04a-inputfix2-20261214` NRO
+(`9345B401...222046`) was launched once as
+`m04a-inputfix2-20261214-1934-1` after non-restarting readiness
+(`ready --no-reboot --timeout 180`: `ok=true`, `canTransfer=true`,
+`state=netloader-ready`, reply `626f6f746e78`, `restartAuthorized=false`, no
+input). Args were `--seconds=60 --stall-seconds=30` plus the runner's single
+run ID, `--no-restore`, no input plan, no ROM/save transfer; on-card SHA
+matched. Host timeout 90,170.68 ms (`nxlink` exit 1, `timedOut=true`,
+`processLeaked=false`, `inputCleared=true`); no RESULT/`APP_EXIT`. Live output
+reached `SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x0F`,
+THREAD/SCHED markers, `SSSV_NATIVE_OVERLAY_FRAME enter id=1`, and
+`SSSV_NATIVE_PUMP first_rc=0`, then stopped.
+
+**Foreground escape succeeded non-restartingly.** Post-run screenshot attempts
+returned HTTP 500 `0xe0ce`; screenshot-based frames are not proof of
+foreground/sleep. The identified hung project NRO was closed via the verified
+owner-permitted non-restarting `close-app` path
+(`recovery-20261214-194245-xk91`): two capture attempts returned
+`unavailable`/`TransientError`, one bounded HOME tap produced an active frame,
+X produced the close dialog frame, and A produced a verified `home` frame
+(`close-after-194248-778230.jpg`, 156,726 B SHA
+`D03B60FBE26568E1A758A6D764731F766D5EF88ED5D86D3E03695B2D4A345BF5`);
+`state=closed`, `ok=true`, `restartAuthorized=false`, `inputCleared=true`,
+uptime 18,205 s. This is distinct from session 15's failed closed
+`screen-unverified` attempt after one HOME escape.
+
+**Delayed logs became readable after closure.** The runner capture and four
+bounded delayed-read attempts (19:35:38-19:40:03Z) all returned HTTP 404 for
+both `/switch/sssvnx-game/native-diag.log` and
+`/switch/sssvnx-game/native-boot.log` while the hung app remained foreground.
+A post-close delayed read under `hil.device_lock` at 19:42:56Z succeeded:
+`native-diag.log` 3,029 B SHA
+`1D40D87ADF95FB339893E5C1911395F449401F5A16477D99A140C90B1A0DAB4C`
+(52 records, `BUILD=m04a-inputfix2-20261214`,
+`RUN=m04a-inputfix2-20261214-1934-1`, ends `FIRST_GAME_FRAME_RETURN value=0`)
+and `native-boot.log` 2,628 B SHA
+`E07AB92E652952C80EEEEC6B09A655C9AA6874CC518CD0B702FD76E7D9695CA9`
+(42 records, ends `MAIN_ENTER`); both identity checks passed and raw bytes
+were saved (including `.post-close-attempt` copies). Preserve the initial 404s
+and attempt log. A hung app may hold diagnostic file visibility until it is
+closed; closure is non-restarting and does not alter uptime.
+
+**Final state.** Uptime chain continuous: ready 17,637 s (19:33:17Z) ->
+`status-before.json` 17,643 s (19:33:23Z) -> post-run status 17,789 s ->
+close-app 18,205 s -> final read-only snapshot 18,445 s at 19:46:45Z
+(`final-status.json`, battery
+47 %, controllerAttached true, charging false; not a physical-pad claim);
+`final-observation.json` records device lock absent, port 28771 free, nxlink
+process gone, input cleared evidence; `final-crash_reports.json` /
+`final-fatal_reports.json` / `final-fatal_errors.json` have no new report
+(newest remains mtime 1796973392 = `2026-12-11T07:16:32Z`). No restart,
+reboot, power cycle, GDB, netloader restore, or save/ROM transfer occurred;
+console left on HOME after verified close-app.
+
+**Save-policy note (gap).** Session 16 printed no `reset all data` lines;
+in pinned `core/eeprom.c` that path only runs when reads succeed and magic/
+checksums match, consistent with a readable native EEPROM file written by
+session 15 (inferred; HIL did not stat or read saves). libultraship
+`os_eeprom.cpp` uses cwd-relative `./default.sav` (expected
+`/switch/sssvnx-game/default.sav`), which is outside the HIL isolated-save
+allowlist/production-save guard (`/switch/sssvnx-game/saves/
+sssv.n64.us.1.0.bin` stays untouched). Treat this as an explicit policy gap
+to close before M07 persistence work (RISKS R48), not as verified save
+persistence.

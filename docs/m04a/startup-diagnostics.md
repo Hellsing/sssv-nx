@@ -842,6 +842,36 @@ missing final `DIAG_FLUSH_RETURN` as proof that earlier records were never
 written. **Signal:** live `SSSV_NATIVE_DIAG status=ok`/`open_rc=0` with HTTP
 404 on the exact file until the file becomes visible later.
 
+### Decode N64 big-endian data at the load boundary; never inherit raw pointer casts
+
+**Context:** session 16 traced the overlay-1 title init to
+`load_level_text_data`, whose pinned code uses `((s32*)src2)[language]` on the
+RNC-decompressed `langXX.dat` header and reads s16 counts/lengths/messages
+natively. On AArch64 little-endian, language 2's big-endian bytes
+`00 00 04 28` become `0x28040000` instead of `1064`, producing a wild
+12,000-byte source copy; stale `font_init` DMA bytes in `messages[]` then feed
+`COPY_MESSAGE`. **Pattern:** treat every ROM/RNC-decompressed structured
+block as big-endian until explicitly decoded; decode BE32 offsets and BE16
+words at the load boundary, validate offsets/counts/lengths/EOM before any
+pointer arithmetic, and fail closed with a safe empty state so later game
+loops cannot follow stale indices. Keep the decoder portable and host-tested
+with synthetic fixtures (no committed ROM bytes). **Signal:** a big-endian
+asset buffer read through native `s32`/`s16` casts in code compiled for a
+little-endian host, especially when the computed offset jumps out of the
+static buffer.
+
+### A verified non-restarting close-app may be required before delayed logs become visible
+
+**Context:** session 16's runner capture and four delayed reads returned HTTP
+404 for both `native-diag.log` and `native-boot.log` while the hung app
+remained foreground; after verified non-restarting `close-app` succeeded
+(`state=closed`, verified HOME frame, input clear), a lock-protected delayed
+read recovered both complete files with exact BUILD/RUN. **Pattern:** for an
+identified hung project NRO on the approved non-restarting path, close it with
+the verified `close-app` flow (never restart), then re-read the exact approved
+paths under `hil.device_lock`; preserve every earlier 404 attempt and do not
+infer save contents or foreground from `0xe0ce`.
+
 ---
 
 ## 13. Hardware diagnostic run: no durable startup header persisted (2026-12-14, session 10)
@@ -2149,3 +2179,194 @@ continuous raw 13,430 s (preflight) -> 14,174 (ready) -> 14,277 (post-run) ->
 records lock absent/port free/no nxlink process; no restart; console left
 untouched. Next action: verify console foreground non-restartingly; if safely
 ready, one bounded run of `out/native/build-m04a-inputfix2/sssvnx-native.nro`.
+
+### 19. Session 16 hardware run - main-thread input fix validated through overlay-1 frame entry; little-endian language-text defect fixed and next candidate built (2026-12-14)
+
+**Result.** One bounded run of the unchanged reviewed candidate
+`out/native/build-m04a-inputfix2` (`m04a-inputfix2-20261214`, NRO
+`9345B401...222046`) was made as `m04a-inputfix2-20261214-1934-1` (remote
+`/switch/sssvnx-game/sssvnx-native-inputfix2.nro`, args
+`--seconds=60 --stall-seconds=30` plus the runner's single run ID, timeout
+90 s, `--no-restore`, no input/ROM/save transfer; on-card SHA matched). The
+run **validated the session-15 main-thread input fix and explicit startup
+markers**: `SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x0F` before
+game boot, no thread/scheduler fatal, explicit THREAD create/start for
+id=1/6/7/9, `setprio=0x3b`, scheduler retrace/worker entry,
+`threads=started prio=0x38`, `osCreateScheduler cmdq=8 retrace=16.666ms`,
+`audio=disabled reason=n07-deferred`, client registration `clients=1`,
+`SSSV_NATIVE_OVERLAY load=1 state=linked entry=1`, `SSSV_NATIVE overlay=1
+linked=native`, and **`SSSV_NATIVE_OVERLAY_FRAME enter id=1`**. The retrace
+path to overlay-1 entry was therefore observed (the `retrace=first clients=0`
+line is expected: scheduler threads start inside `osCreateScheduler` before
+thread6 calls `osScAddClient`; later retrace delivery to the registered client
+is proven by the overlay frame entry). Output then stopped: no
+`OVERLAY_FRAME return id=1`, no thread6/thread7 handshake markers, no
+graphics task/ucode/frame, no 10 s `SSSV_NATIVE_PROGRESS`, no RESULT/exit.
+Host timeout 90,170.68 ms (`timedOut=true`, nxlink exit 1,
+`processLeaked=false`, `inputCleared=true`, `failureCategory=timeout`). No new
+crash/fatal report was created.
+
+**Preflight and reconciliation.** Starting HEAD
+`0f85fdbaf2df0601f5ce3eef7c017f57c615359f`, clean; pins clean
+(`mkst/sssv` `1ed404c...09e3`, `libultraship-nx` `90af8e5...a4bc`); reviewed
+candidate hashes matched manifest exactly and frozen artifacts were
+re-hashed unchanged. Host gates before run: 17 native suites 1,454/0,
+`rom_identity_test` 11/0, validator 21 OK, HIL offline 71 OK, self-check
+31/31 PASS. Preflight auth 401/200; status FW 22.5.0 / Atmosphère 1.12.2 /
+sys-autopilot 1.6.0, battery 50 %; ready 17,637 s (19:33:17Z), status-before 17,643 s (19:33:23Z); read-only
+`--force-sphaira` screenshot classified `sphaira`; device lock absent; port
+28771 free. Metadata-only ROM hash under exclusive lock matched local
+`/switch/sssvnx-game/rom.z64` SHA-256 `b125bf0d...ba473`, size 8,388,608;
+baseline logs matched session-15 hashes (`native-diag.log` 3,021 B
+`537238BC...769D84`, `native-boot.log` 2,624 B `34FD7F5D...240E`); newest
+crash/fatal report mtime 1796973392 = `2026-12-11T07:16:32Z`. Non-restarting
+`ready --no-reboot --timeout 180` at 19:33:17Z returned `ok=true`,
+`canTransfer=true`, `state=netloader-ready`, probe reply `626f6f746e78`,
+`restartAuthorized=false`, uptime 17,637 s, no input/navigation. The single
+run then launched without `--ensure`/re-probe. Evidence saved under
+`out/hil/evidence/session16-preflight/` and
+`out/hil/runs/m04a-inputfix2-20261214-1934-1/`.
+
+**Raw live output (`nxlink.stdout.log`, 2,226 B SHA
+`EDD84AC22D57EE0C5972F4E62F6419E88E36EC48380B65AA633CD0AB78B15A75`;
+stderr empty).**
+```text
+Sending /switch/sssvnx-game/sssvnx-native-inputfix2.nro, 12341304 bytes
+5676665 sent (46.00%), 483 blocks
+starting server
+server active ...
+SSSV_NATIVE_BOOT route=native-source build=m04a-inputfix2-20261214
+SSSV_NATIVE_PINS sssv=1ed404c386dba09450502b96b631643e343b09e3 lus=90af8e5d52e0999048d5a24256c2d242e5a3a4bc
+SSSV_NATIVE_LIMITS rom=sdmc:/switch/sssvnx-game/rom.z64 assets=sdmc:/switch/sssv/data
+SSSV_NATIVE_LOGGING status=connected socket_rc=0x00000000 nxlink_fd=3 errno=0 auto_sleep_rc=0x00000000
+SSSV_NATIVE_DIAG status=ok path=/switch/sssvnx-game/native-diag.log
+SSSV_NATIVE_DIAG_BACKEND open_rc=0x00000000 first_failure_rc=0x00000000 first_failure_op=0
+RUN_ID=m04a-inputfix2-20261214-1934-1
+SSSV_NATIVE_ENGINE libultraship=on
+[2026-12-14 20:33:43.471] [C:/Users/laris/OneDrive/Dokumente/sssv-native/libultraship-nx/src/ship/Context.cpp:289] [warning] Failed to add SDL game controller mappings from "./gamecontrollerdb.txt" (Invalid RWops)
+SSSV_NATIVE_ENGINE context=ready backend=deko3d
+SSSV_NATIVE_GAME linked=yes
+SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x0F
+SSSV_NATIVE_ROM loaded bytes=8388608 name=Silicon Valley country=E crc=BFE23884/EF48EAAF
+SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native: sdmc:/switch/sssvnx-game/rom.z64
+SSSV_NATIVE_LIBULTRA osInitialize
+SSSV_NATIVE_THREAD create id=1 prio=0x39
+SSSV_NATIVE_THREAD start id=1
+SSSV_NATIVE_THREAD create id=6 prio=0x39
+SSSV_NATIVE_THREAD create id=7 prio=0x3a
+HOLD_START=m04a-inputfix2-20261214-1934-1
+SSSV_NATIVE_THREAD start id=6
+SSSV_NATIVE_THREAD start id=7
+SSSV_NATIVE_ROM_HEADER offset=0x20 bytes=32 name=Silicon Valley       country=E region=US
+SSSV_NATIVE_THREAD setprio=0x3b
+SSSV_NATIVE_SCHED retrace=enter
+SSSV_NATIVE_SCHED worker=enter
+SSSV_NATIVE_SCHED retrace=first clients=0
+SSSV_NATIVE_SCHED threads=started prio=0x38
+SSSV_NATIVE_LIBULTRA osCreateScheduler cmdq=8 retrace=16.666ms
+SSSV_NATIVE audio=disabled reason=n07-deferred
+SSSV_NATIVE_SCHED client=0 clients=1
+SSSV_NATIVE_THREAD create id=9 prio=0x39
+SSSV_NATIVE_THREAD start id=9
+SSSV_NATIVE_OVERLAY load=1 state=linked entry=1
+SSSV_NATIVE overlay=1 linked=native
+SSSV_NATIVE_OVERLAY_FRAME enter id=1
+SSSV_NATIVE_PUMP first_rc=0
+```
+No config-save error appeared this run (the session-15 LUS
+`sssv-native.json.tmp` error was gone after main-thread preinit) and no
+`reset all data` lines appeared; in pinned `core/eeprom.c`, absence of those
+lines implies EEPROM reads succeeded and magic/checksums matched, consistent
+with the session-15 native EEPROM write having created a readable
+`default.sav` (inferred; the save file was not statted or read via HIL and no
+save-persistence claim is made). `connected=0x0F` reflects libultraship
+constructing four controller objects (configured/emulated ports), not proof
+of four physical controllers.
+
+**Recovered diagnostic traces.** Immediate runner capture and four delayed
+reads (19:35:38, 19:35:44, 19:35:49, 19:40:03Z) returned HTTP 404 for both
+logs while the hung app remained foreground. After the verified non-restarting
+`close-app` (`recovery-20261214-194245-xk91`, state=closed, verified HOME
+frame 156,726 B `D03B60FB...45BF5`, input cleared, no restart), a delayed
+read under `hil.device_lock` at 19:42:56Z succeeded and preserved raw files:
+`native-diag.log` 3,029 B SHA
+`1D40D87ADF95FB339893E5C1911395F449401F5A16477D99A140C90B1A0DAB4C`
+(52 records, BUILD/RUN exact, ends `FIRST_GAME_FRAME_RETURN value=0` after
+`FIRST_GFX_PUMP_RETURN value=0`) and `native-boot.log` 2,628 B SHA
+`E07AB92E652952C80EEEEC6B09A655C9AA6874CC518CD0B702FD76E7D9695CA9`
+(42 records, exact BUILD/RUN, `EARLY_FS_INIT_RETURN=0`,
+`SD_MOUNT_RETURN=0`, `CWD_INIT_RETURN=0`, `DIAG_HEADER_WRITE_RETURN=0
+extra=119`, ends `MAIN_ENTER`). Full traces are in the run directory and in
+`out/handoffs/session-16-supervisor-handoff.txt`.
+
+**Analysis.**
+- The session-15 source race (guest `ControlDeck::Init` vs main pump) is
+  eliminated on hardware evidence: `INPUT preinit=ok owner=main` appears
+  before game boot and the config-save error is absent. Main and guest threads
+  progressed further: thread7 entered sssv_native_overlay_frame(1) and did not return.
+- `native-diag.log` #49 `FIRST_GFX_PUMP_ENTER` tick 339,699,564,414 -> #50
+  `FIRST_GFX_PUMP_RETURN` 339,701,520,983 = 1,956,569 ticks (101.9 ms at
+  19.2 MHz; includes first idle `HandleEvents` + input pump), #48 -> #51
+  span 2,184,174 ticks (113.8 ms). No records after #51 and no 10 s
+  `SSSV_NATIVE_PROGRESS`. Main is priority 0x2C (higher than guest 0x38-0x3B),
+  so simple starvation by guest threads is unlikely; the hang is either in the
+  main loop's second/subsequent pump (e.g. HandleEvents/input pump/shared
+  state) or stdout/shared-state interference. New markers log pump call=2..3
+  enter/rc and idle=1..3 enter/events_done/input_done/return.
+- Thread7 stopped inside overlay 1 (`OVERLAY_FRAME enter` printed, no
+  `return`). `func_80294E50_6384F0` calls `render_intro_overlay_frame_63BF88`
+  -> `render_title_screen_frame`; on first entry (static
+  `D_80299FEC_63D68C == 0`) it calls `func_802950B8_638758`, which runs
+  `font_init()`, decompresses 8 intro image RNC streams, then calls
+  `load_level_text_data(gEepromGlobal.language, 33, ...)`. On the US build
+  `language` is forced to `LANG_ENGLISH` (2).
+- Confirmed source defect reachable from the entered overlay-1 frame path (title_init/font_init/language-load execution not directly observed in inputfix2): pinned
+  `main_78F0.c::load_level_text_data` reads the RNC-decompressed big-endian
+  header with `((s32*)src2)[language]`; on little-endian AArch64 language 2's
+  bytes `00 00 04 28` read as `0x28040000` instead of `1064`, followed by a
+  12,000-byte copy from a wild pointer. The decompressed message count,
+  lengths and s16 message words are also big-endian; the pinned code reads them
+  natively. `font_init()`'s 18,992-byte DMA into `LanguageData.scratch`
+  (14,000 B union, stays inside the 28,700-byte `LanguageData`) leaves stale
+  font RNC bytes in `messages[]`/`data[]`; after a failed load,
+  `get_message_address_by_id`/`COPY_MESSAGE` can walk wild/stale offsets and
+  corrupt BSS. This is the leading explanation for the thread7 stall and may
+  contribute to the missing main heartbeat, but exact stalled instruction and
+  exclusive causality are not hardware-proven (no crash/stack; app stayed
+  foreground).
+- Host RNC probe (`out/native/evidence/session16-analysis/`, pinned
+  `core/rnc.c`, staged `pp.h`) completed fonts and all intro/lang streams
+  result 0: lang34 compressed 3,088 B, uncompressed 8,000 B, header offsets
+  `[48,56,1064,2040,3128,4136,5216,5832,6904]`, language 2 has 20 messages
+  (928 bytes total, all ending EOM 30000; offsets[14]=666, offsets[16]=712);
+  fonts compressed 18,992 B, uncompressed 51,200 B.
+- Post-run host fix (TDD `5b98086` RED LNK2019/LNK1120 unresolved
+  `sssv_native_decode_language` -> `bab8d86` GREEN 61/0): portable
+  `text_compat.c` + `compat/sssvnx_text.h` decode BE32 header offset, swap
+  BE16 12,000-byte block to host order, preserve original `dst+copied` layout,
+  validate count/length/range/EOM, and install an EOM-only fallback on failure;
+  staged `main_78F0.c` checks `UnpackRNC` and calls the helper, reporting
+  sticky `text-*` failure via `game_glue.cpp`. A host probe on actual
+  decompressed lang34 output returned 20 messages, offset14=666/offset16=712,
+  data[666]=352/EOM, data[712]=339/EOM PASS. New markers cover overlay1 frame
+  stages, title_init, font_init DMA/RNC, language decode, and main pump
+  calls/idle stages. New candidate `out/native/build-m04a-textfix`
+  (`m04a-textfix-20261214`, source `5b98086`+`bab8d86`, NRO
+  `04F3E6B3A2640093B39BC52E31520D1AED4EDE0FE0F98EF876AE1DC517F18BFD`
+  12,345,400 B, ELF `EC17CFDB...E884D`, map `400EFC19...9A583`, manifest
+  `57A4BDA2FB386AE0D72E779B656A2C9733E9884CD9775C091064D16B991AAA50`)
+  built/audited PASS (18 suites 1,515/0), **NOT DEPLOYED**.
+
+**Post-run console state.** Verified non-restarting `close-app`
+(`recovery-20261214-194245-xk91`) succeeded (`state=closed`, `ok=true`,
+`screen=home`, `inputCleared=true`, `restartAuthorized=false`, uptime
+18,205 s). Final read-only snapshot at 19:46:45Z: uptime 18,445 s continuous
+(ready 17,637 s (19:33:17Z) -> status-before 17,643 s (19:33:23Z) -> post-run
+17,789 s -> close-app 18,205 s -> final 18,445 s), battery 47 %, controllerAttached true (virtual/
+HOME observation), charging false; device lock absent, port 28771 free, nxlink
+process gone; no new crash/fatal (newest 2026-12-11T07:16:32Z). No restart,
+no ROM/save transfer, legacy save untouched. Next action is one bounded run of
+`out/native/build-m04a-textfix/sssvnx-native.nro` after non-restarting
+readiness (fresh-context review NON-BLOCKING; R47/R48/R49 recorded); final
+console state is HOME with Sphaira not yet restored (netloader restoration
+NOT PERFORMED).

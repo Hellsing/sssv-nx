@@ -954,3 +954,124 @@ one bounded experiment of `out/native/build-m04a-inputfix2/sssvnx-native.nro`
 `--rom=`, `--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`)
 and follow the new live markers to first graphics task/frame or next exact
 blocker.
+
+---
+
+## 14. Session 16 hardware validation, non-restarting close-app, and language-text endian fix (2026-12-14)
+
+**Outcome.** Session 16 executed the recorded single bounded experiment on
+the unchanged reviewed candidate `out/native/build-m04a-inputfix2`
+(`m04a-inputfix2-20261214`, NRO
+`9345B401A553A995542B5852CED3FED036BE78F3E97F251C16679F25DE222046`,
+12,341,304 B; ELF `1BAFEB7A...1E16F4`; map `BE8AA554...1CD373`; manifest
+`7DFAA3AA...A6C42C`, re-hashed byte-identical to manifest; frozen artifacts
+unchanged) as `m04a-inputfix2-20261214-1934-1` with no `--rom=`, remote
+`/switch/sssvnx-game/sssvnx-native-inputfix2.nro`, args
+`--seconds=60 --stall-seconds=30` + runner run ID once, timeout 90 s,
+`--no-restore`, no input/ROM/save transfer; on-card SHA matched local.
+Preflight auth 401/200, FW 22.5.0/AMS 1.12.2/sys-autopilot 1.6.0, battery
+50 %; ready 17,637 s (19:33:17Z), status-before 17,643 s (19:33:23Z); read-only `--force-sphaira` screenshot classified
+`sphaira`; lock absent/port 28771 free; metadata-only ROM hash under lock
+matched local verified ROM `B125BF0D...BA473`/8,388,608; baseline logs
+matched session 15; newest crash/fatal mtime 1796973392
+(`2026-12-11T07:16:32Z`). `ready --no-reboot --timeout 180` at 19:33:17Z:
+`ok=true`, `canTransfer=true`, `state=netloader-ready`, reply `626f6f746e78`,
+`restartAuthorized=false`, uptime 17,637 s, no input; run launched without
+re-probe.
+
+**Hardware result.** The run validated the session-15 main-thread input fix
+and explicit startup markers: live `SSSV_NATIVE_INPUT preinit=ok owner=main
+connected=0x0F` before ROM load (and no LUS config-save error), ROM loaded
+verified, THREAD create/start id=1/6/7/9, `setprio=0x3b`, SCHED
+retrace=enter/worker=enter/`retrace=first clients=0` (expected before client
+registration; later delivery proven by overlay entry), `threads=started
+prio=0x38`, `osCreateScheduler cmdq=8 retrace=16.666ms`, audio skip,
+`client=0 clients=1`, OVERLAY load=1, `overlay=1 linked=native`,
+**`SSSV_NATIVE_OVERLAY_FRAME enter id=1`**, `SSSV_NATIVE_PUMP first_rc=0`.
+Then output stopped: no `OVERLAY_FRAME return`, no thread6/thread7 handshake,
+no graphics task/frame, no 10 s PROGRESS, no RESULT/exit; nxlink timed out at
+90,170.68 ms (exit 1, `timedOut=true`, `processLeaked=false`,
+`inputCleared=true`, `failureCategory=timeout`). `native-diag.log` ends at
+`FIRST_GAME_FRAME_RETURN value=0` (#51); `native-boot.log` ends at
+`MAIN_ENTER` (#41). The no-reset-data absence in live output is consistent
+with readable prior EEPROM state/matching magic (inferred; save not
+inspected via HIL). `connected=0x0F` reflects LUS four-port objects, not
+physical pads. No new crash/fatal; no frame/title claim.
+
+**Non-restarting close-app and delayed logs.** Screenshot attempts returned
+HTTP 500 `0xe0ce`; the identified hung project NRO was closed with the
+verified owner-permitted non-restarting `close-app`
+(`recovery-20261214-194245-xk91`): two unavailable frames, one HOME, active
+frame, X, dialog frame, A, verified HOME frame 156,726 B SHA
+`D03B60FB...45BF5`, `state=closed`, `ok=true`, `restartAuthorized=false`,
+`inputCleared=true`, uptime 18,205 s. No restart. Runner capture plus four
+delayed reads (19:35:38-19:40:03Z) returned HTTP 404 for both logs; after
+close, a lock-protected read at 19:42:56Z recovered
+`native-diag.log` 3,029 B SHA
+`1D40D87ADF95FB339893E5C1911395F449401F5A16477D99A140C90B1A0DAB4C`
+(52 records, ends `FIRST_GAME_FRAME_RETURN value=0`) and
+`native-boot.log` 2,628 B SHA
+`E07AB92E652952C80EEEEC6B09A655C9AA6874CC518CD0B702FD76E7D9695CA9`
+(42 records, `SD_MOUNT_RETURN=0`, `CWD_INIT_RETURN=0`, ends `MAIN_ENTER`),
+both exact BUILD/RUN. Final read-only snapshot at 19:46:45Z: uptime 18,445 s
+continuous (ready 17,637 -> status-before 17,643 -> post-run 17,789 -> 18,205
+close-app -> 18,445 final), battery 47 %, controllerAttached true virtual/HOME
+observation; device lock absent, port 28771 free, nxlink process gone; raw
+crash/fatal/fatal_errors listings no new report. Console left on HOME; no
+restart, no ROM/save transfer; legacy save untouched.
+
+**Confirmed source defect reachable from the entered overlay-1 frame path (title_init/font_init/language-load execution not directly observed in inputfix2) and host correction (TDD).** Pinned
+`core/fontinit.c` writes 18,992 B (fonts RNC) into
+`D_8022E3F0.scratch` (14,000 B union inside 28,700 B `LanguageData`),
+overwriting `messages[]`/`data[]`; `func_802950B8_638758` then calls
+`load_level_text_data(gEepromGlobal.language, 33, ...)` (US forces
+`LANG_ENGLISH=2`). Pinned `main_78F0.c` reads the RNC-decompressed big-endian
+header via `((s32*)src2)[language]`; on AArch64 LE language 2 bytes
+`00 00 04 28` read as `0x28040000` instead of `1064`, followed by a wild
+12,000-byte copy; message count/lengths/s16 words are big-endian too; stale
+`messages[]` feeds `COPY_MESSAGE` through `get_message_address_by_id`,
+risking wild BSS corruption. Host RNC probe (`out/native/evidence/
+session16-analysis/`, pinned `core/rnc.c`, staged `pp.h`) confirmed fonts and
+all intro/lang streams `UnpackRNC` result 0; lang34 uncompressed 8,000 B,
+header offsets `[48,56,1064,2040,3128,4136,5216,5832,6904]`, language 2 = 20
+messages (928 B, all EOM 30000; offsets 14=666,16=712); fonts uncompressed
+51,200 B. This leading explanation for the thread7 stall/missing main
+heartbeat is not hardware-proven at instruction level (no crash/stack).
+
+TDD commits `5b98086` (RED host `text_compat_test`: unresolved
+`sssv_native_decode_language` LNK2019/LNK1120) -> `bab8d86` (GREEN 61/0):
+`switch/native/src/text_compat.c` + `compat/sssvnx_text.h` decode BE32 header
+offset, swap BE16 12,000-byte block to host order, preserve original
+`dst+copied` layout, validate language/buffer/count/length/range/EOM and fail
+closed with cleared offsets + EOM-only data; staged `main_78F0.c` checks
+`UnpackRNC`, calls helper, reports sticky `text-*` via `sssv_native_text_fail`
+in `game_glue.cpp`; targeted live markers added for overlay1/title_init/
+font_init/lang and main pump calls/idle stages. Host probe on actual
+decompressed lang34 output: 20 messages, offset14=666/offset16=712,
+data14=352/EOM, data16=339/EOM PASS. Host final: 18 native suites
+**1,515/0**, `rom_identity_test` 11/0, validator 21, HIL offline 71,
+self-check 31/31. New candidate `out/native/build-m04a-textfix`
+(`m04a-textfix-20261214`, source `5b98086`+`bab8d86` on base `0f85fdb`):
+NRO `04F3E6B3A2640093B39BC52E31520D1AED4EDE0FE0F98EF876AE1DC517F18BFD`
+12,345,400 B; ELF `EC17CFDB...E884D` 27,020,872 B; map `400EFC19...9A583`
+14,749,854 B; NACP `A319F8C6...B378`; manifest
+`57A4BDA2...AAA50` 8,074 B; full-native artifact audit PASS errors=0
+(nro_bytes=12,345,400, mapped=0xF7B000, rela 74, relr_entries 805,
+relr_targets 30,902); link audit PASS bytes=14,585,013; `nm -u` 0;
+disassembly confirms helper call/fail fallback. **Not deployed; no second
+hardware launch.** Full raw traces and evidence:
+`out/hil/runs/m04a-inputfix2-20261214-1934-1/`,
+`out/hil/evidence/session16-preflight/`,
+[`startup-diagnostics.md`](startup-diagnostics.md) §19,
+[`native-source-route.md`](native-source-route.md) §23, and
+`out/handoffs/session-16-supervisor-handoff.txt`. N08 remains OPEN.
+
+**Next action (one).** Establish non-restarting readiness (console on HOME
+after verified close-app; never restart under D-79; stop/report if readiness
+fails). If positive (`ready --no-reboot --timeout 180`, `canTransfer=true`; no
+re-probe), run exactly one bounded experiment of
+`out/native/build-m04a-textfix/sssvnx-native.nro` (`04F3E6B3...18BFD`, build
+`m04a-textfix-20261214`, unchanged, no `--rom=`, `--seconds=60
+--stall-seconds=30`, timeout 90 s, `--no-restore`) and follow the new
+`TEXT`/`TRACE`/`PUMP`/`GFX` markers to the first graphics task/frame or next
+exact blocker; claim no frame/title without hardware evidence.

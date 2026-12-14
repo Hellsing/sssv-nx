@@ -609,3 +609,86 @@ bearer token; overlay-2 link closure remains open; C1–C4 stage
 implementations not built (design only). Local code commits:
 `5d1cf1c`, `18edce5`, `54db5cb`, `e0ba570`, `f10c094`, `ff6f635`, `64d6b19`;
 docs commit follows.
+
+---
+
+## 11. Session 13 hardware validation (2026-12-14)
+
+The §9 experiment was executed exactly once on the reviewed, unchanged
+corrected artifact (`out/native/build-m04a-symfix`, build
+`m04a-symfix-20261214`, NRO
+`9B64D9F448C09709D863B7AF94AAB39C4D85959CC2B5918E077F179BDA0498BD`,
+ELF `58957823...16872`, map `32006653...3B5CE`, NACP `A319F8C6...B378`;
+hashes re-verified byte-identical to the manifest; no rebuild). Host gates:
+15 native suites **892 checks/0 failures**, validator 21 tests OK, HIL offline
+71 tests OK, self-check 31/31; `audit_artifact.py --profile full-native` and
+`audit_link.py --phase native` PASS; frozen session-11 still fails with the
+five runtime-provider conflicts; frozen session-10/11/title/legacy artifacts
+unchanged. Independent cpp-reviewer re-confirmed the pre-fix `argvSetup`
+corruption instructions and that `nxlinkSetup` did not fault before the
+pre-fix `ssvv_diag_parse_run_id` `argv[0]` load for the planned argv layout;
+independent security-reviewer verified D-79 enforcement and no restart-capable
+path in the procedure.
+
+Non-restarting preflight (FW 22.5.0, AMS 1.12.2, sys-autopilot 1.6.0, auth
+401/200, uptime 5403 s, lock absent, port 28771 free, both log paths HTTP 404
+baseline) returned `ready --no-reboot --timeout 180`: `ok=true`,
+`canTransfer=true`, `state=sphaira-visible`, `screen=sphaira`, no input,
+`restartAuthorized=false` (the screenshot command's advisory guard had
+already consumed the one-shot UDP discovery reply with a positive Sphaira
+reply; `ready` verified the Sphaira frame instead and did not re-probe after
+it). Previous NRO was not foreground; no close-app.
+
+Run `m04a-symfix-20261214-170952-1` (remote
+`/switch/sssvnx-game/sssvnx-native-symfix.nro`, effective args
+`--seconds=60 --stall-seconds=30 --run-id=m04a-symfix-20261214-170952-1`,
+timeout 90 s, `--no-restore`, no input plan, no ROM/save transfer) completed
+in 4,592.41 ms with nxlink exit 0, on-card SHA match, `inputCleared=true`,
+`timedOut=false`, `processLeaked=false`. The application produced live output
+and a fresh 3,126 B `native-diag.log` (SHA-256
+`5DE4F91AE4B39097B095A13217FEB4DFC203EE8CDDAC6BE23847C06B190F0CA2`):
+`SSSV_NATIVE_BOOT`/`RUN_ID`/platform/logging markers, `APPLET_TYPE=0`,
+`SSSV_NATIVE_ENGINE context=ready backend=deko3d`, all nine libultraship
+`Init*` steps successful with `LUS_INIT_RETURN=0`, then
+`GAME_BOOT_ENTER` -> `GAME_ROM_ENTER` -> `GAME_ROM_RETURN value=-1 extra=1`
+-> `ROM_PROBLEM=open` -> `GAME_BOOT_RETURN value=1` -> verdict FAIL
+`reason=rom-open` -> clean `SSSV_NATIVE_APP_EXIT status=clean`. All 55
+diagnostic records `#0..#54` are valid and monotonic; `GAME_ENTRY_ENTER` and
+all graphics/frame checkpoints are absent. The exact ROM path is
+`sdmc:/switch/sssv/rom.z64`; `rom_loader.c` `fopen(path,"rb")` returned NULL
+(reason `open`); no contents/CRC/name/country validation was performed.
+
+`native-boot.log` was HTTP 404 pre-run, in capture, and on re-read; the early
+observer sequence ran (`PREMAIN` from `userAppInit` is present) but the boot
+sink did not attach/persist and its failure events are RAM-buffered when no
+sink attaches, so the exact open Result is unobserved. This is a
+diagnostic-channel gap separate from the complete native-diag/live trace.
+
+Post-run: crash/fatal listings unchanged (newest 2026-12-11,
+2026-12-11T07:16:32Z, no new report); post-run screenshots failed
+(`ConnectionResetError`, then HTTP 500 `0xe0ce`); final foreground not
+screen-verified; final UDP probe silent; device lock released; port 28771
+free; no nxlink process; uptime 5452 s -> 5794 s continuous (no restart);
+no close-app; `--no-restore` skipped netloader restoration. Raw evidence:
+`out/hil/runs/m04a-symfix-20261214-170952-1/` (result.json 4,327 B SHA
+`50EF2864CD855F3ABCDC77244084664417409BD94170A63B517B1330AC71CB3F`,
+nxlink stdout 1,787 B `49B12317...AEC63`, stderr 26 B `B2CF22C8...607BFC`,
+native-diag 3,126 B `5DE4F91A...F0CA2`).
+
+**Outcome classification:** Outcome A/B/C/D-combination — fresh early/main,
+live application output, complete durable `native-diag.log`, all libultraship
+initialization and game boot reached; execution stops at the ROM open boundary
+inside `sssv_native_rom_load`. Historical root-cause claims: ABI collision and
+argument-corruption mechanics confirmed by source/link/disassembly; the old
+pre-correction hardware fault itself remains inferred, while the corrected
+artifact's newly observable execution is directly hardware-proven. The C0
+control remains built (`10E23A47...5490`) and was not deployed. The first new
+blocker is exact as `fopen("sdmc:/switch/sssv/rom.z64","rb") == NULL`; the
+source/config discrepancy between native default and the established
+`/switch/sssvnx-game/rom.z64` destination is a leading hypothesis, not proven
+cause (missing file/dir vs `fsdevMountSdmc` devoptab failure remain
+indistinguishable without metadata/errno/mount evidence). The smallest next
+action, recorded in `docs/PROGRESS.md`, is to verify the on-card metadata hash
+of the established ROM path read-only, then (if present/expected) run one
+bounded experiment of the unchanged artifact with `--rom=sdmc:/switch/sssvnx-game/rom.z64`;
+if open repeats, diagnose devoptab/mount/ROM presence before any source change.

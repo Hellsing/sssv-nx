@@ -1557,3 +1557,151 @@ and established the concrete runtime-symbol-provider defect described above
 - did not deploy or run either new artifact on hardware and did not mark N08
   complete. Full tables, reviewer findings and the one recommended next
   hardware experiment are in [`startup-isolation.md`](startup-isolation.md).
+
+### 16. Session 13 hardware run - corrected artifact produces complete native-diag trace and localizes ROM-open failure (2026-12-14)
+
+**Result.** One bounded hardware run of the reviewed corrected artifact
+`out/native/build-m04a-symfix/sssvnx-native.nro` (build `m04a-symfix-20261214`,
+NRO SHA-256 `9B64D9F4...0498BD`, on-card SHA matched; ELF/map/NACP/manifest
+byte-identical to the session-12 manifest) was executed as run
+`m04a-symfix-20261214-170952-1` (remote
+`/switch/sssvnx-game/sssvnx-native-symfix.nro`, effective args
+`--seconds=60 --stall-seconds=30 --run-id=m04a-symfix-20261214-170952-1`,
+host timeout 90 s, `--no-restore`, no input plan). Preflight was non-restarting
+(`auth-check` 401/200, uptime 5403 s, no device lock, host port 28771 free,
+both diagnostic logs HTTP 404 baseline; `ready --no-reboot --timeout 180`
+returned `ok=true`, `canTransfer=true`, `state=sphaira-visible`,
+`screen=sphaira`, no input, `restartAuthorized=false`). The previous NRO was
+not foreground; no close-app was used. D-79 was respected (no restart).
+
+**Evidence.** nxlink stdout (1,787 B, SHA-256
+`49B123178199FBAC4442A589A4F5F9517D02592EB878A0C206C95047B71AEC63`)
+shows `5676072 sent (46.01%), 484 blocks`, `starting server`, `server active`,
+complete application markers, and `exiting ...`; stderr `socket error 0x0 on
+poll`; exit 0, 4,592.41 ms, not timed out, not leaked. The application printed
+`SSSV_NATIVE_BOOT route=native-source build=m04a-symfix-20261214`,
+`SSSV_NATIVE_PINS`, `SSSV_NATIVE_LIMITS rom=sdmc:/switch/sssv/rom.z64
+assets=sdmc:/switch/sssv/data`, `SSSV_NATIVE_LOGGING status=connected ...`,
+`SSSV_NATIVE_DIAG status=ok path=/switch/sssvnx-game/native-diag.log`,
+`SSSV_NATIVE_DIAG_BACKEND open_rc=0x00000000 ...`, `RUN_ID=...`,
+`SSSV_NATIVE_ENGINE libultraship=on`,
+`SSSV_NATIVE_ENGINE context=ready backend=deko3d`,
+`SSSV_NATIVE_GAME linked=yes`,
+`SSSV_NATIVE_ROM_REJECT reason=open path=sdmc:/switch/sssv/rom.z64`,
+`SSSV_NATIVE_GAME boot=rom-rejected: open`, zero graphics counters,
+`SSSV_NATIVE_VERDICT FAIL reason=rom-open ...`, `RESULT: FAIL`,
+`SSSV_NATIVE_FIRST_FAILURE rom-open`, `SSSV_NATIVE_APP_EXIT status=clean`.
+The host runner verdict is FAIL because the app verdict is FAIL and because
+native_main prints the exact `APP_EXIT=clean` line only on its PASS path; the
+application nevertheless exited cleanly (`SSSV_NATIVE_APP_EXIT status=clean`,
+nxlink exit 0, `timedOut=false`).
+
+**Validated durable `native-diag.log`.** Retrieved fresh into the run
+directory: 3,126 B, SHA-256
+`5DE4F91AE4B39097B095A13217FEB4DFC203EE8CDDAC6BE23847C06B190F0CA2`, exact
+header/`BUILD`/`RUN`/`PATH`, 55 records `#0..#54` with monotonic sequence and
+ticks (span 12,755,943), final newline, no trailing partial record. Raw trace:
+
+```text
+SSSV-DIAG v1
+BUILD=m04a-symfix-20261214
+RUN=m04a-symfix-20261214-170952-1
+PATH=/switch/sssvnx-game/native-diag.log
+#0 PREMAIN value=0 extra=0 tick=104999196585
+#1 MAIN_ENTER value=0 extra=0 tick=104999583085
+#2 NOTE ARGV0=sdmc:/switch/sssvnx-game/sssvnx-native-symfix.nro tick=104999678111
+#3 RUN_STATE_RESET_ENTER value=0 extra=0 tick=104999777064
+#4 RUN_STATE_RESET_RETURN value=0 extra=0 tick=104999870570
+#5 NOTE RUN_ID=m04a-symfix-20261214-170952-1 tick=104999969553
+#6 NOTE ROM_PATH=sdmc:/switch/sssv/rom.z64 tick=105000061883
+#7 ROM_PATH_SET value=0 extra=0 tick=105000154738
+#8 GFX_JOB_INIT_ENTER value=0 extra=0 tick=105000253858
+#9 GFX_JOB_INIT_RETURN value=0 extra=0 tick=105000346830
+#10 PLATFORM_INIT_ENTER value=0 extra=0 tick=105000439684
+#11 AUTO_SLEEP_ENTER value=0 extra=0 tick=105000539483
+#12 AUTO_SLEEP_RETURN value=0 extra=0 tick=105000632742
+#13 SOCKET_INIT_ENTER value=0 extra=0 tick=105000731661
+#14 SOCKET_INIT_RETURN value=0 extra=0 tick=105000919232
+#15 NXLINK_CONNECT_ENTER value=0 extra=0 tick=105001021124
+#16 NXLINK_CONNECT_RETURN value=3 extra=0 tick=105001208837
+#17 PLATFORM_INIT_RETURN value=0 extra=0 tick=105001306820
+#18 NOTE APPLET_TYPE=0 tick=105001400568
+#19 NOTE OP_MODE=0 tick=105001499788
+#20 LUS_INIT_ENTER value=0 extra=0 tick=105001613527
+#21 LUS_CONTEXT_RETURN value=1 extra=0 tick=105001713258
+#22 LUS_LOG_ENTER value=0 extra=0 tick=105001806334
+#23 LUS_LOG_RETURN value=1 extra=0 tick=105002274745
+#24 LUS_CONFIG_ENTER value=0 extra=0 tick=105002377191
+#25 LUS_CONFIG_RETURN value=1 extra=0 tick=105002490762
+#26 LUS_CVARS_ENTER value=0 extra=0 tick=105002590908
+#27 LUS_CVARS_RETURN value=1 extra=0 tick=105002699675
+#28 LUS_CONTROLDECK_ENTER value=0 extra=0 tick=105002806570
+#29 LUS_CONTROLDECK_RETURN value=1 extra=0 tick=105002955979
+#30 LUS_RESOURCE_ENTER value=0 extra=0 tick=105003063966
+#31 LUS_RESOURCE_RETURN value=1 extra=0 tick=105003848494
+#32 LUS_CONSOLE_ENTER value=0 extra=0 tick=105003966996
+#33 LUS_CONSOLE_RETURN value=1 extra=0 tick=105004072456
+#34 LUS_WINDOW_ENTER value=0 extra=0 tick=105004172011
+#35 LUS_WINDOW_RETURN value=1 extra=0 tick=105007122580
+#36 LUS_AUDIO_ENTER value=0 extra=0 tick=105007265198
+#37 LUS_AUDIO_RETURN value=1 extra=0 tick=105007854228
+#38 LUS_EVENTS_ENTER value=0 extra=0 tick=105007978229
+#39 LUS_EVENTS_RETURN value=1 extra=0 tick=105008144648
+#40 LUS_INIT_RETURN value=0 extra=0 tick=105008326167
+#41 GAME_BOOT_ENTER value=0 extra=0 tick=105008441714
+#42 GAME_ROM_ENTER value=0 extra=0 tick=105008546219
+#43 GAME_ROM_RETURN value=-1 extra=1 tick=105008680564
+#44 NOTE ROM_PROBLEM=open tick=105008766868
+#45 GAME_BOOT_RETURN value=1 extra=0 tick=105008854489
+#46 PRECHECK value=0 extra=0 tick=105008950370
+#47 NOTE PRECHECK_REASON=rom-open tick=105009035352
+#48 SHUTDOWN_ENTER value=0 extra=0 tick=105009137748
+#49 LUS_SHUTDOWN_ENTER value=0 extra=0 tick=105009227948
+#50 LUS_SHUTDOWN_RETURN value=0 extra=0 tick=105011554788
+#51 SHUTDOWN_RETURN value=0 extra=0 tick=105011654465
+#52 NOTE VERDICT_NAME=FAIL tick=105011743182
+#53 NOTE FIRST_FAILURE=rom-open tick=105011832361
+#54 VERDICT value=0 extra=0 tick=105011952528
+```
+
+**Decoding.** Every `LUS_*_RETURN value=1` is a `Step()` success and
+`LUS_INIT_RETURN value=0` is outer success; `APPLET_TYPE=0` is
+`AppletType_Application`; `NXLINK_CONNECT_RETURN=3` is the owned nxlink fd;
+`GAME_ROM_RETURN value=-1 extra=1` is the ROM loader failure return and
+failure count 1; `ROM_PROBLEM=open` is the `fopen()` failure; `GAME_BOOT_RETURN
+value=1` is boot failure; `PRECHECK value=0` and `VERDICT value=0` are
+`SSSV_RUN_FAIL`. `GAME_ENTRY_ENTER` and every first-frame/graphics checkpoint
+are absent. The live `SSSV_NATIVE_ENGINE context=ready backend=deko3d` line is
+a project marker printed after all `Init*` calls return success, not a runtime
+backend query; the evidence is successful `InitWindow`/Fast3dWindow
+initialization under the deko3d build configuration. Individual early libnx
+service Results (notably `SD_MOUNT_RETURN`) are not durably observed because
+`native-boot.log` did not persist; `native-diag.log` starts at `PREMAIN`
+inside `userAppInit`.
+
+**`native-boot.log` observation gap.** The early boot-stage file was HTTP 404
+before the run, in runner capture, and on later manual read. The strong
+`__appInit`, early-boot sequence and boot_diag symbols are linked and the
+sequence ran (`PREMAIN` is recorded from `userAppInit`, called inside the
+early sequence), but the boot sink did not attach/persist. Failure events
+remain in the bounded RAM pending queue when no sink attaches, so the exact
+sink-open Result is not observable from this run. The diagnostic gap is
+separate from the proven live/native-diag execution and is recorded rather
+than attributed.
+
+**Boundary and interpretation.** The session-12 symbol-provider correction is
+hardware-confirmed: an image previously producing neither live nor durable
+evidence now completes libnx startup, platform initialization, all nine
+libultraship `Init*` steps and game boot, with a valid run-correlated
+`native-diag.log`. The first newly localized blocker is `sssv_native_rom_load`
+`fopen("sdmc:/switch/sssv/rom.z64","rb") == NULL` (`ROM_PROBLEM=open`); no
+ROM contents/CRC/name/country validation, original game entrypoint, graphics
+task, draw, present, frame, title or gameplay occurred. Post-run listings
+showed no new crash/fatal report (newest 2026-12-11), post-run screenshots
+failed (`ConnectionResetError` then HTTP 500 `0xe0ce capture failed`), final
+foreground is not screen-verified, device lock released, port 28771 free, no
+nxlink process, `inputCleared=true`, uptime continuous 5403 -> 5452 -> 5794 s,
+no restart, no close-app, `--no-restore` (netloader restoration not performed;
+final UDP probe silent). Evidence directory:
+`out/hil/runs/m04a-symfix-20261214-170952-1/` (result.json 4,327 B SHA
+`50EF2864...1CB3F`).

@@ -843,6 +843,19 @@ and verified non-restarting close/restore still work.
    the NRO or injecting input. After `ready` reports `canTransfer: true`, run
    `nxlink-run` without `--ensure` and go straight to the transfer; never
    re-probe a receiver that already answered.
+8. **Screenshot guard consumption and FAIL-run exit marker (session 13,
+   2026-12-14).** `screenshot` without `--force` performs an advisory UDP
+   discovery probe; a positive Sphaira reply refuses the capture *and consumes
+   the one-shot reply*. A following `ready --no-reboot --timeout 180` then
+   reported `probe: silent` but captured a verified Sphaira frame and returned
+   `ok=true`, `canTransfer=true`, `state=sphaira-visible` with no input and no
+   restart — a silent probe after the guard is not receiver failure. With
+   `--no-restore`, `nxlink-run` still captures both approved diagnostic paths
+   under the lock before returning. On a FAIL verdict `native_main` prints
+   `SSSV_NATIVE_APP_EXIT status=clean` and only prints the exact
+   `APP_EXIT=clean` line on the PASS path; the runner's `app_exit_clean` check
+   is therefore false on FAIL runs even when nxlink exits 0 with
+   `timedOut=false` and the application exited cleanly.
 
 ### 11.4 HIL tooling regression
 

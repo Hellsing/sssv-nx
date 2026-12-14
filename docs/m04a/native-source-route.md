@@ -1678,5 +1678,162 @@ restarts; unreadable/unknown screens never authorize; timeout/restore defaults
 non-restarting; manual restart requires separate `owner_authorized`; reboot NRO
 blocked in generic nxlink/deploy/run-test; 71 HIL tests OK, self-check 31/31;
 owner follow-up records close-app allowed for hung NRO). Full audit tables,
-differential matrix C0–C5, link-only feasibility and the single recommended
+differential matrix C0-C5, link-only feasibility and the single recommended
 next experiment are in [`startup-isolation.md`](startup-isolation.md).
+
+---
+
+## 20. Session 13 - hardware validation of the symbol-provider correction and ROM-open boundary (2026-12-14)
+
+**Baseline.** HEAD `ee7363bbef48daa2f758277b754bff62ac837a4e`, clean worktree;
+pins unchanged (mkst/sssv `1ed404c...`, libultraship-nx `90af8e5...`; libnx
+4.12.0-1; Shipwright-NX reference `ac8b23a...`). The reviewed corrected
+artifact `out/native/build-m04a-symfix` was re-hashed byte-identical to its
+session-12 manifest and not rebuilt: NRO
+`9B64D9F448C09709D863B7AF94AAB39C4D85959CC2B5918E077F179BDA0498BD`
+12,337,208 B; ELF `58957823805BFD76AB477387600D6806A1D714CD80840234364B2728EE316872`
+26,990,936 B; map
+`32006653859D98C35CFE26837FBE820F8A98499375DB7D252016F29705A3B5CE`
+14,742,249 B; NACP `A319F8C61AA8E6F2CE13C345E2A10B9AD7933CD39F051C5B0A21184AC3D8B378`
+16,384 B; manifest `959F4921F11202D631FF4340ECAF7B92E7F8F54D8BC22271D06169850F4AEE53`
+5,163 B. `audit_artifact.py --profile full-native --expect-build-id
+m04a-symfix-20261214` PASS errors=0; `audit_link.py --phase native` PASS;
+undefined symbols 0; mapped 0xF79000; RELA 74 `R_AARCH64_NONE`; RELR 805
+entries / 30,902 targets. The frozen session-11 artifact still fails the
+validator and link audit with the original five runtime-provider conflicts
+(`rand`/`strcat`/`strcmp`/`strcpy`/`strncpy` from
+`native/libsssvnx_game.a(string.c.obj)`).
+
+**Host gates.** 15 native C++ suites total **892 checks, 0 failures**
+(68/200/38/35/32/4/22/91/61/66/104/76/17/36/42); Python validator tests 21 OK;
+HIL offline suite 71 tests OK; HIL self-check 31/31 PASS; all exit 0. Frozen
+session-11/10/title/legacy artifacts and C0 control re-hashed unchanged.
+
+**Independent re-verification.** The cpp-reviewer disassembled pre-fix
+`argvSetup` (`0x2d2b0`) and its two call sites (`0x2d4f0`, `0x2d59c` -> game
+`strncpy` `0x124a20`): game `strncpy` leaves `x0=dst+len`, the caller uses
+`x0` as the stored argv pointer and next cursor (stride `2*len+1`), and the
+string area overlaps the argv pointer array at `B+H`. A compiled-loop model
+reproduced the recorded session-11 values exactly; for the session-13 Sphaira
+argv layout pre-fix `argv[0]` became wild ASCII `0x000030333d73646e` while
+`argv[1..4]` pointed at NULs. `nxlinkSetup` (called at `0x2d4a4` before
+`__appInit`) read valid `argv[4]`, saw length 0 != 16, stored `argv[5]=NULL`
+and returned with `__nxlink_host` zero; it did not fault for this layout.
+The earliest invalid dereference was pre-fix `ssvv_diag_parse_run_id`
+(`0x1b358`) on corrupted `argv[0]`, before `sssv_boot_diag_init` and file
+open. In the corrected ELF `argvSetup` calls libc `strncpy` `0x818900`
+(returns original `dst`); all five symbols resolve to `libc.a`; renamed
+`sssvnx_game_*` helpers are compile-target wide and currently GC-discarded
+(only `bzero_sssv`/`memset_bytes`/`memcpy_sssv` retained from `string.c.obj`).
+Future game callers of `rand` remain bound to the preserved game
+`sssvnx_game_rand` (not libc RNG) if/when linked; overlay 2 still does not
+link. The staged game `strcpy` pointer-loop object disassembly is
+`strb [x0],#1; ldrb [x1,#1]!; strb wzr,[x0]; ret` (equivalent semantics for
+NUL-terminated game inputs). The security-reviewer independently verified
+D-79 fail-closed readiness/restore, manual-restart separation, non-restarting
+close-app, generic reboot-NRO rejection, and that the planned CLI procedure
+has no restart-capable path; no blockers.
+
+**Console preflight (non-restarting).** FW 22.5.0, Atmosphère 1.12.2,
+sys-autopilot 1.6.0, battery 90 % (not charging), controller unattached,
+uptime 5403 s; auth-check 401 unauthenticated / 200 authenticated; host port
+28771 free; device lock absent; no existing `native-boot.log` or
+`native-diag.log` (HTTP 404 pre-run). A non-force screenshot advisory UDP probe
+received a positive Sphaira reply and consumed the one-shot discovery reply;
+`ready --no-reboot --timeout 180` then observed a silent UDP probe but
+returned in 1,035 ms with `ok=true`, `canTransfer=true`,
+`state=sphaira-visible`, `screen=sphaira` (verified screenshot), no
+input/navigation, `restartAuthorized=false`, uptime 5423 s. The previous
+session's NRO was not foreground; `close-app` was not needed or invoked.
+
+**Single hardware run `m04a-symfix-20261214-170952-1`.** Executed once on
+2026-12-14 (started 16:09:52Z, completed 16:09:57Z) with `nxlink-run`:
+remote `/switch/sssvnx-game/sssvnx-native-symfix.nro`, effective args
+`--seconds=60 --stall-seconds=30 --run-id=m04a-symfix-20261214-170952-1`
+(runner appended the run ID once), `--log-path
+/switch/sssvnx-game/native-boot.log`, host timeout 90 s, `--no-restore`, no
+input plan, no ROM/save transfer. Local/on-card SHA-256 matched
+`9B64D9F4...0498BD`. nxlink output: `Sending ... 12337208 bytes`,
+`5676072 sent (46.01%), 484 blocks`, `starting server`, `server active ...`,
+application markers, `exiting ...`; stderr `socket error 0x0 on poll`;
+nxlink exit 0, `timedOut=false`, `processLeaked=false`, elapsed 4,592.41 ms,
+`failureCategory=ok`; host verdict FAIL (app `RESULT: FAIL` and exact
+`APP_EXIT=clean` only printed on the PASS path; application printed
+`SSSV_NATIVE_APP_EXIT status=clean`). Live markers: `SSSV_NATIVE_BOOT
+route=native-source build=m04a-symfix-20261214`, `SSSV_NATIVE_PINS`,
+`SSSV_NATIVE_LIMITS rom=sdmc:/switch/sssv/rom.z64 assets=sdmc:/switch/sssv/data`,
+`SSSV_NATIVE_LOGGING status=connected socket_rc=0x00000000 nxlink_fd=3
+errno=0 auto_sleep_rc=0x00000000`, `SSSV_NATIVE_DIAG status=ok
+path=/switch/sssvnx-game/native-diag.log`, `SSSV_NATIVE_DIAG_BACKEND
+open_rc=0x00000000 first_failure_rc=0x00000000 first_failure_op=0`,
+`RUN_ID=m04a-symfix-20261214-170952-1`, `SSSV_NATIVE_ENGINE
+libultraship=on`, SDL controller-mapping warning (non-fatal),
+`SSSV_NATIVE_ENGINE context=ready backend=deko3d`, `SSSV_NATIVE_GAME
+linked=yes`, `SSSV_NATIVE_ROM_REJECT reason=open
+path=sdmc:/switch/sssv/rom.z64`, `SSSV_NATIVE_GAME boot=rom-rejected: open`,
+zero graphics report, `SSSV_NATIVE_GAME_REPORT failures=3 first=rom-open
+dma=0 rom=1`, `SSSV_NATIVE_PRECHECK FAIL reason=rom-open`, `SSSV_NATIVE_VERDICT
+FAIL reason=rom-open`, `SSSV_NATIVE_RESULT FAIL`, `RESULT: FAIL`,
+`SSSV_NATIVE_FIRST_FAILURE rom-open`, `SSSV_NATIVE_APP_EXIT status=clean`.
+
+**Durable diagnostics.** `native-diag.log` was captured fresh: 3,126 B,
+SHA-256 `5DE4F91AE4B39097B095A13217FEB4DFC203EE8CDDAC6BE23847C06B190F0CA2`,
+header `SSSV-DIAG v1` / `BUILD=m04a-symfix-20261214` /
+`RUN=m04a-symfix-20261214-170952-1` /
+`PATH=/switch/sssvnx-game/native-diag.log`; 55 records `#0..#54`, monotonic
+sequence and ticks (span 12,755,943), trailing newline, no partial record.
+Trace: `PREMAIN` -> `MAIN_ENTER` (ARGV0 correct sdmc path) ->
+`RUN_STATE_RESET` -> `ROM_PATH` -> `GFX_JOB_INIT` -> `PLATFORM_INIT`
+(auto-sleep, socket, nxlink fd 3) -> `APPLET_TYPE=0`,`OP_MODE=0` ->
+`LUS_INIT_ENTER` -> all nine LUS steps `RETURN value=1` (success) ->
+`LUS_INIT_RETURN value=0` (success) -> `GAME_BOOT_ENTER` ->
+`GAME_ROM_ENTER` -> `GAME_ROM_RETURN value=-1 extra=1` ->
+`ROM_PROBLEM=open` -> `GAME_BOOT_RETURN value=1` -> `PRECHECK value=0` ->
+`SHUTDOWN_ENTER` -> `LUS_SHUTDOWN_RETURN value=0` -> `SHUTDOWN_RETURN
+value=0` -> `VERDICT value=0` (`FAIL`). `GAME_ENTRY_ENTER` and all graphics/
+frame checkpoints are absent because boot failed closed at ROM open.
+`native-boot.log` remained HTTP 404 pre-run, post-run and on manual re-read;
+the early observer ran (the trace includes `PREMAIN` from `userAppInit`,
+called inside the strong `__appInit` sequence), but the boot sink did not
+persist; failure events are RAM-buffered when no sink attaches, so the exact
+open Result is unobserved. This is a diagnostic-channel gap separate from the
+proven live/native-diag execution.
+
+**Post-run.** Crash/fatal listings newest entry remains 2026-12-11T07:16:32Z
+(no new report). Post-run screenshot failed (`ConnectionResetError`, then
+HTTP 500 `0xe0ce capture failed`); final foreground is not screen-verified.
+Final UDP netloader probe was silent; continuous uptime 5452 s -> 5794 s
+(pre-run 5403 s; no restart, no reset); device lock released; port 28771
+free; no owned nxlink process; `inputCleared=true`. `--no-restore`
+intentionally skipped netloader restoration; no close-app/restart was
+performed. Raw evidence preserved in
+`out/hil/runs/m04a-symfix-20261214-170952-1/` (`result.json` 4,327 B
+`50EF2864CD855F3ABCDC77244084664417409BD94170A63B517B1330AC71CB3F`;
+`nxlink.stdout.log` 1,787 B
+`49B123178199FBAC4442A589A4F5F9517D02592EB878A0C206C95047B71AEC63`;
+`nxlink.stderr.log` 26 B
+`B2CF22C8B53F1D41222A72A5B608ED0EA0157162E85DFFF9698B5A5865607BFC`;
+`native-diag.log` 3,126 B `5DE4F91A...F0CA2`).
+
+**Conclusion.** The symbol-provider correction is hardware-validated: the
+same full-game-linked image that previously produced no live or durable
+evidence now reaches `main`, platform init, all libultraship `Init*` steps and
+game boot with complete fresh traces. Historical missing-diagnostics/black
+startup is now strongly attributable to the pre-`__appInit` argv corruption
+(mechanics confirmed from compiled instructions; the old faulting instruction
+was not directly observed). The new first blocker is localized to the ROM
+loader: `fopen("sdmc:/switch/sssv/rom.z64","rb")` returned NULL
+(`ROM_PROBLEM=open`); size/header/CRC/name/country checks were not evaluated.
+`GAME_ENTRY_ENTER` was not reached; no graphics job, display list, draw,
+present, frame, title, gameplay or audio synthesis was observed. The
+`SSSV_NATIVE_ENGINE context=ready backend=deko3d` line is a project marker
+after successful `Init*` calls, not a runtime backend query; individual early
+libnx Results (including `fsdevMountSdmc`) are not durably observed because
+`native-boot.log` did not persist. The established verified ROM uploader
+`tools/hil/upload_game_data.py` targets `/switch/sssvnx-game/rom.z64`
+(verified on-card by T06 hardware log `out/hil/runs/t06-game6-20261211-2220/boot-log.json`),
+whereas the native default is `sdmc:/switch/sssv/rom.z64`; ROM presence at the
+native path had never been verified. This path discrepancy is the leading
+hypothesis for `fopen` failure, not proven cause: a silent `fsdevMountSdmc()`
+failure also yields `fopen("sdmc:...") == NULL` with no FS call, and the early
+mount Result was unobserved. No ROM upload occurred this session.

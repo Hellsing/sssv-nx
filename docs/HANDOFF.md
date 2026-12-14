@@ -11,88 +11,114 @@ Overwritten each handoff. Not a log.
 **M04A `ACTIVE`** (native source route - **the production path since ADR 0004 /
 D-73**), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1).
 
-`mkst/sssv` `1ed404c` and `libultraship-nx` `90af8e5` are pinned out-of-tree and
-verified clean at configure time. This session started at `3305d5b`; the
-corrective commits `a3e5fbd` and `92f0f2d` are preserved.
+Reviewed HEAD `1bcdb44`; Sprite2D is `9c0217a`. No source, pin, executable or
+harness change was made in this session.
 
 ## What this session established
 
-1. **Both Sprite2D gaps are reproduced and closed on the host.** The staged C
-   fixture emits `E4 B4 B3 B8` (and `E5 B4 B3 B8`), which the old translator
-   rejected at offset `0x10` on the `B3` payload; the sprite macros emit
-   `09 BE BD`, which under F3DEX are the reserved 0x09 and CULLDL/POPMTX.
-2. **The translator now tracks the source microcode separately.** F3DEX and
-   Sprite2D are distinct; `BASE`/`SCALEFLIP`/`DRAW` are expanded into standard
-   F3DEX/RDP texture loads and textured rectangles. No raw sprite command is
-   emitted. S2DEX and unknown ucodes fail closed; the old boolean classifier
-   fallback is gone. The output is always F3DEX, including an initial Sprite2D
-   task.
-3. **Descriptors are snapshotted.** The compat header stages a 32-byte copy
-   into a 512-slot ring at BASE send time, so the guest worker never reads the
-   live `sprites[]` array the game resets and rewrites every frame. The
-   translator validates the LP64 layout, image pointer, stride/offsets,
-   RGBA16/I8 and TLUT, and rejects unsupported forms explicitly.
-4. **DRAW expansion is complete for the title shapes.** 320x240 at 1:1, 160x128
-   -> 320x241 clipped, 256x128 -> 256x126 at (32,32) with primitive depth,
-   I8, independent X/Y flips (negative `dsdx`/`dtdy`, not `TEXRECTFLIP`),
-   guard rows, scissor clipping, 4 KiB TMEM bands and exact shared edges are
-   host-proven. Arena exhaustion restores the arena and returns no list.
-5. **Diagnostics are bounded and truthful.** `SSSV_NATIVE_GFX_SPRITE_LIST` is
-   printed per translated sprite list; `SSSV_NATIVE_GFX_SPRITE_PRESENTED` only
-   after Fast3D executed and presented the frame; the report carries the
-   sprite/rect/peak-arena totals and `APP_EXIT=clean` is printed on a clean
-   native verdict.
-6. **Build and audit pass.** `out/native/build-m04a-sprite2d`, options
-   `SSSVNX_BUILD_NATIVE=ON`, `SSSVNX_NATIVE_LUS=ON`,
+1. **The frozen artifact is exact.** `out/native/build-m04a-sprite2d/` matches
+   §14.4 with no rebuild or substitution:
+
+   | Artifact | SHA-256 | Bytes |
+   |---|---|---:|
+   | `sssvnx-native.nro` | `300EDE652EA9725CB7BFE047D17BD3AAE4BBA6B2139D6D0A8B219258CAF35EBE` | 12,312,632 |
+   | `native/sssvnx-native.elf` | `CDBEFA39003E7AACBD369A227DF54A7DAA89CE7D1E1E00191EC80A3EAFDBC1FE` | 26,816,208 |
+   | `sssvnx-native.map` | `9908BE5DF0AA0C9E95CDE7FE20045550C0E4EEE1EF78712359D1BA581153F62C` | 14,688,430 |
+
+   Build cache: `SSSVNX_BUILD_NATIVE=ON`, `SSSVNX_NATIVE_LUS=ON`,
    `SSSVNX_NATIVE_LINK_GAME=ON`, `SSSVNX_BUILD_GAME=OFF`,
-   `SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`; `AUDIT phase=native result=PASS`;
-   `nm -u` = 0. NRO
-   `300EDE652EA9725CB7BFE047D17BD3AAE4BBA6B2139D6D0A8B219258CAF35EBE`
-   (12,312,632 B), ELF
-   `CDBEFA39003E7AACBD369A227DF54A7DAA89CE7D1E1E00191EC80A3EAFDBC1FE`
-   (26,816,208 B). Host: gfx 68/68, sprite2d 200/200, sched 38/38, verdict
-   19/19, DMA 32/32, overlay 4/4, f3dex accept 22/22. devkitA64 probe:
-   `sizeof(uSprite)=32`, BASE length `mov w0,#0x20`.
+   `SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`.
+
+2. **The old diagnosis is corrected.** In upstream nxlink the final
+   `5,660,625 sent (45.97%), 482 blocks` line is the **compressed byte count
+   divided by the original file size**, printed after the send loop consumed the
+   whole NRO. It is not a 5.65 MB transfer limit. The sender then received
+   Sphaira's post-rename acknowledgement, sent the args, and bound its log
+   listener (`starting server` / `server active ...`). The wait was the host
+   listener, not an incomplete upload. The 5.65 MB transfer-limit theory is
+   **retired**.
+
+3. **Previous run records were corrected.** `m04a-native-20261213-2` was a
+   2.3 s `Connection to <configured-switch-address> failed`, not a 300 s stall.
+   Run 3 carried the `F069...` build with a duplicate `nxlinkStdio()` in
+   `native_main.cpp.obj` as well as `platform_switch.c.obj`; it is not an
+   identical logging build to the sprite2d artifact. Run 1's "predated
+   `nxlinkStdio`" sentence is withdrawn: `platform_switch.c` had it from the
+   first native-route commit. The earlier "Sphaira never launched it" is
+   unproven for runs 1/3 and is false for the new run.
+
+4. **One bounded title-only run was made.** Run
+   `m04a-title-20261214-110509` on the frozen NRO, native nxlink with live
+   logging, `--seconds=240 --stall-seconds=30`, 300 s host bound, exclusive
+   lock, no input, overlay 2 disabled. Complete stdout:
+
+   ```
+   Sending /switch/sssvnx-game/sssvnx-native.nro, 12312632 bytes
+   5660625 sent (45.97%), 482 blocks
+   starting server
+   server active ...
+   ```
+
+   stderr empty. Timeout at 300.2 s, nxlink exit 1, `processLeaked=false`,
+   `inputCleared=true`, on-card SHA-256 matched `300EDE65...5EBE`.
+
+5. **The app did launch, but never reached a host-visible marker or a frame.**
+   The owner observed the NRO launch and a persistent black screen; the app was
+   still active after the 300 s host timeout and the console was not asleep.
+   No `SSSV_NATIVE_BOOT`, `RUN_ID`, `HOLD_START`, `SSSV_NATIVE_GAME linked=yes`,
+   `SSSV_NATIVE_VERDICT`, `RESULT: PASS`, `APP_EXIT=clean`,
+   `SSSV_NATIVE_GFX_SPRITE_LIST` or `SSSV_NATIVE_GFX_SPRITE_PRESENTED` was
+   received. There is no title; no first presented frame is claimed.
+
+6. **Cleanup and restoration.** The owner closed the still-active black app
+   physically and restored HOME + Sphaira with NXLink enabled. UDP discovery is
+   ready, no `nxlink` process remains, the device lock is absent, and input is
+   cleared. No crash report was found for this run (latest is 2026-12-11); the
+   fatal-report listing failed with a connection reset and is **NOT PERFORMED**.
+   No second run was made.
 
 ## The exact boundary
 
-**Hardware: NOT PERFORMED for the app.** Run `m04a-sprite2d-20261213-1`
-deployed the exact NRO over native nxlink. The console reports the **same
-SHA-256 for the on-card file** (the upload is complete), but nxlink's
-transaction stalled at `5,660,625` bytes (45.97%) for 300 s, exited 1, and
-Sphaira never launched the NRO: no `RUN_ID`, no `RESULT`, no application log.
-The post-exit capture is the HOME menu with Sphaira as the active title. This is
-a **post-transfer launch stall in the receiver**, not an application failure.
+**The NRO launches, but the app does not reach `SSSV_NATIVE_BOOT` or a frame.**
+The app did not complete the 240 s bounded run or exit on its own. The
+`--seconds=240` deadline is checked between `sssv_native_game_run_frame()` calls;
+a blocking call in initialization or the first frame can prevent it from firing.
+`platform_switch.c` calls `socketInitializeDefault()`/`nxlinkStdio()` with
+unchecked returns and prints `SSSV_NATIVE_BOOT` only afterwards. Missing markers
+therefore cannot distinguish a failed log connection from an early hang; the
+launch itself is proven by the owner observation. The exact blocking call is not
+localized.
 
-Recovery: `switch_netloader_restore` failed (silent discovery, then `0xe0ce`
-(`foreground-unverified`); `switch_recover` used the authorized power restart.
-The console booted (status at uptime 62 s) and then slept at HOME. The netloader
-is **not restored**; a physical wake and a Sphaira launch are required. No
-further nxlink attempt was made (deterministic stall; anti-loop/recovery limits).
+The previous evidence showed only that no app bytes reached the host; it did not
+prove whether Sphaira launched the NRO. The old post-exit HOME image is not
+launch evidence because the runner may tap HOME after a failed capture. This run
+removes that ambiguity for the sprite2d artifact: it launches and stays black.
 
 ## The one thing to know
 
-**Do not treat the on-card hash match as a launch.** The file is complete; the
-app never ran. A compile/link, a transfer or a screenshot of Sphaira is not a
-frame. The first title frame needs a clean `RUN_ID`, `SSSV_NATIVE_VERDICT PASS`,
-at least one `SSSV_NATIVE_GFX_SPRITE_PRESENTED` line, and a clean
-`APP_EXIT=clean`, plus independent visual evidence.
+**Do not treat the upload, the launch or a black screen as a frame.** The next
+work is host-side localization of the pre-first-marker hang, not another
+deployment. Keep the frozen NRO/ELF/map; do not rebuild or substitute them. The
+legacy Recompile/RT64 artifact remains frozen as the regression oracle.
 
 ## Control-plane rules (unchanged)
 
 - Bounded hardware runs are authorized (HIL §5.1): exclusive device lock, native
   nxlink, bounded watchdog, isolated save, netloader restore. No firmware,
-  bootloader, NAND, sysmodule, clock or HIL-permission change. A new explicit stop
-  is obeyed immediately.
+  bootloader, NAND, sysmodule, clock or HIL-permission change. A new explicit
+  stop is obeyed immediately.
 - B-only wake; never use HOME as a wake button. `0xe0ce` = capture unavailable,
   not sleep. Always `clear` input after failures.
-- No push, no release. Public source only (D-14).
+- No push, no release. Public source only (D-14). Raw logs, captures, binaries,
+  ROMs, assets and saves stay local.
 
 ## Immediate next action
 
-**One action:** with the owner, physically wake the console and launch Sphaira to
-restore the NXLink receiver; then run one bounded title-only nxlink session on
-the frozen NRO `300EDE65...5EBE`. Do not attempt a gameplay run until the
-overlay-2 data closure is defined. Full record:
-[`m04a/native-source-route.md`](m04a/native-source-route.md) §14; milestone:
+**One action:** host-side localization of the launched app's pre-first-marker
+black-screen hang. Audit `sssv_native_gfx_job_init`,
+`sssv_native_platform_init` (`socketInitializeDefault`/`nxlinkStdio`),
+`sssv_native_lus_init` and the first `sssv_native_game_run_frame`; add a durable
+pre-logging marker or SD log only in a new reviewed artifact. Do not repeat the
+deployment or attempt gameplay until that artifact is reviewed. Full record:
+[`m04a/native-source-route.md`](m04a/native-source-route.md) §15; milestone:
 [`M04A`](milestones/M04A-native-source-route.md).

@@ -1,8 +1,12 @@
 # SSSVRecomp-NX — documentation index
 
-A native Nintendo Switch port of *Silicon Valley* (N64, US 1.0), built by recompiling game code to ARM64 and reusing `SSSV_Recomp`'s output.
+A native Nintendo Switch port of *Silicon Valley* (N64, US 1.0). Since ADR 0004
+the production path compiles the original game C from the pinned `mkst/sssv`
+checkout for ARM64 Horizon OS and hosts it on `MintCarasique/libultraship-nx`.
+The earlier Recompile artifact is retained as a frozen legacy target and
+regression oracle.
 
-**Current state: M03 ACTIVE (opened 2026-12-10). M02 DONE.** The devkitPro toolchain is installed; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally under `rom/` (XXH3-64 `912a068aadb0d0c5`) and is gitignored. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary reaches the title screen. M03-T01 recorded the link graph; T02 adds a `switch/` CMake root that builds a stub AArch64 NRO; T03 builds the runtime static libraries. No game code is in this tree.
+**Current state: M04A ACTIVE (production native source route, opened 2026-12-13); M03 DONE; M04 ACTIVE for the legacy Recompile artifact.** The devkitPro toolchain is installed. The US 1.0 ROM is verified locally under `rom/` (XXH3-64 `912a068aadb0d0c5`) and is gitignored. The native route has host-complete N03 and N04 asset/address closure (overlay-2 still open) and a 200-check Sprite2D translator proof; the frozen NRO `300EDE65...5EBE` is audited and linked. One bounded title-only run on 2026-12-14 launched the NRO (owner-observed) but produced no `SSSV_NATIVE_BOOT`/`RUN_ID` and stayed on a black screen; no frame or title is claimed. The old 5.65 MB transfer-limit reading is retired. No game code is committed in this tree.
 
 ---
 
@@ -58,6 +62,8 @@ RT64's raster path has an **uber-shader mode** that needs no runtime shader comp
 | Internal name | `SILICON VALLEY` |
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
-| Graphics RSP tasks | **none** — RT64 HLE interprets all display lists |
-| Upstream pin | `a4dbfe4` |
-| RT64 pin | `9166076` (fork, not upstream) |
+| Graphics path | Native: F3DEX/Sprite2D translation to Fast3D/deko3d. Legacy: RT64 HLE |
+| Native game pin | `mkst/sssv` `1ed404c` |
+| Native host pin | `libultraship-nx` `90af8e5` |
+| Legacy upstream pin | `a4dbfe4` |
+| Legacy RT64 pin | `9166076` (fork, not upstream; frozen) |

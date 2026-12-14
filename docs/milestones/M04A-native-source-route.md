@@ -37,10 +37,10 @@ records stay valid for their artifact.
 | N02 | `NintendoSwitch` toolchain, native build target, fresh-dir build, link audit | N01 | **DONE (host, platform image)** |
 | N03 | libultraship-nx platform boot (Context, lifecycle/window, Fast3D/deko3d, ControlDeck, audio, config/CVars, shader cache, file APIs, ImGui, ResourceManager) | N02 + `switch-sdl2` | **DONE (host)** - builds and links; console run NOT PERFORMED |
 | N04 | Game source integration: address model, data/asset pipeline, overlays | N02 | **IN PROGRESS** - data pipeline reproducible; token transform and two address-model sites done; asset/ROM link closure DONE (332 arrays, 686 absolute segments); overlays/levels not executed |
-| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; Sprite2D BASE/SCALEFLIP/DRAW now expand to standard F3DEX/RDP (200-check host proof), descriptors staged and validated, no raw sprite command emitted; S2DEX still fails closed; title frame blocked at deployment |
+| N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; Sprite2D BASE/SCALEFLIP/DRAW now expand to standard F3DEX/RDP (200-check host proof), descriptors staged and validated, no raw sprite command emitted; S2DEX still fails closed; the 2026-12-14 hardware run launched the app but stayed black, so the title frame is not observed |
 | N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - host oracle 38/38; the staged drain uses the tested production rule; done message follows actual execution only; hardware oracle not re-run |
 | N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` - explicitly deferred for the first native run (audio disabled) |
-| N08 | Bounded hardware verification and evidence freeze | N03-N07 | **PENDING** - the current NRO reaches the card intact (on-card SHA-256 match) but Sphaira does not launch it; nxlink stalls at ~5.66 MB and times out. Console asleep at HOME; receiver restore requires a physical wake |
+| N08 | Bounded hardware verification and evidence freeze | N03-N07 | **IN PROGRESS** - the frozen NRO was re-verified and one bounded title-only run was made on 2026-12-14. The app launched (owner-observed) but produced no `SSSV_NATIVE_BOOT`/`RUN_ID`/`RESULT`, stayed on a black screen, and was still active after the 300 s host timeout. No confirmed frame/title/verdict. The old 5.65 MB transfer-limit reading is retired. Console restored to HOME + Sphaira; one attempt used |
 
 ---
 
@@ -477,20 +477,36 @@ symbols it would expose are now generated).
 ### Hardware attempt (bounded, authorized)
 
 The netloader was verified ready from Sphaira. Three nxlink runs were attempted:
-`m04a-native-20261213-1` (`2C05EAE8...`) reached an on-card hash match but had no
-host log because that NRO predated `nxlinkStdio`; runs 2 and 3 (`F0698BBB...`)
-stalled deterministically at ~5.65 MB (45.98 %/46.01 %) and timed out at 300 s.
+
+- `m04a-native-20261213-1` (`2C05EAE8...`) completed the compressed upload
+  (5,650,130 B / 12,279,864 = **46.01 %**, 481 blocks), printed `starting server`
+  / `server active`, matched the on-card hash, produced no application output,
+  and timed out at 180 s. Launch unconfirmed. The earlier "that NRO predated
+  `nxlinkStdio`" sentence is **withdrawn**: `platform_switch.c` already called
+  `socketInitializeDefault()`/`nxlinkStdio()` in the first native-route commit
+  (`36a884c`). The `2C05...` artifact is not preserved.
+- `m04a-native-20261213-2` (`F0698BBB...`) failed to connect in 2.3 s
+  (`Connection to <configured-switch-address> failed`); no upload; the on-card
+  file remained `2C05...`. This was a connection failure, not a transfer stall.
+- `m04a-native-20261213-3` (`F0698BBB...`) completed the compressed upload
+  (5,653,737 B / 12,296,248 = **45.98 %**, 483 blocks), printed `starting server`
+  / `server active`, matched the on-card hash, produced no application output,
+  and timed out at 300 s. This build had a duplicate
+  `socketInitializeDefault()`/`nxlinkStdio()` in `native_main.cpp.obj` as well
+  as `platform_switch.c.obj`, so it is not the same logging build as the later
+  sprite2d artifact.
+
+The ~46 % values are **compressed size / original size**, not a transfer limit.
 No `RUN_ID` or `RESULT` was received, so no game boot/frame is claimed. The black
 screen and `0xe0ce` captures after the last run were a Sphaira-not-closed state
-(owner clarification), not app evidence. The console is back at HOME with
+(owner clarification), not app evidence. The console was back at HOME with
 Sphaira suspended and input cleared.
 
 ### Next action
 
-Restore a verified netloader and transfer the 12.3 MB NRO by a working path
-(either a receiver that accepts it, or the documented FTP/file-browser fallback
-with a durable SD log), then one bounded run. The first log line will state
-whether the ROM is present; the app refuses to boot without it.
+This next action was carried out in session 7: restore the receiver physically,
+then one bounded title-only run on the sprite2d artifact. The app launched but
+stayed black; see the session 7 record below.
 
 ---
 
@@ -588,13 +604,27 @@ segment resolution, malformed payloads, opcode collisions and arena exhaustion.
 `nm -u` = 0. NRO `300EDE65...5EBE`, ELF `CDBEFA39...C1FE`, map
 `9908BE5D...F62C`. devkitA64 probe: `sizeof(uSprite)=32`, BASE length 0x20.
 
-**Hardware.** Run `m04a-sprite2d-20261213-1` fully wrote the NRO (on-card
-SHA-256 match) but the nxlink transaction stalled at 5,660,625 B (45.97%) for
-300 s; Sphaira never launched it. No `RUN_ID`/`RESULT`/frame. The console was
-power-restarted in recovery and then slept at HOME; the netloader is not
-restored. This is a deployment/receiver blocker, not an application result.
+**Hardware (2026-12-13).** Run `m04a-sprite2d-20261213-1` completed the
+compressed upload (5,660,625 B / 12,312,632 = **45.97 %**, 482 blocks), printed
+`starting server` / `server active`, and matched the on-card hash; no application
+output arrived. Timeout 300 s. The earlier "Sphaira never launched it" is
+**withdrawn** for this run: the HOME image is not launch evidence. The console
+was power-restarted in recovery and then slept at HOME; the netloader was not
+restored. No frame is claimed.
 
-**Next action.** Physical wake + Sphaira launch to restore the receiver, then one
-bounded title-only nxlink session on the frozen NRO. Do not attempt gameplay
-until the overlay-2 data closure is defined. Full record:
-[`../m04a/native-source-route.md`](../m04a/native-source-route.md) §14.
+**Session 7 (2026-12-14).** The frozen artifact was re-verified (NRO/ELF/map
+match §14.4) and one bounded title-only run was made:
+`m04a-title-20261214-110509`, complete compressed send 45.97 %, on-card SHA
+match, `starting server` / `server active`, no `SSSV_NATIVE_BOOT`/`RUN_ID`/
+`RESULT`/confirmed frame, timeout 300.2 s. The owner observed the NRO launch and a
+persistent black screen; the app was still active after the timeout and the
+console was not asleep. The owner closed it and restored HOME + Sphaira + NXLink.
+No crash report was found for this run. The full record is
+[`../m04a/native-source-route.md`](../m04a/native-source-route.md) §15.
+
+**Next action.** Host-side localization of the launched app's pre-first-marker
+black-screen hang. Audit `sssv_native_gfx_job_init`,
+`sssv_native_platform_init`/`socketInitializeDefault`/`nxlinkStdio`,
+`sssv_native_lus_init` and the first `sssv_native_game_run_frame`; add a durable
+pre-logging marker or SD log only in a new reviewed artifact. Do not repeat the
+deployment or attempt gameplay until that artifact is reviewed.

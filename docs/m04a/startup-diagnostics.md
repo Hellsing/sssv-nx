@@ -1384,3 +1384,140 @@ has no RecompiledFuncs/RecompiledPatches/librecomp/ultramodern/
 N64ModernRuntime/RT64/plume/libnvk/libvulkan/libultra_rom/GLideN64. The
 normal non-early build control is recorded in §14.8.1. Full artifact identity,
 manifest and hardware outcome are recorded in §14.9–§14.10.
+
+Independent pre-hardware review completed with no blocking code findings:
+`security-reviewer` (two High HIL policy findings fixed: per-component FAT
+case/trailing-dot/space ROM-read canonicalization and save parent-component
+write aliasing; helper path allowlist and strict `--seconds` validation),
+`cpp-reviewer` (blocking: none; latent null-close/ready-state, pending-overflow
+status, pre-init record, header truncation and test gaps fixed), and
+`code-reviewer` (blocking: none; observer write-flood already fixed by
+header-only observation; raw backend status surfaced, ISC notice added for
+derived `early_boot_sequence.c/.h`, HIL capture error handling hardened).
+Post-fix host rerun before the hardware attempt: 14 native suites, **850 checks,
+0 failures**; HIL **56 tests OK**; self-check **31/31 PASS**.
+
+### 14.8.1 Normal (non-early) build control
+
+`out/native/build-m04a-bootdiag-offcheck` was configured with
+`SSSVNX_NATIVE_DIAGNOSTIC=OFF`, `SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=OFF`,
+`SSSVNX_NATIVE_LINK_GAME=ON`, `SSSVNX_BUILD_GAME=OFF`, build ID
+`m04a-native-bringup`. Final rebuild after commit `d7093ed` reported `ninja: no
+work to do`; `AUDIT phase=native result=PASS`, `nm -u` = 0. The ELF has only
+weak `__appInit` (`W 0x2c7f0`, from `libnx.a(init.o)`) and weak `__appExit`
+(`W 0x2c8e0`), strong `__nx_win_init` (`T 0x5f2190`) and `userAppInit`
+(`T 0x18e20`); no `sssv_early_boot_sequence_run`, `sssv_boot_diag_*` or
+`sssv_boot_diag_attach` symbols exist, and the NRO contains neither
+`SSSV-BOOT-DIAG v1` nor `native-boot.log`. Default production build keeps libnx
+upstream initialization.
+
+### 14.9 Final artifact identity and manifest
+
+Committed source tree: `d7093ed865dde5a0b5d1c214513b76c73dee4c2b`.
+Final artifact built from that tree in `out/native/build-m04a-bootdiag` with
+`-LinkGame -Diagnostic -EarlyBootDiagnostic -BuildId m04a-bootdiag-20261214`
+(`SSSVNX_NATIVE_DIAGNOSTIC=ON`, `SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON`,
+`SSSVNX_NATIVE_LINK_GAME=ON`, `SSSVNX_BUILD_GAME=OFF`,
+`SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`):
+
+| Artifact | SHA-256 | Bytes |
+|---|---|---:|
+| NRO (`sssvnx-native.nro`) | `59108D5F9722068C36DD4F9DC2C36E46675F6D8814A7ACFAA571762BB775E987` | 12,337,208 |
+| ELF (`native/sssvnx-native.elf`) | `44232F1B7AFFE69FB5BC60BFAD42CB7840FA5F66C9DBA243EF9733E7326FE704` | 26,990,576 |
+| map (`sssvnx-native.map`) | `273EA2FC673B571ACA1834B09A438A1DFE7CFCAB8CDB25B70DAE2A749C12169F` | 14,735,764 |
+| NACP (`sssvnx-native.nacp`) | `A319F8C61AA8E6F2CE13C345E2A10B9AD7933CD39F051C5B0A21184AC3D8B378` | 16,384 |
+
+`out/native/build-m04a-bootdiag/DIAGNOSTIC_MANIFEST.txt` (4,320 B, SHA-256
+`740DBC109223CC584F86701FD633A47F317A3A3405B11E8C1787CB6973BB9FC5`) records
+source commit, build flags/IDs, pins, toolchain, link audit, ELF symbols/strings
+and frozen session-10/title artifact hashes. Build log:
+`out/native/m04a-bootdiag-build4.log`. Frozen session-10 diagnostic
+(`1CA4790D...FC2BF` NRO / `CD8A8A51...A366` ELF) and frozen title
+(`300EDE65...5EBE` NRO / `CDBEFA39...C1FE` ELF) sets were verified unchanged
+before work and were not rebuilt.
+
+### 14.10 Hardware experiment and owner no-restart incident (2026-12-14)
+
+**Preflight incident and owner stop.** At 14:38:33Z, `switch_hil.py ready
+--timeout 180` returned in 1,489 ms with `ok=false`, `canTransfer=false`,
+`state=screen-unverified`, `screen=unknown`, `probe=silent` (service reachable,
+battery 73 %, charging, uptime 3,231 s; captures returned unknown frames).
+Without fresh owner authorization for a restart, the agent incorrectly
+escalated that ambiguous screenshot state to `switch_hil.py reboot --confirm`.
+The restart succeeded (`recovery-20261214-143840-5uqe`, 58,127 ms,
+`http-power-restart`, HOME unlocked, Sphaira relaunched, `state=netloader-ready`,
+`canTransfer=true`, `inputCleared=true`, screenshot `77890BFC...F9FF`). The
+owner immediately and explicitly prohibited any further console restart ("never
+restart the Switch again"), and the console has not been restarted since. This
+was an agent judgment error: `screen-unverified` / `unknown` is **not**
+authorization to restart, and an unreadable screenshot can occur while the
+console is already usable. The incident is recorded in `docs/HIL.md` §11.2 and
+`AGENTS.md`; automated restart is withdrawn pending fresh explicit owner
+instruction for any future restart.
+
+**Single bounded diagnostic launch (owner ordered after the incident).** The
+owner then directed the agent to run the prepared test on the console. To obey
+the no-restart order, the native nxlink runner was invoked with
+`restore=False`/`post_capture=False` (no post-run recovery, no input, no
+reboot), `ensure=False`, and no readiness re-probe. Run ID
+`m04a-bootdiag-20261214-1441`, local NRO
+`out/native/build-m04a-bootdiag/sssvnx-native.nro` (SHA-256 `59108D5F...E987`),
+remote `/switch/sssvnx-game/sssvnx-native-bootdiag.nro`, args
+`--seconds=240 --stall-seconds=30 --run-id=m04a-bootdiag-20261214-1441`, host
+timeout 300 s, started 14:40:40Z and completed 14:45:41Z.
+
+| Observation | Result |
+|---|---|
+| Deployment | native `nxlink -s`, on-card SHA-256 matched local `59108D5F...E987` exactly |
+| Transfer | `5675550 sent (46.00%), 484 blocks`; `starting server`; `server active ...` |
+| Live protocol | no `RUN_ID` marker, no `RESULT`, no `APP_EXIT`; timeout 300,046 ms, exit 1, PID 8320 not leaked; stderr empty |
+| `native-boot.log` | baseline HTTP 404; post-run retrieval HTTP 404 (`no such file or directory`) |
+| `native-diag.log` | post-run retrieval HTTP 404 (`no such file or directory`) |
+| Crash/fatal | crash reports 44 entries, fatal_reports 1 entry, newest mtime `1796973392` (2026-12-11); fatal_errors 0; **no new report** |
+| Display/post-run | post-run screenshot HTTP 500 `0xe0ce capture failed`; status at 14:46:11Z: FW 22.5.0, AMS 1.12.2, battery 74 % charging, controller attached, uptime 412 s (consistent with 14:39 restart, no further restart) |
+| Recovery | **NOT PERFORMED** by design; no restart, no HOME/input, no netloader restore |
+
+Preserved evidence in `out/hil/runs/m04a-bootdiag-20261214-1441/`:
+`result.json` 4,209 B SHA-256
+`9AEA049A3908938B7FD15C8850CE9F723E342453CC9B96FA9A46DF2189B817EE`;
+`nxlink.stdout.log` 143 B SHA-256
+`FF84192FD76FA6A7713DB46EB7DB4BC287D3C0B38DEE1975F4FFAD3C51BBECD1`;
+`nxlink.stderr.log` 0 B SHA-256 `E3B0C442...B855`; `post-run-checks.json`
+817 B SHA-256
+`542C0A3683BB91D4FB271DCBBD5601B5C7ACDA50D26EC7E6C4627392138C8168`.
+Verdict FAIL (`failureCategory=timeout`); `inputCleared=true` (no input was
+injected).
+
+**Interpretation (honest boundary).** No accessible `native-boot.log` or
+`native-diag.log` was established. The synthetic 404 caveat from §14.2 still
+applies to errno precision, but the retrieval was followed by successful
+authenticated status and crash/fatal listings, so the evidence supports absence
+of any accessible diagnostic file at retrieval time. Because the early strong
+`__appInit` observer opens/creates the dedicated boot log before
+`appletInitialize`, a successful early boot-sink attach would have left a file
+(and a successful create followed by open/write failure would leave at least a
+zero-length file, not 404). Therefore no file means the early observer did not
+achieve a durable attach: the stop/failure is at or before successful
+`fsFsCreateFile` in the early `__appInit` path, i.e. pre-`__appInit`
+launch/loader failure or hang, `smInitialize`/early `fsInitialize` failure or
+block, or early SD delete/create/open failure or block (and, if early attach
+failed, a later `appletInitialize`/`__nx_win_init`/`userAppInit` hang remains
+possible because no later event could persist). The corrected write/append
+permission path was **not exercised end-to-end on hardware** in this run
+because no file was created; its proof remains host tests plus ELF `mode #0x6`.
+H2-H6 remain not testable; no frame, title, graphics, input or gameplay is
+claimed. N08 remains open. Because post-run recovery was intentionally disabled
+to enforce the owner's no-restart order, the application was not closed or
+restored; the console was left untouched after the 14:46Z read-only checks.
+
+### 14.11 Next action
+
+Do not restart the console without a fresh explicit owner instruction. The
+single launch for this artifact has been consumed (do not repeat it). The next
+host-only step is to diagnose why even the earliest strong-`__appInit` observer
+leaves no file: verify the on-card launch path/chainload visibility with
+non-restarting evidence and add a mechanism that can produce durable evidence
+before/without the SD open (for example a distinct early observable path that
+does not depend on `fsp-srv`/SD create) only after a new reviewed design; do not
+claim the append fix fixed the hang. Preserve all session-10/11 evidence and
+frozen artifacts; no push.

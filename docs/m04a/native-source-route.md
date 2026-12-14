@@ -1512,3 +1512,102 @@ HIL allowlist and write-deny tests) at the earliest legal filesystem point in
 duplicate-guard verification), then run one bounded hardware diagnostic run; do
 not retry or rebuild the session-10 artifact. Details and falsifiable
 predictions: `startup-diagnostics.md` §13.8. No push; local changes docs only.
+
+## 18. Session 11 - append contract fix, early `__appInit` observer, no durable boot file (2026-12-14)
+
+**Baseline.** HEAD `1c6ba255d9bdcbba16258850e97a6eec7974ab82`, clean worktree;
+pins clean (`mkst/sssv` `1ed404c...`, `libultraship-nx` `90af8e5...`,
+Shipwright-NX `ac8b23a...`, libnx inspected v4.12.0 `7644c9b...`); frozen
+session-10 diagnostic and frozen title artifact sets verified unchanged.
+
+**Source fixes and design.** Horizon requires `FsOpenMode_Append` to extend a
+zero-length file; `FsOpenMode_Write` alone returns `0x307202`. The direct FS
+store (`platform_diag_store.c/.h`, `platform_diag_store_switch.c`) now creates
+size 0 and opens with `Write|Append` (mode `0x6`), retains raw 32-bit Results
+per operation, uses exact tracked offsets with `FsWriteOption_Flush`, and closes
+idempotently. Host TDD RED `platform_diag_store_test` `66/14` (13 append defects
+after harness assertion correction) -> GREEN `66/0`; compiled ELF shows
+`#0x6`. Added `boot_diag.c/.h` (`SSSV-BOOT-DIAG v1` at fixed
+`/switch/sssvnx-game/native-boot.log`, 256 records/65,536 bytes/32 pending,
+bounded two open attempts, stale delete/create, sticky failures),
+`early_boot_sequence.c/.h` (host-testable libnx v4.12.0 `__appInit` order and
+abort result mapping; ISC notice added), and diagnostic-only strong
+`__appInit`/`userAppExit` binding in `early_boot_diag.c` (early extra
+`fsInitialize` paired with one balancing `fsExit`; boot store closed in
+`userAppExit`; no early devoptab fallback). `SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC`
+is default OFF and requires `SSSVNX_NATIVE_DIAGNOSTIC=ON`; normal build keeps
+libnx weak `__appInit`. `native_args.c/.h` extracts strict argument parsing and
+`native_main.cpp` emits `MAIN_ENTER` only in the early diagnostic build.
+`platform_switch.c` routes the native-diag sink through the corrected store and
+observes raw backend events without per-record boot-trace flooding.
+
+**HIL hardening.** Exact `/switch/sssvnx-game/native-boot.log` read allowlist;
+write deny for both diagnostic logs with FAT case/trailing-dot/space alias
+canonicalization; per-component ROM read alias denial and isolated-save-only
+writes; strict `--seconds` validation; raw diagnostic capture before recovery
+with stale identity checks. HIL tests **56 OK**, self-check **31/31 PASS**;
+review findings fixed. Native host suites: **14 suites, 850 checks, 0
+failures** (68/200/38/35/32/4/22/91/61/66/104/76/17/36).
+
+**Artifact and control.** Committed code `d7093ed865dde5a0b5d1c214513b76c73dee4c2b`.
+Final early artifact `out/native/build-m04a-bootdiag` (build
+`m04a-bootdiag-20261214`): NRO
+`59108D5F9722068C36DD4F9DC2C36E46675F6D8814A7ACFAA571762BB775E987`
+12,337,208 B; ELF
+`44232F1B7AFFE69FB5BC60BFAD42CB7840FA5F66C9DBA243EF9733E7326FE704`
+26,990,576 B; map
+`273EA2FC673B571ACA1834B09A438A1DFE7CFCAB8CDB25B70DAE2A749C12169F`
+14,735,764 B; NACP
+`A319F8C61AA8E6F2CE13C345E2A10B9AD7933CD39F051C5B0A21184AC3D8B378`
+16,384 B; `AUDIT phase=native result=PASS`, `nm -u`=0; strong `__appInit`
+`0x20720`/`userAppExit` `0x20830`; weak `__libnx_init` calls project
+`__appInit`; `__appExit` calls project `userAppExit`; store mode `#0x6`;
+manifest `DIAGNOSTIC_MANIFEST.txt` 4,320 B SHA-256
+`740DBC109223CC584F86701FD633A47F317A3A3405B11E8C1787CB6973BB9FC5`.
+Normal option-OFF control `out/native/build-m04a-bootdiag-offcheck` has weak
+`__appInit` `0x2c7f0`, no early observer/boot symbols and no
+`SSSV-BOOT-DIAG v1`/`native-boot.log` strings.
+
+**Preflight incident and owner stop.** `ready --timeout 180` at 14:38:33Z
+returned `ok=false`, `canTransfer=false`, `screen=unknown`,
+`state=screen-unverified`, `probe=silent` in 1.489 s. The agent wrongly
+escalated to `reboot --confirm`; `recovery-20261214-143840-5uqe` restarted in
+58.1 s and restored HOME/Sphaira/netloader (`inputCleared=true`). The owner
+explicitly prohibited further restarts (D-79; `AGENTS.md`, `HIL.md` §11.2).
+No restart occurred after 14:39:34Z (status uptime 412 s at 14:46:11Z).
+
+**Single bounded launch (owner ordered testing after the incident).** To obey
+no-restart, the nxlink runner used `restore=False`/`post_capture=False`,
+`ensure=False`, no input and no readiness re-probe. Run
+`m04a-bootdiag-20261214-1441`: remote
+`/switch/sssvnx-game/sssvnx-native-bootdiag.nro`, args `--seconds=240
+--stall-seconds=30`, 300 s host bound, 14:40:40Z-14:45:41Z. Send
+`5675550 B (46.00%), 484 blocks`; `starting server` / `server active ...`;
+on-card SHA matched `59108D5F...E987`; no live `RUN_ID`/`RESULT`/`APP_EXIT`;
+timeout 300,046 ms, exit 1, PID 8320 not leaked; stderr empty.
+`/switch/sssvnx-game/native-boot.log` HTTP 404 baseline and post-run;
+`/switch/sssvnx-game/native-diag.log` HTTP 404 post-run: **no accessible
+diagnostic file established**. `result.json` 4,209 B SHA-256
+`9AEA049A3908938B7FD15C8850CE9F723E342453CC9B96FA9A46DF2189B817EE`.
+Read-only post checks at 14:46:11Z: FW 22.5.0/AMS 1.12.2, battery 74 %
+charging, controller attached, uptime 412 s; crash reports 44/fatal_reports 1
+newest mtime `1796973392` (2026-12-11), fatal_errors 0 (no new report);
+screenshot HTTP 500 `0xe0ce capture failed`. Post-run recovery NOT PERFORMED by
+design (no restart/HOME/input/restore). No frame, title, graphics, input or
+gameplay claim.
+
+**Boundary.** The early strong `__appInit` observer creates `native-boot.log`
+before `appletInitialize`; no accessible file means the early boot sink never
+achieved durable attach. Stop/failure is at or before successful
+`fsFsCreateFile` in early `__appInit`: pre-`__appInit` launch/loader failure or
+hang, `smInitialize`/early `fsInitialize` failure or block, or early SD
+delete/create/open failure or block; later applet/`__nx_win_init`/`userAppInit`
+hang remains possible only if early attach failed. The append-mode fix was not
+exercised end-to-end on hardware because no file was created; proof remains
+host tests and ELF `#0x6`. H2-H6 not testable; N08 remains open.
+
+**Next action (one).** Host-only, no restart without fresh explicit owner
+instruction: verify on-card launch/chainload path with non-restarting evidence
+and design a reviewed mechanism to emit durable evidence before/without
+`fsFsCreateFile`/`fsp-srv`. Do not repeat session-10/11 runs or rebuild frozen
+artifacts. See `startup-diagnostics.md` §14.11.

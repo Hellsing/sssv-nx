@@ -69,16 +69,18 @@ on-card artifact can and must be re-hashed after launch.
 the hbmenu netloader is the fallback. Sphaira is a netloader provider and
 recovery interface, not a file browser for routine deployment. After a
 successful test exit, restore a verified netloader-ready state before the next
-build. The `switch_nxlink_run` harness restores Sphaira and input cleanup
-automatically under the run lock and persists the restoration evidence in the
-run result; do not ask the owner or run a separate manual restore.
+build, using only non-restarting recovery. The `switch_nxlink_run` harness can
+restore Sphaira and input cleanup under the run lock and persist the restoration
+evidence, but any recovery that could restart is prohibited by the owner
+directive below; do not ask the owner to confirm a non-restarting restore.
 
 **Default workflow:** build → verify local artifact → acquire exclusive device
 lock → `switch_ready`/`ensure=true` (one call: auth check, bounded service wait,
-receiver evidence, restart/unlock if needed; if `canTransfer`, go straight to
-the transfer without re-probing) → nxlink transfer and launch → verify on-card
-identity → collect live logs → evaluate → capture evidence → clean exit →
-automatic netloader restore. Every run result records
+receiver evidence, unlock if needed; **restart only under the owner directive
+below**; if `canTransfer`, go straight to the transfer without re-probing) →
+nxlink transfer and launch → verify on-card identity → collect live logs →
+evaluate → capture evidence → clean exit → non-restarting netloader restore
+(never restart; see owner directive below). Every run result records
 `deployment_method = nxlink`. A fallback must diagnose the actual nxlink
 failure, make at most two justified recovery attempts, record the failure
 category and the exact fallback reason, and must not be silently normalized.
@@ -101,11 +103,20 @@ identified instrumented build is made when needed.
 **Mandatory primary tool: the repaired sys-autopilot through the restricted
 `hil` MCP adapter** (or its operator CLI). Use it for status, screenshots,
 buttons, sticks, input cleanup, SD-card hash verification, scoped log retrieval,
-crash retrieval, netloader navigation, ordinary-exit recovery and owner-authorized
-restart/unlock (`switch_ready`, `switch_reboot`, `switch_unlock`,
-`switch_close_app`). Agents must supply `confirm=true` themselves and must not
-ask the owner to confirm a restart, unlock, close-app or receiver restore that
-these bounded tools can perform. `switch_ready` prefers authenticated service
+crash retrieval, netloader navigation, ordinary-exit recovery and unlock
+(`switch_ready`, `switch_unlock`, `switch_close_app`).
+
+**Owner no-restart directive (2026-12-14, binding):** never restart the Switch
+without a fresh, explicit owner instruction for that restart. Do not use
+`switch_reboot`/`reboot --confirm`, `ready`/`recover` restart fallbacks, or a
+post-run restore/recovery path that can restart. An unreadable screenshot,
+`screen=unknown` or `state=screen-unverified` is **not** authorization to
+restart; stop and report instead. When authorized to test without restarting,
+use a non-restarting bounded launch (`restore=False`/no recovery) and do not
+inject restart-capable recovery afterward. For unlock, close-app or receiver
+restore that does not restart, agents supply `confirm=true` themselves and
+must not ask the owner to confirm what these bounded non-restarting tools can
+perform. `switch_ready` prefers authenticated service
 and UDP/native evidence, waits for a booting console or reconnecting Wi-Fi
 (bounded by `timeout_s`, default 180 s), unlocks the verified Entrance Screen
 and restores Sphaira. Research note: the Entrance Screen is stock Horizon

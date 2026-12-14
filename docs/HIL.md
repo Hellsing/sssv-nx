@@ -1,6 +1,6 @@
 # HIL — hardware-in-the-loop console harness
 
-Status: **OPERATIONAL — B01 boot PASS; V01–V04 PASS, V05 measured; native nxlink cycle proven; unified autonomous ready/reboot/unlock and automatic receiver restore hardware-verified** (2026-12-14).
+Status: **OPERATIONAL - B01 boot PASS; V01-V04 PASS, V05 measured; native nxlink cycle proven; unified recovery hardware-verified; console restart prohibited without fresh explicit owner instruction (D-79, 2026-12-14)**.
 
 The resource-reduced B01 build is installed and boots the console. Screenshots, controller input,
 file access and authenticated status all work from the host, and the frozen NVK probe was launched
@@ -204,7 +204,10 @@ Still binding:
   production save path stays rejected by the runner;
 - no broadening of the HIL filesystem allowlist (`/switch/sssvnx-perf/` is the
   approved performance destination);
-- a new, explicit owner stop instruction is obeyed immediately.
+- a new, explicit owner stop instruction is obeyed immediately. **Owner
+  directive 2026-12-14:** the console must not be restarted without a fresh,
+  explicit owner instruction for that restart; ambiguous `screen-unverified` /
+  `unknown` frames do not authorize a restart (see §11.2).
 
 A physical action that the harness cannot perform (dock insertion, panel
 observation) is requested from the owner at the point it is needed, without
@@ -621,7 +624,22 @@ The newer self-hashing acceptance NRO (`out/nxlink-accept/nxlink-accept.nro`,
 `33A3E26C…`) adds `SELF_SHA256` and a short hold; it compiled but the
 hardware run is **blocked** by the Sphaira freeze below.
 
-### 11.2 Autonomous recovery — owner-authorized, unified (2026-12-14)
+### 11.2 Autonomous recovery - owner-authorized, unified (2026-12-14)
+
+> **Owner no-restart directive (2026-12-14, overrides earlier autonomous-restart
+> guidance in this section).** After the agent wrongly escalated a `ready
+> --timeout 180` result of `ok=false`, `canTransfer=false`, `screen=unknown`,
+> `state=screen-unverified` to `switch_hil.py reboot --confirm` (`recovery-20261214-143840-5uqe`,
+> 58.1 s, netloader-ready), the owner explicitly forbade any further Switch
+> restart. Do not call `switch_reboot`, `switch_hil.py reboot --confirm`,
+> `ready`/`recover` with restart fallback enabled, or any post-run recovery that
+> can restart, without a fresh explicit owner instruction for that restart.
+> `screen-unverified`, `unknown` frames and unreadable captures are **not**
+> restart authorization. Use `ready --no-reboot` only for non-restarting checks,
+> and for bounded launches disable post-run restore/recovery (`restore=False` or
+> an equivalent non-restarting path). The descriptive autonomous-recovery details
+> below remain as historical/tooling reference only where they do not conflict
+> with this directive.
 
 `sys-autopilot` 1.6.0 exposes authenticated `POST /power/restart` and the owner
 authorized autonomous recovery on 2026-12-11 (clarified 2026-12-13: ordinary

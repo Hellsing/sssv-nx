@@ -402,6 +402,18 @@ def hil_self_check() -> dict:
             raise AssertionError("explicit fallback not honoured")
     c("nxlink_default_selection", nxlink_default_selection)
 
+    def nxlink_seconds_policy():
+        for good in ("--seconds=60", "--seconds=240", "--seconds=600",
+                     "--stall-seconds=30 --seconds=240 --run-id=x"):
+            if nxr.validate_nxlink_args(good) != good:
+                raise AssertionError(f"valid args altered: {good}")
+        for bad in ("--seconds=0", "--seconds=00", "--seconds=+0",
+                    "--seconds=-0", "--seconds=0abc", "--seconds=59",
+                    "--seconds=601", "--seconds=+240", "--seconds=240x",
+                    "--seconds"):
+            rejects(lambda item=bad: nxr.validate_nxlink_args(item))
+    c("nxlink_seconds_policy", nxlink_seconds_policy)
+
     def nxlink_destination_policy():
         if nxr.validate_nxlink_destination("/switch/sssvnx-hil/app.nro") != "/switch/sssvnx-hil/app.nro":
             raise AssertionError("approved destination was changed")

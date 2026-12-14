@@ -149,13 +149,21 @@ rebuilt; their hashes match the recorded values byte-for-byte.
 
 ## 5. Safety model
 
-- Writes are restricted in code to `/switch/sssvnx-{hil,nvk-smoke,mem-probe,smoke}/`.
+- Writes are restricted in code to `/switch/sssvnx-{hil,nvk-smoke,mem-probe,smoke}/`
+  and the other approved `sssvnx-*` prefixes, with exact write denial for
+  `/switch/sssvnx-game/native-diag.log` and `/switch/sssvnx-game/native-boot.log`
+  and for the production save.
 - Reads are restricted to those paths plus named diagnostics; the sysmodule's
   own config (which contains the bearer token) is explicitly denied, including
-  directory listings of its folder.
+  directory listings of its folder. `/switch/sssvnx-game/` is not listable; the
+  two native diagnostic logs are exact read-only entries.
 - Path traversal, backslashes and absolute escapes are rejected; test ids and
   navigation-spec names must match `[A-Za-z0-9._-]`, and local artifact paths
   must resolve inside the repository and end in `.nro`.
+- FAT/exFAT aliases are canonicalized per path component (case-fold plus
+  stripping trailing dots/spaces) for deny checks: ROM `.z64` reads and
+  production-save writes are rejected through trailing-dot/space aliases, and
+  only isolated `saves/m04-*` / `saves/save-diag-*` folders may be written.
 - One physical operation at a time via `out/hil/state/device.lock`; the lock
   records owner and PID, is only broken when that process is provably gone, and
   is only released by its owner. Read-only calls (status, screenshot, log reads)
@@ -184,7 +192,10 @@ request fresh authorization for each bounded run.
 Still binding:
 
 - one bounded run at a time, with the exclusive `device.lock`, native `nxlink`
-  deployment and an application watchdog (`--seconds` between 60 and 600);
+  deployment and an application watchdog (`--seconds` strictly unsigned decimal
+  in 60..600; `0`, `00`, `+0`, `-0`, signs, trailing junk and out-of-range
+  values are rejected by the HIL validator and the native parser is strict
+  unsigned decimal 0..3600, so no representation bypasses the host policy);
 - no unbounded loops, no unattended indefinite gameplay, no `--seconds=0`
   without an explicit owner-supervised session;
 - no firmware, bootloader, NAND/emuMMC, sysmodule, clock, voltage,
@@ -702,13 +713,15 @@ Hardware evidence (2026-12-14):
   input and no redundant capture beyond one verified screen.
 
 Offline regression: `python -m unittest discover -s tools/hil -p "test_*.py"`
-runs **48** console-free scenarios (including verified Entrance Screen A
+runs **56** console-free scenarios (including verified Entrance Screen A
 unlock, boot capture retry through `0xe0ce`/transport resets, lost tap reply,
 late Wi-Fi service wait, fallback budget reserve, transient 5xx/malformed JSON,
 hash-before-UI-window, young-boot settle, bounded cleanup retry, CLI/MCP
-timeout bounds, lost restart ack, stale uptime, receiver terminality, and the
-N08 native diagnostic log's narrow read-only policy).
-`switch_hil.py self-check` is **30/30 PASS**.
+timeout bounds, lost restart ack, stale uptime, receiver terminality, exact
+read/write policy for both N08 diagnostic logs, FAT/exFAT ROM/save alias
+denial, strict `--seconds` validation, raw partial/malformed diagnostic
+evidence capture before recovery and stale run-identity rejection).
+`switch_hil.py self-check` is **31/31 PASS**.
 
 ### 11.3 Control-plane hazards (must be respected)
 
@@ -765,18 +778,24 @@ N08 native diagnostic log's narrow read-only policy).
 
 ### 11.4 HIL tooling regression
 
-`python tools/hil/switch_hil.py self-check` is **30/30 PASS** (16 original +
-14 nxlink/guard/lock checks: default nxlink selection, destination policy,
-artifact identity, stale marker, fallback classification, process ownership,
-timeout, input cleanup, device-lock ownership, UDP discovery/one-shot,
-screenshot guard, vision oracle, input-plan validation). Console-free recovery
-scenarios live in `tools/hil/test_recovery.py` (48 tests, all PASS on
-2026-12-14); they mock the client and need no network. Hardware verification for
-the unified flow is recorded in §11.2. Restart the MCP process after changing
-`mcp_switch_server.py` so the new tool list/schema is loaded. The N08 diagnostic
-file `/switch/sssvnx-game/native-diag.log` is an exact `READ_FILES` entry and is
-write-denied through HIL; `/switch/sssvnx-game/` remains non-listable and its
-ROM/save paths remain denied.
+`python tools/hil/switch_hil.py self-check` is **31/31 PASS** (16 original +
+15 nxlink/guard/lock checks: default nxlink selection, strict `--seconds`
+policy, destination policy, artifact identity, stale marker, fallback
+classification, process ownership, timeout, input cleanup, device-lock
+ownership, UDP discovery/one-shot, screenshot guard, vision oracle, input-plan
+validation). Console-free recovery scenarios live in
+`tools/hil/test_recovery.py` (56 tests, all PASS on 2026-12-14); they mock the
+client and need no network. Hardware verification for the unified flow is
+recorded in §11.2. Restart the MCP process after changing
+`mcp_switch_server.py` so the new tool list/schema is loaded. Both N08
+diagnostic files (`/switch/sssvnx-game/native-diag.log` and
+`/switch/sssvnx-game/native-boot.log`) are exact `READ_FILES` entries and are
+write-denied through HIL, including FAT/exFAT case/trailing-dot/space aliases;
+`/switch/sssvnx-game/` remains non-listable and its ROM/save paths remain
+denied. After a run (including timeout), `nxlink-run` captures raw byte-exact
+copies of both approved diagnostic files in the run directory under the same
+device lock before recovery; missing files are recorded without overwriting
+prior evidence.
 
 ### 11.5 M04 native-input preflight (2026-12-12)
 
@@ -810,8 +829,8 @@ consumption is evidenced separately by the app's `[input] guest controller` and
 `[input] guest game` log lines. `image_stats.ps1` explicitly imports
 `Microsoft.PowerShell.Utility` because PowerShell 5.1 can fail to auto-load
 `Get-FileHash` under an inherited PowerShell 7 `PSModulePath`. Self-check is
-**30/30 PASS** after that fix (including pure validation of malformed input
-plans).
+**31/31 PASS** after that fix (including pure validation of malformed input
+plans and strict `--seconds` validation).
 
 ### 11.6 Entrance Screen / Screen Lock research (2026-12-14)
 

@@ -40,9 +40,17 @@ set(SSSVNX_GAME_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/staged/sss
     CACHE PATH "Build-owned staged game source tree")
 option(SSSVNX_NATIVE_DIAGNOSTIC
     "Build the separately identified N08 startup-diagnostic artifact" OFF)
+option(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC
+    "Diagnostic-only strong __appInit() early boot-stage observer (/switch/sssvnx-game/native-boot.log)" OFF)
+if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC AND NOT SSSVNX_NATIVE_DIAGNOSTIC)
+    message(FATAL_ERROR
+        "SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON requires SSSVNX_NATIVE_DIAGNOSTIC=ON")
+endif()
 set(SSSVNX_NATIVE_BUILD_ID "" CACHE STRING
     "Explicit native build ID override; empty selects the diagnostic-aware default")
-if(SSSVNX_NATIVE_DIAGNOSTIC)
+if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+    set(_sssvnx_default_build_id "m04a-bootdiag-20261214")
+elseif(SSSVNX_NATIVE_DIAGNOSTIC)
     set(_sssvnx_default_build_id "m04a-diag-20261214")
 else()
     set(_sssvnx_default_build_id "m04a-native-bringup")
@@ -64,7 +72,7 @@ foreach(_sssvnx_pin_var IN ITEMS SSSVNX_SSSV_PIN SSSVNX_LUS_PIN)
         message(FATAL_ERROR "${_sssvnx_pin_var} must be a 40-hex git revision; got '${${_sssvnx_pin_var}}'")
     endif()
 endforeach()
-message(STATUS "SSSV native: build_id=${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID} diagnostic=${SSSVNX_NATIVE_DIAGNOSTIC}")
+message(STATUS "SSSV native: build_id=${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID} diagnostic=${SSSVNX_NATIVE_DIAGNOSTIC} early_boot_diagnostic=${SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC}")
 
 sssvnx_verify_git_pin("SSSVNX_SSSV" "${SSSVNX_SSSV_SRC}" "${SSSVNX_SSSV_PIN}")
 if(SSSVNX_NATIVE_LUS)
@@ -496,7 +504,10 @@ endif()
 
 add_executable(sssvnx-native
     src/native_main.cpp
+    src/native_args.c
     src/platform_switch.c
+    src/platform_diag_store.c
+    src/platform_diag_store_switch.c
     src/startup_diag.c
     src/platform_logging.c
     src/gfx_translate.cpp
@@ -504,6 +515,13 @@ add_executable(sssvnx-native
     src/sched_core.c
     src/run_verdict.c
 )
+if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+    target_sources(sssvnx-native PRIVATE
+        src/boot_diag.c
+        src/early_boot_sequence.c
+        src/early_boot_diag.c
+    )
+endif()
 
 target_include_directories(sssvnx-native PRIVATE
     src
@@ -528,6 +546,9 @@ target_compile_definitions(sssvnx-native PRIVATE
     SSSVNX_SSSV_PIN="${SSSVNX_SSSV_PIN}"
     SSSVNX_LUS_PIN="${SSSVNX_LUS_PIN}"
 )
+if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+    target_compile_definitions(sssvnx-native PRIVATE SSSVNX_EARLY_BOOT_DIAGNOSTIC=1)
+endif()
 target_compile_options(sssvnx-native PRIVATE -O2 -g -Wall)
 target_link_directories(sssvnx-native PRIVATE
     "${DEVKITPRO}/libnx/lib"
@@ -756,7 +777,11 @@ endif()
 
 set(SSSVNX_NATIVE_NACP "${CMAKE_BINARY_DIR}/sssvnx-native.nacp")
 if(SSSVNX_NATIVE_LINK_GAME)
-    if(SSSVNX_NATIVE_DIAGNOSTIC)
+    if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native bootdiag)")
+        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX bootdiag")
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
+    elseif(SSSVNX_NATIVE_DIAGNOSTIC)
         set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native diag)")
         set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX diag")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
@@ -766,7 +791,11 @@ if(SSSVNX_NATIVE_LINK_GAME)
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
     endif()
 else()
-    if(SSSVNX_NATIVE_DIAGNOSTIC)
+    if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform bootdiag)")
+        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX pbootdiag")
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
+    elseif(SSSVNX_NATIVE_DIAGNOSTIC)
         set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform diag)")
         set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX pdiag")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")

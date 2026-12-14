@@ -16,6 +16,7 @@ regression-tested offline by `switch_hil.py self-check`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -118,12 +119,85 @@ def validate_nxlink_args(args: str) -> str:
         raise NxlinkError("invalid_args", "args contain unsupported characters")
     if SENSITIVE_RE.search(args):
         raise NxlinkError("invalid_args", "args appear to carry credentials")
-    if re.search(r"(^|\s)--seconds=0(?=\s|$)", args):
+    for token in args.split():
+        if token == "--seconds" or token.startswith("--seconds="):
+            if not token.startswith("--seconds="):
+                raise NxlinkError("invalid_args", "--seconds requires a decimal value")
+            raw = token[len("--seconds="):]
+            if not re.fullmatch(r"[0-9]+", raw):
+                raise NxlinkError(
+                    "invalid_args",
+                    f"--seconds must be an unsigned decimal integer in 60..600 (got {raw!r})",
+                )
+            value = int(raw, 10)
+            if not 60 <= value <= 600:
+                raise NxlinkError(
+                    "invalid_args",
+                    f"--seconds must be in 60..600 (got {raw!r})",
+                )
+    return args
+
+
+DIAGNOSTIC_EVIDENCE_PATHS = (
+    "/switch/sssvnx-game/native-boot.log",
+    "/switch/sssvnx-game/native-diag.log",
+)
+
+
+def capture_diagnostic_file(client, run_dir: Path, remote_path: str,
+                            max_bytes: int = 65536) -> dict:
+    """Retrieve one approved diagnostic file after a run (including timeout).
+
+    Bytes are preserved exactly, even if partial/malformed; a retrieval failure
+    never overwrites an existing evidence file. This does not import or relabel
+    a trace: callers must still validate schema/build/run identity.
+    """
+    if remote_path not in DIAGNOSTIC_EVIDENCE_PATHS:
         raise NxlinkError(
             "invalid_args",
-            "--seconds=0 (no-watchdog) is operator-only and is not allowed through the HIL runner",
+            f"only approved diagnostic logs may be captured (got {remote_path!r})",
         )
-    return args
+    hil.check_remote_read(remote_path)
+    run_dir = Path(run_dir).resolve()
+    target = (run_dir / Path(remote_path).name).resolve()
+    if not target.is_relative_to(run_dir):
+        raise NxlinkError("invalid_destination", "diagnostic evidence path escaped run tree")
+    try:
+        read_file = getattr(client, "read_file")
+        data = read_file(remote_path, max_bytes=max_bytes)
+    except (hil.HilError, OSError, AttributeError) as exc:
+        return {
+            "path": remote_path,
+            "retrieved": False,
+            "error": str(exc),
+        }
+    if not isinstance(data, (bytes, bytearray)):
+        data = bytes(data)
+    else:
+        data = bytes(data)
+    temp = target.with_name(target.name + ".tmp")
+    temp.write_bytes(data)
+    temp.replace(target)
+    return {
+        "path": remote_path,
+        "retrieved": True,
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest().upper(),
+        "localPath": str(target),
+    }
+
+
+def trace_identity_matches(text: str, build_id: str, run_id: str) -> bool:
+    """True only when a single non-empty BUILD= and RUN= header identifies this
+    run and the file starts with a recognised diagnostic schema line."""
+    if not build_id or not run_id:
+        return False
+    lines = [line.rstrip("\r") for line in (text or "").splitlines()]
+    if not lines or lines[0] not in ("SSSV-BOOT-DIAG v1", "SSSV-DIAG v1"):
+        return False
+    build_lines = [line for line in lines if line.startswith("BUILD=")]
+    run_lines = [line for line in lines if line.startswith("RUN=")]
+    return build_lines == [f"BUILD={build_id}"] and run_lines == [f"RUN={run_id}"]
 
 
 def marker_is_stale(previous_text: str, marker: str) -> bool:
@@ -684,6 +758,16 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         on_card_matches=identity_ok,
     )
     result["failureCategory"] = category
+    # Capture raw approved diagnostic evidence under the same device lock and
+    # before recovery can reboot the console; a retrieval failure is recorded
+    # but never prevents recovery.
+    captured = []
+    for diag_path in DIAGNOSTIC_EVIDENCE_PATHS:
+        try:
+            captured.append(capture_diagnostic_file(client, run_dir, diag_path))
+        except (hil.HilError, OSError) as exc:
+            captured.append({"path": diag_path, "retrieved": False, "error": str(exc)})
+    result["diagnosticCapture"] = captured
     # Restoration is separate from application success. Preserve the original
     # timeout / missing marker even if the console is successfully recovered.
     if restore and identity_ok and not leaked:

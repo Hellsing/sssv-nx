@@ -13,8 +13,10 @@
 
 #include <chrono>
 
+#include "boot_diag.h"
 #include "controller_bridge.h"
 #include "gfx_bridge.h"
+#include "native_args.h"
 #include "platform.h"
 #include "run_state.h"
 #include "run_verdict.h"
@@ -30,18 +32,6 @@
 #ifndef SSSVNX_LUS_PIN
 #define SSSVNX_LUS_PIN "unknown"
 #endif
-
-static int parse_int_arg(const char* value, int fallback) {
-    if (value == NULL || *value == '\0') {
-        return fallback;
-    }
-    char* end = NULL;
-    long parsed = strtol(value, &end, 10);
-    if (end == value || parsed < 0 || parsed > 3600) {
-        return fallback;
-    }
-    return (int)parsed;
-}
 
 extern "C" int sssv_native_game_boot(void) __attribute__((weak));
 extern "C" int sssv_native_game_run_frame(void) __attribute__((weak));
@@ -65,6 +55,9 @@ void UpdateDiagFacts(SssvRunFacts& facts) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(SSSVNX_EARLY_BOOT_DIAGNOSTIC) && SSSVNX_EARLY_BOOT_DIAGNOSTIC
+    sssv_boot_diag_record(SSSV_BOOT_MAIN_ENTER, 0, 0);
+#endif
     sssv_diag_record(SSSV_DIAG_MAIN_ENTER, 0, 0);
     if (argc > 0 && argv != NULL && argv[0] != NULL) {
         sssv_diag_note("ARGV0", argv[0]);
@@ -96,9 +89,9 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         if (strncmp(argv[i], "--seconds=", 10) == 0) {
-            options.seconds = parse_int_arg(argv[i] + 10, options.seconds);
+            options.seconds = sssv_parse_bounded_seconds(argv[i] + 10, options.seconds);
         } else if (strncmp(argv[i], "--stall-seconds=", 16) == 0) {
-            stall_seconds = parse_int_arg(argv[i] + 16, stall_seconds);
+            stall_seconds = sssv_parse_bounded_seconds(argv[i] + 16, stall_seconds);
         } else if (strncmp(argv[i], "--rom=", 6) == 0) {
             options.rom_path = argv[i] + 6;
         } else if (strncmp(argv[i], "--assets=", 9) == 0) {

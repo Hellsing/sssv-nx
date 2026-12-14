@@ -1088,3 +1088,299 @@ libultraship, Fast3D, deko3d, ROM loading or game code. See §13.8.
   failure behavior and schema bounds, HIL read-only allowlist/denial tests,
   build/link audit, review with no pin changes. Run exactly one bounded
   title-only hardware run; do not retry or rebuild the session-10 artifact.
+
+---
+
+## 14. Session 11 — corrected Horizon append contract, early `__appInit` observer and boot-stage experiment (2026-12-14)
+
+**Starting state.** HEAD `1c6ba255d9bdcbba16258850e97a6eec7974ab82` (`1c6ba25`), clean
+worktree; pins verified clean at `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3` and `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`; `Shipwright-NX` reference
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; libnx v4.12.0 installed as
+`4.12.0-1` and inspected at commit
+`7644c9b26099aa2d2145bc72a21ee24190e92085`. M03 `DONE`, M04 legacy oracle
+`ACTIVE`/frozen, M04A `ACTIVE`, N08 open, HIL operational. Frozen session-10
+diagnostic artifact hashes and frozen title artifact hashes were re-verified
+unchanged before work.
+
+### 14.1 Confirmed filesystem defect: missing Horizon append permission
+
+The session-10 diagnostic backend in `platform_switch.c` opened the
+zero-length diagnostic file with `FsOpenMode_Write` only and wrote the header
+at offset 0 with `fsFileWrite(..., FsWriteOption_Flush)`. Horizon does not
+merely treat append as a positioning hint: the append permission bit controls
+whether a write may extend a file beyond its current end. Without
+`FsOpenMode_Append`, a write that grows the zero-length file fails with
+`0x307202` (`nn::fs::ResultFileExtensionWithoutOpenModeAllowAppend`).
+
+Verified primary references:
+
+- `switchbrew/libnx` v4.12.0 `7644c9b...`,
+  `nx/include/switch/services/fs.h`: `FsOpenMode_Read = BIT(0)`,
+  `FsOpenMode_Write = BIT(1)`, `FsOpenMode_Append = BIT(2)`.
+- Same pin, `nx/source/runtime/devices/fs_dev.c` `fsdev_open()`: `O_WRONLY`
+  maps to `FsOpenMode_Write | FsOpenMode_Append`; `O_RDWR` adds Read too.
+- `reswitched/SwIPC` `ipcdefs/fspsrv.id` `IFileSystem::OpenFile`: "unless this
+  bit is set, you will not be able to write beyond the end of a file (such
+  writes will result in an error 0x307202)".
+- `switchbrew.org/wiki/Filesystem_services#OpenFile` records the same bit
+  contract.
+
+The defect was reproduced before correction with the host-compiled direct
+store seam and a fake Horizon filesystem that rejects extension writes without
+append permission with `0x307202`. The initial RED run of
+`platform_diag_store_test` reported `RESULT: FAIL checks=66 failures=14`,
+including failed Write|Append mode checks, header extension, offset/content
+preservation, stale-replacement write, and open-flag observation. Correcting
+the backend to `FsOpenMode_Write | FsOpenMode_Append` (mode value `0x6`, asserted
+against libnx in `platform_diag_store_switch.c`) produced
+`RESULT: PASS checks=66 failures=0`. The compiled ELF independently shows
+`mov w3, #0x6` before `fsFsOpenFile` in the store open path.
+
+**Status:** SOURCE-LEVEL DEFECT CONFIRMED and corrected; hardware manifestation
+of the corrected path is tested separately in §14.9; it is **not** established
+as the cause of the original application startup hang.
+
+### 14.2 Session-10 HTTP 404 reassessment
+
+Audit of the installed sys-autopilot 1.6.0 reader
+`out/hil/build/sys-autopilot-1.6.0/source/common/files.c` shows:
+
+- `files_handle_get()` maps **every** `stat(fspath, &st) != 0` to HTTP 404 with
+  the fixed JSON body `{"error":"no such file or directory"}` (`files.c:312-316`);
+  it does not inspect `errno`.
+- `files_hash_sha256()` and `files_delete_path()` do the same for their stat
+  failures (`files.c:204-208`, `184-189`, mapped by callers at `343-348`,
+  `408-411`).
+- `errno` is not saved; the subsequent socket response helpers can overwrite
+  it. The HTTP 404 therefore proves a `stat()` failure, **not** specifically
+  `ENOENT`.
+- Session-10 retrieval was performed after the application timeout and around
+  the authorized recovery reboot, not while the application was still the
+  foreground process. Temporary filesystem/service access failures, concurrent
+  state, and metadata/retrieval timing cannot be fully excluded from a 404
+  result; the historical raw HTTP observations remain unchanged.
+
+The corrected, weaker interpretation is: **no accessible diagnostic file was
+established**. A 404 still argues against a successful create followed only by
+an open/write failure, because a successful `fsFsCreateFile` leaves an existing
+file (even zero-length if the extension write failed); the host composition
+test explicitly demonstrates that create-success + `0x307202` header-write
+failure leaves a zero-length file. However, the previous claim that the
+backend had "no concrete source-level defect" was wrong, and the 404 cannot be
+treated as a positive errno-level proof of never reaching `userAppInit()`.
+The durable boundary statement is therefore based on the absence of any
+accessible file, not on an assumed precise errno.
+
+### 14.3 Corrected diagnostic backend and tests
+
+New host-compilable backend seam:
+
+- `switch/native/src/platform_diag_store.h/.c`: direct-Horizon file store
+  decision logic. It validates the fixed path/ops, acquires
+  `fsOpenSdCardFileSystem`, deletes stale content (accepting only path-not-found
+  `0x202`; any other delete failure fails closed before create), creates a
+  zero-length file, opens with `Write|Append`, queries initial size, writes with
+  exact tracked offsets and `FsWriteOption_Flush`, advances offset only on
+  success, flushes/queries size, and closes file then filesystem handles
+  idempotently. Every raw 32-bit `Result` for fs-open/delete/create/open/write/
+  flush is retained in `SssvDiagStore` (`last_*_rc`, `first_failure_rc`,
+  `first_failure_op`) and forwarded to an optional observer before any caller
+  collapses failure to `-1`.
+- `switch/native/src/platform_diag_store_switch.c`: libnx-backed callbacks;
+  compile-time static assertions verify mode bits, flush option and (in tests)
+  the fake contract.
+- `switch/native/src/platform_switch.c`: native diagnostic sink now routes
+  through `sssv_diag_store_*`; in the early-diagnostic build the store observer
+  records raw fs events into `native-boot.log` without recursive logging.
+  `DIAG_OPEN/DELETE/CREATE/FILE_OPEN/HEADER_WRITE/FLUSH` entry/return events and
+  `DIAG_BACKEND_READY/FAILED` are recorded; per-record writes are not mirrored
+  to avoid exhausting the boot trace's bounded record budget (later write
+  failures are reported once via `DIAG_BACKEND_FAILED` and native-diag itself).
+- `platform_diag_store_test`: 66 checks covering create size 0, mode bits,
+  extension, exact offsets/lengths/FsWriteOption_Flush, raw Result retention
+  for every operation, delete/truncate failure, partial cleanup, repeated
+  attempts, invalid config, idempotent close and zero-length-file behavior.
+- `boot_store_integration_test`: 36 checks composing the real store with both
+  `boot_diag` and `startup_diag` over a fake Horizon filesystem: separate
+  handles/paths, non-truncation, raw `0x307202` retention, zero-length file on
+  header failure, early open failure buffered and late retry.
+
+Other project-owned direct FS API uses were searched with `git grep` and exist
+only in the diagnostic backend; no unrelated `fsFileSetSize`/`fsFileFlush`
+defect was found. The devoptab `sdmc:` fallback was evaluated and omitted:
+it is not available before `fsdevMountSdmc()` (mounting early would duplicate
+upstream ownership and break the second mount), it calls the same `fsp-srv`
+and SD-card APIs (not an independent physical path), masks raw Results as
+generic `EIO`, and does not provide stronger durability than the corrected
+direct sink with `FsWriteOption_Flush`. The boot-stage channel logs failures of
+the direct path independently.
+
+### 14.4 Early observer design and initialization order
+
+**Strategy selection.** Linker-level `--wrap` was rejected: libnx's internals
+and same-object direct calls cannot be assumed to route through wrapped weak
+symbols, and proving interception of all intended boundaries in the final ELF
+is not robust. The implemented strategy is a diagnostic-only strong
+`__appInit()` override in `switch/native/src/early_boot_diag.c`, compiled only
+when `SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON` (default OFF; requires
+`SSSVNX_NATIVE_DIAGNOSTIC=ON`). The production target continues to link
+libnx's upstream weak `__appInit()`.
+
+Upstream sequence in libnx v4.12.0 `nx/source/runtime/init.c` is preserved
+semantically:
+
+```text
+smInitialize
+if hosversionGet()==0: setsysInitialize -> setsysGetFirmwareVersion ->
+                         hosversionSet -> setsysExit (only if setsysInitialize succeeded)
+[diagnostic-only: early fsInitialize -> direct boot-log open]
+appletInitialize
+if __nx_applet_type != AppletType_None: hidInitialize
+timeInitialize -> __libnx_init_time
+normal fsInitialize -> [diagnostic-only: one balancing fsExit if early fs init succeeded]
+fsdevMountSdmc (Result ignored, as upstream)
+[diagnostic-only: one bounded late boot-log retry if not already ready]
+__libnx_init_cwd
+if &__nx_win_init: __nx_win_init()
+if &userAppInit: userAppInit()
+APPINIT_RETURN
+```
+
+All upstream-fatal service failures call `diagAbortWithResult()` with the
+same `LibnxError_InitFail_*` / `LibnxError_BadGfxInit` result codes; setsys
+discovery failure remains nonfatal and does not call `setsysExit()` when
+`setsysInitialize` failed; `fsdevMountSdmc` failure is recorded but ignored;
+HID skip condition is evaluated after `appletInitialize()` may rewrite
+`AppletType_Default` to `Application`. `appletInitialize()` Application
+focus/AM-busy behavior is unchanged; `__nx_applet_init_timeout` is not used to
+bound the Application focus wait (it only bounds the LibraryApplet AM-busy loop
+in libnx v4.12.0). No applet type or focus handling was changed.
+
+**Intentional initialization-order differences (diagnostic-only):**
+
+| Upstream operation | Diagnostic operation | Ordering difference | Ownership difference | Reason | Behavioral risk | Verification |
+|---|---|---|---|---|---|---|
+| `smInitialize` | logged `smInitialize` | none | none | observe | tiny tick/log overhead | host order test + ELF |
+| `appletInitialize` | logs, then calls upstream `appletInitialize` | none before it except early FS probe | none | observe focus boundary | early FS IPC before focus might perturb AM/FS scheduling | ELF + host order test |
+| `fsInitialize` only after time init | early `fsInitialize()` before applet; normal `fsInitialize()` still called at original point | additive extra guard ref | service guard ref 0->1 early; normal call 1->2 returns 0; one `fsExit()` 2->1 balances; upstream `__appExit` `fsExit()` 1->0 cleans once | write durable early marker | early service acquisition before applet; if it hangs, new observability point | host fake guard test + libnx source |
+| direct SD open only in `userAppInit` | early direct `fsOpenSdCardFileSystem` + delete/create/open/header write before applet | additive early SD IPC | boot log owns separate FsFileSystem/FsFile, closed in strong `userAppExit` before `fsExit` | earliest legal durable marker | early SD I/O could perturb timing; failure is observer-only/nonfatal | ELF symbols + host store/ordering tests |
+| `fsdevMountSdmc` | unchanged position; result recorded | late boot-sink retry inserted after mount | no early mount; no devoptab use | recover if early sink open failed | one extra open only on failure | host test late retry after mount/before cwd |
+| `__nx_win_init` | preserved strong libnx hook call | none | none | observe VI/default window | none added | ELF call target `default_window.o` |
+| `userAppInit` | calls existing startup diagnostic backend under `USER_APP_INIT_ENTER/RETURN`; boot sink separate | none | boot log never truncated/replaced by `native-diag.log` | preserve both channels | more SD writes | host two-channel composition test |
+
+The early observer fails nonfatally: if early `fsInitialize` fails, its guard
+ref is already rolled back by libnx, normal `fsInitialize` later retries and
+aborts on failure as upstream, and no balancing `fsExit` is called. If early
+sink open fails, normal startup continues, one bounded retry occurs after SD
+mount, and fs ownership is still balanced. A diagnostic backend failure is
+therefore distinguishable from an observed service failure (recorded as
+DIAG_BACKEND_* and buffered/late open result events while service returns are
+separate events).
+
+### 14.5 Boot-stage trace (`native-boot.log`)
+
+`switch/native/src/boot_diag.h/.c` implements portable allocation-free
+`SSSV-BOOT-DIAG v1` with fixed path
+`/switch/sssvnx-game/native-boot.log`:
+
+```text
+SSSV-BOOT-DIAG v1
+BUILD=<build-id>
+RUN=<run-id or unset>
+PATH=/switch/sssvnx-game/native-boot.log
+#<seq> <EVENT> value=<i64> extra=<i64> tick=<u64>[ buffered=1]
+```
+
+- Limits: 256 records, 65,536 bytes, 256-byte records, 32 pending pre-sink
+  records, 512-byte header; monotonic sequence; raw `armGetSystemTick()` ticks;
+  sticky failure state; bounded two open attempts.
+- Pre-sink events are held in RAM and flushed in order with `buffered=1` when
+  the early sink opens (or on the single late retry). They are **not** durable
+  and cannot be retrieved through HIL if no sink ever opens; the artifact does
+  not claim otherwise.
+- Stale-run handling: a new run opens with truncate/delete/create at the fixed
+  path only on the first successful sink attach; repeat attach does not reopen
+  or truncate; header BUILD/RUN/PATH identify the run.
+- Events cover the proposed startup checkpoints (`APPINIT_ENTER`, SM,
+  HOSVERSION, EARLY_FS, BOOT_SINK, APPLET, HID, TIME/LIBNX_TIME, NORMAL_FS,
+  SD_MOUNT, CWD, DEFAULT_WINDOW, USER_APP, APPINIT_RETURN/ABORT, MAIN_ENTER)
+  and native-diag observer events (`DIAG_FS_OPEN`, `FILE_DELETE/CREATE/OPEN`,
+  `HEADER_WRITE`, `FLUSH`, `BACKEND_READY/FAILED`, `STICKY_FAILURE`).
+- `MAIN_ENTER` is recorded at the first line of `native_main.cpp` only when the
+  early-diagnostic compile option is enabled. `USER_APP_EXIT_ENTER` is recorded
+  in strong `userAppExit` before closing the boot sink.
+- `native-boot.log` and `native-diag.log` have separate stores, handles,
+  sequence spaces, paths and close ownership. `userAppInit()` opens/truncates
+  only `native-diag.log`; it cannot reset boot evidence. Boot trace loss does
+  not manufacture a game PASS; native-diag remains the verdict-gating channel.
+
+### 14.6 Upstream research (early initialization, libnx v4.12.0)
+
+| Source revision | Path/function | Finding / applicability |
+|---|---|---|
+| `switchbrew/libnx` `7644c9b...` (`v4.12.0`) | `nx/source/runtime/init.c` `__libnx_init`, `__appInit`, `__appExit` | Exact order; `__appInit` weak, `userAppInit`/`__nx_win_init` weak conditionals; `__appExit` calls `userAppExit` before `fsdevUnmountAll`/`fsExit`. Strong override built only in diagnostic target. |
+| same | `nx/source/services/service_guard.h` | `ServiceGuard` refcounts; Begin increments, failure cleanup decrements, Exit cleans only at 1->0. Extra early `fsInitialize` ref balanced by one `fsExit`; normal `__appExit` cleans final ref. |
+| same | `nx/source/services/fs.c` `fsInitialize/fsExit`, `fsOpenSdCardFileSystem`, `fsFs*`/`fsFile*` | Uses `NX_GENERATE_SERVICE_GUARD(fs)`; direct SDK calls have no applet/time dependency; fsp-srv opened through sm. |
+| same | `nx/source/runtime/devices/fs_dev.c` `fsdev_open`, `fsdevMountSdmc`, `fsdevUnmountAll`, `__libnx_init_cwd` | O_WRONLY/O_RDWR include `FsOpenMode_Append`; mount opens its own SD handle and installs devoptab, ignored Result; unmount closes it before fsExit. Direct sink does not need mount. |
+| same | `nx/source/services/applet.c` `_appletInitialize` | Application path: `AM_BUSY_ERROR=0x19280` retry loop has no timeout; focus waits via `eventWait(..., UINT64_MAX)`. `__nx_applet_init_timeout` only checked in LibraryApplet branch. Application focus/AM-busy behavior preserved. |
+| same | `nx/source/display/default_window.c` `__nx_win_init/__nx_win_exit` | `default_window.o` is pulled by `nwindowGetDefault`; VI open/layer/nwindow operations; failure calls `diagAbortWithResult(LibnxError_BadGfxInit)`. Preserved and bracketed. |
+| same | `nx/source/runtime/env.c` `envSetup` | Loader `EntryType_AppletType` + `EnvAppletFlags_ApplicationOverride` converts SystemApplication to Application; no fake applet init or type override added. |
+| same | `nx/source/runtime/diag.c` `diagAbortWithResult` | `svcBreak(BreakReason_Panic)`; exact abort results preserved after closing/flushing diagnostic log. |
+| `switchbrew/nx-hbloader` v2.4.5 / `NaGaa95/sphaira` 1.1.0 | loader applet type/chainload | Sphaira's hbl path supplies Application/application override; nx-hbloader differs (often LibraryApplet) so its custom init is reference-only, not copied wholesale. |
+| `MintCarasique/Shipwright-NX` ref `ac8b23a...`, `libultraship-nx` pin `90af8e5...` | platform startup | Reference ordering only; SSSV keeps single logging owner and diagnostic-only override. |
+
+Early direct `fsInitialize` depends on `smInitialize` (completed first), and
+on newlib/heap/TLS/threads/argv setup already performed by `__libnx_init`
+before `__appInit`; it does not depend on applet or time services. Firmware
+discovery remains before it in upstream order when needed.
+
+### 14.7 HIL policy and host validation changes
+
+- `READ_FILES` adds exact `/switch/sssvnx-game/native-boot.log`; existing exact
+  `native-diag.log` remains. `/switch/sssvnx-game/` stays non-listable; ROM/save
+  denies remain.
+- Write denial covers both diagnostic logs including case/trailing-dot/space
+  FAT/exFAT aliases. Security review found and fixed two additional
+  FAT-alias gaps in shared policy: ROM `.z64` read denial now canonicalizes
+  per-component trailing dots/spaces, and production-save protection rejects
+  parent-component aliases (`saves.`/`saves `) and restricts writes under
+  `/switch/sssvnx-game/saves/` to isolated `m04-*` / `save-diag-*` folders.
+- `--seconds` validation now rejects `0`, `00`, `+0`, `-0`, signs, trailing
+  junk, missing values, duplicates with any invalid token and values outside
+  60..600; native parsing is strict unsigned decimal 0..3600. `--stall-seconds`
+  remains native-bounded/clamped, not HIL-range-validated.
+- `nxlink-run` captures raw byte-exact copies of both approved diagnostic logs
+  into `out/hil/runs/<run-id>/` under the device lock **before** recovery
+  restore; missing/HTTP-error captures are recorded without overwriting prior
+  evidence; files are written atomically and hashed. Stale/corrupt evidence is
+  preserved and must be validated by `BUILD=`/`RUN=`/sequence; helper requires
+  a recognised schema first line and unique non-empty BUILD/RUN lines.
+- After a positive `ready` with `canTransfer=true`, deployment omits `--ensure`
+  (one-shot discovery must not be re-probed).
+- Offline tests: `python -m unittest discover -s tools/hil -p "test_*.py"` →
+  **56 tests OK**; `python tools/hil/switch_hil.py self-check` → **31/31 PASS**.
+
+### 14.8 Host tests and build/ELF proof
+
+Native host suites (recomputed from actual final outputs): **14 suites, 850
+checks, 0 failures** — `gfx_translate_test` 68, `sprite2d_path_test` 200,
+`sched_core_test` 38, `run_verdict_test` 35, `dma_contract_test` 32,
+`overlay_dispatch_test` 4, `f3dex_accept_test` 22, `startup_diag_test` 91,
+`platform_logging_test` 61, `platform_diag_store_test` 66 (initial RED 66/14,
+13 append defects after the local-validation test assertion was corrected),
+`boot_diag_test` 104, `early_boot_sequence_test` 76, `native_args_test` 17,
+`boot_store_integration_test` 36.
+
+The compiled early-diagnostic ELF has strong `__appInit` from
+`early_boot_diag.c.obj`, strong `userAppExit`, strong `userAppInit` from
+`platform_switch.c.obj`, and strong `__nx_win_init` from
+`libnx.a(default_window.o)`; `__libnx_init` calls the project `__appInit`;
+`__appExit` calls project `userAppExit` before `fsdevUnmountAll`/`fsExit`.
+The compiled store open path passes mode `6` to `fsFsOpenFile`. `nm -u` = 0,
+ELF64 AArch64 DYN, `AUDIT phase=native result=PASS`, forbidden-token map scan
+has no RecompiledFuncs/RecompiledPatches/librecomp/ultramodern/
+N64ModernRuntime/RT64/plume/libnvk/libvulkan/libultra_rom/GLideN64. The
+normal non-early build control is recorded in §14.8.1. Full artifact identity,
+manifest and hardware outcome are recorded in §14.9–§14.10.

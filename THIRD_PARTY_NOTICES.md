@@ -72,6 +72,18 @@ The patch reproduces upstream context lines solely so it can be applied; it conv
 | Provenance | The rename-rotation pattern was independently established by DK64Recomp-NX, MegaMan64Recomp-NX and BM64Switch; exact revisions and the adopted/rejected parts are recorded in [`docs/m03/t06/persistence.md`](docs/m03/t06/persistence.md) §2. No unrelated Runtime change from those patches is copied |
 | Notice | Carried in the patch header, per GPL-3.0 §5(a) |
 
+### 1.1d `switch/native/src/early_boot_diag.c`
+
+| Field | Value |
+|---|---|
+| Upstream | [`switchbrew/libnx`](https://github.com/switchbrew/libnx) |
+| Pin | `v4.12.0` = `7644c9b26099aa2d2145bc72a21ee24190e92085` (see [`docs/deps.lock.md`](docs/deps.lock.md)) |
+| License | **ISC** — [`LICENSES/ISC.txt`](LICENSES/ISC.txt) |
+| Copyright | Copyright 2017-2018 libnx Authors |
+| Modified by | SSSV-NX, **2026-12-14** |
+| Change | Diagnostic-only strong `__appInit()` observer and `userAppExit()` cleanup adapted from `nx/source/runtime/init.c` in `early_boot_diag.c`, plus the host-testable sequence and failure-result mapping in `early_boot_sequence.c/.h`; preserves libnx service order and failure results, adds an early direct filesystem boot trace before `appletInitialize()`, and balances the extra fs service-guard reference. Compiled only when `SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON`; the production build continues to use libnx's upstream weak `__appInit()` |
+| Notice | Copyright and ISC permission notice reproduced in both file headers; full ISC text in `LICENSES/ISC.txt` |
+
 ### 1.2 `docs/m02/0001-sdl-m-prefetch-clang22.patch`
 
 | Field | Value |

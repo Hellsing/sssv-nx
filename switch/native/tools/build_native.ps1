@@ -36,6 +36,7 @@ param(
     [string]$Target = '',
     [switch]$LinkGame,
     [switch]$Diagnostic,
+    [switch]$EarlyBootDiagnostic,
     [string]$BuildId = '',
     [string]$RomPath = '',
     [string]$ImagePython = '',
@@ -122,8 +123,12 @@ $configureArgs = @(
 if ($Seed) { $configureArgs += "-DSSSVNX_IMGUI_SEED=$Seed" }
 # Always state the mode: relying on a cached value makes the same command line
 # mean different things in different build directories.
+if ($EarlyBootDiagnostic -and -not $Diagnostic) {
+    throw "EarlyBootDiagnostic requires Diagnostic (SSSVNX_NATIVE_DIAGNOSTIC=ON)"
+}
 $configureArgs += "-DSSSVNX_NATIVE_LINK_GAME=$($(if ($LinkGame) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else { 'OFF' }))"
+$configureArgs += "-DSSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=$($(if ($EarlyBootDiagnostic) { 'ON' } else { 'OFF' }))"
 if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {
     throw "BuildId must match [A-Za-z0-9._-]{1,64} (got '$BuildId')"
 }
@@ -131,6 +136,8 @@ if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {
 # into a later normal configure of the same build directory.
 $effectiveBuildId = if ($BuildId) {
     $BuildId
+} elseif ($EarlyBootDiagnostic) {
+    'm04a-bootdiag-20261214'
 } elseif ($Diagnostic) {
     'm04a-diag-20261214'
 } else {

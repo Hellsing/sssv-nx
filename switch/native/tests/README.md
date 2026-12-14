@@ -59,6 +59,35 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
   switch/native/src/run_state.c switch/native/tests/platform_logging_test.cpp ^
   /Fe:$out\platform_logging_test.exe /Fo:$out\\"
 
+REM Direct Horizon diagnostic store contract with a fake filesystem enforcing
+REM FsOpenMode_Append for extension writes.
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/platform_diag_store.c switch/native/tests/platform_diag_store_test.cpp ^
+  /Fe:$out\platform_diag_store_test.exe /Fo:$out\\"
+
+REM Early boot-stage trace core (/switch/sssvnx-game/native-boot.log).
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/boot_diag.c switch/native/src/startup_diag.c ^
+  switch/native/tests/boot_diag_test.cpp ^
+  /Fe:$out\boot_diag_test.exe /Fo:$out\\"
+
+REM Ordered fake service table proof for the diagnostic-only __appInit() sequence.
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/boot_diag.c switch/native/src/early_boot_sequence.c ^
+  switch/native/tests/early_boot_sequence_test.cpp ^
+  /Fe:$out\early_boot_sequence_test.exe /Fo:$out\\"
+
+REM Native strict decimal duration parser.
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/native_args.c switch/native/tests/native_args_test.cpp ^
+  /Fe:$out\native_args_test.exe /Fo:$out\\"
+
+REM Composition: real direct-FS store + boot trace + startup diagnostic core.
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/platform_diag_store.c switch/native/src/boot_diag.c ^
+  switch/native/src/startup_diag.c switch/native/tests/boot_store_integration_test.cpp ^
+  /Fe:$out\boot_store_integration_test.exe /Fo:$out\\"
+
 .\out\native\tests\gfx_translate_test.exe
 .\out\native\tests\sprite2d_path_test.exe
 .\out\native\tests\sched_core_test.exe
@@ -68,6 +97,11 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
 .\out\native\tests\f3dex_accept_test.exe
 .\out\native\tests\startup_diag_test.exe
 .\out\native\tests\platform_logging_test.exe
+.\out\native\tests\platform_diag_store_test.exe
+.\out\native\tests\boot_diag_test.exe
+.\out\native\tests\early_boot_sequence_test.exe
+.\out\native\tests\native_args_test.exe
+.\out\native\tests\boot_store_integration_test.exe
 ```
 
 `out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
@@ -77,7 +111,7 @@ host MSVC layout of `Gpopmtx`'s mixed bitfields differs from the target ABI, so
 the fixture compacts each macro slot's `w0/w1`; `abi_game_contract.c` asserts the
 target layout (`sizeof(Gfx) == 8`, `sizeof(uSprite) == 32`, field offsets).
 
-Expected results (2026-12-14 N08 diagnostic pass):
+Expected results (2026-12-14 session 11 early-boot diagnostic pass):
 
 ```
 RESULT: PASS checks=68  failures=0     # gfx_translate_test
@@ -89,14 +123,20 @@ RESULT: PASS checks=4   failures=0     # overlay_dispatch_test
 RESULT: PASS checks=22  failures=0     # f3dex_accept_test
 RESULT: PASS checks=91  failures=0     # startup_diag_test
 RESULT: PASS checks=61  failures=0     # platform_logging_test
+RESULT: PASS checks=66  failures=0     # platform_diag_store_test (initial RED 66/14; 13 append defects after test-harness cleanup)
+RESULT: PASS checks=104 failures=0     # boot_diag_test
+RESULT: PASS checks=76  failures=0     # early_boot_sequence_test
+RESULT: PASS checks=17  failures=0     # native_args_test
+RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 ```
 
-Nine native host suites, **551 checks total**, 0 failures (re-run and verified
-2026-12-14 in session 10; the earlier "1,181 checks" aggregate was an arithmetic
-error, not omitted suites). The ABI contract is not an MSVC test. `switch/native/src/abi_game_contract.c` is
-compiled by devkitA64 with each target's real include order and fails the build
-if `Gfx != 8`, `TexRect != 16`, `Mtx != 64`, `OSContPad != 6`, or the OSScTask
-slot is not exactly 160 bytes. See `docs/m04a/native-source-route.md` §13.
+Fourteen native host suites, **850 checks total**, 0 failures (session 11; the
+session-10 nine-suite baseline was 551 checks; the earlier "1,181 checks"
+aggregate was an arithmetic error, not omitted suites). The ABI contract is not
+an MSVC test. `switch/native/src/abi_game_contract.c` is compiled by devkitA64
+with each target's real include order and fails the build if `Gfx != 8`,
+`TexRect != 16`, `Mtx != 64`, `OSContPad != 6`, or the OSScTask slot is not
+exactly 160 bytes. See `docs/m04a/native-source-route.md` §13.
 
 ## What is covered
 
@@ -206,7 +246,63 @@ against the staged 2.0I macros; the translator is the production
 | 8 | A successful nxlink connection normalizes a stale `EINPROGRESS` errno to 0 |
 | 9 | First-failure preservation remains unchanged |
 
-The Switch-specific direct `FsFileSystem` sink and `userAppInit()` hook are compiled and verified in the ELF (symbol/order/string checks) but are not executable on the host; the fake-sink proof is the portable core/contract proof. Hardware observation of the actual SD file remains the N08 hardware gate.
+The Switch-specific direct libnx callbacks (`platform_diag_store_switch.c`), the
+strong `__appInit()` glue (`early_boot_diag.c`) and the `userAppInit()` hook are
+compiled and verified in the ELF (symbol/call-order/string checks). The actual
+open/write/flush/close decision logic (`platform_diag_store.c`) is the same
+host-compiled source exercised by `platform_diag_store_test`, and the sequence
+policy (`early_boot_sequence.c`) is the same host-compiled source exercised by
+`early_boot_sequence_test` with a fake service table. Actual Horizon IPC and SD
+card durability remain the N08 hardware gate.
+
+`platform_diag_store_test` (fake Horizon filesystem; rejects extension without
+append permission with 0x307202):
+
+| # | Guarantee |
+|---|---|
+| 1 | Missing-file delete ENOENT (0x202) is accepted, create size 0 is requested, open mode contains Write/Append (6), and header write extends the zero-length file |
+| 2 | Exact offsets, lengths, FsWriteOption_Flush, file contents and actual size query are preserved |
+| 3 | Stale file delete/recreate removes prior content; delete failure other than ENOENT fails closed before create |
+| 4 | FS-open, create, open, header-write/extension and flush failures return/retain raw Result codes and clean up owned handles once |
+| 5 | Failed writes do not advance the offset; close is idempotent; repeated open after cleanup works; invalid config never touches the FS |
+
+`boot_diag_test` (portable `SSSV-BOOT-DIAG v1` channel):
+
+| # | Guarantee |
+|---|---|
+| 1 | Exact header build/run/fixed path; pre-sink events are buffered with captured ticks and flushed in order with `buffered=1`; live sink-open/ready events follow |
+| 2 | Live sequence/values including negative and INT64_MIN formatting; byte/record counters exact; repeat attach never reopens/truncates |
+| 3 | Stale-run truncation; invalid path/build fail closed; invalid run becomes `unset` |
+| 4 | Bounded early-open failure + late retry preserves raw results/order, marks late events `extra=1`, keeps sticky error and caps at two attempts |
+| 5 | Write failure and record limit are sticky/fatal, stop later writes and never emit partial records |
+| 6 | Close/shutdown idempotence; independent native-boot.log vs native-diag.log ownership and non-truncation |
+
+`early_boot_sequence_test` (ordered fake service table):
+
+| # | Guarantee |
+|---|---|
+| 1 | Exact upstream order with early FS probe and balanced extra fs guard ref (one real init, one extra fsExit, final __appExit cleanup once) |
+| 2 | Loader-provided HOS version skips setsys; setsys failure is nonfatal and does not call setsysExit |
+| 3 | SM/applet/HID/time/default-window failures abort with exact libnx InitFail/BadGfxInit results; normal fs failure aborts with InitFail_FS |
+| 4 | Early FS failure is observer-only/nonfatal: normal init retries, no extra fsExit, late sink attempt after SD mount before cwd |
+| 5 | Early sink-open failure still balances fs ref and retries once after mount; SD mount failure is recorded but ignored |
+| 6 | HID skipped for AppletType_None; win/user hooks skipped when absent; userAppInit diagnostic failure cannot prevent APPINIT_RETURN |
+
+`native_args_test`:
+
+| # | Guarantee |
+|---|---|
+| 1 | Strict unsigned decimal 0..3600 semantics; rejects signs, whitespace, trailing junk, hex/exponent and overflow, so host `--seconds` validation and the native parser agree on numeric values |
+
+`boot_store_integration_test` (actual `platform_diag_store.c` + `boot_diag.c` +
+`startup_diag.c` composition against a fake Horizon filesystem):
+
+| # | Guarantee |
+|---|---|
+| 1 | Boot file is created zero-length and opened with mode 6; header/buffered records/live events use exact offsets and Flush; native-diag open on its separate path cannot truncate or disable the boot channel |
+| 2 | Each channel owns/closes exactly its own file/FsFileSystem handles; shutdown of one leaves the other writable |
+| 3 | Successful create followed by a simulated 0x307202 header-write failure leaves a zero-length file and preserves the raw code/status (does not explain a missing file) |
+| 4 | Early FS-handle failure is buffered and a late retry through the same store succeeds, preserving raw failure/late markers in order |
 
 `dma_contract_test`:
 

@@ -96,9 +96,10 @@ READ_FILES = (
     # copy and save data are deliberately not (they are write-only).
     "/switch/sssvnx-game/boot.log",
     "/switch/sssvnx-game/sssvnx-game.nro",
-    # M04A N08: durable native startup diagnostic log (exact file only; the
+    # M04A N08: durable native startup diagnostic logs (exact files only; the
     # game folder remains non-listable, and ROM/save paths remain denied).
     "/switch/sssvnx-game/native-diag.log",
+    "/switch/sssvnx-game/native-boot.log",
 )
 
 # Never readable even under an approved prefix: ROM images and save data.
@@ -199,6 +200,20 @@ def _normalize_remote(path: str) -> str:
     return norm
 
 
+def _fat_alias_path(norm: str) -> str:
+    """Canonical FAT/exFAT view: case-fold and strip trailing dots/spaces on
+    every component, because Windows-hosted FAT/exFAT resolves them aliases."""
+    parts = []
+    for seg in norm.strip("/").split("/"):
+        if not seg:
+            continue
+        canonical = seg.casefold().rstrip(". ")
+        if not canonical:
+            raise HilError(f"invalid FAT filename alias in path: {norm!r}")
+        parts.append(canonical)
+    return "/" + "/".join(parts)
+
+
 def check_remote_write(path: str) -> str:
     norm = _normalize_remote(path)
     if not any(norm.startswith(pfx) for pfx in WRITE_PREFIXES):
@@ -208,26 +223,37 @@ def check_remote_write(path: str) -> str:
     # The production save is owner data. Only an isolated save identity
     # (saves/m04-* or saves/save-diag-*) may be written through HIL. Compare
     # case-insensitively (the console SD card is FAT/exFAT) and ignore trailing
-    # dots/spaces, which FAT resolves to the same file.
+    # dots/spaces per component, which FAT resolves to the same path.
+    canonical = _fat_alias_path(norm)
     protected_save = "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin"
-    protected_diag = "/switch/sssvnx-game/native-diag.log"
-    candidate = norm.casefold().rstrip(". ")
-    if candidate == protected_save or candidate.startswith(protected_save + "."):
+    protected_diags = (
+        "/switch/sssvnx-game/native-diag.log",
+        "/switch/sssvnx-game/native-boot.log",
+    )
+    if canonical == protected_save or canonical.startswith(protected_save + "."):
         raise HilError(
             "the production save path is read-only through HIL; use an isolated m04-* or save-diag-* folder"
         )
-    # The native startup diagnostic log is console-written evidence; HIL only
-    # reads it (and cannot pre-seed or tamper with it).
-    if candidate == protected_diag:
+    saves_prefix = "/switch/sssvnx-game/saves/"
+    if canonical.startswith(saves_prefix):
+        rest = canonical[len(saves_prefix):]
+        first = rest.split("/", 1)[0]
+        if not (first.startswith("m04-") or first.startswith("save-diag-")):
+            raise HilError(
+                "only isolated m04-* or save-diag-* save folders may be written through HIL"
+            )
+    # Native startup diagnostic logs are console-written evidence; HIL only
+    # reads them (and cannot pre-seed or tamper with them).
+    if canonical in protected_diags:
         raise HilError("the native startup diagnostic log is read-only through HIL")
     return norm
 
 
 def check_remote_read(path: str) -> str:
     norm = _normalize_remote(path)
-    folded = norm.casefold()
-    if folded.endswith(DENY_READ_SUFFIXES) or any(
-        folded.startswith(prefix.casefold()) for prefix in DENY_READ_PREFIXES
+    canonical = _fat_alias_path(norm)
+    if canonical.endswith(DENY_READ_SUFFIXES) or any(
+        canonical.startswith(prefix.casefold()) for prefix in DENY_READ_PREFIXES
     ):
         raise HilError(f"path is write-only (ROM or save data): {norm}")
     if norm in READ_FILES:

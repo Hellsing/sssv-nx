@@ -46,6 +46,151 @@ class NativeDiagReadPolicyTest(unittest.TestCase):
                 hil.check_remote_write(variant)
 
 
+class BootDiagReadPolicyTest(unittest.TestCase):
+    def test_exact_boot_log_readable_and_neighbor_files_denied(self):
+        approved = (
+            "/switch/sssvnx-game/native-diag.log",
+            "/switch/sssvnx-game/native-boot.log",
+        )
+        for path in approved:
+            self.assertEqual(hil.check_remote_read(path), path)
+        denied_reads = (
+            "/switch/sssvnx-game/native-boot.log.bak",
+            "/switch/sssvnx-game/native-boot.log.old",
+            "/switch/sssvnx-game/native-diag.log.bak",
+            "/switch/sssvnx-game/native-boot",
+            "/switch/sssvnx-game/rom.z64",
+            "/switch/sssvnx-game/ROM.Z64",
+            "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin",
+            "/switch/sssvnx-game/SAVES/SSSV.N64.US.1.0.BIN",
+        )
+        for path in denied_reads:
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_read(path)
+        for directory in ("/switch/sssvnx-game/", "/switch/sssvnx-game"):
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_dir(directory)
+        for path in (
+            "/switch/sssvnx-game/../sssvnx-game/native-boot.log",
+            "/switch/sssvnx-game/native-boot.log/../native-diag.log",
+            "/switch/sssvnx-game\\native-boot.log",
+            "/switch/sssvnx-game/native-boot.log\x00.txt",
+            "/switch/sssvnx-hil/rom.z64.",
+            "/switch/sssvnx-hil/rom.z64 ",
+            "/switch/sssvnx-perf/game.Z64 ",
+            "/switch/sssvnx-game/saves./sssv.n64.us.1.0.bin",
+        ):
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_read(path)
+
+    def test_both_diagnostic_logs_write_denied_including_fat_variants(self):
+        variants = []
+        for name in ("native-diag.log", "native-boot.log"):
+            variants.extend((
+                f"/switch/sssvnx-game/{name}",
+                f"/switch/sssvnx-game/{name.upper()}",
+                f"/switch/sssvnx-game/Native-{name.split('-', 1)[1]}",
+                f"/switch/sssvnx-game/{name}.",
+                f"/switch/sssvnx-game/{name} ",
+                f"/switch/sssvnx-game/{name}.. ",
+            ))
+        for variant in variants:
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_write(variant)
+        for path in (
+            "/switch/sssvnx-game/../sssvnx-game/native-boot.log",
+            "/switch/sssvnx-game\\native-boot.log",
+            "/switch/sssvnx-game/saves./sssv.n64.us.1.0.bin",
+            "/switch/sssvnx-game/saves /sssv.n64.us.1.0.bin",
+            "/switch/sssvnx-game/SAVES./SSSV.N64.US.1.0.BIN",
+            "/switch/sssvnx-game/saves/unrelated/sssv.n64.us.1.0.bin",
+        ):
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_write(path)
+        self.assertEqual(
+            hil.check_remote_write(
+                "/switch/sssvnx-game/saves/m04-isolated/sssv.n64.us.1.0.bin"),
+            "/switch/sssvnx-game/saves/m04-isolated/sssv.n64.us.1.0.bin")
+
+
+class NxlinkDurationPolicyTest(unittest.TestCase):
+    def test_seconds_validation_rejects_bypass_forms_and_out_of_range(self):
+        for good in ("--seconds=60 --stall-seconds=30",
+                     "--seconds=240",
+                     "--seconds=600 --run-id=r1"):
+            self.assertEqual(nxr.validate_nxlink_args(good), good)
+        for bad in (
+            "--seconds=0", "--seconds=00", "--seconds=+0", "--seconds=-0",
+            "--seconds=0abc", "--seconds=-1", "--seconds=59", "--seconds=601",
+            "--seconds=+240", "--seconds=240x", "--seconds=0x10",
+            "--seconds=", "--seconds", "--seconds=240 --seconds=00",
+        ):
+            with self.assertRaises(nxr.NxlinkError) as caught:
+                nxr.validate_nxlink_args(bad)
+            self.assertEqual(caught.exception.category, "invalid_args")
+
+
+class DiagnosticEvidenceCaptureTest(unittest.TestCase):
+    def test_malformed_partial_evidence_is_preserved_byte_exact(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        run = root / "run-1"
+        run.mkdir()
+        payload = b"SSSV-BOOT-DIAG v1\nBUILD=b\nRUN=r\n#0 PARTIAL no newline"
+        client = Mock()
+        client.read_file.return_value = payload
+        res = nxr.capture_diagnostic_file(
+            client, run, "/switch/sssvnx-game/native-boot.log", max_bytes=65536)
+        self.assertTrue(res["retrieved"])
+        self.assertEqual(res["bytes"], len(payload))
+        self.assertEqual(hil.sha256_file(run / "native-boot.log"),
+                         res["sha256"])
+        self.assertEqual((run / "native-boot.log").read_bytes(), payload)
+        client.read_file.assert_called_once_with(
+            "/switch/sssvnx-game/native-boot.log", max_bytes=65536)
+
+    def test_missing_evidence_after_timeout_does_not_overwrite_previous_file(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        run = root / "run-1"
+        run.mkdir()
+        existing = run / "native-boot.log"
+        existing.write_bytes(b"previous evidence")
+        client = Mock()
+        client.read_file.side_effect = hil.HilError(
+            "HTTP 404 from /files: {\"error\":\"no such file or directory\"}")
+        res = nxr.capture_diagnostic_file(
+            client, run, "/switch/sssvnx-game/native-boot.log")
+        self.assertFalse(res["retrieved"])
+        self.assertIn("HTTP 404", res["error"])
+        self.assertEqual(existing.read_bytes(), b"previous evidence")
+
+    def test_capture_helper_rejects_unapproved_paths_before_reading(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        client = Mock()
+        with self.assertRaises(nxr.NxlinkError):
+            nxr.capture_diagnostic_file(
+                client, root / "run", "/config/sys-autopilot/config.ini")
+        with self.assertRaises(nxr.NxlinkError):
+            nxr.capture_diagnostic_file(
+                client, root / "run", "/switch/sssvnx-game/rom.z64")
+        client.read_file.assert_not_called()
+
+    def test_stale_run_identity_rejected_for_diagnostic_trace(self):
+        text = ("SSSV-BOOT-DIAG v1\nBUILD=bootdiag-1\nRUN=run-new\n"
+                "#0 APPINIT_ENTER value=0 extra=0 tick=1\n")
+        self.assertTrue(nxr.trace_identity_matches(text, "bootdiag-1", "run-new"))
+        self.assertFalse(nxr.trace_identity_matches(text, "bootdiag-2", "run-new"))
+        self.assertFalse(nxr.trace_identity_matches(text, "bootdiag-1", "run-old"))
+        self.assertFalse(nxr.trace_identity_matches(
+            "RUN=run-new-extra\nBUILD=bootdiag-1\n", "bootdiag-1", "run-new"))
+        self.assertFalse(nxr.trace_identity_matches("", "bootdiag-1", "run-new"))
+        self.assertFalse(nxr.trace_identity_matches(text, "", ""))
+        duplicate = ("SSSV-BOOT-DIAG v1\nBUILD=bootdiag-1\nRUN=run-old\n"
+                     "BUILD=bootdiag-1\nRUN=run-new\n")
+        self.assertFalse(nxr.trace_identity_matches(duplicate, "bootdiag-1", "run-new"))
+        wrong_schema = "BUILD=bootdiag-1\nRUN=run-new\n"
+        self.assertFalse(nxr.trace_identity_matches(wrong_schema, "bootdiag-1", "run-new"))
+
+
 class Clock:
     now = 0.0
 
@@ -560,6 +705,24 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertFalse(self.client.keys)
         self.assertFalse(self.client.captures)
         self.client.hash_file.assert_not_called()
+
+    def test_timeout_captures_approved_diagnostic_logs_before_recovery(self):
+        boot = (b"SSSV-BOOT-DIAG v1\nBUILD=b\nRUN=probe\n"
+                b"#0 APPINIT_ENTER value=0 extra=0 tick=1\n")
+        diag = b"SSSV-DIAG v1\nBUILD=b\nRUN=probe\n#0 PREMAIN\n"
+        self.client.read_file = Mock(side_effect=[boot, diag])
+        self.client.screens = ["unavailable", "active", "dialog", "home"]
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        result = self.run_probe("Sending probe, 9 bytes\nstarting server\nserver active ...\n",
+                                hang=True)
+        self.assertEqual(result["failureCategory"], "timeout")
+        caps = result["diagnosticCapture"]
+        self.assertEqual(len(caps), 2)
+        self.assertTrue(all(c["retrieved"] for c in caps))
+        self.assertEqual([c["path"] for c in caps], list(nxr.DIAGNOSTIC_EVIDENCE_PATHS))
+        run_dir = hil.RUNS_DIR / "probe"
+        self.assertEqual((run_dir / "native-boot.log").read_bytes(), boot)
+        self.assertEqual((run_dir / "native-diag.log").read_bytes(), diag)
 
     def test_timeout_after_confirmed_upload_recovers_without_relaunching_probe(self):
         self.client.screens = ["unavailable", "unavailable", "active", "dialog", "home"]

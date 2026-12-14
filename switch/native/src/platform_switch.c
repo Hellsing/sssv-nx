@@ -18,7 +18,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "boot_diag.h"
 #include "platform.h"
+#include "platform_diag_store.h"
 #include "platform_logging.h"
 #include "run_state.h"
 #include "startup_diag.h"
@@ -75,78 +77,116 @@ static void copy_console_safe(char* out, size_t capacity, const char* in) {
 /* Durable SD startup diagnostics (independent of nxlink/stdout/libultraship) */
 /* ------------------------------------------------------------------------- */
 
-typedef struct {
-    FsFileSystem fs;
-    FsFile file;
-    int fs_open;
-    int file_open;
-    s64 offset;
-} SssvSwitchDiagFile;
-
-static SssvSwitchDiagFile g_diag_file;
+static SssvDiagStore g_diag_store;
+#if defined(SSSVNX_EARLY_BOOT_DIAGNOSTIC) && SSSVNX_EARLY_BOOT_DIAGNOSTIC
+static int g_diag_header_write_pending;
+static int g_diag_in_header_write;
+#endif
 
 static void diag_failure_hook(const char* reason) {
     (void)reason;
     sssv_run_state_mark_diag_failure();
+#if defined(SSSVNX_EARLY_BOOT_DIAGNOSTIC) && SSSVNX_EARLY_BOOT_DIAGNOSTIC
+    const int64_t raw_rc = g_diag_store.first_failure_rc != 0u
+                               ? (int64_t)g_diag_store.first_failure_rc
+                               : -1;
+    const int64_t raw_op = g_diag_store.first_failure_rc != 0u
+                               ? (int64_t)g_diag_store.first_failure_op
+                               : -1;
+    sssv_boot_diag_record(SSSV_BOOT_DIAG_BACKEND_FAILED, raw_rc, raw_op);
+#endif
 }
 
+#if defined(SSSVNX_EARLY_BOOT_DIAGNOSTIC) && SSSVNX_EARLY_BOOT_DIAGNOSTIC
+static void diag_boot_observer(void* user, SssvDiagFsOp op, SssvDiagFsPhase phase,
+                               SssvDiagFsResult rc, int64_t primary,
+                               int64_t secondary) {
+    (void)user;
+    const int is_enter = phase == SSSV_DIAG_FS_PHASE_ENTER;
+    switch (op) {
+        case SSSV_DIAG_FS_OP_FS_OPEN:
+            sssv_boot_diag_record(is_enter ? SSSV_BOOT_DIAG_FS_OPEN_ENTER
+                                           : SSSV_BOOT_DIAG_FS_OPEN_RETURN,
+                                  is_enter ? 0 : (int64_t)rc, 0);
+            break;
+        case SSSV_DIAG_FS_OP_FILE_DELETE:
+            sssv_boot_diag_record(is_enter ? SSSV_BOOT_DIAG_FILE_DELETE_ENTER
+                                           : SSSV_BOOT_DIAG_FILE_DELETE_RETURN,
+                                  is_enter ? 0 : (int64_t)rc, 0);
+            break;
+        case SSSV_DIAG_FS_OP_FILE_CREATE:
+            sssv_boot_diag_record(is_enter ? SSSV_BOOT_DIAG_FILE_CREATE_ENTER
+                                           : SSSV_BOOT_DIAG_FILE_CREATE_RETURN,
+                                  is_enter ? primary : (int64_t)rc,
+                                  is_enter ? secondary : 0);
+            break;
+        case SSSV_DIAG_FS_OP_FILE_OPEN:
+            if (is_enter) {
+                sssv_boot_diag_record(SSSV_BOOT_DIAG_FILE_OPEN_ENTER, primary,
+                                      secondary);
+            } else {
+                g_diag_header_write_pending = (rc == 0u) ? 1 : 0;
+                sssv_boot_diag_record(SSSV_BOOT_DIAG_FILE_OPEN_RETURN, (int64_t)rc, 0);
+            }
+            break;
+        case SSSV_DIAG_FS_OP_FILE_WRITE:
+            /* Record the native-diag header write in the boot trace. Per-record
+               writes are already in native-diag.log; recording 2 boot events
+               per native record would exhaust the boot trace's 256-record
+               budget during normal startup. Later write failures are still
+               reported once via DIAG_BACKEND_FAILED. */
+            if (is_enter) {
+                g_diag_in_header_write = g_diag_header_write_pending;
+                if (g_diag_in_header_write) {
+                    sssv_boot_diag_record(SSSV_BOOT_DIAG_HEADER_WRITE_ENTER,
+                                          primary, secondary);
+                }
+            } else if (g_diag_in_header_write) {
+                sssv_boot_diag_record(SSSV_BOOT_DIAG_HEADER_WRITE_RETURN,
+                                      (int64_t)rc, primary);
+                if (rc == 0u) {
+                    g_diag_header_write_pending = 0;
+                }
+            }
+            break;
+        case SSSV_DIAG_FS_OP_FILE_FLUSH:
+            sssv_boot_diag_record(is_enter ? SSSV_BOOT_DIAG_FLUSH_ENTER
+                                           : SSSV_BOOT_DIAG_FLUSH_RETURN,
+                                  is_enter ? 0 : (int64_t)rc,
+                                  is_enter ? 0 : primary);
+            break;
+        default:
+            break;
+    }
+}
+#endif
+
 static int diag_sink_open(void* user, const char* path, int truncate_existing) {
-    SssvSwitchDiagFile* f = (SssvSwitchDiagFile*)user;
-    if (f == NULL || path == NULL || strcmp(path, kDiagPath) != 0) {
+    if (user != &g_diag_store || path == NULL || strcmp(path, kDiagPath) != 0) {
         return -1;
     }
-    Result rc = fsOpenSdCardFileSystem(&f->fs);
-    if (R_FAILED(rc)) {
-        return -1;
-    }
-    f->fs_open = 1;
-    if (truncate_existing) {
-        /* A fresh run must not leave stale checkpoints from an earlier run. */
-        (void)fsFsDeleteFile(&f->fs, path);
-        rc = fsFsCreateFile(&f->fs, path, 0, 0);
-        if (R_FAILED(rc)) {
-            fsFsClose(&f->fs);
-            f->fs_open = 0;
-            return -1;
-        }
-    }
-    rc = fsFsOpenFile(&f->fs, path, FsOpenMode_Write, &f->file);
-    if (R_FAILED(rc)) {
-        fsFsClose(&f->fs);
-        f->fs_open = 0;
-        return -1;
-    }
-    f->file_open = 1;
-    f->offset = 0;
-    return 0;
+    SssvDiagFsObserver observer = { NULL, NULL };
+#if defined(SSSVNX_EARLY_BOOT_DIAGNOSTIC) && SSSVNX_EARLY_BOOT_DIAGNOSTIC
+    observer.on_event = diag_boot_observer;
+    g_diag_header_write_pending = 0;
+    g_diag_in_header_write = 0;
+#endif
+    sssv_diag_store_init(&g_diag_store, sssv_switch_diag_fs_ops(), kDiagPath,
+                         &observer);
+    SssvDiagFsResult rc = sssv_diag_store_open(&g_diag_store, truncate_existing);
+    return rc == 0u ? 0 : -1;
 }
 
 static int diag_sink_write(void* user, const char* bytes, size_t length) {
-    SssvSwitchDiagFile* f = (SssvSwitchDiagFile*)user;
-    if (f == NULL || bytes == NULL || !f->file_open) {
+    if (user != &g_diag_store || bytes == NULL) {
         return -1;
     }
-    Result rc = fsFileWrite(&f->file, f->offset, bytes, (u64)length, FsWriteOption_Flush);
-    if (R_FAILED(rc)) {
-        return -1;
-    }
-    f->offset += (s64)length;
-    return 0;
+    return sssv_diag_store_write(&g_diag_store, bytes, length) == 0u ? 0 : -1;
 }
 
 static void diag_sink_close(void* user) {
-    SssvSwitchDiagFile* f = (SssvSwitchDiagFile*)user;
-    if (f == NULL) {
-        return;
-    }
-    if (f->file_open) {
-        (void)fsFileFlush(&f->file);
-        fsFileClose(&f->file);
-        f->file_open = 0;
-    }
-    if (f->fs_open) {
-        fsFsClose(&f->fs);
-        f->fs_open = 0;
+    if (user == &g_diag_store) {
+        sssv_diag_store_close(&g_diag_store);
     }
 }
 
@@ -156,7 +196,7 @@ static uint64_t diag_sink_tick(void* user) {
 }
 
 static const SssvDiagSink g_switch_diag_sink = {
-    &g_diag_file,
+    &g_diag_store,
     diag_sink_open,
     diag_sink_write,
     diag_sink_close,
@@ -181,7 +221,13 @@ void userAppInit(void) {
     info.path = kDiagPath;
     info.build_id = SSSVNX_BUILD_ID;
     info.run_id = run_id[0] != '\0' ? run_id : "unset";
-    (void)sssv_diag_init(&g_switch_diag_sink, &info);
+    const int diag_rc = sssv_diag_init(&g_switch_diag_sink, &info);
+#if defined(SSSVNX_EARLY_BOOT_DIAGNOSTIC) && SSSVNX_EARLY_BOOT_DIAGNOSTIC
+    if (diag_rc == SSSV_DIAG_OK) {
+        sssv_boot_diag_record(SSSV_BOOT_DIAG_BACKEND_READY, 0, 0);
+    }
+#endif
+    (void)diag_rc;
     sssv_diag_record(SSSV_DIAG_PREMAIN, 0, 0);
 }
 
@@ -275,6 +321,10 @@ int sssv_native_platform_init(const SssvNativeBootOptions* options) {
            (int)g_logging.nxlink_errno,
            (unsigned)g_logging.auto_sleep_rc);
     printf("SSSV_NATIVE_DIAG status=%s path=%s\n", sssv_diag_status_reason(), kDiagPath);
+    printf("SSSV_NATIVE_DIAG_BACKEND open_rc=0x%08X first_failure_rc=0x%08X first_failure_op=%d\n",
+           (unsigned)g_diag_store.last_open_rc,
+           (unsigned)g_diag_store.first_failure_rc,
+           (int)g_diag_store.first_failure_op);
     fflush(stdout);
 
     sssv_diag_record(SSSV_DIAG_PLATFORM_INIT_RETURN, 0, 0);
@@ -319,5 +369,9 @@ void sssv_native_request_exit(void) {
     sssv_diag_record(SSSV_DIAG_SHUTDOWN_RETURN, 0, 0);
     sssv_native_platform_shutdown();
     sssv_diag_shutdown();
+#if defined(SSSVNX_EARLY_BOOT_DIAGNOSTIC) && SSSVNX_EARLY_BOOT_DIAGNOSTIC
+    (void)sssv_boot_diag_record(SSSV_BOOT_USER_APP_EXIT_ENTER, 0, 0);
+    sssv_boot_diag_close();
+#endif
     appletExit();
 }

@@ -28,6 +28,13 @@ SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t 
         return fail(reason, capacity,
                     first_failure[0] != '\0' ? first_failure : "unspecified-failure");
     }
+    if (facts->diag_failed) {
+        const char* diag_reason = facts->diag_reason;
+        if (diag_reason == NULL || diag_reason[0] == '\0') {
+            diag_reason = "diagnostic-failure";
+        }
+        return fail(reason, capacity, diag_reason);
+    }
     if (!facts->boot_ok) {
         return fail(reason, capacity, "game-boot");
     }

@@ -182,12 +182,8 @@ int main() {
     char* argv_dot[] = { arg0, dot2, nullptr };
     Check(sssv_diag_parse_run_id(2, argv_dot, parsed, sizeof(parsed)) == 0,
           "dot-only run id rejected");
-    char too_long[120];
-    std::strcpy(too_long, "--run-id=");
-    for (int i = 0; i < 70; ++i) {
-        std::strcat(too_long, "a");
-    }
-    char* argv_long[] = { arg0, too_long, nullptr };
+    std::string too_long = "--run-id=" + std::string(70, 'a');
+    char* argv_long[] = { arg0, &too_long[0], nullptr };
     Check(sssv_diag_parse_run_id(2, argv_long, parsed, sizeof(parsed)) == 0,
           "overlong run id rejected");
     Check(sssv_diag_parse_run_id(0, nullptr, parsed, sizeof(parsed)) == 0,
@@ -239,7 +235,7 @@ int main() {
 
     // 9. Write failure is sticky, bounded, and stops further writes.
     ResetSink();
-    g_sink_instance.fail_write_call = 2;  // header is write 0/1
+    g_sink_instance.fail_write_call = 0;  // the header is written as one line block
     Check(sssv_diag_init(&kSink, &info) == SSSV_DIAG_ERR_WRITE, "header write failure reported");
     sssv_diag_shutdown();
     ResetSink();

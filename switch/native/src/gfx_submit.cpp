@@ -327,13 +327,32 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
     if (!sssv_native_gfx_job_wait(&job, timeout_ns)) {
         /* Idle: keep the window event queue drained even when the guest has no
            frame to submit (level loads can be long). */
+        static int s_idle_calls = 0;
+        ++s_idle_calls;
+        const int idle_call = s_idle_calls;
+        if (idle_call <= 3) {
+            std::printf("SSSV_NATIVE_PUMP idle=%d enter\n", idle_call);
+            std::fflush(stdout);
+        }
         Ship::Context* context = Ship::Context::GetRawInstance();
         if (context != nullptr) {
             auto window = context->GetWindow();
             if (window != nullptr) {
                 window->HandleEvents();
+                if (idle_call <= 3) {
+                    std::printf("SSSV_NATIVE_PUMP idle=%d events_done\n", idle_call);
+                    std::fflush(stdout);
+                }
                 sssv_native_input_pump();
+                if (idle_call <= 3) {
+                    std::printf("SSSV_NATIVE_PUMP idle=%d input_done\n", idle_call);
+                    std::fflush(stdout);
+                }
             }
+        }
+        if (idle_call <= 3) {
+            std::printf("SSSV_NATIVE_PUMP idle=%d return\n", idle_call);
+            std::fflush(stdout);
         }
         return 0;
     }

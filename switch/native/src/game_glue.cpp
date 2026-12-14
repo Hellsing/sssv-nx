@@ -96,21 +96,47 @@ extern "C" int sssv_native_game_boot(void) {
     return entry_rc;
 }
 
+extern "C" void sssv_native_text_fail(const char* reason) {
+    char safe[48];
+    size_t n = 0;
+    if (reason != NULL) {
+        for (size_t i = 0; reason[i] != '\0' && n + 1 < sizeof(safe); ++i) {
+            const unsigned char c = (unsigned char)reason[i];
+            safe[n++] = (c >= 0x20 && c <= 0x7E) ? (char)c : '_';
+        }
+    }
+    safe[n] = '\0';
+    const char* token = n != 0 ? safe : "decode";
+    char sticky[96];
+    std::snprintf(sticky, sizeof(sticky), "text-%s", token);
+    std::printf("SSSV_NATIVE_FATAL text_load reason=%s\n", token);
+    std::fflush(stdout);
+    sssv_run_state_fail(sticky);
+}
+
 /* The game owns its own threads (thread1/thread6/thread7/thread9). The main
    thread is the renderer owner: it executes each graphics task the guest
    worker publishes. A short timeout keeps the loop responsive without busy
    waiting. */
 extern "C" int sssv_native_game_run_frame(void) {
-    static int s_first_pump = 1;
-    if (s_first_pump) {
-        s_first_pump = 0;
+    static int s_pump_calls = 0;
+    ++s_pump_calls;
+    if (s_pump_calls == 1) {
         sssv_diag_record(SSSV_DIAG_FIRST_GFX_PUMP_ENTER, 0, 0);
         const int pump_rc = sssv_native_gfx_pump(2000000ULL); /* 2 ms */
         sssv_diag_record(SSSV_DIAG_FIRST_GFX_PUMP_RETURN, pump_rc, 0);
         std::printf("SSSV_NATIVE_PUMP first_rc=%d\n", pump_rc);
         std::fflush(stdout);
     } else {
-        (void)sssv_native_gfx_pump(2000000ULL); /* 2 ms */
+        if (s_pump_calls <= 3) {
+            std::printf("SSSV_NATIVE_PUMP call=%d enter\n", s_pump_calls);
+            std::fflush(stdout);
+        }
+        const int pump_rc = sssv_native_gfx_pump(2000000ULL); /* 2 ms */
+        if (s_pump_calls <= 3) {
+            std::printf("SSSV_NATIVE_PUMP call=%d rc=%d\n", s_pump_calls, pump_rc);
+            std::fflush(stdout);
+        }
     }
     if (sssv_native_gfx_failed()) {
         printf("SSSV_NATIVE_GAME failure reason=%s\n", sssv_native_gfx_failure_reason());

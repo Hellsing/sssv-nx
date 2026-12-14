@@ -531,6 +531,7 @@ add_executable(sssvnx-native
     src/gfx_translate.cpp
     src/gfx_token.c
     src/sched_core.c
+    src/text_compat.c
     src/run_verdict.c
 )
 if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)

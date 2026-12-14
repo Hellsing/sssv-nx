@@ -436,7 +436,8 @@ def main():
 
     # The project address-model header is copied next to the game headers so
     # quoted includes from common.h and the patched files find it.
-    for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h"):
+    for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h",
+                 "sssvnx_text.h"):
         src = os.path.join(args.repo, "switch", "native", "compat", name)
         ensure(os.path.exists(src), "missing project header " + src)
         shutil.copyfile(src, os.path.join(stage, "include", name))
@@ -546,6 +547,92 @@ def main():
             "func_8013328C(0x2C23, 0x9F, 0x40, 1.0f, (D_8029A014_63D6B4 * 100) + 0x1000, 0);",
             "func_8013328C((void *)SSSVNX_SOUND_LITERAL(0x2C23), 0x9F, 0x40, 1.0f, (D_8029A014_63D6B4 * 100) + 0x1000, 0);",
             "sound literal identity",
+        ),
+        (
+            "void func_802950B8_638758(void) {\n"
+            "    s16 *src;\n"
+            "    s16 *dst;\n"
+            "\n"
+            "    font_init();\n",
+            "void func_802950B8_638758(void) {\n"
+            "    s16 *src;\n"
+            "    s16 *dst;\n"
+            "\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE title_init font_enter\\n\");\n"
+            "    font_init();\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE title_init font_done\\n\");\n",
+            "title init font markers",
+        ),
+        (
+            "    UnpackRNC((RNC_fileptr)img_menu_trademark_rgba16_rnc_rgba16__rnc, D_80302E88 + 0x74050);\n"
+            "\n"
+            "    // load \"lang34.dat\"\n"
+            "    load_level_text_data(gEepromGlobal.language, 33, D_8022E3F0.messages, D_8022E3F0.data);\n"
+            "\n"
+            "    src = get_message_address_by_id(MSG_CONTROLLER_NOT_CONNECTED);\n"
+            "    dst = gNoControllerMessageText;\n"
+            "    COPY_MESSAGE(src, dst);\n"
+            "\n"
+            "    src = get_message_address_by_id(MSG_PRESS_START);\n"
+            "    dst = D_80204368;\n"
+            "    COPY_MESSAGE(src, dst);\n"
+            "}\n",
+            "    UnpackRNC((RNC_fileptr)img_menu_trademark_rgba16_rnc_rgba16__rnc, D_80302E88 + 0x74050);\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE title_init images_done\\n\");\n"
+            "\n"
+            "    // load \"lang34.dat\"\n"
+            "    load_level_text_data(gEepromGlobal.language, 33, D_8022E3F0.messages, D_8022E3F0.data);\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE title_init lang_done\\n\");\n"
+            "\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE title_init copy_enter\\n\");\n"
+            "    src = get_message_address_by_id(MSG_CONTROLLER_NOT_CONNECTED);\n"
+            "    dst = gNoControllerMessageText;\n"
+            "    COPY_MESSAGE(src, dst);\n"
+            "\n"
+            "    src = get_message_address_by_id(MSG_PRESS_START);\n"
+            "    dst = D_80204368;\n"
+            "    COPY_MESSAGE(src, dst);\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE title_init done\\n\");\n"
+            "}\n",
+            "title init stage markers",
+        ),
+        (
+            "    if (D_80299FEC_63D68C == 0) {\n"
+            "        func_802950B8_638758(); // decompress newscaster video\n"
+            "        D_80299FEC_63D68C = 1;\n",
+            "    if (D_80299FEC_63D68C == 0) {\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TRACE title_init enter\\n\");\n"
+            "        func_802950B8_638758(); // decompress newscaster video\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TRACE title_init return\\n\");\n"
+            "        D_80299FEC_63D68C = 1;\n",
+            "title init enter marker",
+        ),
+        (
+            "void render_intro_overlay_frame_63BF88(void) {\n"
+            "    gScreenWidth = 320;\n",
+            "void render_intro_overlay_frame_63BF88(void) {\n"
+            "    static u8 sssvTraceStage = 0;\n"
+            "    if (sssvTraceStage == 0) {\n"
+            "        sssvTraceStage = 1;\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TRACE overlay1_frame enter\\n\");\n"
+            "    }\n"
+            "    gScreenWidth = 320;\n",
+            "overlay1 frame enter marker",
+        ),
+        (
+            "    render_title_screen_frame(&gFrameContext[D_80152EB8]);\n"
+            "    if (gIntroTransitionPending != 0) {\n",
+            "    if (sssvTraceStage == 1) {\n"
+            "        sssvTraceStage = 2;\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TRACE overlay1_frame pre_title\\n\");\n"
+            "    }\n"
+            "    render_title_screen_frame(&gFrameContext[D_80152EB8]);\n"
+            "    if (sssvTraceStage == 2) {\n"
+            "        sssvTraceStage = 3;\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TRACE overlay1_frame done\\n\");\n"
+            "    }\n"
+            "    if (gIntroTransitionPending != 0) {\n",
+            "overlay1 frame title markers",
         ),
     ])
 
@@ -674,15 +761,100 @@ def main():
             "fontbuffer size",
         ),
         ("_fontbufferSegmentStart", "fontbuffer", "fontbuffer start"),
+        (
+            "    gFontSegmentBase = (s16*)D_8022E3F0.scratch;\n"
+            "    dma_read(_fontsSegmentRomStart, (void*)D_8022E3F0.scratch, len);\n"
+            "    UnpackRNC((RNC_fileptr)D_8022E3F0.scratch, fontbuffer);\n",
+            "    gFontSegmentBase = (s16*)D_8022E3F0.scratch;\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE font_init dma_enter\\n\");\n"
+            "    dma_read(_fontsSegmentRomStart, (void*)D_8022E3F0.scratch, len);\n"
+            "    osSyncPrintf(\"SSSV_NATIVE_TRACE font_init dma_done\\n\");\n"
+            "    {\n"
+            "        WORD font_rnc_rc = UnpackRNC((RNC_fileptr)D_8022E3F0.scratch, fontbuffer);\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TRACE font_init rnc_rc=%d\\n\", (int)font_rnc_rc);\n"
+            "    }\n",
+            "font init stage markers",
+        ),
     ])
 
     stage_code("main_78F0.c", [
         (
             "#include \"common.h\"\n",
-            "#include \"common.h\"\n\nextern u8 fontbuffer[57008];\n",
-            "fontbuffer extern",
+            "#include \"common.h\"\n\n#include \"sssvnx_text.h\"\nextern u8 fontbuffer[57008];\n",
+            "fontbuffer extern and text boundary",
         ),
         ("_fontbufferSegmentStart", "fontbuffer", "fontbuffer start"),
+        (
+            "s16 load_level_text_data(s16 language, s16 level, u16 *msg_offsets, s16 *dst) {\n"
+            "    s16 copied;\n"
+            "    s16 msg_length;\n"
+            "    s16 i;\n"
+            "    s16 *src;\n"
+            "    s16 num_msgs;\n"
+            "    LangRomData *lang;\n"
+            "    u8 *src2;\n",
+            "s16 load_level_text_data(s16 language, s16 level, u16 *msg_offsets, s16 *dst) {\n"
+            "    LangRomData *lang;\n",
+            "bounded big-endian language decode locals",
+        ),
+        (
+            "    lang = (LangRomData*)&D_80154500[level + level];\n"
+            "    dma_read(lang->start, D_8022E3F0.scratch, lang->end - lang->start);\n"
+            "    UnpackRNC(D_8022E3F0.scratch, D_80235410);\n"
+            "\n"
+            "    src2 = D_80235410;\n"
+            "    src2 += ((s32*)src2)[language];\n"
+            "    memcpy_sssv(src2, D_8022E3F0.scratch, 12000);\n"
+            "\n"
+            "    // first item is the number of messages\n"
+            "    num_msgs = D_8022E3F0.numMsgs;\n"
+            "    src = (s16*)&D_8022E3F0.scratch[2];\n"
+            "\n"
+            "    for (i = 0, copied = 0; i < num_msgs; i++) {\n"
+            "        // first field is message length (bytes)\n"
+            "        msg_length = *src++;\n"
+            "        // update offset as end of previous message\n"
+            "        msg_offsets[i] = copied;\n"
+            "        memcpy_sssv(src, dst + copied, msg_length);\n"
+            "        copied += msg_length;\n"
+            "        // message length is in bytes but source is characters (i.e. s16s)\n"
+            "        src += msg_length / 2;\n"
+            "    }\n"
+            "\n"
+            "    return num_msgs;\n"
+            "}\n",
+            "    lang = (LangRomData*)&D_80154500[level + level];\n"
+            "    dma_read(lang->start, D_8022E3F0.scratch, lang->end - lang->start);\n"
+            "    if (UnpackRNC((RNC_fileptr)D_8022E3F0.scratch, D_80235410) != 0) {\n"
+            "        s16 text_i;\n"
+            "        for (text_i = 0; text_i < 350; text_i++) {\n"
+            "            msg_offsets[text_i] = 0;\n"
+            "        }\n"
+            "        dst[0] = EOM;\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TEXT fail reason=rnc\\n\");\n"
+            "        sssv_native_text_fail(\"rnc\");\n"
+            "        return 0;\n"
+            "    }\n"
+            "\n"
+            "    {\n"
+            "        char reason[32];\n"
+            "        s16 decoded;\n"
+            "        decoded = (s16)sssv_native_decode_language(\n"
+            "            D_80235410, sizeof(D_80235410), (int)language,\n"
+            "            (u8 *)D_8022E3F0.scratch, sizeof(D_8022E3F0.scratch),\n"
+            "            msg_offsets, 350, dst, 7000, reason, sizeof(reason));\n"
+            "        if (decoded < 0) {\n"
+            "            osSyncPrintf(\"SSSV_NATIVE_TEXT fail reason=%s\\n\", reason);\n"
+            "            sssv_native_text_fail(reason);\n"
+            "            return 0;\n"
+            "        }\n"
+            "        osSyncPrintf(\"SSSV_NATIVE_TEXT language=%d messages=%d\\n\", (int)language,\n"
+            "                     (int)decoded);\n"
+            "        return decoded;\n"
+            "    }\n"
+            "}\n",
+            "big-endian language decode",
+        ),
     ])
 
     # core/dma.c receives a completion into a four-byte s32. On the N64 the

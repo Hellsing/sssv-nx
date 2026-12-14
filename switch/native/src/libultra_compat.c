@@ -445,6 +445,7 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
             printf("SSSV_NATIVE_FATAL scheduler worker threadCreate rc=0x%x\n",
                    (unsigned)rc);
             fflush(stdout);
+            (void)threadClose(&g_retraceThread);
             sssv_run_state_fail("scheduler-create");
             appletExit();
             return;
@@ -454,6 +455,8 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
             printf("SSSV_NATIVE_FATAL scheduler retrace threadStart rc=0x%x\n",
                    (unsigned)start_rc);
             fflush(stdout);
+            (void)threadClose(&g_retraceThread);
+            (void)threadClose(&g_workerThread);
             sssv_run_state_fail("scheduler-start");
             appletExit();
             return;
@@ -463,6 +466,21 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
             printf("SSSV_NATIVE_FATAL scheduler worker threadStart rc=0x%x\n",
                    (unsigned)start_rc);
             fflush(stdout);
+            /* Stop and reap the already-started retrace thread before the
+               failure path returns; g_schedulerStarted stays 0 so normal
+               shutdown would otherwise skip it. */
+            g_schedulerStop = 1;
+            s32 wait_index = 0;
+            Result wait_rc = svcWaitSynchronization(
+                &wait_index, &g_retraceThread.handle, 1, 500000000ULL);
+            if (R_SUCCEEDED(wait_rc)) {
+                (void)threadClose(&g_retraceThread);
+            } else {
+                printf("SSSV_NATIVE_SCHED retrace still-running rc=0x%x\n",
+                       (unsigned)wait_rc);
+                fflush(stdout);
+            }
+            (void)threadClose(&g_workerThread);
             sssv_run_state_fail("scheduler-start");
             appletExit();
             return;
@@ -492,7 +510,9 @@ void osScAddClient(OSSched* sc, OSScClient* c, OSMesgQueue* msgQ) {
         mutexUnlock(&g_mqMutex);
         printf("SSSV_NATIVE_FATAL scheduler client table full\n");
         fflush(stdout);
+        sssv_run_state_fail("scheduler-client-full");
         appletExit();
+        return;
     }
 }
 

@@ -153,7 +153,7 @@ RESULT: PASS checks=104 failures=0     # boot_diag_test
 RESULT: PASS checks=76  failures=0     # early_boot_sequence_test
 RESULT: PASS checks=17  failures=0     # native_args_test
 RESULT: PASS checks=537 failures=0     # native_policy_test (session 14)
-RESULT: PASS checks=22  failures=0     # controller_bridge_test (session 15)
+RESULT: PASS checks=25  failures=0     # controller_bridge_test (session 15)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 ```
@@ -162,11 +162,11 @@ Session 12 adds `control_core_test` (42 checks) and the Python validator suite
 `test_audit_artifact.py` (21 tests: synthetic malformed NRO/ELF fixtures,
 MOD0/BSS/relocation/provider checks, audit_link gate). Session 14 adds
 `native_policy_test` (537 checks) for the bounded ROM path and Horizon thread
-priority policy. Session 15 adds `controller_bridge_test` (22 checks, fake LUS
-headers) for main-thread ControlDeck preinit and guest-thread cached-mask
-handoff. Seventeen native C++ host suites now total **1,451 checks, 0 failures**
-(session 11's 14-suite baseline was 850; session 12 was 892; session 14 was
-1,429).
+priority policy. Session 15 adds `controller_bridge_test` (25 checks, fake LUS
+headers) for main-thread ControlDeck preinit, no-deck fail-closed behavior and
+guest-thread cached-mask handoff. Seventeen native C++ host suites now total
+**1,454 checks, 0 failures** (session 11's 14-suite baseline was 850; session
+12 was 892; session 14 was 1,429).
 The ABI contract is not an MSVC test.
 `switch/native/src/abi_game_contract.c` is compiled by devkitA64 with each
 target's real include order and fails the build if `Gfx != 8`, `TexRect != 16`,
@@ -335,7 +335,7 @@ append permission with 0x307202):
 | # | Guarantee |
 |---|---|
 | 1 | Guest-thread `osContInit` path (`sssv_native_input_init`) fails closed before main-thread preinit and never touches the LUS ControlDeck |
-| 2 | Main-thread `sssv_native_input_preinit` calls `ControlDeck::Init` exactly once, keeps persistent `controllerBits` storage, queries the four ports, and is idempotent |
+| 2 | Main-thread `sssv_native_input_preinit` fails closed without a ControlDeck (leaving preinit not ready), then on success calls `ControlDeck::Init` exactly once, keeps persistent `controllerBits` storage, queries the four ports, and is idempotent |
 | 3 | Guest-thread init after preinit returns the cached connected mask without re-initializing or reading the deck |
 | 4 | `sssv_native_input_pump` is a no-op before preinit and otherwise calls `WriteToPad` on main and publishes the converted 6-byte game-visible pad fields for all four ports |
 

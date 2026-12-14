@@ -92,6 +92,17 @@ int main() {
     sssv_native_input_pump();
     Check(g_fake.write_calls == 0, "input_pump is a no-op before preinit");
 
+    /* A missing ControlDeck makes preinit fail closed without marking the
+       bridge ready, so the game cannot silently continue with zero input. */
+    g_deck.reset();
+    Check(sssv_native_input_preinit() == -1,
+          "input_preinit fails closed when no ControlDeck exists");
+    Check(g_fake.init_calls == 0 && g_fake.port_calls == 0,
+          "failed preinit does not mutate LUS state");
+    Check(sssv_native_input_init(&mask) == -1,
+          "guest input_init still fails after a failed preinit");
+    g_deck = std::make_shared<LUS::ControlDeck>();
+
     /* Main thread preinitializes LUS controller mappings once, before any
        game thread creates the shared worker/main overlap. */
     Check(sssv_native_input_preinit() == 0, "main input_preinit succeeds");

@@ -27,6 +27,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "run_state.h"
+
 #define SSSVNX_TOKEN_DYNAMIC_BASE 0x20000000u
 #define SSSVNX_TOKEN_DYNAMIC_LIMIT 0x30000000u
 #define SSSVNX_TOKEN_SPAN 0x10000u
@@ -131,7 +133,9 @@ static uint32_t register_dynamic_locked(uintptr_t host, uint32_t span) {
         printf("SSSV_NATIVE_FATAL token_registry_full count=%zu host=%p\n",
                g_dynamic_count, (void*)host);
         fflush(stdout);
+        sssv_run_state_fail("token-registry-full");
         appletExit();
+        return 0;
     }
 
     const uint32_t aligned_span =
@@ -140,7 +144,9 @@ static uint32_t register_dynamic_locked(uintptr_t host, uint32_t span) {
         printf("SSSV_NATIVE_FATAL token_space_exhausted next=0x%08X span=0x%X\n",
                g_next_token, aligned_span);
         fflush(stdout);
+        sssv_run_state_fail("token-space-exhausted");
         appletExit();
+        return 0;
     }
 
     DynamicRange* range = &g_dynamic[g_dynamic_count++];
@@ -228,7 +234,9 @@ void sssvnx_gfx_register_static(uint32_t vram, const void* host, size_t size) {
         printf("SSSV_NATIVE_FATAL static_token_table_full vram=0x%08X host=%p\n",
                vram, host);
         fflush(stdout);
+        sssv_run_state_fail("static-token-table-full");
         appletExit();
+        return;
     }
     StaticRange* range = &g_static[g_static_count++];
     range->vram = vram;
@@ -250,6 +258,7 @@ void sssvnx_gfx_register_be_range(const void* base, size_t bytes) {
     } else {
         printf("SSSV_NATIVE_FATAL big_endian_table_full base=%p bytes=%zu\n", base, bytes);
         fflush(stdout);
+        sssv_run_state_fail("big-endian-table-full");
         appletExit();
     }
     unlock_registry();
@@ -287,7 +296,9 @@ void sssvnx_gfx_register_symbol_host(uintptr_t host, uint32_t vram) {
         unlock_registry();
         printf("SSSV_NATIVE_FATAL symbol_host_table_full host=%p\n", (void*)host);
         fflush(stdout);
+        sssv_run_state_fail("symbol-host-table-full");
         appletExit();
+        return;
     }
     g_symbols[g_symbol_count].host = host;
     g_symbols[g_symbol_count].vram = vram;

@@ -54,7 +54,10 @@ extern "C" int sssv_native_game_boot(void) {
        this thread before func_80125950 spawns the game threads, so the guest
        osContInit path never mutates ControlDeck/ConsoleVariables while the
        main pump is reading them. */
-    (void)sssv_native_input_preinit();
+    if (sssv_native_input_preinit() != 0) {
+        sssv_run_state_fail("input-preinit");
+        return 1;
+    }
     sssvnx_gfx_token_init();
     sssvnx_register_static_symbols();
     sssvnx_register_asset_symbols();

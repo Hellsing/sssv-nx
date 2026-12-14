@@ -47,7 +47,7 @@ class Console:
         value = self.uptimes.pop(0) if len(self.uptimes) > 1 else self.uptimes[0]
         self.reads.append((value, self.clock.now, self.timeout))
         if value is None:
-            raise getattr(hil, "TransportError", hil.HilError)("disconnected")
+            raise hil.TransportError("disconnected")
         return {"uptimeSeconds": value, "version": "1.6.0", "ssid": "private"}
 
     def verified_status(self):
@@ -102,7 +102,7 @@ class RecoveryScenarios(unittest.TestCase):
         self.probe.return_value = self.ready
         result = rec.restart_http(self.client, 30)
         self.assertTrue(result["ready"])
-        self.assertEqual(self.client.buttons, ["A", "A"])  # pre-HOME, then verified tile
+        self.assertEqual(self.client.buttons, ["ZR", "A"])  # unlock cannot confirm a dialog
         self.assertEqual([r[0] for r in self.client.reads], [500, 501, None, 6])
         self.assertLessEqual(max(r[2] for r in self.client.reads[1:]), 1.0)
         self.assertLessEqual(self.client.keys[0][1] - self.client.reads[-1][1], 0.25)
@@ -114,12 +114,11 @@ class RecoveryScenarios(unittest.TestCase):
 
     def test_lost_restart_ack_never_resends_and_does_not_miss_boot(self):
         self.probe.return_value = self.ready
-        error = getattr(hil, "TransportError", hil.HilError)
-        self.client.restart = Mock(side_effect=error("reset during POST"))
+        self.client.restart = Mock(side_effect=hil.TransportError("reset during POST"))
         result = rec.reboot_unlock(self.client, 30)
         self.assertTrue(result["ok"])
         self.client.restart.assert_called_once()
-        self.assertEqual(self.client.buttons, ["A", "A"])
+        self.assertEqual(self.client.buttons, ["ZR", "A"])
 
     def test_stale_service_after_transient_disconnect_does_not_authorize_a(self):
         self.client.uptimes = [15, None, 16, 17, 18, 19, 20]
@@ -133,14 +132,15 @@ class RecoveryScenarios(unittest.TestCase):
         self.probe.return_value = self.ready
         self.client.uptimes = [2] + [None] * 40 + [4]
         self.assertTrue(rec.restart_http(self.client, 30)["ok"])
-        self.assertEqual(self.client.buttons, ["A", "A"])
+        self.assertEqual(self.client.buttons, ["ZR", "A"])
 
     def test_boot_transition_is_observed_before_sending_another_a(self):
         self.probe.return_value = self.ready
-        self.client.screens = ["black", "unavailable", "guard", "guard", "guard", "home"]
+        self.client.screens = ["black", "unavailable", "guard", "home"]
         result = rec.reboot_unlock(self.client, 30)
         self.assertTrue(result["ready"])
-        self.assertEqual(self.client.buttons, ["A", "A", "A", "A", "A"])
+        self.assertEqual(self.client.buttons, ["ZR"] * 4 + ["A"])
+        self.assertEqual(self.client.captures, 4)
         self.assertEqual(self.client.cleared, 1)
 
     def test_verified_receiver_is_terminal_without_capture_or_navigation(self):
@@ -193,6 +193,37 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertTrue(rec.close_foreground_app(self.client)["ok"])
         self.assertEqual(self.client.buttons, [])
 
+    def test_only_dismiss_identified_software_error_once(self):
+        self.client.screens = ["crash", "crash", "home"]
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        self.assertTrue(rec.recover(self.client, self.host)["ready"])
+        self.assertEqual(self.client.buttons, ["A", "A"])
+
+    def test_close_dialog_that_stays_on_screen_is_not_confirmed_twice(self):
+        self.client.screens = ["active", "dialog"]
+        self.assertFalse(rec.close_foreground_app(self.client)["ok"])
+        self.assertEqual(self.client.buttons, ["X", "A"])
+
+    def test_unlock_is_idempotent_and_does_not_launch_home_tile(self):
+        self.assertTrue(rec.unlock_console(self.client)["ok"])
+        self.assertEqual(self.client.buttons, [])
+
+    def test_no_reboot_also_applies_to_a_black_display(self):
+        self.client.screens = ["black"]
+        result = rec.recover(self.client, self.host, allow_reboot=False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.restarts, 0)
+        self.assertNotIn("A", self.client.buttons)
+
+    def test_keepalive_never_injects_into_an_unknown_app(self):
+        self.client.screens = ["home", "unknown"]
+        self.client.screenshot_bytes = Mock(return_value=b"capturable")
+        result = rec.keep_alive(self.client, interval_s=5, duration_s=12)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.buttons, ["B"])
+        self.assertEqual(self.client.cleared, 1)
+        self.assertFalse(hil.LOCK_PATH.exists())
+
     def test_transient_capture_miss_is_not_proof_of_sleep(self):
         self.client.screens = ["unavailable", "sphaira"]
         result = rec.recover(self.client, self.host)
@@ -218,6 +249,33 @@ class RecoveryScenarios(unittest.TestCase):
         self.probe.assert_not_called()
         self.assertFalse(self.client.keys)
         self.assertFalse(result["physicalActionRequired"])
+
+    def test_reboot_nro_needs_a_matching_hash_and_a_provable_new_boot(self):
+        nro = self.root / "reboot.nro"
+        nro.write_bytes(b"fixture")
+        self.client.uptimes = [None, None, 100, *([None] * 20), 3]
+        self.client.hash_file = Mock(return_value={"sha256": hil.sha256_file(nro)})
+        with patch.object(rec, "REBOOT_NRO", nro), patch.object(nxr, "resolve_nxlink",
+                return_value="nxlink"), patch.object(rec.subprocess, "run",
+                return_value=Mock(returncode=0, stdout="", stderr="")) as send:
+            self.assertFalse(rec.restart_via_nxlink(self.client, self.host)["ok"])
+            send.assert_not_called()
+            self.probe.return_value = self.ready
+            with patch.object(rec, "REBOOT_SHA256", hil.sha256_file(nro)):
+                self.assertTrue(rec.recover(self.client, self.host)["ready"])
+        send.assert_called_once()
+        self.assertIn(rec.REBOOT_REMOTE, send.call_args.args[0])
+        self.assertEqual(self.client.buttons, ["ZR", "A"])
+        self.assertEqual(self.client.reads[-1][0], 3)
+        self.client.hash_file.assert_called_once()
+
+    def test_one_transient_http_error_is_not_a_reason_to_reboot(self):
+        self.client.uptimes = [None, 65]
+        self.probe.return_value = self.ready
+        with patch.object(rec.subprocess, "run") as send:
+            self.assertTrue(rec.recover(self.client, self.host)["ready"])
+        send.assert_not_called()
+        self.assertEqual(self.client.restarts, 0)
 
     def test_failing_tap_still_clears_and_restores_timeout(self):
         self.client.tap = Mock(side_effect=hil.HilError("tap failed"))
@@ -271,14 +329,35 @@ class RecoveryScenarios(unittest.TestCase):
 
     def test_run_reuses_post_exit_frame_and_persists_restore_in_same_result(self):
         self.client.screens = ["active", "dialog", "home"]
-        self.probe.return_value = self.ready
+        self.probe.side_effect = [self.probe.return_value, self.ready]
         result = self.run_probe("Sending probe, 9 bytes\nRUN_ID=probe\nRESULT: PASS\nAPP_EXIT=clean\n")
         recorded = json.loads(Path(result["resultPath"]).read_text())
         self.assertEqual(result["verdict"], "PASS")
         self.assertTrue(recorded["netloaderRestored"]["ready"])
         self.assertEqual(self.client.buttons, ["X", "A", "A"])
         self.assertEqual(self.client.captures, 3)
+        self.assertEqual(self.probe.call_count, 2)  # once after exit, once after launch
+
+    def test_receiver_reply_after_exit_avoids_any_screen_processing(self):
+        self.probe.return_value = self.ready
+        result = self.run_probe("Sending probe, 9 bytes\nRUN_ID=probe\nRESULT: PASS\nAPP_EXIT=clean\n")
+        self.assertTrue(result["netloaderRestored"]["ready"])
+        self.assertEqual(self.client.captures, 0)
+        self.assertFalse(self.client.keys)
         self.probe.assert_called_once()
+
+    def test_longer_marker_does_not_enable_input_or_success(self):
+        result = self.run_probe("Sending probe, 9 bytes\nRUN_ID=probe-2\nRESULT: PASS\nAPP_EXIT=clean\n",
+                                hang=True, post_capture=False, input_plan=[{"tap": ["B"]}])
+        self.assertFalse(self.client.keys)
+        self.assertFalse(next(c["passed"] for c in result["checks"] if c["name"] == "run_marker_seen"))
+
+    def test_incomplete_upload_is_not_foreground_evidence(self):
+        result = self.run_probe("Sending probe, 9 bytes\n", hang=True)
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertFalse(self.client.captures)
+        self.assertFalse(self.client.keys)
+        self.client.hash_file.assert_not_called()
 
     def test_failed_connection_does_not_inject_or_try_to_close_a_title(self):
         self.client.screens = ["unavailable"]
@@ -290,7 +369,7 @@ class RecoveryScenarios(unittest.TestCase):
 
     def test_timeout_after_confirmed_upload_recovers_without_relaunching_probe(self):
         self.client.screens = ["unavailable", "unavailable", "active", "dialog", "home"]
-        self.probe.return_value = self.ready
+        self.probe.side_effect = [self.probe.return_value, self.ready]
         result = self.run_probe("Sending probe, 9 bytes\nstarting server\nserver active ...\n",
                                 hang=True)
         self.assertEqual(result["verdict"], "FAIL")

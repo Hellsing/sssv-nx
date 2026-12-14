@@ -176,10 +176,10 @@ RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=61  failures=0     # text_compat_test (session 16)
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
 
-Python: test_lus_stage.py -> Ran 7 tests ... OK (session 18)
+Python: test_lus_stage.py -> Ran 8 tests ... OK (session 18)
 ```
 
-Session 18 adds `test_lus_stage.py` (7 Python tests) for the build-owned
+Session 18 adds `test_lus_stage.py` (8 Python tests) for the build-owned
 libultraship staging patch: the pinned checkout is never modified; the patch
 targets `cmake/dependencies/switch.cmake` and
 `src/fast/backends/gfx_deko3d.cpp`, is LF-only, fixes UAM local COMDAT group
@@ -400,7 +400,7 @@ append permission with 0x307202):
 | 2 | The sequence mirrors pinned `Fast3dWindow::DrawAndRunGraphicsCommands` order: mouse StartFrame, Gui::StartDraw, Interpreter::StartFrame, Interpreter::Run, Gui::EndDraw, Interpreter::EndFrame |
 | 3 | Each of the six operations is bracketed by its enter/return trace marker in exact order |
 
-`test_lus_stage.py` (session 18; 7 tests OK; RED commits `9f92533` for the
+`test_lus_stage.py` (session 18; 8 tests OK; RED commits `9f92533` for the
 trace patch and `86aec9a` for local COMDAT signature renaming):
 
 | # | Guarantee |
@@ -412,6 +412,7 @@ trace patch and `86aec9a` for local COMDAT signature renaming):
 | 5 | The rename pipeline includes local COMDAT group signature symbols (`nm --defined-only`, uppercase globals or `n`) and still excludes `^_ZN3uam` public API names |
 | 6 | Patch hash/CR rejection and target parsing are fail-closed |
 | 7 | The staging directory (which may be removed/recreated) must stay inside this repository's `out/` tree |
+| 8 | Both patched files have fixed expected SHA-256 values covering exactly the two patch targets |
 
 `native_policy_test` (session 14; RED 281 checks / 12 failures before implementation):
 

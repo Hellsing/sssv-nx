@@ -136,6 +136,13 @@ class LusStageTests(unittest.TestCase):
         out_root = (REPO / "out").resolve()
         self.assertTrue(pathlib.Path(accepted).is_relative_to(out_root))
 
+    def test_expected_patched_hashes_cover_exact_targets(self):
+        self.assertEqual(tuple(stage_lus.EXPECTED_PATCHED_SHA256.keys()),
+                         EXPECTED_TARGETS)
+        for digest in stage_lus.EXPECTED_PATCHED_SHA256.values():
+            self.assertEqual(len(digest), 64)
+            int(digest, 16)
+
 
 if __name__ == "__main__":
     unittest.main()

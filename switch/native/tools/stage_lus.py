@@ -39,6 +39,12 @@ PATCH_TARGETS = (
     "cmake/dependencies/switch.cmake",
     "src/fast/backends/gfx_deko3d.cpp",
 )
+EXPECTED_PATCHED_SHA256 = {
+    "cmake/dependencies/switch.cmake":
+        "675acbee7e283aaa67129498e869c844bfb24f11b030a2fdeac66675fa79897c",
+    "src/fast/backends/gfx_deko3d.cpp":
+        "69dc8c31ab9cb398fe26ebdaaae19deb4d79d4b4da5cfb652dbfa9ed33cead5e",
+}
 FWD_MARKERS = {
     "cmake/dependencies/switch.cmake": (
         "nm --defined-only ${CMAKE_BINARY_DIR}/uam/uam_all.o",
@@ -204,7 +210,14 @@ def verify_tree(git_exe: str, repo: str, patch_path: str) -> dict[str, str]:
         for marker in markers:
             if marker not in text:
                 raise StageError(f"marker missing after patch: {rel}: {marker!r}")
-    return {rel: sha256_file(Path(repo, rel)) for rel in PATCH_TARGETS}
+    files = {rel: sha256_file(Path(repo, rel)) for rel in PATCH_TARGETS}
+    for rel, expected in EXPECTED_PATCHED_SHA256.items():
+        if files.get(rel) != expected:
+            raise StageError(
+                f"patched file hash mismatch for {rel}: expected {expected}, "
+                f"actual {files.get(rel)}"
+            )
+    return files
 
 
 def clone_lus(git_exe: str, src: str, dst: str, pin: str) -> None:

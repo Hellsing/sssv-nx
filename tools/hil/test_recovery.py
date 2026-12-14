@@ -886,6 +886,13 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertEqual(allowed, 0)
         restart.assert_called_once()
         self.assertTrue(restart.call_args.kwargs.get("owner_authorized"))
+        with patch.object(cli.rec, "restart_http", return_value={"ok": True}) as restart, \
+                patch.object(hil, "SwitchClient", return_value=self.client), \
+                redirect_stdout(StringIO()):
+            invalid_unlock = cli.main(["reboot-unlock", "--confirm",
+                                       "--owner-authorized", "--timeout", "5"])
+        self.assertEqual(invalid_unlock, 1)
+        restart.assert_not_called()
 
     def test_mcp_manual_restart_requires_confirm_and_owner_authorization(self):
         with patch.object(mcp, "_client", return_value=self.client):

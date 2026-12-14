@@ -298,8 +298,7 @@ def main(argv=None) -> int:
                       "restart requires --confirm --owner-authorized "
                       "(fresh explicit owner instruction; D-79)"})
                 return 2
-            timeout = (_reboot_timeout(args.timeout) if args.cmd == "reboot"
-                       else (120 if args.cmd == "reboot-unlock" else 180))
+            timeout = _reboot_timeout(args.timeout)
             with hil.device_lock("reboot", wait_seconds=30):
                 res = rec.restart_http(client, timeout, owner_authorized=True)
             emit(res)

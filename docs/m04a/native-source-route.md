@@ -1549,7 +1549,7 @@ with stale identity checks. HIL tests **56 OK**, self-check **31/31 PASS**;
 review findings fixed. Native host suites: **14 suites, 850 checks, 0
 failures** (68/200/38/35/32/4/22/91/61/66/104/76/17/36).
 
-**Artifact and control.** Committed code `d7093ed865dde5a0b5d1c214513b76c73dee4c2b`.
+**Artifact and control.** Committed code `d7093ed865dde5a0b5d1c214543b76c73dee4c2b`.
 Final early artifact `out/native/build-m04a-bootdiag` (build
 `m04a-bootdiag-20261214`): NRO
 `59108D5F9722068C36DD4F9DC2C36E46675F6D8814A7ACFAA571762BB775E987`
@@ -2059,3 +2059,264 @@ thread1/6/7/9 creation/start, header DMA, scheduler, controller/EEPROM,
 overlay 1, then first graphics task/frame or next exact blocker. Never restart
 without fresh explicit owner instruction; do not deploy any other artifact
 before this one.
+
+## 22. Session 15 - priority/default-ROM candidate hardware-validated through overlay 1; main-loop hang localized and main-thread ControlDeck fix candidate built (2026-12-14)
+
+**Result.** One bounded run of the unchanged reviewed candidate
+`out/native/build-m04a-rompath` (build `m04a-rompath-20261214`, NRO
+`F83568B872F28CEC3AA6648A21AC8554D2157068066F25EBB4E6030AFBEF41DF`,
+12,337,208 B; ELF `4CA4875A...66D338`; map `3B932E04...16BFED`; NACP
+`A319F8C6...B378`; manifest `84E5FF64...B3A0`) was made **without any
+`--rom=` override** (`m04a-rompath-20261214-1836-1`). It established:
+1. The permanent compiled default `sdmc:/switch/sssvnx-game/rom.z64` works on
+   hardware: `SSSV_NATIVE_ROM loaded bytes=8388608 name=Silicon Valley
+   country=E crc=BFE23884/EF48EAAF`; no path override was supplied.
+2. The session-14 Horizon priority defect is resolved: no
+   `SSSV_NATIVE_FATAL threadCreate`/`threadStart` occurred, and the original
+   game threads executed through `osInitialize`, ROM header DMA, scheduler
+   creation, controllers/EEPROM reset and overlay 1 load.
+3. A new blocker follows: after `SSSV_NATIVE overlay=1 linked=native` no
+   further live output arrived; the main thread completed its first pump
+   (`FIRST_GFX_PUMP_RETURN value=0`, `FIRST_GAME_FRAME_RETURN value=0`) then
+   stopped before the 10 s progress heartbeat and produced no graphics task.
+   The host timed out at 90,193.94 ms; the application did not exit.
+4. A source race on the executed normal boot path in the project's controller
+   bridge (guest `osContInit` calling LUS `ControlDeck::Init` while main called
+   `WriteToPad`/`ReadToOSContPad`) was confirmed and corrected in TDD; it is
+   the leading explanation for the hang (exact stalled point not directly
+   observed; new markers will confirm). A new separately identified candidate
+   `out/native/build-m04a-inputfix2` (`m04a-inputfix2-20261214`) was built
+   and audited, **NOT DEPLOYED** (supersedes the preserved pre-hardening
+   `out/native/build-m04a-inputfix`).
+
+**Reconciliation and host gates.** Starting HEAD
+`0d6a9e2cf27f2cc5ad57853c45f39fa348e480eb`, clean. Pins clean:
+`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`,
+`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`; nx-hbloader
+reference `82b95122c5ae8dc059bf23893ba7623c72c86773`; libnx installed
+4.12.0-1 (upstream `7644c9b26099aa2d2145bc72a21ee24190e92085`). Candidate
+hashes matched the manifest; `audit_artifact.py --profile full-native
+--expect-build-id m04a-rompath-20261214` PASS errors=0 (nro_bytes 12,337,208,
+mapped 0x00F79000, rela 74, relr_entries 805, relr_targets 30,902);
+`audit_link.py --phase native` PASS bytes=14,579,825; `nm -u` 0. ELF
+contained `m04a-rompath-20261214` and the new default ROM string, no old
+`sdmc:/switch/sssv/rom.z64` literal; disassembly confirmed
+`sssv_map_n64_priority` used at `osCreateThread`, `osCreateScheduler` and
+`osSetThreadPri`. Pre-change host gates: 16 native suites **1,429/0**;
+`rom_identity_test` 11/0 (separate); validator 21 tests OK; HIL offline 71
+tests OK; HIL self-check 31/31 PASS. Frozen rompath/symfix/session-11/
+session-10/title/legacy/C0 artifacts re-hashed unchanged.
+
+**Preflight and run `m04a-rompath-20261214-1836-1`.** Auth-check 401/200;
+status FW 22.5.0, Atmosphère 1.12.2, sys-autopilot 1.6.0, battery 65 %,
+uptime 13,430 s; device lock absent; port 28771 free. Metadata-only ROM hash
+under exclusive lock via `SwitchClient.hash_file`:
+`{"algorithm":"sha256","hash":"b125bf0d761547ba878e44ef83f9e1ec3f400da7c46cf9a404b6caee6f9ba473","path":"/switch/sssvnx-game/rom.z64","size":8388608}`
+matched local `B125BF0D...BA473`/8,388,608 and XXH3 `912a068aadb0d0c5`
+(no ROM content returned/transferred). `ready --no-reboot --timeout 180` at
+18:35:34Z: `ok=true`, `canTransfer=true`, `state=netloader-ready`,
+`restartAuthorized=false`, uptime 14,174 s, no input/navigation. After
+positive readiness the single run was launched without `--ensure`/re-probe:
+remote `/switch/sssvnx-game/sssvnx-native-rompath.nro`, fresh run ID, exact
+`--sha256 F83568B8...F41DF`, args
+`--seconds=60 --stall-seconds=30` (runner appended run ID once; no `--rom`),
+`--log-path /switch/sssvnx-game/native-diag.log`, timeout 90 s,
+`--no-restore`, no input/ROM/save transfer. On-card SHA matched local.
+Started 18:35:39Z; nxlink upload `5676066 sent (46.01%), 484 blocks`,
+`starting server`/`server active`. Host timed out after 90,193.94 ms
+(`timedOut=true`, nxlink exit 1, `processLeaked=false`, `inputCleared=true`,
+`failureCategory=timeout`); no `RESULT`/`APP_EXIT`/`SSSV_NATIVE_APP_EXIT`
+line. `nxlink.stderr.log` empty; `nxlink.stdout.log` 1,882 B SHA
+`49012EB033599A0059CC95E7E5ABC7FD6834B54117D69343E3E9527E6B61896C`.
+
+**Live output (all significant markers).**
+```
+SSSV_NATIVE_BOOT route=native-source build=m04a-rompath-20261214
+SSSV_NATIVE_PINS sssv=1ed404c386dba09450502b96b631643e343b09e3 lus=90af8e5d52e0999048d5a24256c2d242e5a3a4bc
+SSSV_NATIVE_LIMITS rom=sdmc:/switch/sssvnx-game/rom.z64 assets=sdmc:/switch/sssv/data
+SSSV_NATIVE_LOGGING status=connected socket_rc=0x00000000 nxlink_fd=3 errno=0 auto_sleep_rc=0x00000000
+SSSV_NATIVE_DIAG status=ok path=/switch/sssvnx-game/native-diag.log
+SSSV_NATIVE_DIAG_BACKEND open_rc=0x00000000 first_failure_rc=0x00000000 first_failure_op=0
+RUN_ID=m04a-rompath-20261214-1836-1
+SSSV_NATIVE_ENGINE libultraship=on
+[2026-12-14 19:35:47.453] ... [warning] Failed to add SDL game controller mappings from "./gamecontrollerdb.txt" (Invalid RWops)
+SSSV_NATIVE_ENGINE context=ready backend=deko3d
+SSSV_NATIVE_GAME linked=yes
+SSSV_NATIVE_ROM loaded bytes=8388608 name=Silicon Valley country=E crc=BFE23884/EF48EAAF
+SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native: sdmc:/switch/sssvnx-game/rom.z64
+SSSV_NATIVE_LIBULTRA osInitialize
+SSSV_NATIVE_ROM_HEADER offset=0x20 bytes=32 name=Silicon Valley       country=E region=US
+HOLD_START=m04a-rompath-20261214-1836-1
+SSSV_NATIVE_LIBULTRA osCreateScheduler cmdq=8 retrace=16.666ms
+SSSV_NATIVE audio=disabled reason=n07-deferred
+SSSV_NATIVE_SCHED client=0 clients=1
+[2026-12-14 19:35:47.894] ... [error] Could not open "./sssv-native.json.tmp" to save config
+reset all data - 3
+reset all data - 2
+reset all data - 1
+reset all data - 0
+SSSV_NATIVE_OVERLAY load=1 state=linked entry=1
+SSSV_NATIVE overlay=1 linked=native
+```
+No `threadCreate`/`threadStart` fatal; no `SSSV_NATIVE_WARN osSetThreadPri`
+(and thread6 ran after thread1 lowered itself, proving the idle priority
+change took effect on the single-core cooperative schedule); no
+`SSSV_NATIVE_GFX`/`GFX_TASK`/`GFX_REPORT`; no `SSSV_NATIVE_PROGRESS` lines
+(10 s cadence); no final report/verdict.
+
+**Diagnostic traces.** Immediate runner capture returned HTTP 404 for both
+logs, and early manual delayed reads also 404. A later delayed read under
+`hil.device_lock` succeeded and the raw files were preserved:
+`native-diag.log` 3,021 B SHA
+`537238BC4FA89682064769E0B27834230814D0E5E0BA66B6499EB862E0769D84`
+(`BUILD=m04a-rompath-20261214`, `RUN=m04a-rompath-20261214-1836-1`, exact
+PATH, 52 records `#0..#51`, monotonic); `native-boot.log` 2,624 B SHA
+`34FD7F5DA9514C678C82B467D3A7D2D9E5970A2449E49D4E6F0C6E9DB704240E`
+(`BUILD`/`RUN` exact, 42 records `#0..#41`, `EARLY_FS_INIT_RETURN=0`,
+`SD_MOUNT_RETURN=0`, `CWD_INIT_RETURN=0`, `DIAG_HEADER_WRITE_RETURN=0
+extra=115`, ends `MAIN_ENTER`; the shutdown flush record is absent because
+the app did not exit). Full raw traces are in
+[`startup-diagnostics.md`](startup-diagnostics.md) §18, raw files in
+`out/hil/runs/m04a-rompath-20261214-1836-1/` (plus `.final-delayed`
+duplicates); the initial 404 remains recorded in `result.json`.
+
+**Analysis.** The diag trace shows `#48 FIRST_GAME_FRAME_ENTER` (tick
+272,945,808,418), `#49 FIRST_GFX_PUMP_ENTER` (272,945,897,543),
+`#50 FIRST_GFX_PUMP_RETURN value=0` (272,947,467,043), `#51
+FIRST_GAME_FRAME_RETURN value=0` (272,948,245,646) and no further record.
+The first pump returned (`FIRST_GFX_PUMP_RETURN=0` means no job was consumed
+within the 2 ms wait, not graphics execution; the tick delta
+272,947,467,043 - 272,945,897,543 = 1,569,500 ticks at 19.2 MHz = 81.745 ms,
+and `FIRST_GAME_FRAME_ENTER` -> `RETURN` spanned 2,437,228 ticks = 126.94 ms).
+The app then stopped in subsequent main-loop iterations before the 10 s
+progress print. Thread6 had completed
+`init_controllers`, EEPROM reset and overlay 1 load around this period; the LUS
+config-save error came from `Controller::AddDefaultMappings` inside
+`ControlDeck::Init` running on guest thread6 during `osContInit`. In the
+pinned libultraship code `ControlDeck::Init` mutates Controller mapping maps
+and `ConsoleVariables::SetInteger/SetString` (no mutex) while `WriteToOSContPad`
+reads those maps and `ConsoleVariables::GetInteger` from main on every pump.
+All threads are created with libnx `cpuid=-2`, which Atmosphere resolves to
+the process ideal core (0), so the higher-priority main thread (0x2C)
+preempts thread6 (0x39) at arbitrary instructions every pump wake. The
+resulting concurrent unordered_map mutation/read or libc-lock priority
+inversion is a confirmed source defect on the executed path; the observed
+stop is consistent with it and it is the leading explanation, but exclusive
+causality is not hardware-proven (no crash/stack exists, and libultraship's
+exception handler can loop without a fatal report). The next candidate's
+thread/scheduler/overlay markers are intended to confirm or refute it.
+
+**Upstream/reference verification (pinned).** N64 manual:
+`osCreateThread`/`osStartThread`/`osSetThreadPri`
+(`ultra64.ca/.../n64man/os/osSetThreadPri.htm`; `OS_PRIORITY_IDLE=0`,
+`OS_PRIORITY_APPMAX=127`, larger = more important; `t==NULL` changes the
+calling thread). Pinned `os.h` constants include PI manager 150, SIMGR 140,
+VIMGR 254, MAX 255; SSSV uses thread1/6=10, thread7=8, thread9=9, scheduler=20
+(audio 12 deferred). Mapper `59 - ceil(p*31/255)` keeps all values in
+`0x1C..0x3B`; preserves non-strict order (9 and 10/12 collapse to `0x39`)
+with scheduler 20 (`0x38`) above game threads, thread7 (`0x3A`) below
+thread6/1, idle 0 uniquely lowest (`0x3B`). Atmosphere `CreateThread` maps
+`cpuid -2` to the process ideal core and permits only the NPDM mask
+(`hbl.json`: main 0x2C, highest 59, lowest 28); on cores 0–2 only priority
+59 (`0x3B`) is preemptive/time-sliced, other equal priorities are cooperative.
+Thus thread1's `osSetThreadPri(NULL, IDLE)` must succeed; absence of the
+warning and continued thread6 execution confirm it did. libnx v4.12.0
+`appletExit()` is the applet service-guard cleanup and returns; several
+project failure paths assumed it terminated and have been fixed where they
+were wrong. LUS `os_eeprom.cpp` uses `./default.sav` relative to cwd
+(`__libnx_init_cwd` chdirs to the NRO directory), so the inferred expected path
+is `/switch/sssvnx-game/default.sav`; path/file creation was not directly
+observed, and `Config::Save` failed to open its relative temp file in this run
+— EEPROM write success is therefore not claimed and the native save path
+remains a future persistence item.
+
+**Focused host correction (TDD).** RED test added in commit `012a6c2`
+(`controller_bridge_test` + fake LUS headers): link failed because
+`sssv_native_input_preinit` was undefined (compile-time RED). Fix commit
+`d40e7d3`: `controller_bridge.{h,cpp}` adds main-thread
+`sssv_native_input_preinit` (calls `ControlDeck::Init` once, caches connected
+mask, publishes neutral snapshot, idempotent) and changes
+`sssv_native_input_init` (guest `osContInit`) to fail closed before preinit
+and otherwise return only the cached mask with no LUS access; `pump` no-ops
+before preinit and reuses the cached mask. `game_glue.cpp` calls preinit once
+on main before token/ROM/`func_80125950`, records/returns nonzero when
+`sssv_run_state_failed()` is set after `func_80125950`, and prints a first
+pump live marker. `libultra_compat.c` adds missing returns after
+`appletExit()` in thread-table/priority error paths, sticky
+thread-create/thread-priority/scheduler-create/scheduler-start failures,
+checks both scheduler `threadStart` results before setting
+`g_schedulerStarted`, and adds targeted live markers (`SSSV_NATIVE_THREAD
+create/start/setprio`, `SSSV_NATIVE_SCHED threads=started/retrace=enter/
+retrace=first/worker=enter`, `SSSV_NATIVE_OVERLAY_FRAME enter/return`).
+`platform_switch.c` comment about `appletExit` corrected. Hardening commit
+`8393c2c` makes preinit failure fail closed (`input-preinit`) in
+`game_glue.cpp`, adds partial scheduler create/start cleanup (close unstarted
+threads or stop/join retrace), adds the remaining `appletExit()` returns in
+`osScAddClient`/`gfx_token.c` with sticky token-table failures, and adds
+no-deck fail-closed preinit test coverage. GREEN/HARDENED:
+`controller_bridge_test` 25 checks / 0 failures; full 17-suite host aggregate
+**1,454 checks / 0 failures**; `rom_identity_test` 11/0; validator 21 tests
+OK; HIL offline 71 tests OK; self-check 31/31 PASS.
+
+**New candidate (built, audited, NOT DEPLOYED).**
+`out/native/build-m04a-inputfix2`, build `m04a-inputfix2-20261214`, source
+commits `012a6c2` + `d40e7d3` + `8393c2c` on base `0d6a9e2`; same configure flags with
+`SSSVNX_NATIVE_BUILD_ID=m04a-inputfix2-20261214` and
+`SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`; build command
+`pwsh switch/native/tools/build_native.ps1 -BuildDir out/native/build-m04a-inputfix2 -Fresh -LinkGame -Diagnostic -EarlyBootDiagnostic -BuildId m04a-inputfix2-20261214 -Jobs 8`
+(log `out/native/build-m04a-inputfix2-build.log` SHA
+`73F82D3A...9E20C3`). Artifacts:
+NRO `9345B401A553A995542B5852CED3FED036BE78F3E97F251C16679F25DE222046`
+12,341,304 B; ELF
+`1BAFEB7AE55522F28B12208AAD8F641236B2BDF18A51711CD05E1A20541E16F4`
+27,001,168 B; map
+`BE8AA554B0B016C4CA5B23F4A9A7E20848FDA768AD20B782AD71D158241CD373`
+14,746,238 B; NACP `A319F8C6...B378`; manifest
+`7DFAA3AA4C81C38CE3FDDF8C441CA3F7B92383E59D4040FBE307B2A08DA6C42C`
+6,247 B. `audit_artifact.py --profile full-native --expect-build-id
+m04a-inputfix2-20261214` PASS errors=0 (mapped 0x00F7A000, rela 74,
+relr_entries 805, relr_targets 30,902); `audit_link.py --phase native` PASS
+bytes=14,581,445; `nm -u` 0. Disassembly confirms
+`sssv_native_game_boot` calls `sssv_native_input_preinit` at entry before
+token/ROM/`func_80125950` and the new markers are present. **Not deployed.**
+
+**Post-run and console state.** No new crash/fatal report (newest remains
+`2026-12-11T07:16:32Z`); screenshot attempt HTTP 500 `0xe0ce`; one
+non-restarting `close-app` attempt
+(`recovery-20261214-183835-d1s2`) observed unavailable frames/transport
+errors, sent one HOME escape, then failed closed `state=screen-unverified`,
+`ok=false`, `restartAuthorized=false`, `inputCleared=true`.
+Authenticated sys-autopilot remained reachable; raw snapshots show uptime
+13,430 s (preflight `status.json`) -> 14,174 s (ready) -> 14,277 s (post-run
+`status.json`) -> 14,356 s (close-app result) -> 15,703 s at 19:01:05Z
+(`final-status.json`); battery 65->57 %; final controllerAttached true
+(virtual/HOME observation; not a physical-pad claim); `final-observation.json`
+records device lock absent, port 28771 free, no nxlink process;
+`final-crash-reports.json`/`final-fatal-reports.json` newest mtime 1796973392
+= `2026-12-11T07:16:32Z` (no new report); no restart; console left untouched
+after the failed close-app. **Final foreground is screen-unverified.** Raw run
+evidence `out/hil/runs/m04a-rompath-20261214-1836-1/`: `result.json` 4,078 B
+SHA `A819DEDC66C5F50BC9EC7793F4A9F951077A336DBEB0FB9314E01DE6FB4662BE`;
+`nxlink.stdout.log` 1,882 B `49012EB0...1896C`; `nxlink.stderr.log` 0 B
+`E3B0...B855`; `native-diag.log` 3,021 B `537238BC...769D84`;
+`native-boot.log` 2,624 B `34FD7F5D...240E`; `post-run-status.json` 272 B
+`CD12CE6F...09DE`; plus `final-status.json`, `final-observation.json`,
+`final-crash-reports.json`, `final-fatal-reports.json`, `delayed-read-attempts.txt`.
+
+**Legacy oracle comparison.** Legacy logs show `entrypoint` -> controller
+connected -> `TITLE_OVERLAY cur=1 ov=1` -> `STAGE: first-send-dl` (first
+F3DEX task, size 224, ucode detection hit). Native this session reached the
+staged `overlay=1 linked=native` wrapper return, but overlay-1 entry/execution
+and `SSSV_NATIVE_GFX_TASK` were never observed; the first semantic divergence
+is therefore the post-first-pump main-loop hang before thread7/overlay-1 frame
+production and task hand-off. No visual/title claim is made.
+
+**Next action (one).** First establish whether the console foreground is
+safely usable without restarting (`screen-unverified` after one HOME escape;
+non-restarting checks only; stop/report if not). If readiness is positive,
+run one bounded hardware experiment of `out/native/build-m04a-inputfix2`
+(`9345B401...222046`, build `m04a-inputfix2-20261214`, unchanged, no
+`--rom=`, `--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`)
+and follow the new markers to the first graphics task/frame or next exact
+blocker. Never restart without fresh explicit owner instruction. Full
+evidence and independent review: `out/handoffs/session-15-supervisor-handoff.txt`.

@@ -1001,3 +1001,45 @@ either result. (3) The host runner's `app_exit_clean` check requires exact
 incomplete, crashed or hung" is misleading when nxlink exit 0,
 `timedOut=false` and the explicit clean marker are present. No HIL code or
 failure classification was changed; this is a documented interpretation caveat.
+
+### 11.8 Session 15 non-restarting run, delayed logs and unverified foreground (2026-12-14)
+
+**Run.** `ready --no-reboot --timeout 180` returned `ok=true`,
+`canTransfer=true`, `state=netloader-ready`, `restartAuthorized=false`, no
+input. `nxlink-run` was executed without `--ensure` on the unchanged
+`out/native/build-m04a-rompath` NRO with args
+`--seconds=60 --stall-seconds=30` (no `--rom=`), fresh run ID
+`m04a-rompath-20261214-1836-1`, `--log-path /switch/sssvnx-game/native-diag.log`,
+`--timeout 90`, `--no-restore`, no input plan. On-card SHA matched; nxlink
+uploaded 5,676,066 compressed bytes (46.01 %, 484 blocks); host timeout fired
+at 90,193.94 ms (`timedOut=true`, nxlink exit 1, `processLeaked=false`,
+`inputCleared=true`, `failureCategory=timeout`); no RESULT/APP_EXIT arrived.
+
+**Both diagnostic logs can lag visibility, not only `native-boot.log`.** The
+runner's immediate capture recorded HTTP 404 for both
+`/switch/sssvnx-game/native-diag.log` and `/switch/sssvnx-game/native-boot.log`;
+early manual delayed reads under `hil.device_lock` also returned 404. Later
+(while the service still answered status and the app had not closed) a
+delayed read succeeded: `native-diag.log` 3,021 B SHA `537238BC...769D84`,
+`native-boot.log` 2,624 B SHA `34FD7F5D...240E`, both with exact BUILD/RUN.
+Preserve the initial 404 in `result.json` and re-read the exact approved paths
+under lock before declaring a channel lost; an unclosed app may not emit its
+shutdown flush.
+
+**Post-run capture and close-app.** All post-run screenshot attempts returned
+HTTP 500 `0xe0ce` or transport errors; `0xe0ce` remains capture unavailable,
+not sleep/foreground proof. `close-app` (`recovery-20261214-183835-d1s2`)
+observed unavailable frames, sent one bounded HOME escape (per the
+non-restarting foreground-escape rule), still received unavailable frames, and
+failed closed `state=screen-unverified`, `ok=false`, `restartAuthorized=false`,
+`inputCleared=true`, `canTransfer=false`. Per D-79 the console was left
+untouched; no restart, GDB, netloader restore or further input was used.
+Authenticated `/status` remained reachable; raw snapshots show continuous
+uptime 13,430 s (preflight `status.json`) -> 14,174 (ready) -> 14,277
+(post-run `status.json`) -> 14,356 (close-app result) -> 15,703 s at
+19:01:05Z (`final-status.json`, battery 57 %, controllerAttached true virtual/
+HOME observation); `final-observation.json` records device lock absent, port
+28771 free, no nxlink process; `final-crash-reports.json`/
+`final-fatal-reports.json` newest mtime 1796973392 = `2026-12-11T07:16:32Z`
+(no new report). Final foreground remains screen-unverified; safe readiness
+must be re-established without restarting before the next bounded run.

@@ -858,3 +858,99 @@ non-restarting readiness; expect ROM load/game entry + thread1/6/7/9 creation,
 header DMA, scheduler, controller/EEPROM, overlay 1, then first graphics
 task/frame or next exact blocker. Never restart without fresh explicit owner
 instruction.
+
+---
+
+## 13. Session 15 hardware validation and main-thread ControlDeck fix (2026-12-14)
+
+**Outcome.** Session 15 executed the recorded single experiment on the
+unchanged reviewed candidate `out/native/build-m04a-rompath` (`m04a-rompath-20261214`,
+NRO `F83568B8...F41DF`, ELF `4CA4875A...66D338`, map `3B932E04...16BFED`,
+manifest `84E5FF64...B3A0`, all re-hashed byte-identical; no rebuild) with
+**no `--rom=` override** (`m04a-rompath-20261214-1836-1`). Preflight auth
+401/200, FW 22.5.0/AMS 1.12.2, lock absent, port 28771 free; metadata-only ROM
+hash under lock matched local `B125BF0D...BA473`/8,388,608; `ready --no-reboot
+--timeout 180` returned `ok=true`, `canTransfer=true`,
+`state=netloader-ready`, `restartAuthorized=false`, no input. The run loaded
+the ROM via the compiled default and **hardware-confirmed the thread-priority
+fix**: no `threadCreate`/`threadStart` fatal; `osInitialize`/`func_80125950`/
+`init2` ran on the main thread, and original thread6 executed ROM header DMA
+(`region=US`), `osCreateScheduler`, audio skip, `SSSV_NATIVE_SCHED client=0
+clients=1`, controller-init path/EEPROM `reset all data - 3..0`, and the
+staged `SSSV_NATIVE_OVERLAY load=1` / `SSSV_NATIVE overlay=1 linked=native`
+wrapper. Thread7/thread9 starts produced no fatal but their execution and
+overlay-1 entry were not directly observed. Output stopped there; main had
+completed first pump
+(`FIRST_GFX_PUMP_RETURN=0`, `FIRST_GAME_FRAME_RETURN=0`) but never printed
+10 s progress or produced a graphics task; host timeout 90,193.94 ms, nxlink
+exit 1, `timedOut=true`, `processLeaked=false`, `inputCleared=true`; no new
+crash/fatal report; screenshot `0xe0ce`. `native-diag.log` (3,021 B
+`537238BC...769D84`) and `native-boot.log` (2,624 B `34FD7F5D...240E`) were
+404 at immediate/early capture and recovered on a later delayed read; both
+validate BUILD/RUN and show `SD_MOUNT_RETURN=0`/`CWD_INIT_RETURN=0`.
+
+**Confirmed source defect and host correction (TDD).** The last live LUS line
+was `Could not open "./sssv-native.json.tmp" to save config` from guest-thread6
+`osContInit` -> `ControlDeck::Init` -> `AddDefaultMappings`; that code mutates
+Controller mapping containers and the unsynchronized `ConsoleVariables` map
+while main's pump calls `WriteToOSContPad`/`ReadToOSContPad`/`GetInteger`.
+All threads are created with `cpuid=-2` (process ideal core 0) and main
+(0x2C) preempts thread6 (0x39), confirming a real source defect on the
+executed path (concurrent mutation/read or libc-lock priority inversion); it
+is the leading explanation for the main-loop hang, while exclusive causality
+is not hardware-proven and the next markers will confirm or refute it. TDD
+`012a6c2` RED (link failure for missing `sssv_native_input_preinit`) ->
+`d40e7d3` GREEN plus hardening `8393c2c`:
+`sssv_native_input_preinit` runs on main before game boot and calls
+`ControlDeck::Init` once, caches the connected mask and publishes the neutral
+snapshot; guest `sssv_native_input_init` only returns the cached mask (no
+LUS access); `sssv_native_input_pump` no-ops before preinit and uses cached
+mask. Also added preinit fail-closed `input-preinit`, scheduler `threadStart`
+checks and partial cleanup, missing `appletExit()` returns/sticky failures
+(including token tables), fail-closed boot-entry return when sticky failure is
+already set, and targeted live markers. `controller_bridge_test` 25/0; 17
+native suites **1,454/0**; `rom_identity_test` 11/0; validator 21; HIL 71;
+self-check 31/31.
+
+**New candidate (NOT DEPLOYED).** `out/native/build-m04a-inputfix2` (`m04a-inputfix2-20261214`,
+source `012a6c2` + `d40e7d3` + `8393c2c`; supersedes preserved pre-hardening
+`out/native/build-m04a-inputfix`): NRO
+`9345B401A553A995542B5852CED3FED036BE78F3E97F251C16679F25DE222046`
+12,341,304 B; ELF
+`1BAFEB7AE55522F28B12208AAD8F641236B2BDF18A51711CD05E1A20541E16F4`
+27,001,168 B; map
+`BE8AA554B0B016C4CA5B23F4A9A7E20848FDA768AD20B782AD71D158241CD373`
+14,746,238 B; NACP `A319F8C6...B378`; manifest
+`7DFAA3AA4C81C38CE3FDDF8C441CA3F7B92383E59D4040FBE307B2A08DA6C42C`
+6,247 B. `audit_artifact.py --profile full-native --expect-build-id
+m04a-inputfix2-20261214` PASS errors=0; `audit_link.py --phase native` PASS
+bytes=14,581,445; `nm -u` 0. Frozen rompath/symbol/session-10/11/title/
+legacy/C0 artifacts unchanged.
+
+**Post-run and console state.** No new crash/fatal (`final-crash-reports.json`/
+`final-fatal-reports.json` newest mtime 1796973392 = `2026-12-11T07:16:32Z`);
+one non-restarting `close-app` attempt (`recovery-20261214-183835-d1s2`)
+observed unavailable frames/transport errors, sent one HOME escape, then
+failed closed `state=screen-unverified`, `ok=false`, `restartAuthorized=false`,
+`inputCleared=true` (raw snapshot 14,356 s, battery 61 %). Console left
+untouched; no restart; raw uptime chain 13,430 s (preflight `status.json`) ->
+14,174 (ready) -> 14,277 (post-run `status.json`) -> 14,356 (close-app) ->
+15,703 s at 19:01:05Z (`final-status.json`, battery 57 %, controllerAttached
+true virtual/HOME observation); `final-observation.json` records device lock
+absent, port 28771 free, no nxlink process. No save data read/transferred via
+HIL; legacy production save untouched; LUS EEPROM uses relative
+`./default.sav` (inferred expected `/switch/sssvnx-game/default.sav`, not
+directly observed) and the game printed `reset all data - 3..0`; write
+success/file creation is not claimed (relative config temp open also failed).
+Full raw traces and evidence are in
+`out/hil/runs/m04a-rompath-20261214-1836-1/` and
+[`startup-diagnostics.md`](startup-diagnostics.md) §18; independent
+fresh-context review in `out/handoffs/session-15-supervisor-handoff.txt`.
+
+**Next action (one).** Verify console foreground/readiness non-restartingly
+(it was `screen-unverified`; never restart under D-79). If safely ready, run
+one bounded experiment of `out/native/build-m04a-inputfix2/sssvnx-native.nro`
+(`9345B401...222046`, build `m04a-inputfix2-20261214`, unchanged, no
+`--rom=`, `--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`)
+and follow the new live markers to first graphics task/frame or next exact
+blocker.

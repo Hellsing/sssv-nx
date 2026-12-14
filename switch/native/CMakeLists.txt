@@ -208,14 +208,16 @@ if(SSSVNX_NATIVE_LINK_GAME)
     )
 endif()
 
-# The 12 patched translation units must come from the stage. The fallback in
+# The 13 patched translation units must come from the stage. The fallback in
 # sssvnx_stage_source is correct for untouched files; for these it would build
-# the unpatched pin silently.
+# the unpatched pin silently. core/string.c carries the devkitA64 GCC 16.1.0
+# strcpy codegen workaround.
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     foreach(_sssvnx_rel IN ITEMS
             main_C770.c overlay2_78E970.c overlay1_6384F0.c
-            core/audiomgr.c main_7770.c sssv/init.c sssv/animinit.c
-            core/fontinit.c main_78F0.c core/dma.c core/thread6.c sssv/objects.c)
+            core/audiomgr.c main_7770.c core/string.c sssv/init.c
+            sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
+            core/thread6.c sssv/objects.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "
@@ -258,8 +260,8 @@ list(REMOVE_ITEM SSSVNX_SSSV_ALL_SOURCES ${SSSVNX_SSSV_DATA_SOURCES})
 list(REMOVE_ITEM SSSVNX_SSSV_ALL_SOURCES ${SSSVNX_SSSV_AUDIO_SOURCES})
 list(REMOVE_ITEM SSSVNX_SSSV_ALL_SOURCES ${SSSVNX_SSSV_ADDRESS_MODEL_SOURCES})
 
-# Use the staged copy where one exists. The data transform and the nine
-# patched code files live there; everything else compiles from the pin.
+# Use the staged copy where one exists. The data transform and the patched
+# code files live there; everything else compiles from the pin.
 if(SSSVNX_STAGE_GAME_SOURCES)
     set(_sssvnx_mapped "")
     foreach(src IN LISTS SSSVNX_SSSV_ALL_SOURCES SSSVNX_SSSV_DATA_SOURCES

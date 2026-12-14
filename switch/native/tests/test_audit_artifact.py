@@ -315,6 +315,14 @@ class AuditArtifactTest(unittest.TestCase):
         self.assert_error(self.run_validation(map_text=bad_map, profile="control-c0"),
                           "control_forbidden_dependency")
 
+    def test_control_profile_rejects_fast3d_mesa_and_sdl_archives(self):
+        for token in ("native/libfast3d.a(x.o)", "native/libmesa.a(x.o)",
+                      "native/libSDL2.a(x.o)", "native/libuam_private.a(uam_local.o)"):
+            bad_map = self.map_text + f"\n .text 0x0 0x0 {token}\n"
+            self.assert_error(
+                self.run_validation(map_text=bad_map, profile="control-c0"),
+                "control_forbidden_dependency")
+
     def test_control_profile_requires_weak_libnx_appinit(self):
         elf = bytearray(self.elf)
         # Mutate __appInit binding GLOBAL in symtab. Find via symbol table offset:
@@ -367,6 +375,7 @@ class AuditArtifactTest(unittest.TestCase):
         ])
         result, _, _, lines = audit_link.audit_map_text(requester, "platform", "0")
         self.assertEqual(result, 0, lines)
+        self.assertEqual(audit.parse_map_providers(requester, {"strncpy"}), {})
 
 
 if __name__ == "__main__":

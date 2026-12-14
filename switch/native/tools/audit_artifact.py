@@ -51,16 +51,19 @@ STARTUP_SYMBOLS = (
 CONTROL_FORBIDDEN_TOKENS = (
     "libultraship", "libsssvnx_game", "sssvnx_game", "sssvnx_rom_segments",
     "sssvnx_game_assets", "libsssvnx_libultra_compat", "libultra_rom",
-    "libdeko3d", "deko3d", "libglad", "libsdl", "sdl2", "libvulkan",
+    "libdeko3d", "deko3d", "libglad", "libsdl", "sdl", "sdl2", "libvulkan",
     "libnvk", "rt64", "librecomp", "ultramodern", "n64modernruntime",
-    "libplume", "gliden64", "sssv-boot-diag", "sssv-diag",
-    "/switch/sssvnx-game", "native-boot.log", "native-diag.log",
+    "libplume", "gliden64", "fast3d", "libfast3d", "mesa", "libmesa",
+    "nir", "libnir", "uam", "libuam",
+    "sssv-boot-diag", "sssv-diag", "/switch/sssvnx-game",
+    "native-boot.log", "native-diag.log",
 )
-FORBIDDEN_IDENTIFIERS = (
-    "libultraship", "deko3d", "fast3d", "sdl", "sdl2", "mesa", "uam",
-    "libsssvnx_game", "sssvnx_game", "libultra_rom", "rt64", "plume", "nvk",
-    "gliden64",
-)
+# Short identifiers need word boundaries; longer archive/string tokens are
+# unambiguous substrings (e.g. libfast3d.a). bsdListen is not SDL.
+BOUNDARY_CONTROL_TOKENS = frozenset((
+    "deko3d", "sdl", "sdl2", "rt64", "plume", "nvk", "mesa", "nir", "uam",
+    "sssv-diag",
+))
 
 
 def _err(errors: list[dict], code: str, detail: str) -> None:
@@ -595,6 +598,8 @@ def parse_map_providers(text: str, wanted: set[str]) -> dict[str, list[str]]:
             if (".a(" in tail or ".o)" in tail or tail.endswith(".obj")
                     or tail.endswith(".o")):
                 current_object = tail
+            else:
+                current_object = None
             continue
         m = symbol_re.match(line)
         if m and current_object and m.group(1) in wanted:
@@ -670,12 +675,11 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
                 _err(errors, "control_extra_hook", f"unexpected strong hook {forbidden}")
         lowered_map = map_text.replace("\\", "/").lower()
         for token in CONTROL_FORBIDDEN_TOKENS:
-            if _contains_identifier(lowered_map, token) or token in lowered_map:
-                # Paths like libsssvnx_game.a are unambiguous substrings; short
-                # identifiers use boundaries to avoid false hits (bsdListen).
-                if token in ("sdl2", "uam", "sdl", "rt64", "plume", "nvk", "deko3d"):
-                    if not _contains_identifier(lowered_map, token):
-                        continue
+            if token in BOUNDARY_CONTROL_TOKENS:
+                found = _contains_identifier(lowered_map, token)
+            else:
+                found = token.lower() in lowered_map
+            if found:
                 _err(errors, "control_forbidden_dependency", f"map contains {token}")
         for label in ("libultraship", "deko3d", "Fast3D", "SSSV-BOOT-DIAG",
                       "SSSV-DIAG", "/switch/sssvnx-game"):

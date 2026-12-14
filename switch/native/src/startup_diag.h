@@ -120,7 +120,7 @@ int sssv_diag_initialized(void);
 int sssv_diag_failed(void);
 /* 1 when the diagnostic channel is unusable: failed OR never initialized. */
 int sssv_diag_unavailable(void);
-/* "ok", "uninitialized", or the sticky failure reason. */
+/* "ok", "diag-uninitialized", or the sticky failure reason. */
 const char* sssv_diag_status_reason(void);
 const char* sssv_diag_failure_reason(void);
 

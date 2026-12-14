@@ -39,6 +39,7 @@ extern "C" {
 
 namespace {
 std::shared_ptr<Ship::Context> g_context;
+int g_init_ok = 0;
 
 template <typename Fn>
 bool Step(SssvDiagCheckpoint enter, SssvDiagCheckpoint leave, Fn&& fn) {
@@ -57,9 +58,10 @@ int FailInit(void) {
 extern "C" int sssv_native_lus_init(void) {
     sssv_diag_record(SSSV_DIAG_LUS_INIT_ENTER, 0, 0);
     if (g_context != nullptr) {
-        sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, 0, 0);
-        return 0;
+        sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, g_init_ok ? 0 : 1, 0);
+        return g_init_ok ? 0 : 1;
     }
+    g_init_ok = 0;
 
     Ship::Context* raw = Ship::Context::CreateUninitializedInstance(
         "SSSV native", "sssv", "sssv-native.json");
@@ -130,6 +132,7 @@ extern "C" int sssv_native_lus_init(void) {
 
     printf("SSSV_NATIVE_ENGINE context=ready backend=deko3d\n");
     fflush(stdout);
+    g_init_ok = 1;
     sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, 0, 0);
     return 0;
 }
@@ -139,5 +142,6 @@ extern "C" void sssv_native_lus_shutdown(void) {
     if (g_context != nullptr) {
         g_context.reset();
     }
+    g_init_ok = 0;
     sssv_diag_record(SSSV_DIAG_LUS_SHUTDOWN_RETURN, 0, 0);
 }

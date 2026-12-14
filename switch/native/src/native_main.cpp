@@ -66,17 +66,17 @@ void UpdateDiagFacts(SssvRunFacts& facts) {
 
 int main(int argc, char** argv) {
     sssv_diag_record(SSSV_DIAG_MAIN_ENTER, 0, 0);
-    /* A diagnostic failure in userAppInit happened before main and before any
-       runtime failure. Capture it before run_state_reset clears the ordering
-       marker, then re-mark it after reset. */
-    const int diag_unavailable_at_main = sssv_diag_unavailable();
     if (argc > 0 && argv != NULL && argv[0] != NULL) {
         sssv_diag_note("ARGV0", argv[0]);
     }
 
     sssv_diag_record(SSSV_DIAG_RUN_STATE_RESET_ENTER, 0, 0);
     sssv_run_state_reset();
-    if (diag_unavailable_at_main) {
+    /* Any diagnostic failure up to and including the pre-reset records was
+       chronologically before any runtime failure; run_state_reset cleared the
+       marker, so restore it here. Later diagnostic failures are marked by the
+       failure hook while g_failed is still clear. */
+    if (sssv_diag_unavailable()) {
         sssv_run_state_mark_diag_failure();
     }
     sssv_diag_record(SSSV_DIAG_RUN_STATE_RESET_RETURN, 0, 0);
@@ -130,15 +130,15 @@ int main(int argc, char** argv) {
     /* Logging (socket + nxlink) has exactly one owner: platform_init. */
     if (sssv_native_platform_init(&options) != 0) {
         sssv_run_state_fail("platform-init");
-        printf("SSSV_NATIVE_RESULT FAIL\n");
-        printf("RESULT: FAIL\n");
-        printf("SSSV_NATIVE_FIRST_FAILURE platform-init\n");
-        fflush(stdout);
         sssv_diag_record(SSSV_DIAG_SHUTDOWN_ENTER, 0, 0);
         sssv_diag_record(SSSV_DIAG_SHUTDOWN_RETURN, 0, 0);
         sssv_diag_record(SSSV_DIAG_VERDICT, SSSV_RUN_FAIL, 0);
         sssv_diag_note("VERDICT_NAME", "FAIL");
         sssv_diag_note("FIRST_FAILURE", "platform-init");
+        printf("SSSV_NATIVE_RESULT FAIL\n");
+        printf("RESULT: FAIL\n");
+        printf("SSSV_NATIVE_FIRST_FAILURE platform-init\n");
+        fflush(stdout);
         sssv_diag_shutdown();
         return 1;
     }

@@ -1311,7 +1311,7 @@ renamed symbols; all 696 `.group` signatures prefixed `uamp_`; the tested
 drawtrace artifact omitted 52 local `D5Ev` signatures, colliding with libEGL
 and dropping 123 destructor symbols / zeroing virtual-destructor slots in 34
 UAM vtables, including the `nv50_ir::Function::~Function` `delete domTree`
-path), and (b) adds compile-time-gated bounded compile-time-gated stderr markers around prism
+path), and (b) adds bounded compile-time-gated stderr markers around prism
 template/load/process, shader cache lookup/hit/miss/write, job
 queue/wait/receive/publish, UAM compile enter/return, DKSH load/program valid,
 first draw, and first-frame GPU acquire/submit/present. Production builds

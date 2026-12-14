@@ -2912,7 +2912,7 @@ patch `switch/native/patches/lus-native-shader-trace.patch` (LF, 15,018 B,
 SHA-256 `C563EC38C0FB196B9CD968E788978A5DF513758529053F142D5F803E8C9E547D`)
 plus build-owned staging tool `switch/native/tools/stage_lus.py` (local LF
 clone at pinned `90af8e5`, exact patch hash/apply/reverse/tree verification,
-never touches pinned checkout). Patch is observation-only, compiled only when
+never touches pinned checkout). The patch fixes the UAM COMDAT rename linkage and adds trace markers; the trace portion is observation-only, compiled only when
 libultraship target receives `SSSVNX_NATIVE_SHADER_TRACE=1` (defined for
 `SSSVNX_NATIVE_DIAGNOSTIC=ON` only), and emits bounded compile-time-gated stderr lines
 `SSSV_NATIVE_SHADER_TRACE ...` without touching the durable diag sink or

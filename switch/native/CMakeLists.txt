@@ -683,6 +683,54 @@ if(SSSVNX_NATIVE_LUS)
             CACHE PATH "Pinned ImGui source staged with the canonical patch" FORCE)
     endif()
 
+    # -------------------------------------------------------------------------
+    # libultraship diagnostic shader-trace staging (see tools/stage_lus.py).
+    #
+    # Diagnostic builds need narrow one-shot markers inside pinned deko3d
+    # shader creation/caching/worker paths (libultraship-nx src/fast/backends/
+    # gfx_deko3d.cpp). The pinned checkout is never modified: stage_lus.py
+    # makes a local disposable clone at the exact pin with LF line endings,
+    # applies the checked-in patch and verifies the patched tree. The patch is
+    # compiled out unless libultraship gets SSSVNX_NATIVE_SHADER_TRACE=1, which
+    # only diagnostic builds define. Production builds keep the pinned source.
+    # -------------------------------------------------------------------------
+    option(SSSVNX_STAGE_LUS
+        "Stage pinned libultraship-nx with the checked-in diagnostic shader trace patch" OFF)
+    if(SSSVNX_NATIVE_DIAGNOSTIC)
+        set(SSSVNX_STAGE_LUS ON)
+    endif()
+    set(SSSVNX_LUS_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/lus-staged"
+        CACHE PATH "Build-owned directory holding the staged libultraship source")
+    set(SSSVNX_LUS_TRACE_PATCH
+        "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-shader-trace.patch")
+    set(SSSVNX_LUS_TRACE_PATCH_SHA256
+        "4E533BDF10913E579C11BEDE1C47C5AE58AC4E7CFE4E30E539E9C7D34BE05240")
+    set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LIBULTRASHIP_SRC}")
+    if(SSSVNX_STAGE_LUS)
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
+                    --git "${GIT_EXECUTABLE}"
+                    --lus "${SSSVNX_LIBULTRASHIP_SRC}"
+                    --stage "${SSSVNX_LUS_STAGE_DIR}"
+                    --lus-pin "${SSSVNX_LUS_PIN}"
+                    --patch "${SSSVNX_LUS_TRACE_PATCH}"
+                    --expected-patch-sha256 "${SSSVNX_LUS_TRACE_PATCH_SHA256}"
+            RESULT_VARIABLE _sssvnx_lus_stage_rc
+            OUTPUT_VARIABLE _sssvnx_lus_stage_out
+            ERROR_VARIABLE _sssvnx_lus_stage_err
+        )
+        if(NOT _sssvnx_lus_stage_rc EQUAL 0)
+            message(FATAL_ERROR "libultraship staging failed (rc=${_sssvnx_lus_stage_rc}):\n"
+                "${_sssvnx_lus_stage_out}\n${_sssvnx_lus_stage_err}")
+        endif()
+        string(STRIP "${_sssvnx_lus_stage_out}" _sssvnx_lus_stage_out)
+        message(STATUS "${_sssvnx_lus_stage_out}")
+        set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LUS_STAGE_DIR}/libultraship-src")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
+        "${SSSVNX_LUS_TRACE_PATCH}")
+
     # Fast3D backend selection, ControlDeck, config/CVars, audio, ImGui and the
     # DKSH cache are libultraship's. Scripting/MPQ stay off; they need
     # TCC/StormLib and dlopen-style loading the port does not use.
@@ -719,7 +767,10 @@ if(SSSVNX_NATIVE_LUS)
     set(HAVE_CLONEFILE 0 CACHE INTERNAL "clonefile is not available on Horizon" FORCE)
     set(HAVE_FICLONERANGE 0 CACHE INTERNAL "FICLONERANGE is not available on Horizon" FORCE)
     add_compile_options(-include "${CMAKE_CURRENT_LIST_DIR}/compat/annex_k.h")
-    add_subdirectory("${SSSVNX_LIBULTRASHIP_SRC}" lus EXCLUDE_FROM_ALL)
+    add_subdirectory("${SSSVNX_LUS_EFFECTIVE_SRC}" lus EXCLUDE_FROM_ALL)
+    if(SSSVNX_NATIVE_DIAGNOSTIC)
+        target_compile_definitions(libultraship PRIVATE SSSVNX_NATIVE_SHADER_TRACE=1)
+    endif()
 
     # prism's own CMakeLists does set(CMAKE_CXX_FLAGS "-Wno-narrowing"), which
     # replaces the toolchain's flags for its directory and drops -fPIE. Non-PIC

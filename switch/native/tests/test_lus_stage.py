@@ -79,21 +79,28 @@ class LusStageTests(unittest.TestCase):
         self.assertIn(f"+++ b/{EXPECTED_TARGET}", text)
         self.assertNotIn("+++ b/", text.replace(f"+++ b/{EXPECTED_TARGET}", ""))
 
+    @staticmethod
+    def _added_lines(text):
+        return "\n".join(
+            line for line in text.splitlines()
+            if line.startswith("+") and not line.startswith("+++")
+        )
+
     def test_patch_contains_all_required_trace_markers(self):
-        text = PATCH.read_text(encoding="utf-8")
+        added = self._added_lines(PATCH.read_text(encoding="utf-8"))
         for marker in EXPECTED_MARKERS:
-            self.assertIn(f'SSSV_NATIVE_SHADER_TRACE {marker}', text,
+            self.assertIn(f'SSSV_NATIVE_SHADER_TRACE("{marker}', added,
                           f"missing marker {marker}")
-        self.assertIn("SSSVNX_NATIVE_SHADER_TRACE", text,
+        self.assertIn("SSSVNX_NATIVE_SHADER_TRACE", added,
                       "trace code must be compile-time gated")
 
     def test_patch_has_no_unsafe_runtime_waits_or_sd_writes(self):
-        text = PATCH.read_text(encoding="utf-8")
+        added = self._added_lines(PATCH.read_text(encoding="utf-8"))
         # This is observation-only: no new timeout/cancel, SD write, fstream,
         # or replacement shader path may be introduced by the trace patch.
         for forbidden in ("mCv.wait_for", "fopen(", "ofstream", "svcSleepThread",
                           "std::thread", "abort(", "exit("):
-            self.assertNotIn(forbidden, text)
+            self.assertNotIn(forbidden, added)
 
     def test_patch_sha_and_apply_check_functions_are_fail_closed(self):
         data = PATCH.read_bytes()

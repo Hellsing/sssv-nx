@@ -1,0 +1,280 @@
+diff --git a/src/fast/backends/gfx_deko3d.cpp b/src/fast/backends/gfx_deko3d.cpp
+index c973b140..00b46729 100644
+--- a/src/fast/backends/gfx_deko3d.cpp
++++ b/src/fast/backends/gfx_deko3d.cpp
+@@ -47,6 +47,17 @@ const char* gfx_get_shader(int16_t id);
+ } // namespace Fast
+ 
+ #define SWITCH_PROF_DK(slot) Ship::SwitchProfScope switchProfScope(Ship::slot)
++
++#if defined(SSSVNX_NATIVE_SHADER_TRACE) && SSSVNX_NATIVE_SHADER_TRACE
++#define SSSV_NATIVE_SHADER_TRACE(...)                                      \
++    do {                                                                   \
++        std::fprintf(stderr, "SSSV_NATIVE_SHADER_TRACE " __VA_ARGS__);     \
++        std::fputc('\n', stderr);                                          \
++        std::fflush(stderr);                                               \
++    } while (0)
++#else
++#define SSSV_NATIVE_SHADER_TRACE(...) ((void)0)
++#endif
+ // Bring-up trace: straight to stderr (nxlink), only for the first frames
+ static int gDkTraceFrames = 0; // set > 0 to trace the first frames
+ #define DKTRACE(...)                                  \
+@@ -266,17 +277,23 @@ class ShaderCompiler {
+         std::error_code ec;
+         std::filesystem::create_directories(mCacheDir, ec);
+         Result rc = threadCreate(&mThread, &ShaderCompiler::ThreadEntry, this, nullptr, 8 * 1024 * 1024, 0x3B, -2);
++        SSSV_NATIVE_SHADER_TRACE("worker_create_result rc=0x%x", (unsigned)rc);
+         if (R_FAILED(rc)) {
+             SPDLOG_CRITICAL("deko3d: cannot create the shader compiler thread (0x{:x})", rc);
+             return;
+         }
+-        threadStart(&mThread);
++        Result startRc = threadStart(&mThread);
++        (void)startRc;
++        SSSV_NATIVE_SHADER_TRACE("worker_start_result rc=0x%x", (unsigned)startRc);
+         mStarted = true;
+     }
+ 
+     // Returns the DKSH bytes for this stage and source, or an empty vector on failure.
+     std::vector<uint8_t> Get(uam::Stage stage, const std::string& glsl) {
+         const char stageTag = stage == uam::Stage::Vertex ? 'v' : 'f';
++        const char* stageName = stage == uam::Stage::Vertex ? "vertex" : "fragment";
++        (void)stageName;
++        SSSV_NATIVE_SHADER_TRACE("shader_get_enter stage=%s glsl_bytes=%zu", stageName, glsl.size());
+         uint64_t key = Fnv1a64(kShaderCacheTag, strlen(kShaderCacheTag));
+         key = Fnv1a64(&stageTag, 1, key);
+         key = Fnv1a64(glsl.data(), glsl.size(), key);
+@@ -284,17 +301,24 @@ class ShaderCompiler {
+         snprintf(name, sizeof(name), "%016llx.dksh", (unsigned long long)key);
+         const std::string path = mCacheDir + "/" + name;
+ 
++        SSSV_NATIVE_SHADER_TRACE("shader_cache_lookup_enter stage=%s glsl_bytes=%zu path=%s",
++                                 stageName, glsl.size(), path.c_str());
+         {
+             std::ifstream f(path, std::ios::binary);
+             if (f) {
+                 std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                 if (data.size() > 24 && memcmp(data.data(), "DKSH", 4) == 0) {
++                    SSSV_NATIVE_SHADER_TRACE("shader_cache_hit stage=%s bytes=%zu",
++                                             stageName, data.size());
+                     return data;
+                 }
+             }
+         }
++        SSSV_NATIVE_SHADER_TRACE("shader_cache_miss stage=%s glsl_bytes=%zu",
++                                 stageName, glsl.size());
+ 
+         if (!mStarted) {
++            SSSV_NATIVE_SHADER_TRACE("shader_worker_unavailable stage=%s", stageName);
+             return {};
+         }
+         std::unique_lock<std::mutex> lock(mMutex);
+@@ -302,15 +326,25 @@ class ShaderCompiler {
+         mJobSource = &glsl;
+         mJob = Job::Queued;
+         mCv.notify_all();
++        SSSV_NATIVE_SHADER_TRACE("shader_job_queued stage=%s", stageName);
++        SSSV_NATIVE_SHADER_TRACE("shader_wait_enter stage=%s", stageName);
+         mCv.wait(lock, [this] { return mJob == Job::Done; });
+         std::vector<uint8_t> result = std::move(mJobResult);
+         mJob = Job::Idle;
+         lock.unlock();
++        SSSV_NATIVE_SHADER_TRACE("shader_result_receive stage=%s bytes=%zu",
++                                 stageName, result.size());
+ 
+         if (!result.empty()) {
++            SSSV_NATIVE_SHADER_TRACE("shader_cache_write_enter stage=%s bytes=%zu path=%s",
++                                     stageName, result.size(), path.c_str());
+             std::ofstream f(path, std::ios::binary | std::ios::trunc);
+             f.write(reinterpret_cast<const char*>(result.data()), result.size());
+         }
++        if (!result.empty()) {
++            SSSV_NATIVE_SHADER_TRACE("shader_cache_write_return stage=%s bytes=%zu",
++                                     stageName, result.size());
++        }
+         return result;
+     }
+ 
+@@ -320,7 +354,9 @@ class ShaderCompiler {
+     }
+ 
+     void Run() {
++        SSSV_NATIVE_SHADER_TRACE("worker_entry");
+         uam::init(true);
++        SSSV_NATIVE_SHADER_TRACE("uam_init_return");
+         SPDLOG_INFO("deko3d: uam ready");
+         while (true) {
+             std::unique_lock<std::mutex> lock(mMutex);
+@@ -329,10 +365,17 @@ class ShaderCompiler {
+             const uam::Stage stage = mJobStage;
+             const std::string* src = mJobSource;
+             lock.unlock();
++            const char* stageName = stage == uam::Stage::Vertex ? "vertex" : "fragment";
++            (void)stageName;
++            SSSV_NATIVE_SHADER_TRACE("shader_job_received stage=%s", stageName);
+ 
+             const uint64_t t0 = armGetSystemTick();
++            SSSV_NATIVE_SHADER_TRACE("uam_compile_enter stage=%s source_bytes=%zu",
++                                     stageName, strlen(src->c_str()));
+             uam::Result r = uam::compile(stage, src->c_str());
+             const double ms = armTicksToNs(armGetSystemTick() - t0) / 1e6;
++            SSSV_NATIVE_SHADER_TRACE("uam_compile_return stage=%s ok=%d ms=%.1f dksh_bytes=%zu log_bytes=%zu",
++                                     stageName, r.ok ? 1 : 0, ms, r.dksh.size(), r.log.size());
+             if (!r.ok) {
+                 SPDLOG_ERROR("deko3d: shader compile failed ({} ms):\n{}\n--- source ---\n{}", ms, r.log, *src);
+             } else {
+@@ -347,6 +390,8 @@ class ShaderCompiler {
+             mJobResult = r.ok ? std::move(r.dksh) : std::vector<uint8_t>();
+             mJob = Job::Done;
+             mCv.notify_all();
++            SSSV_NATIVE_SHADER_TRACE("shader_result_publish stage=%s ok=%d bytes=%zu",
++                                     stageName, r.ok ? 1 : 0, mJobResult.size());
+         }
+     }
+ 
+@@ -839,7 +884,13 @@ struct GfxRenderingAPIDeko3d::Impl {
+ 
+         CheckQueue("acquire");
+         DKTRACE("acquire (frame %u)", frameIndex);
++        if (frameIndex == 0) {
++            SSSV_NATIVE_SHADER_TRACE("gpu_acquire_enter");
++        }
+         swapSlot = dkQueueAcquireImage(queue, swapchain);
++        if (frameIndex == 0) {
++            SSSV_NATIVE_SHADER_TRACE("gpu_acquire_return slot=%d", swapSlot);
++        }
+         DKTRACE("acquired slot %d", swapSlot);
+         fbs[0].color = swapImages[swapSlot];
+         fbs[0].hasColor = true;
+@@ -895,10 +946,23 @@ struct GfxRenderingAPIDeko3d::Impl {
+         CheckQueue("submit");
+         DKTRACE("submit + present");
+         DkCmdList list = dkCmdBufFinishList(cmdbuf);
++        if (frameIndex == 0) {
++            SSSV_NATIVE_SHADER_TRACE("gpu_submit_enter");
++        }
+         dkQueueSubmitCommands(queue, list);
++        if (frameIndex == 0) {
++            SSSV_NATIVE_SHADER_TRACE("gpu_submit_return");
++            SSSV_NATIVE_SHADER_TRACE("gpu_present_enter slot=%d", swapSlot);
++        }
+         dkQueuePresentImage(queue, swapchain, swapSlot);
++        if (frameIndex == 0) {
++            SSSV_NATIVE_SHADER_TRACE("gpu_present_return");
++        }
+         dkQueueSignalFence(queue, &cur->fence, true);
+         dkQueueFlush(queue);
++        if (frameIndex == 0) {
++            SSSV_NATIVE_SHADER_TRACE("gpu_endframe_return");
++        }
+         if (shoot) {
+             dkQueueWaitIdle(queue);
+             dkMemBlockFlushCpuCache(readback.block, 0, swapWidth * swapHeight * 4);
+@@ -1523,6 +1587,9 @@ struct GfxRenderingAPIDeko3d::Impl {
+     }
+ 
+     std::string BuildShader(const CCFeatures& cc, bool vertex) {
++        const char* stageName = vertex ? "vertex" : "fragment";
++        (void)stageName;
++        SSSV_NATIVE_SHADER_TRACE("prism_build_enter stage=%s", stageName);
+         prism::Processor processor;
+         prism::ContextItems ctx = {
+             { "VERTEX_SHADER", vertex },
+@@ -1570,23 +1637,36 @@ struct GfxRenderingAPIDeko3d::Impl {
+             { "dk_debug_mode", kDkDebugMode },
+         };
+         processor.populate(ctx);
+-        processor.load(LoadTemplate(cc));
++        SSSV_NATIVE_SHADER_TRACE("prism_template_enter stage=%s", stageName);
++        const std::string tmpl = LoadTemplate(cc);
++        SSSV_NATIVE_SHADER_TRACE("prism_template_return stage=%s template_bytes=%zu",
++                                 stageName, tmpl.size());
++        processor.load(tmpl);
++        SSSV_NATIVE_SHADER_TRACE("prism_load_return stage=%s", stageName);
+         processor.bind_include_loader(IncludeLoader);
+-        return processor.process();
++        SSSV_NATIVE_SHADER_TRACE("prism_process_enter stage=%s", stageName);
++        std::string result = processor.process();
++        SSSV_NATIVE_SHADER_TRACE("prism_process_return stage=%s bytes=%zu", stageName, result.size());
++        SSSV_NATIVE_SHADER_TRACE("prism_build_return stage=%s bytes=%zu", stageName, result.size());
++        return result;
+     }
+ 
+     bool LoadDksh(const std::vector<uint8_t>& dksh, DkShader& out) {
++        SSSV_NATIVE_SHADER_TRACE("dksh_load_enter bytes=%zu", dksh.size());
+         if (dksh.size() < sizeof(DkshHeader)) {
++            SSSV_NATIVE_SHADER_TRACE("dksh_load_return ok=0 reason=too_small");
+             return false;
+         }
+         DkshHeader hdr;
+         memcpy(&hdr, dksh.data(), sizeof(hdr));
+         if (hdr.magic != 0x48534B44 || hdr.control_sz + hdr.code_sz > dksh.size()) {
++            SSSV_NATIVE_SHADER_TRACE("dksh_load_return ok=0 reason=bad_header");
+             SPDLOG_ERROR("deko3d: bad DKSH");
+             return false;
+         }
+         uint32_t off = codeHeap.Alloc(hdr.code_sz, DK_SHADER_CODE_ALIGNMENT);
+         if (off == UINT32_MAX || off + hdr.code_sz + DK_SHADER_CODE_UNUSABLE_SIZE > codeHeap.size) {
++            SSSV_NATIVE_SHADER_TRACE("dksh_load_return ok=0 reason=heap");
+             SPDLOG_CRITICAL("deko3d: shader code heap full");
+             return false;
+         }
+@@ -1596,16 +1676,22 @@ struct GfxRenderingAPIDeko3d::Impl {
+         sm.control = dksh.data();
+         dkShaderInitialize(&out, &sm);
+         shaderCodeDirty = true;
++        SSSV_NATIVE_SHADER_TRACE("dksh_load_return ok=1 bytes=%zu", dksh.size());
+         return true;
+     }
+ 
+     ShaderProgramDk* CreateProgram(uint64_t id0, uint64_t id1) {
+         SWITCH_PROF_DK(PROF_SHADER);
++        SSSV_NATIVE_SHADER_TRACE("program_create_enter id0=%016llx id1=%016llx",
++                                 (unsigned long long)id0, (unsigned long long)id1);
+         CCFeatures cc;
+         gfx_cc_get_features(id0, id1, &cc);
+         DKTRACE("CreateProgram %016llx/%016llx", (unsigned long long)id0, (unsigned long long)id1);
+         const std::string vsSrc = BuildShader(cc, true);
+         const std::string fsSrc = BuildShader(cc, false);
++        SSSV_NATIVE_SHADER_TRACE("shader_sources_ready id0=%016llx id1=%016llx vs_bytes=%zu fs_bytes=%zu",
++                                 (unsigned long long)id0, (unsigned long long)id1,
++                                 vsSrc.size(), fsSrc.size());
+         if (!dumpedTexturedShader && cc.usedTextures[0]) {
+             dumpedTexturedShader = true;
+             fprintf(stderr, "[dkdiag] textured VS:\n%s\n[dkdiag] textured FS:\n%s\n", vsSrc.c_str(), fsSrc.c_str());
+@@ -1679,6 +1765,9 @@ struct GfxRenderingAPIDeko3d::Impl {
+         const auto fsBin = compiler.Get(uam::Stage::Fragment, fsSrc);
+         DKTRACE("dksh vs %zu fs %zu", vsBin.size(), fsBin.size());
+         prg.valid = !vsBin.empty() && !fsBin.empty() && LoadDksh(vsBin, prg.vs) && LoadDksh(fsBin, prg.fs);
++        SSSV_NATIVE_SHADER_TRACE("shader_program_valid id0=%016llx id1=%016llx valid=%d vs_bin=%zu fs_bin=%zu",
++                                 (unsigned long long)id0, (unsigned long long)id1,
++                                 prg.valid ? 1 : 0, vsBin.size(), fsBin.size());
+         DKTRACE("program valid %d", prg.valid ? 1 : 0);
+         if (!prg.valid) {
+             SPDLOG_ERROR("deko3d: shader {:016x}/{:016x} unavailable; its draws are skipped", id0, id1);
+@@ -1818,6 +1907,14 @@ struct GfxRenderingAPIDeko3d::Impl {
+ 
+     void DrawTriangles(float* vbo, size_t lenFloats, size_t numTris) {
+         SWITCH_PROF_DK(PROF_GL_DRAW);
++        static bool tracedFirstDraw = false;
++        const bool traceThisDraw = !tracedFirstDraw;
++        if (traceThisDraw) {
++            tracedFirstDraw = true;
++            SSSV_NATIVE_SHADER_TRACE("first_game_draw_enter recording=%d have_prog=%d valid=%d tris=%zu",
++                                     Recording() ? 1 : 0, curProg != nullptr ? 1 : 0,
++                                     (curProg != nullptr && curProg->valid) ? 1 : 0, numTris);
++        }
+         if (!Recording() || !curProg || !curProg->valid || numTris == 0) {
+             return;
+         }
+@@ -1859,6 +1956,9 @@ struct GfxRenderingAPIDeko3d::Impl {
+         FlushState();
+         dkCmdBufBindVtxBuffer(cmdbuf, 0, gpu, bytes);
+         dkCmdBufDraw(cmdbuf, DkPrimitive_Triangles, (uint32_t)numTris * 3, 1, 0, 0);
++        if (traceThisDraw) {
++            SSSV_NATIVE_SHADER_TRACE("first_game_draw_return tris=%zu", numTris);
++        }
+     }
+ 
+     // ------------------------------------------------------------------ ImGui

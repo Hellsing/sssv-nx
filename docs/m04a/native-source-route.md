@@ -2564,3 +2564,131 @@ bounded experiment of the unchanged candidate
 run ID, to expose the first-draw stage and deko3d INFO milestones and
 localize the hang; preserve raw/delayed logs and claim no frame/title without
 hardware content evidence.
+
+---
+
+## 25. Session 18 - first-draw diagnostic run narrows the stall to `Interpreter::Run`; staged shader-worker trace candidate built (2026-12-14)
+
+**Baseline.** Starting HEAD
+`f721e8cc9eb1468e5695e1b5342bf72592897de8` clean; pins clean
+(`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, Shipwright reference
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`). Reviewed
+`out/native/build-m04a-drawtrace` (`m04a-drawtrace-20261214`) matched its
+manifest byte-for-byte: NRO
+`591F161A9F3139B05796B31913C5413A014CDF590F23C6504EFA27CB8F248072`
+12,345,400 B; ELF `A3E540CE...E36D3` 27,556,368 B; map `D56CB0E0...BEB5D`
+14,750,172 B; NACP `A319F8C6...B378`; manifest `BD8B27D9...BCEB` 8,564 B.
+Full-native artifact audit PASS errors=0 (`mapped=0xf7b000`, rela 74, relr
+entries 805, targets 30,903); link audit PASS bytes=14,585,325; `nm -u` 0.
+Frozen artifacts remained unchanged. Preflight host gates: 19 suites
+1,520/0, `rom_identity_test` 11/0, validator 21 OK, HIL offline 71 OK,
+self-check 31/31. Initial UAM global-symbol linkage audit passed (3,578
+renamed private symbols, 3 public `uam::` definitions, no undefined Mesa/GLSL
+symbols in `uam_local.o`; Shipwright reference pins the same libultraship
+commit), but the deeper post-run COMDAT audit found the defect documented
+below; the tested drawtrace artifact retains it, while the new staged
+candidate corrects it.
+
+**Save-isolation deployment.** Because `os_eeprom.cpp` uses cwd-relative
+`./default.sav` and existing `/switch/sssvnx-game/default.sav` was not
+explicitly designated disposable, the unchanged artifact was deployed to
+`/switch/sssvnx-hil/sssvnx-native-drawtrace.nro` (approved isolated project
+directory) rather than the game directory; fixed diagnostic logs remained
+absolute `/switch/sssvnx-game/native-{diag,boot}.log`. Live ARGV0 and LUS
+archive log confirmed cwd `/switch/sssvnx-hil/`; reset lines reflected fresh
+isolated EEPROM state. Existing native/legacy saves untouched; R48 remains
+open for normal game-dir deployment.
+
+**Preflight and single run.** Auth 401/200; FW 22.5.0 / AMS 1.12.2 /
+sys-autopilot 1.6.0, battery 67 %, uptime 24,773 s; screenshot 156,910 B
+`3AA0F957...BE4B`; lock absent/port 28771 free/no nxlink; metadata-only ROM
+hash under lock matched local `B125BF0D...BA473`/8,388,608; baseline logs
+matched session 17; newest crash/fatal mtime 1796973392. `ready --no-reboot
+--timeout 180` at 21:32:47Z returned `ok=true`, `canTransfer=true`,
+`state=netloader-ready`, reply `626f6f746e78`, `restartAuthorized=false`,
+`inputCleared=true`, uptime 24,807 s. One run
+`m04a-drawtrace-20261214-2133-1` (on-card SHA matched local `591F161A...8072`,
+args `--seconds=60 --stall-seconds=30` + run ID once, timeout 90 s,
+`--no-restore`, no input/ROM/save) started 21:33:04Z, timed out 21:34:35Z at
+90,195.09 ms (exit 1, `timedOut=true`, `processLeaked=false`,
+`inputCleared=true`, failure `timeout`, no RESULT/APP_EXIT). Live output:
+`SSSV_NATIVE_LUS_LOGGING level=info diagnostic=1`; `deko3d: renderer
+initialized`; **`deko3d: uam ready`** at 22:33:12.637; swapchain 1280x720;
+title/language path completed (`SSSV_NATIVE_TEXT language=2 messages=20`,
+`OVERLAY_FRAME return id=1`); first F3DEX task `GFX_TASK seq=1 bytes=208
+packets=28 used_words=98 sprite_draws=0`; `PUMP call=2 enter`; stage markers
+`mouse_start_enter/return`, `gui_start_enter/return`,
+`interp_start_enter/return`, `interp_run_enter`; ImportTexture null-tile and
+default-template warnings at 22:33:16.221; then nothing (no compiled shader
+line, no `interp_run_return`, no present/progress). No crash/fatal.
+
+**Delayed logs and cleanup.** Immediate and pre-close delayed read
+(21:34:48Z) were HTTP 404. Verified non-restarting `close-app`
+(`recovery-20261214-213454-k4k6`) succeeded (two unavailable frames, HOME,
+active frame, X, dialog, A, verified HOME frame 156,973 B
+`C8882329...B3BB`; state=closed, inputCleared=true, uptime 24,934 s).
+Post-close lock-protected read at 21:35:02Z recovered `native-diag.log`
+3,568 B `F058BFE4...CB57` (61 records, ends
+`FIRST_GRAPHICS_STAGE value=6 extra=0` = `interp_run_enter`) and
+`native-boot.log` 2,628 B `77934F90...AE43` (42 records, ends `MAIN_ENTER`),
+exact BUILD/RUN. Non-restarting `netloader --restore`
+(`recovery-20261214-213526-r3fu`) verified HOME, tapped A, returned
+`state=netloader-ready`, `canTransfer=true`, `restartAuthorized=false`,
+`inputCleared=true`, uptime 24,966 s. Final snapshot before restore: uptime
+24,954 s, battery 68 %, charging true, lock absent/port free/nxlink gone; no
+new crash/fatal/fatal_errors (newest mtime 1796973392). Uptime continuous
+24,773 -> 24,807 -> 24,934 -> 24,954 -> 24,966 s; no restart; console left
+verified netloader-ready/Sphaira.
+
+**Interpretation.** The shader worker did start and complete
+`uam::init(true)` (`uam::ready` line proves execution beyond unchecked
+`threadStart`), and the first task reached `CreateProgram` -> `BuildShader` ->
+`LoadTemplate` fallback inside `Interpreter::Run`. The stall is between
+template warning and first compile-result log (prism load/process, cache
+lookup/queue, worker wake/scheduling, UAM compile, result publication/receipt
+remain indistinguishable). The first task contained zero Sprite2D draws, so
+Sprite2D hardware execution remains unvalidated; no frame/title claimed.
+Legacy oracle task size (224 B historical vs 208 B native) was not altered or
+forced; equivalence is not claimed.
+
+**Confirmed UAM linkage defect.** The deep UAM preflight found pinned
+`switch.cmake` generated `uam_rename.txt` from `nm --defined-only -g`,
+omitting 52 local COMDAT group signatures (`_ZN...D5Ev`); 39 collide with
+loaded `libEGL.a` members, causing linker to keep libEGL groups and drop 123
+UAM destructor symbols, zeroing virtual-destructor slots in 34 UAM vtables.
+A concrete zero-call exists in `uamp__ZN7nv50_ir8FunctionD1Ev` (`delete
+domTree`) on the `nv50_ir_generate_code` cleanup path. The defect is in the
+pinned rename pipeline, not just the current artifact; whether it caused the
+drawtrace hang is unproven (no crash report; compile path must be traced).
+
+**Focused implementation / new candidate (not deployed).** Added
+`switch/native/patches/lus-native-shader-trace.patch` (15,018 B LF, SHA
+`C563EC38C0FB196B9CD968E788978A5DF513758529053F142D5F803E8C9E547D`) and
+`switch/native/tools/stage_lus.py`; CMake stages a disposable LF clone of
+pinned libultraship at `out/native/deps/lus-staged/libultraship-src` for
+diagnostic builds only and defines `SSSVNX_NATIVE_SHADER_TRACE=1` on the
+libultraship target. Patch (a) fixes the rename pipeline to use `nm
+--defined-only` plus uppercase-global or `n` local COMDAT signatures
+(3,578 -> 3,630 renamed symbols; all 696 `.group` signatures prefixed
+`uamp_`; public `uam::init/compile/shutdown` preserved; staged file SHA
+`675ACBEE...797C`), and (b) adds bounded compile-time-gated stderr trace markers (worker
+create/start/entry, uam init return, prism build/template/load/process, shader
+get/cache lookup/hit/miss/job queue/wait/receive/cache write, worker job
+received, UAM compile enter/return, result publish, DKSH load/program valid,
+first game draw, first-frame GPU acquire/submit/present); no timeouts, SD
+writes, threads, or shader replacement; production compiles markers out and
+uses pinned clean source. TDD RED `9f92533` -> GREEN `fb046d0` (trace patch;
+`test_lus_stage.py` 5 tests OK) and RED `86aec9a` -> GREEN `2477401` (COMDAT
+rename fix; 8 tests OK). New candidate `out/native/build-m04a-shadertrace`
+(`m04a-shadertrace-20261214`) built and audited: NRO `7A50046149D0DDA7CC109443BB1345430C7977F79DD831481947E45ACA460C9D` 12,357,688 B; ELF `254A9A45F37B007A9D9DC1A16459D615B2E05BED3E260A2FF30F319BB192A152` 27,575,248 B; map `A239B44B21DA765C24380F7A71A4B42671D243A995CF45685589C057BBC65210` 14,770,913 B; NACP `A319F8C6...B378`; manifest `1B8D9223903F5A056E340D02B2D0A28B082C32AFCF3F3F3076C9635124576A18` 5,931 B; build log SHA `8357934504EF9C93980BC2C5AABE76CE45023CFCA1172728B091CD79E245A7D5` 190,593,126 B; full-native artifact audit PASS errors=0 (`nro_bytes=12357688 mapped=0xf7e000 rela=74 relr_entries=805 relr_targets=30978`); link audit PASS bytes=14605873; `nm -u` 0; 42 `SSSV_NATIVE_SHADER_TRACE` format strings in NRO; UAM rename list 3,630 lines (52 `D5Ev`), 696/696 `.group` signatures prefixed `uamp_`, 3 public `uam::` symbols, new ELF 2 remaining zero vtable slots are pre-existing inline empty abstract base slots (`Value`/`CodeEmitter` in original `uam_all.o`), DominatorTree D1/D2/D0 and vtable slots restored; **not deployed**; no second
+hardware launch in session 18.
+
+**Next action (one).** Non-restarting readiness (`ready --no-reboot --timeout
+180`; never restart under D-79), then exactly one bounded hardware experiment
+of the unchanged `out/native/build-m04a-shadertrace/sssvnx-native.nro` from
+isolated `/switch/sssvnx-hil/` with args `--seconds=60 --stall-seconds=30`,
+`--log-path /switch/sssvnx-game/native-diag.log`, timeout 90 s,
+`--no-restore`; use the last `SSSV_NATIVE_SHADER_TRACE` line to identify the
+exact inner blocker before any shader-compiler correction. R47/R48/R49/R50
+remain open.

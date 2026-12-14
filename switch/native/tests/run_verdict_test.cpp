@@ -107,6 +107,48 @@ int main() {
     Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_PASS,
           "a bounded run with real presented frames passes");
 
+    // N08: a failed durable diagnostic log can never be reported as a pass,
+    // even when the game produced real frames and the deadline was reached.
+    facts = CleanFacts();
+    facts.frames_run = 240;
+    facts.game_frames = 5;
+    facts.diag_failed = 1;
+    facts.diag_reason = "diag-open-failed";
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "diagnostic failure rejects a clean game run");
+    Check(std::strcmp(reason, "diag-open-failed") == 0,
+          "diagnostic failure reason is preserved in the verdict");
+
+    // Diagnostic failure also rejects the platform-only verdict.
+    facts = CleanFacts();
+    facts.game_linked = 0;
+    facts.frames_run = 0;
+    facts.platform_only = 1;
+    facts.diag_failed = 1;
+    facts.diag_reason = "diag-write-failed";
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "diagnostic failure rejects PLATFORM_ONLY");
+
+    // An earlier sticky game/platform failure keeps its first-failure reason.
+    facts = CleanFacts();
+    facts.failure_active = 1;
+    facts.failure_reason = "rom-open";
+    facts.diag_failed = 1;
+    facts.diag_reason = "diag-write-failed";
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "first failure still dominates a later diagnostic failure");
+    Check(std::strcmp(reason, "rom-open") == 0,
+          "the first failure reason survives a diagnostic failure");
+
+    // A diagnostic failure with no explicit reason still fails closed.
+    facts = CleanFacts();
+    facts.diag_failed = 1;
+    facts.diag_reason = nullptr;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "diagnostic failure without a reason fails closed");
+    Check(std::strcmp(reason, "diagnostic-failure") == 0,
+          "missing diagnostic reason has a stable fallback");
+
     std::printf("RESULT: %s checks=%d failures=%d\n", g_failures == 0 ? "PASS" : "FAIL",
                 g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

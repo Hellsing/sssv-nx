@@ -31,6 +31,8 @@ typedef struct {
     int stalled;          /* no new game frame within the stall window */
     int failure_active;   /* the shared first-failure record is set */
     const char* failure_reason;
+    int diag_failed;      /* durable startup diagnostic write/open failed */
+    const char* diag_reason;
 } SssvRunFacts;
 
 SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t capacity);

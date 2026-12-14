@@ -23,12 +23,15 @@
 
 #include <libultraship/libultraship.h>
 #include <ship/Context.h>
+#include <ship/window/MouseStateManager.h>
+#include <ship/window/gui/Gui.h>
 #include <fast/Fast3dWindow.h>
 #include <fast/interpreter.h>
 
 #include "controller_bridge.h"
 #include "f3dex_accept.h"
 #include "gfx_bridge.h"
+#include "gfx_draw_stages.h"
 #include "gfx_translate.h"
 #include "run_state.h"
 #include "sssv_native_gfx_task.h"
@@ -106,6 +109,48 @@ int AcceptOpcode(void* /*user*/, uint32_t opcode, sssv_native::Microcode microco
     return sssv_native::AcceptF3dexOpcode(static_cast<int8_t>(opcode));
 }
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+/* Diagnostic mirror of Fast3dWindow::DrawAndRunGraphicsCommands
+   (libultraship-nx 90af8e5 src/fast/Fast3dWindow.cpp:213-236). The pinned
+   method runs these public calls in one function; this path records a
+   one-shot stage marker around every call so a hang can be localized inside
+   the first draw. It is compiled only into the diagnostic artifact. */
+bool DrawFirstFrameInstrumented(Fast::Fast3dWindow* window, const SssvNativeGfxJob& job,
+                                Gfx* commands,
+                                const std::unordered_map<Mtx*, MtxF>& mtx_replacements) {
+    if (!window->IsFrameReady()) {
+        return false;
+    }
+    auto gui = window->GetGui();
+    auto mouse = window->GetMouseStateManager();
+    auto interpreter = window->GetInterpreterWeak().lock();
+    if (gui == nullptr || mouse == nullptr || interpreter == nullptr) {
+        return false;
+    }
+    static bool first_stage_trace = true;
+    const bool trace = first_stage_trace;
+    first_stage_trace = false;
+    auto on_stage = [trace, &job](sssv_native::DrawStage stage) {
+        if (!trace) {
+            return;
+        }
+        std::printf("SSSV_NATIVE_GFX_STAGE %s\n", sssv_native::DrawStageName(stage));
+        std::fflush(stdout);
+        sssv_diag_record(SSSV_DIAG_FIRST_GRAPHICS_STAGE, (int64_t)stage,
+                         (int64_t)job.sequence);
+    };
+    sssv_native::RunInstrumentedDrawStages(
+        on_stage,
+        [&mouse] { mouse->StartFrame(); },
+        [&gui] { gui->StartDraw(); },
+        [&interpreter] { interpreter->StartFrame(); },
+        [&interpreter, commands, &mtx_replacements] { interpreter->Run(commands, mtx_replacements); },
+        [&gui] { gui->EndDraw(); },
+        [&interpreter] { interpreter->EndFrame(); });
+    return true;
+}
+#endif
+
 int RenderJob(const SssvNativeGfxJob& job) {
     Ship::Context* context = Ship::Context::GetRawInstance();
     if (context == nullptr) {
@@ -150,8 +195,14 @@ int RenderJob(const SssvNativeGfxJob& job) {
                              (int64_t)job.sequence, (int64_t)job.word_count);
         }
     }
-    const bool frame_ready = window->DrawAndRunGraphicsCommands(
-        reinterpret_cast<Gfx*>(job.words), std::unordered_map<Mtx*, MtxF>{});
+    const bool frame_ready =
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        DrawFirstFrameInstrumented(window.get(), job, reinterpret_cast<Gfx*>(job.words),
+                                   std::unordered_map<Mtx*, MtxF>{});
+#else
+        window->DrawAndRunGraphicsCommands(
+            reinterpret_cast<Gfx*>(job.words), std::unordered_map<Mtx*, MtxF>{});
+#endif
     if (!frame_ready) {
         /* The list was not executed (or the frame was dropped by the backend).
            Do not report the task as consumed. */

@@ -29,6 +29,7 @@
    include <switch.h>. */
 #include <libultraship/libultraship.h>
 #include <ship/Context.h>
+#include <spdlog/spdlog.h>
 #include <fast/Fast3dWindow.h>
 #include <libultraship/controller/controldeck/ControlDeck.h>
 
@@ -73,10 +74,23 @@ extern "C" int sssv_native_lus_init(void) {
        destroys the staged subsystems during the normal shutdown path. */
     g_context = std::shared_ptr<Ship::Context>(raw, [](Ship::Context*) { Ship::Context::DestroyInstance(); });
 
-    if (!Step(SSSV_DIAG_LUS_LOG_ENTER, SSSV_DIAG_LUS_LOG_RETURN,
-              [raw] { return raw->InitLogging(); })) {
+    if (!Step(SSSV_DIAG_LUS_LOG_ENTER, SSSV_DIAG_LUS_LOG_RETURN, [raw] {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            /* Diagnostic artifact: the release logger defaults to warn.
+               Expose libultraship INFO milestones (deko3d renderer/uam
+               readiness and shader compile timings) on nxlink; production
+               builds keep the pinned default. */
+            return raw->InitLogging(spdlog::level::info, spdlog::level::info);
+#else
+            return raw->InitLogging();
+#endif
+        })) {
         return FailInit();
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    std::printf("SSSV_NATIVE_LUS_LOGGING level=info diagnostic=1\n");
+    std::fflush(stdout);
+#endif
 
     if (!Step(SSSV_DIAG_LUS_CONFIG_ENTER, SSSV_DIAG_LUS_CONFIG_RETURN,
               [raw] { return raw->InitConfiguration(); })) {

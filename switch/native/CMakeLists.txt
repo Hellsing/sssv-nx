@@ -565,6 +565,9 @@ target_compile_definitions(sssvnx-native PRIVATE
     SSSVNX_SSSV_PIN="${SSSVNX_SSSV_PIN}"
     SSSVNX_LUS_PIN="${SSSVNX_LUS_PIN}"
 )
+if(SSSVNX_NATIVE_DIAGNOSTIC)
+    target_compile_definitions(sssvnx-native PRIVATE SSSVNX_NATIVE_DIAGNOSTIC=1)
+endif()
 if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_EARLY_BOOT_DIAGNOSTIC=1)
 endif()

@@ -1110,3 +1110,79 @@ allowlist/production-save guard (`/switch/sssvnx-game/saves/
 sssv.n64.us.1.0.bin` stays untouched). Treat this as an explicit policy gap
 to close before M07 persistence work (RISKS R48), not as verified save
 persistence.
+
+### 11.10 Session 17 verified non-restarting close-app and delayed logs after first-draw stall (2026-12-14)
+
+**Run.** The unchanged reviewed `m04a-textfix-20261214` NRO
+(`04F3E6B3...18BFD`) was launched once as `m04a-textfix-20261214-2023-1` after
+non-restarting readiness (`ready --no-reboot --timeout 180`: `ok=true`,
+`canTransfer=true`, `state=netloader-ready`, reply `626f6f746e78`,
+`restartAuthorized=false`, input cleared, uptime 20,483 s). Args were
+`--seconds=60 --stall-seconds=30` plus the runner's single run ID,
+`--no-restore`, no input plan, no ROM/save transfer; on-card SHA matched.
+Host timeout 90,167.58 ms (`nxlink` exit 1, `timedOut=true`,
+`processLeaked=false`, `inputCleared=true`); no RESULT/`APP_EXIT`. Live output
+reached `SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x0F`, THREAD/SCHED
+markers, `SSSV_NATIVE_TRACE title_init/font_init` stages,
+`SSSV_NATIVE_TEXT language=2 messages=20`, `OVERLAY_FRAME return id=1`,
+`SSSV_NATIVE_GFX_TASK seq=1 ... packets=28`, then `PUMP call=2 enter` and the
+ImportTexture/deko3d default-template warnings, then stopped. No frame/title
+rendered is claimed.
+
+**Preflight evidence.** Auth 401/200; status FW 22.5.0 / Atmosphère 1.12.2 /
+sys-autopilot 1.6.0, battery 40 %, uptime 20,451 s (`auth-status.json`
+20:20:11Z) and 20,458 s (`status-before.json`); read-only screenshot
+`session17-preflight-202011-288307.jpg` 156,295 B SHA
+`804839F954E84DF92E0B4032B3085A1C02465D80BFF553288B169CF8FF141BE3`
+(`out/hil/runs/shot-20261214-202011-9zp0/`); lock absent/port 28771 free;
+metadata-only ROM hash under lock matched local `b125bf0d...ba473`/8,388,608;
+baseline logs matched session-16 hashes; newest crash/fatal mtime 1796973392
+(2026-12-11T07:16:32Z). `ready` at 20:20:43Z returned `ok=true`,
+`canTransfer=true`, `state=netloader-ready`, probe `626f6f746e78`,
+`restartAuthorized=false`, `inputCleared=true`, uptime 20,483 s, HOME->A
+navigation; all saved under `out/hil/evidence/session17-preflight/`. Run
+launched without `--ensure` re-probe.
+
+**Non-restarting close-app and delayed logs.** Runner capture and a pre-close
+lock-protected delayed read at 20:22:54Z returned HTTP 404 for both
+`/switch/sssvnx-game/native-diag.log` and `native-boot.log`
+(`delayed-read-attempts.txt` 741 B SHA
+`60829168E6657A68A5569D826D1F7D75B98263C45796760B8956FD8BD9D7117D`).
+The identified hung project NRO was closed via the verified owner-permitted
+non-restarting `close-app` (`recovery-20261214-202257-lftl`): discovery silent
+671 ms; two unavailable/`TransientError` frames; tap HOME; active frame
+`after-home-202259-325224.jpg` 164,707 B SHA
+`E4CED4D5130A7D241CC5FC3A96F4852B4C6A7EDBE2D26414964CD97F877C47E2`;
+tap X; dialog frame `close-dialog-202259-999728.jpg` 89,174 B SHA
+`9FFC47C0288AD8A016EDCAF93173A44F17592050E8F50E15D44A0BFA263D9656`;
+tap A; verified HOME frame `close-after-202300-993250.jpg` 156,921 B
+SHA `FA79050C40B854D351A83B5A014AD0559D3F720813C5C98F04A4561DC60F4A4F`;
+`state=closed`, `ok=true`, `method=close`, `restartAuthorized=false`,
+`inputCleared=true`, `canTransfer=false`, uptime 20,617 s, battery 40 %,
+charging true. A post-close delayed read under `hil.device_lock` at 20:23:04Z
+recovered both logs with exact BUILD/RUN: `native-diag.log` 3,148 B SHA
+`048C8ADBE54A118B76C8E1CA9ECB9BF2A3FDB3A5C1F09C957B0239F71991AC77`
+(54 records, ends `FIRST_GRAPHICS_DRAW_ENTER value=0 extra=56`) and
+`native-boot.log` 2,624 B SHA
+`BE623269ED78DAE935E7FEF62CD8A4C49E6313A1F00BBBE7978B1231BC342E89`
+(42 records, ends `MAIN_ENTER`). Preserve initial 404s and attempt log.
+
+**Final state.** Uptime chain continuous: 20,451 -> 20,458 -> 20,483 ->
+20,617 -> 20,721 s (`final-status.json`, battery 41 %, charging true,
+controllerAttached true virtual/HOME observation; not a physical-pad claim);
+lock absent, port 28771 free, nxlink gone; `final-crash_reports.json` /
+`final-fatal_reports.json` / `final-fatal_errors.json` no new report (newest
+mtime 1796973392 = 2026-12-11T07:16:32Z). Host-side post-run observation (lock absent, port 28771 free, nxlink gone) is saved in out/hil/evidence/session17-postrun/observation.json (481 B SHA BD58EB73A5463FC622CCFDB7CEA2A46F4AFD9A587D17B226F3F271DB6EDEC5E6). No restart, reboot, power cycle,
+GDB, netloader restore, or save/ROM transfer occurred; console left on HOME.
+No `reset all data` lines appeared (consistent with readable prior native
+EEPROM state/magic, inferred; HIL did not stat/read saves); R48 remains open.
+
+**Post-run candidate and next action.** Diagnostic-only TDD `563a55c` ->
+`92de3ef` added first-draw stage markers and LUS INFO logging; 19 host suites
+1,520/0, validator 21, HIL offline 71, self-check 31/31; new candidate
+`out/native/build-m04a-drawtrace` (`m04a-drawtrace-20261214`, NRO
+`591F161A...8072`, manifest `BD8B27D9...BCEB`) built/audited PASS, **NOT
+DEPLOYED**. Next: establish non-restarting readiness, then one bounded
+experiment of that candidate to localize the first-draw stall; no frame/title
+claim without hardware evidence. Full record: `m04a/startup-diagnostics.md`
+§20, `m04a/native-source-route.md` §24, `m04a/startup-isolation.md` §15.

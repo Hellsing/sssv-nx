@@ -335,21 +335,24 @@ monotonic; notes use `#<seq> NOTE <KEY>=<sanitized-value> tick=<n>`.
 | 44-45 | `FIRST_GFX_PUMP_ENTER/RETURN` | First `sssv_native_gfx_pump(2 ms)` call; missing RETURN = blocked inside pump (idle event/input or RenderJob). |
 | 46 | `FIRST_GAME_FRAME_RETURN` | First run_frame result (`value` 0/1). |
 | 47 | `FIRST_GFX_JOB_DEQUEUED` | Renderer owner received the first job; `value` = sequence, `extra` = words. |
-| 48 | `FIRST_GRAPHICS_DRAW_ENTER` | About to call `window->DrawAndRunGraphicsCommands(...)`; actual queue submit/present occurs inside this call. |
-| 49 | `FIRST_GRAPHICS_REJECT` | First RenderJob early rejection: `1=no-context`, `2=no-window`, `3=frame-not-ready`. |
-| 50 | `FIRST_GRAPHICS_DRAW_FAILED` | `DrawAndRunGraphicsCommands` returned false (dropped/not executed); `value` = sequence. |
-| 51 | `FIRST_GRAPHICS_PRESENT` | `DrawAndRunGraphicsCommands` returned true, i.e. `Interpreter::EndFrame()` → deko3d `dkQueueSubmitCommands` + `dkQueuePresentImage` + `dkQueueFlush` executed; `value` = game frame count (1), `extra` = sequence. This is a real present operation, not merely translation/submission. |
-| 52 | `PRECHECK` | Pre-shutdown verdict enum (0 FAIL, 1 PASS, 2 PLATFORM_ONLY); note `PRECHECK_REASON`. |
-| 53 | `SHUTDOWN_ENTER` | Producer/renderer shutdown begins (gfx abort, scheduler, threads, LUS). |
-| 54-55 | `LUS_SHUTDOWN_ENTER/RETURN` | Context/renderer/logger teardown; missing RETURN = teardown hang. |
-| 56 | `VERDICT` | Final verdict enum recorded after all fallible diagnostic writes (last diagnostic record before result output); if this write fails, `diag_failed` becomes true and the printed verdict is FAIL. |
-| 57 | `SHUTDOWN_RETURN` | All fault-prone teardown/verdict diagnostic recording completed before final `RESULT` output; platform logging close follows with no diagnostic writes. |
+| 48 | `FIRST_GRAPHICS_DRAW_ENTER` | About to call `window->DrawAndRunGraphicsCommands(...)` (diagnostic builds call the project-owned six-stage mirror instead); actual queue submit/present occurs inside this call. |
+| 49 | `FIRST_GRAPHICS_STAGE` | Diagnostic-build first-draw stage mirror marker: `value` = `DrawStage` enum 0..11 (`mouse_start_enter`, `mouse_start_return`, `gui_start_enter`, `gui_start_return`, `interp_start_enter`, `interp_start_return`, `interp_run_enter`, `interp_run_return`, `gui_end_enter`, `gui_end_return`, `interp_end_enter`, `interp_end_return`; one-shot first draw only), `extra` = job sequence. |
+| 50 | `FIRST_GRAPHICS_REJECT` | First RenderJob early rejection: `1=no-context`, `2=no-window`, `3=frame-not-ready`. |
+| 51 | `FIRST_GRAPHICS_DRAW_FAILED` | `DrawAndRunGraphicsCommands` returned false (dropped/not executed); `value` = sequence. |
+| 52 | `FIRST_GRAPHICS_PRESENT` | `DrawAndRunGraphicsCommands` returned true, i.e. `Interpreter::EndFrame()` → deko3d `dkQueueSubmitCommands` + `dkQueuePresentImage` + `dkQueueFlush` executed; `value` = game frame count (1), `extra` = sequence. This is a real present operation, not merely translation/submission. |
+| 53 | `PRECHECK` | Pre-shutdown verdict enum (0 FAIL, 1 PASS, 2 PLATFORM_ONLY); note `PRECHECK_REASON`. |
+| 54 | `SHUTDOWN_ENTER` | Producer/renderer shutdown begins (gfx abort, scheduler, threads, LUS). |
+| 55-56 | `LUS_SHUTDOWN_ENTER/RETURN` | Context/renderer/logger teardown; missing RETURN = teardown hang. |
+| 57 | `VERDICT` | Final verdict enum recorded after all fallible diagnostic writes (last diagnostic record before result output); if this write fails, `diag_failed` becomes true and the printed verdict is FAIL. |
+| 58 | `SHUTDOWN_RETURN` | All fault-prone teardown/verdict diagnostic recording completed before final `RESULT` output; platform logging close follows with no diagnostic writes. |
 | — | `VERDICT_NAME`, `FIRST_FAILURE`, `ARGV0`, `RUN_ID`, `ROM_PATH`, `APPLET_TYPE`, `OP_MODE`, `ROM_PROBLEM`, `EXIT_PATH` | Bounded notes for operator classification. |
 
 If the log stops after `LUS_WINDOW_ENTER`/`LUS_AUDIO_ENTER` etc., the last
 RETURN/ENTER identifies the phase; deeper subdivision inside libultraship
 (`Fast3dWindow::Init`, deko3d `Impl::Init`, `ShaderCompiler`) was not added
-because the pinned checkout must stay clean. `APPLET_TYPE` must be `0`
+because the pinned checkout must stay clean. Diagnostic builds since session
+17 mirror the six public `DrawAndRunGraphicsCommands` stages in project code
+(`FIRST_GRAPHICS_STAGE` / `SSSV_NATIVE_GFX_STAGE`) without editing the pin. `APPLET_TYPE` must be `0`
 (Application); `OP_MODE` 0 handheld / 1 docked.
 
 ---
@@ -871,6 +874,27 @@ identified hung project NRO on the approved non-restarting path, close it with
 the verified `close-app` flow (never restart), then re-read the exact approved
 paths under `hil.device_lock`; preserve every earlier 404 attempt and do not
 infer save contents or foreground from `0xe0ce`.
+
+### An opaque renderer call needs a project-owned diagnostic mirror, not pin edits
+
+**Context:** session 17's hardware run completed the title/overlay-1 path and
+handed off the first F3DEX task, then stopped inside
+`Fast3dWindow::DrawAndRunGraphicsCommands` after the live `ImportTexture` and
+deko3d default-template warnings; `FIRST_GRAPHICS_DRAW_ENTER` was the last
+durable record and no `FIRST_GRAPHICS_PRESENT` followed. Release libultraship
+logging defaults to `warn`, hiding pinned `SPDLOG_INFO` shader-compiler
+milestones, and the six stages inside that call had no boundaries.
+**Root cause:** the pinned method ran mouse setup, ImGui StartDraw,
+Interpreter::StartFrame, Interpreter::Run, ImGui EndDraw and
+Interpreter::EndFrame in one function, while the diagnostic artifact inherited
+a warn-only logger and had no stage markers. **Pattern:** when a hang is
+bounded to one pinned library call, do not edit the pinned checkout; add a
+diagnostic-only project-owned mirror that calls the same public operations in
+the exact pinned order and records bounded one-shot entry/return markers, and
+raise the logger to the minimum level that exposes the library's existing
+milestones. Keep the production call path untouched and host-test the stage
+order/names. **Signal:** live output ends after a warning inside a library
+callback with no present marker and no crash report.
 
 ---
 
@@ -2370,3 +2394,395 @@ no ROM/save transfer, legacy save untouched. Next action is one bounded run of
 readiness (fresh-context review NON-BLOCKING; R47/R48/R49 recorded); final
 console state is HOME with Sphaira not yet restored (netloader restoration
 NOT PERFORMED).
+
+### 20. Session 17 hardware run - language-text fix validated through title init and first F3DEX task; blocker localized inside first draw; diagnostic stage/logging candidate built (2026-12-14)
+
+**Result.** One bounded run of the unchanged reviewed candidate
+`out/native/build-m04a-textfix` (`m04a-textfix-20261214`, NRO
+`04F3E6B3A2640093B39BC52E31520D1AED4EDE0FE0F98EF876AE1DC517F18BFD`,
+12,345,400 B; ELF `EC17CFDB...E884D`; map `400EFC19...9A583`; manifest
+`57A4BDA2...AAA50`) was made as `m04a-textfix-20261214-2023-1` after
+read-only preflight and positive non-restarting readiness. The run
+**hardware-validated the session-16 language-text endian fix**: all
+overlay-1/title-init/font/lang markers completed, including
+`SSSV_NATIVE_TEXT language=2 messages=20`, `title_init done/return`,
+`overlay1_frame done`, and **`SSSV_NATIVE_OVERLAY_FRAME return id=1`**. The
+main pump returned `first_rc=0`, accepted/translated the first genuine
+graphics task (`SSSV_NATIVE_GFX ucode=f3dex bytes=208 flags=0x63`,
+`GFX_TASK seq=1 microcode=f3dex bytes=208 packets=28 used_words=98
+sprite_draws=0 sprite_rects=0 arena_peak=98`), and entered the first
+`DrawAndRunGraphicsCommands` from pump call=2. Inside that call the live log
+showed two warnings and then stopped: `ImportTexture: null texture address for
+tile 0 (both TMEM slots empty)` from `Interpreter::Run`, then `deko3d:
+shaders/deko3d/default.shader.glsl not in the archives, using the built-in
+template` from `GfxRenderingAPIDeko3d` shader creation (`BuildShader` ->
+`LoadTemplate` inside the `LookupOrCreateShaderProgram` path). No
+`PUMP call=2 rc`, `FIRST_GRAPHICS_PRESENT`, 10 s `SSSV_NATIVE_PROGRESS`,
+`RESULT`, or `APP_EXIT` followed; nxlink timed out at 90,167.58 ms (exit 1,
+`timedOut=true`, `processLeaked=false`, `inputCleared=true`,
+`failureCategory=timeout`, `resultLine=null`). No new crash/fatal report was
+created (newest mtime 1796973392 = 2026-12-11T07:16:32Z). The exact blocker
+is inside the first draw before presentation: prism template processing, the
+unbounded `ShaderCompiler::Get` wait for the single uam worker
+(`uam::init(true)`/`uam::compile`), and later draw/EndDraw/EndFrame/present
+cannot be distinguished with this artifact because release libultraship
+logging is `warn` and there were no stage markers inside the call. No
+frame/title rendered is claimed; the first task had `sprite_draws=0`, so
+Sprite2D on-console execution remains unobserved.
+
+**Preflight and reconciliation.** Starting HEAD
+`77c9d18acf83710c256b825e9ea735da4e4438fd` clean; pins clean
+(`mkst/sssv` `1ed404c...09e3`, `libultraship-nx` `90af8e5...a4bc`,
+Shipwright reference `ac8b23a...80ac`); reviewed candidate hashes matched
+manifest exactly and frozen artifacts were unchanged. Host gates before run:
+18 native suites 1,515/0, `rom_identity_test` 11/0, validator 21 OK, HIL
+offline 71 OK, self-check 31/31 PASS. Preflight auth 401/200; status FW
+22.5.0 / Atmosphère 1.12.2 / sys-autopilot 1.6.0, battery 40 %, charging
+false (true at ready), uptime 20,451 s (`auth-status.json` 20:20:11Z) and
+20,458 s (`status-before.json`); device lock absent, port 28771 free.
+Read-only preflight screenshot `session17-preflight-202011-288307.jpg`
+(156,295 B SHA `804839F954E84DF92E0B4032B3085A1C02465D80BFF553288B169CF8FF141BE3`;
+`out/hil/runs/shot-20261214-202011-9zp0/`). Metadata-only ROM hash under
+exclusive lock matched local `/switch/sssvnx-game/rom.z64` SHA-256
+`b125bf0d761547ba878e44ef83f9e1ec3f400da7c46cf9a404b6caee6f9ba473`,
+size 8,388,608; baseline logs matched session-16 hashes (`native-diag.log`
+3,029 B `1D40D87A...AB4C`, `native-boot.log` 2,628 B `E07AB92E...5CA9`);
+newest crash/fatal mtime 1796973392. `ready --no-reboot --timeout 180` at
+20:20:43Z returned `ok=true`, `canTransfer=true`,
+`state=netloader-ready`, probe reply `626f6f746e78`,
+`restartAuthorized=false`, `inputCleared=true`, uptime 20,483 s, navigation
+HOME->A; saved in `out/hil/evidence/session17-preflight/` (`ready.json` 1,703
+B `39653102...CC0298`, `auth-status.json` 271 B `2C57403E...DF5B88A`,
+`status-before.json` 271 B `2E82EE1A...F3CDC21`,
+`preflight-screenshot.json` 2,132 B `B378D3B0...B0FD0C83`,
+`rom-and-baseline.json` 8,020 B `D42CE4F7...D05518224`,
+`nxlink-run-output.json` 4,203 B `A44F1358...B96526B696`). The single run
+launched without re-probe/`--ensure`.
+
+**Hardware run and raw live output.** Run `m04a-textfix-20261214-2023-1`,
+remote `/switch/sssvnx-game/sssvnx-native-textfix.nro`, args
+`--seconds=60 --stall-seconds=30 --run-id=m04a-textfix-20261214-2023-1`
+(run ID once), timeout 90 s, `--no-restore`, no input plan, no ROM/save
+transfer; on-card HTTP hash matched local; started 20:21:10Z, completed
+20:22:41Z; elapsed 90,167.58 ms. `nxlink.stdout.log` 3,621 B SHA
+`2998322D589AAFBEF65F9124472AFAB8BE30BFD2DC128BE6893CCFC4A380A1F6`;
+`nxlink.stderr.log` 0 B SHA `E3B0...B855`; `result.json` 4,078 B SHA
+`3033DDE5160B761FA700959D652CDF0E7011F801BE035F88634E1734EB233317`.
+Full live output:
+```text
+Sending /switch/sssvnx-game/sssvnx-native-textfix.nro, 12345400 bytes
+5677818 sent (45.99%), 484 blocks
+starting server
+server active ...
+SSSV_NATIVE_BOOT route=native-source build=m04a-textfix-20261214
+SSSV_NATIVE_PINS sssv=1ed404c386dba09450502b96b631643e343b09e3 lus=90af8e5d52e0999048d5a24256c2d242e5a3a4bc
+SSSV_NATIVE_LIMITS rom=sdmc:/switch/sssvnx-game/rom.z64 assets=sdmc:/switch/sssv/data
+SSSV_NATIVE_LOGGING status=connected socket_rc=0x00000000 nxlink_fd=3 errno=0 auto_sleep_rc=0x00000000
+SSSV_NATIVE_DIAG status=ok path=/switch/sssvnx-game/native-diag.log
+SSSV_NATIVE_DIAG_BACKEND open_rc=0x00000000 first_failure_rc=0x00000000 first_failure_op=0
+RUN_ID=m04a-textfix-20261214-2023-1
+SSSV_NATIVE_ENGINE libultraship=on
+[2026-12-14 21:21:19.467] [C:/Users/laris/OneDrive/Dokumente/sssv-native/libultraship-nx/src/ship/Context.cpp:289] [warning] Failed to add SDL game controller mappings from "./gamecontrollerdb.txt" (Invalid RWops)
+SSSV_NATIVE_ENGINE context=ready backend=deko3d
+SSSV_NATIVE_GAME linked=yes
+SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x0F
+SSSV_NATIVE_ROM loaded bytes=8388608 name=Silicon Valley country=E crc=BFE23884/EF48EAAF
+SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native: sdmc:/switch/sssvnx-game/rom.z64
+SSSV_NATIVE_LIBULTRA osInitialize
+SSSV_NATIVE_THREAD create id=1 prio=0x39
+SSSV_NATIVE_THREAD start id=1
+SSSV_NATIVE_THREAD create id=6 prio=0x39
+HOLD_START=m04a-textfix-20261214-2023-1
+SSSV_NATIVE_THREAD create id=7 prio=0x3a
+SSSV_NATIVE_THREAD start id=6
+SSSV_NATIVE_THREAD start id=7
+SSSV_NATIVE_ROM_HEADER offset=0x20 bytes=32 name=Silicon Valley       country=E region=US
+SSSV_NATIVE_THREAD setprio=0x3b
+SSSV_NATIVE_SCHED retrace=enter
+SSSV_NATIVE_SCHED worker=enter
+SSSV_NATIVE_SCHED retrace=first clients=0
+SSSV_NATIVE_SCHED threads=started prio=0x38
+SSSV_NATIVE_LIBULTRA osCreateScheduler cmdq=8 retrace=16.666ms
+SSSV_NATIVE audio=disabled reason=n07-deferred
+SSSV_NATIVE_SCHED client=0 clients=1
+SSSV_NATIVE_THREAD create id=9 prio=0x39
+SSSV_NATIVE_THREAD start id=9
+SSSV_NATIVE_PUMP idle=1 enter
+SSSV_NATIVE_OVERLAY load=1 state=linked entry=1
+SSSV_NATIVE overlay=1 linked=native
+SSSV_NATIVE_OVERLAY_FRAME enter id=1
+SSSV_NATIVE_TRACE overlay1_frame enter
+SSSV_NATIVE_TRACE overlay1_frame pre_title
+SSSV_NATIVE_TRACE title_init enter
+SSSV_NATIVE_TRACE title_init font_enter
+SSSV_NATIVE_TRACE font_init dma_enter
+SSSV_NATIVE_TRACE font_init dma_done
+SSSV_NATIVE_TRACE font_init rnc_rc=0
+SSSV_NATIVE_TRACE title_init font_done
+SSSV_NATIVE_TRACE title_init images_done
+SSSV_NATIVE_TEXT language=2 messages=20
+SSSV_NATIVE_TRACE title_init lang_done
+SSSV_NATIVE_TRACE title_init copy_enter
+SSSV_NATIVE_TRACE title_init done
+SSSV_NATIVE_TRACE title_init return
+SSSV_NATIVE_TRACE overlay1_frame done
+SSSV_NATIVE_OVERLAY_FRAME return id=1
+SSSV_NATIVE_GFX ucode=f3dex bytes=208 flags=0x63
+SSSV_NATIVE_GFX_TASK seq=1 microcode=f3dex bytes=208 packets=28 used_words=98 sprite_draws=0 sprite_rects=0 arena_peak=98
+SSSV_NATIVE_PUMP idle=1 events_done
+SSSV_NATIVE_PUMP idle=1 input_done
+SSSV_NATIVE_PUMP idle=1 return
+SSSV_NATIVE_PUMP first_rc=0
+SSSV_NATIVE_PUMP call=2 enter
+[2026-12-14 21:21:20.245] [C:/Users/laris/OneDrive/Dokumente/sssv-native/libultraship-nx/src/fast/interpreter.cpp:1284] [warning] ImportTexture: null texture address for tile 0 (both TMEM slots empty)
+[2026-12-14 21:21:20.245] [C:/Users/laris/OneDrive/Dokumente/sssv-native/libultraship-nx/src/fast/backends/gfx_deko3d.cpp:1517] [warning] deko3d: shaders/deko3d/default.shader.glsl not in the archives, using the built-in template
+```
+`ImportTexture: null texture address for tile 0` is emitted when a texture
+import sees no loaded TMEM address; the first task is small (28 packets,
+sprite_draws=0) and the known `D_801582C0` combiner uses
+`G_CC_MODULATEIDECALA_PRIM` with `gsSPTexture(..., G_OFF)`, so a null
+texture address is plausible and the importer returns without aborting.
+The deko3d template warning is the built-in shader fallback when
+`shaders/deko3d/default.shader.glsl` is not in the resource archives; it is
+logged inside `LoadTemplate` during shader program creation. Neither warning
+is a fatal error; the hang occurs after them inside `DrawAndRunGraphicsCommands`.
+
+**Raw diagnostic traces.** Runner capture returned HTTP 404 for both
+`native-diag.log` and `native-boot.log`. Pre-close delayed read under lock at
+20:22:54Z also returned 404 (`delayed-read-attempts.txt` 741 B SHA
+`60829168E6657A68A5569D826D1F7D75B98263C45796760B8956FD8BD9D7117D`).
+After verified non-restarting `close-app`, a delayed read at 20:23:04Z
+recovered both fresh files with exact BUILD/RUN:
+`native-diag.log` 3,148 B SHA
+`048C8ADBE54A118B76C8E1CA9ECB9BF2A3FDB3A5C1F09C957B0239F71991AC77`
+(54 records `#0..#53`, ends `#53 FIRST_GRAPHICS_DRAW_ENTER value=0 extra=56
+tick=394534745644`; `#52 FIRST_GFX_JOB_DEQUEUED` tick 394534622113, delta
+123,531 ticks = 6.43 ms at 19.2 MHz; #49->#50 first pump span 1,962,823 ticks
+= 102.2 ms; #48->#51 = 2,142,203 ticks = 111.6 ms) and `native-boot.log`
+2,624 B SHA
+`BE623269ED78DAE935E7FEF62CD8A4C49E6313A1F00BBBE7978B1231BC342E89`
+(42 records `#0..#41`, ends `MAIN_ENTER`). Full traces are preserved in
+`out/hil/runs/m04a-textfix-20261214-2023-1/` and in the session-17 handoff.
+```text
+SSSV-DIAG v1
+BUILD=m04a-textfix-20261214
+RUN=m04a-textfix-20261214-2023-1
+PATH=/switch/sssvnx-game/native-diag.log
+#0 PREMAIN value=0 extra=0 tick=394516409788
+#1 MAIN_ENTER value=0 extra=0 tick=394516805651
+#2 NOTE ARGV0=sdmc:/switch/sssvnx-game/sssvnx-native-textfix.nro tick=394516905563
+#3 RUN_STATE_RESET_ENTER value=0 extra=0 tick=394517003078
+#4 RUN_STATE_RESET_RETURN value=0 extra=0 tick=394517108579
+#5 NOTE RUN_ID=m04a-textfix-20261214-2023-1 tick=394517206098
+#6 NOTE ROM_PATH=sdmc:/switch/sssvnx-game/rom.z64 tick=394517312292
+#7 ROM_PATH_SET value=0 extra=0 tick=394517409935
+#8 GFX_JOB_INIT_ENTER value=0 extra=0 tick=394517509396
+#9 GFX_JOB_INIT_RETURN value=0 extra=0 tick=394517613422
+#10 PLATFORM_INIT_ENTER value=0 extra=0 tick=394517712256
+#11 AUTO_SLEEP_ENTER value=0 extra=0 tick=394517811458
+#12 AUTO_SLEEP_RETURN value=0 extra=0 tick=394517921345
+#13 SOCKET_INIT_ENTER value=0 extra=0 tick=394518019628
+#14 SOCKET_INIT_RETURN value=0 extra=0 tick=394518219396
+#15 NXLINK_CONNECT_ENTER value=0 extra=0 tick=394518319075
+#16 NXLINK_CONNECT_RETURN value=3 extra=0 tick=394518475976
+#17 PLATFORM_INIT_RETURN value=0 extra=0 tick=394518588778
+#18 NOTE APPLET_TYPE=0 tick=394518688645
+#19 NOTE OP_MODE=0 tick=394518786887
+#20 LUS_INIT_ENTER value=0 extra=0 tick=394518908368
+#21 LUS_CONTEXT_RETURN value=1 extra=0 tick=394519007445
+#22 LUS_LOG_ENTER value=0 extra=0 tick=394519114153
+#23 LUS_LOG_RETURN value=1 extra=0 tick=394519373057
+#24 LUS_CONFIG_ENTER value=0 extra=0 tick=394519493027
+#25 LUS_CONFIG_RETURN value=1 extra=0 tick=394519779024
+#26 LUS_CVARS_ENTER value=0 extra=0 tick=394519878692
+#27 LUS_CVARS_RETURN value=1 extra=0 tick=394520180552
+#28 LUS_CONTROLDECK_ENTER value=0 extra=0 tick=394520291472
+#29 LUS_CONTROLDECK_RETURN value=1 extra=0 tick=394520429917
+#30 LUS_RESOURCE_ENTER value=0 extra=0 tick=394520537593
+#31 LUS_RESOURCE_RETURN value=1 extra=0 tick=394521502939
+#32 LUS_CONSOLE_ENTER value=0 extra=0 tick=394521630876
+#33 LUS_CONSOLE_RETURN value=1 extra=0 tick=394521730074
+#34 LUS_WINDOW_ENTER value=0 extra=0 tick=394521831936
+#35 LUS_WINDOW_RETURN value=1 extra=0 tick=394524814803
+#36 LUS_AUDIO_ENTER value=0 extra=0 tick=394524921733
+#37 LUS_AUDIO_RETURN value=1 extra=0 tick=394525647690
+#38 LUS_EVENTS_ENTER value=0 extra=0 tick=394525744583
+#39 LUS_EVENTS_RETURN value=1 extra=0 tick=394525848608
+#40 LUS_INIT_RETURN value=0 extra=0 tick=394525970496
+#41 GAME_BOOT_ENTER value=0 extra=0 tick=394526069533
+#42 GAME_ROM_ENTER value=0 extra=0 tick=394529401662
+#43 GAME_ROM_RETURN value=0 extra=0 tick=394531763084
+#44 NOTE ROM_PROBLEM=ok tick=394531850015
+#45 GAME_ENTRY_ENTER value=0 extra=0 tick=394531945864
+#46 GAME_ENTRY_RETURN value=0 extra=0 tick=394532040817
+#47 GAME_BOOT_RETURN value=0 extra=0 tick=394532125698
+#48 FIRST_GAME_FRAME_ENTER value=0 extra=0 tick=394532235643
+#49 FIRST_GFX_PUMP_ENTER value=0 extra=0 tick=394532322173
+#50 FIRST_GFX_PUMP_RETURN value=0 extra=0 tick=394534284996
+#51 FIRST_GAME_FRAME_RETURN value=0 extra=0 tick=394534377846
+#52 FIRST_GFX_JOB_DEQUEUED value=0 extra=56 tick=394534622113
+#53 FIRST_GRAPHICS_DRAW_ENTER value=0 extra=56 tick=394534745644
+```
+```text
+SSSV-BOOT-DIAG v1
+BUILD=m04a-textfix-20261214
+RUN=m04a-textfix-20261214-2023-1
+PATH=/switch/sssvnx-game/native-boot.log
+#0 APPINIT_ENTER value=0 extra=0 tick=394506425641 buffered=1
+#1 SM_INIT_ENTER value=0 extra=0 tick=394506425643 buffered=1
+#2 SM_INIT_RETURN value=0 extra=0 tick=394506427289 buffered=1
+#3 HOSVERSION_DISCOVERY_SKIPPED value=1443072 extra=0 tick=394506427293 buffered=1
+#4 EARLY_FS_INIT_ENTER value=0 extra=0 tick=394506427294 buffered=1
+#5 EARLY_FS_INIT_RETURN value=0 extra=0 tick=394506437986 buffered=1
+#6 BOOT_SINK_OPEN_RETURN value=0 extra=0 tick=394508199997
+#7 EARLY_TRACE_READY value=0 extra=0 tick=394508306168
+#8 APPLET_INIT_ENTER value=0 extra=0 tick=394508401966
+#9 APPLET_INIT_RETURN value=0 extra=0 tick=394510755374
+#10 HID_INIT_ENTER value=0 extra=0 tick=394510871079
+#11 HID_INIT_RETURN value=0 extra=0 tick=394510983514
+#12 TIME_INIT_ENTER value=0 extra=0 tick=394511081252
+#13 TIME_INIT_RETURN value=0 extra=0 tick=394511222319
+#14 LIBNX_TIME_INIT_ENTER value=0 extra=0 tick=394511327559
+#15 LIBNX_TIME_INIT_RETURN value=0 extra=0 tick=394511442008
+#16 NORMAL_FS_INIT_ENTER value=0 extra=0 tick=394511543013
+#17 NORMAL_FS_INIT_RETURN value=0 extra=0 tick=394511652442
+#18 NORMAL_FS_INIT_ALREADY_OWNED value=1 extra=0 tick=394511749967
+#19 EARLY_FS_REF_RELEASE_ENTER value=0 extra=0 tick=394511858607
+#20 EARLY_FS_REF_RELEASE_RETURN value=0 extra=0 tick=394511959528
+#21 SD_MOUNT_ENTER value=0 extra=0 tick=394512072553
+#22 SD_MOUNT_RETURN value=0 extra=0 tick=394512183167
+#23 CWD_INIT_ENTER value=0 extra=0 tick=394512286789
+#24 CWD_INIT_RETURN value=0 extra=0 tick=394512472307
+#25 DEFAULT_WINDOW_ENTER value=0 extra=0 tick=394512578648
+#26 DEFAULT_WINDOW_RETURN value=0 extra=0 tick=394514724812
+#27 USER_APP_INIT_ENTER value=0 extra=0 tick=394514856714
+#28 DIAG_FS_OPEN_ENTER value=0 extra=0 tick=394514955040
+#29 DIAG_FS_OPEN_RETURN value=0 extra=0 tick=394515065430
+#30 DIAG_FILE_DELETE_ENTER value=0 extra=0 tick=394515165718
+#31 DIAG_FILE_DELETE_RETURN value=0 extra=0 tick=394515370194
+#32 DIAG_FILE_CREATE_ENTER value=0 extra=0 tick=394515468002
+#33 DIAG_FILE_CREATE_RETURN value=0 extra=0 tick=394515609456
+#34 DIAG_FILE_OPEN_ENTER value=6 extra=0 tick=394515716894
+#35 DIAG_FILE_OPEN_RETURN value=0 extra=0 tick=394515818486
+#36 DIAG_HEADER_WRITE_ENTER value=0 extra=115 tick=394515928822
+#37 DIAG_HEADER_WRITE_RETURN value=0 extra=115 tick=394516202116
+#38 DIAG_BACKEND_READY value=0 extra=0 tick=394516310038
+#39 USER_APP_INIT_RETURN value=0 extra=0 tick=394516517181
+#40 APPINIT_RETURN value=0 extra=0 tick=394516614478
+#41 MAIN_ENTER value=0 extra=0 tick=394516711463
+```
+
+**Non-restarting close-app and final state.** The identified hung project
+NRO was closed with the verified owner-permitted non-restarting `close-app`
+path (`recovery-20261214-202257-lftl`; result 2,171 B SHA
+`835E5EBBFAAE6CBBEB54AD48EC52A84E24B1C483AFEA57F4202F636179C43DC2`):
+discovery silent 671 ms; two unavailable/`TransientError` frames at 726/1,159
+ms; tap HOME at 1,159 ms; active frame `after-home-202259-325224.jpg`
+164,707 B SHA `E4CED4D5130A7D241CC5FC3A96F4852B4C6A7EDBE2D26414964CD97F877C47E2`;
+tap X; dialog frame `close-dialog-202259-999728.jpg` 89,174 B SHA
+`9FFC47C0288AD8A016EDCAF93173A44F17592050E8F50E15D44A0BFA263D9656`;
+tap A; verified HOME frame `close-after-202300-993250.jpg` 156,921 B
+SHA `FA79050C40B854D351A83B5A014AD0559D3F720813C5C98F04A4561DC60F4A4F`;
+`state=closed`, `ok=true`, `method=close`, `restartAuthorized=false`,
+`inputCleared=true`, `canTransfer=false`, `lastTransportError=TransientError`,
+uptime 20,617 s, battery 40 %, charging true. `close-app-output.json` in the
+run directory is 2,173 B SHA
+`6878525D4652D446E2FAC88DA13EBFC1557AA6D14EB0277F4B593A57AFEE2D71`.
+Final read-only snapshot `final-status.json` recorded uptime **20,721 s**
+continuous, battery 41 %, charging true, controllerAttached true (virtual/HOME
+observation), FW 22.5.0/AMS 1.12.2/sys-autopilot 1.6.0; lock absent, port
+28771 free, nxlink gone (host-side post-run observation
+`out/hil/evidence/session17-postrun/observation.json` 481 B SHA
+`BD58EB73A5463FC622CCFDB7CEA2A46F4AFD9A587D17B226F3F271DB6EDEC5E6`);
+`final-crash_reports.json` (6,205 B SHA
+`A04A4F4CDC23098811E31CD11DBD3172A5E8413BE96BEDBA67BA3047D5AB0398`),
+`final-fatal_reports.json` (261 B) and `final-fatal_errors.json` (60 B, empty
+entries) show no new report (newest mtime 1796973392 = 2026-12-11T07:16:32Z).
+Uptime chain continuous: 20,451 ->
+20,458 -> 20,483 -> 20,617 -> 20,721 s; **no restart, no ROM/save transfer,
+legacy save untouched**. Console left on HOME; Sphaira/netloader restoration
+was NOT PERFORMED (`--no-restore`). No `reset all data` lines appeared,
+consistent with readable prior native EEPROM state/magic (inferred; HIL did
+not stat/read saves; R48 remains open).
+
+**Post-run diagnostic instrumentation (TDD, production path unchanged).**
+Because the exact stall is inside the one-call pinned draw path and release
+LUS logging hid deko3d INFO milestones, session 17 added project-owned
+diagnostic-only instrumentation:
+- `switch/native/tests/startup_diag_test.cpp` expects the 59th checkpoint
+  `FIRST_GRAPHICS_STAGE`; new `switch/native/tests/gfx_draw_stages_test.cpp`
+  pins the 12 stage names and exact enter/return ordering. RED commit
+  `563a55c`: `startup_diag_test` runs `RESULT: FAIL checks=91 failures=2`
+  (`checkpoint enum count is 59` and ordered-name check), and
+  `gfx_draw_stages_test` compile fails `C1083` missing
+  `../src/gfx_draw_stages.h` (logs `out/native/tests/startup_diag_test.red.log`
+  / `.red-run.log`, `gfx_draw_stages_test.red.log`).
+- GREEN commit `92de3ef`: new header-only `switch/native/src/gfx_draw_stages.h`
+  mirrors the pinned public order (mouse `StartFrame`, `Gui::StartDraw`,
+  `Interpreter::StartFrame`, `Interpreter::Run`, `Gui::EndDraw`,
+  `Interpreter::EndFrame`) with a trace callback on every stage entry/return.
+  Diagnostic builds (`SSSVNX_NATIVE_DIAGNOSTIC=1`, now defined by
+  `switch/native/CMakeLists.txt` when the option is ON) call this mirror in
+  `gfx_submit.cpp` instead of `Fast3dWindow::DrawAndRunGraphicsCommands` and
+  emit one-shot stdout lines `SSSV_NATIVE_GFX_STAGE <name>` plus durable
+  `FIRST_GRAPHICS_STAGE value=<stage 0..11> extra=<job sequence>` records for
+  the first draw only (12 stdout lines + 12 diag records; no per-frame logging after the first draw).
+  Production builds still call the pinned method directly.
+- `lus_platform.cpp` diagnostic builds call
+  `Context::InitLogging(spdlog::level::info, spdlog::level::info)` instead of
+  the pinned release default `warn` and print
+  `SSSV_NATIVE_LUS_LOGGING level=info diagnostic=1`, exposing the already
+  compiled pinned deko3d INFO lines (`deko3d: renderer initialized`,
+  `deko3d: uam ready`, `deko3d: compiled vertex/fragment shader in ... ms`).
+  Production builds keep the pinned default.
+- Host final: 19 native suites **1,520 checks / 0 failures** (adds
+  `gfx_draw_stages_test` 5; `startup_diag_test` 91/0),
+  `rom_identity_test` 11/0, validator 21 OK, HIL offline 71 OK, self-check
+  31/31 PASS.
+New candidate **built/audited but NOT DEPLOYED**:
+`out/native/build-m04a-drawtrace`, build `m04a-drawtrace-20261214`, source
+commits `563a55c` + `92de3ef` on base `77c9d18`; build log 190,497,127 B SHA
+`6C41017A84DB04BF5737509D23161F3B12A1901127CF76329AB81D244BED1B0F`.
+Artifacts: NRO
+`591F161A9F3139B05796B31913C5413A014CDF590F23C6504EFA27CB8F248072`
+12,345,400 B; ELF
+`A3E540CED176C9E30063E29372B60B13AF23FFF417B9FD82758584CB749E36D3`
+27,556,368 B; map
+`D56CB0E0636402E7549623988FC520DD149B2139DFE7EF48EE9CB1F419EBEB5D`
+14,750,172 B; NACP `A319F8C6...B378` 16,384 B; manifest
+`BD8B27D9B62CA774DC8D60784120FD55C95D9292ACA9F5450CB8D20513B4BCEB`
+8,564 B. `audit_artifact.py --profile full-native --expect-build-id
+m04a-drawtrace-20261214` PASS errors=0 (`nro_bytes=12345400 mapped=0xf7b000
+rela=74 relr_entries=805 relr_targets=30903`); `audit_link.py --phase native`
+PASS bytes=14,585,325; `nm -u` 0; disassembly of `sssv_native_lus_init`
+(`0x23e90`) shows `InitLogging(spdlog::level::level_enum,
+spdlog::level::level_enum)` at `0x24054` with `w1=w2=2` (info) and the
+`SSSV_NATIVE_LUS_LOGGING` puts; NRO/ELF strings contain the stage names and
+diagnostic log line. A production-configuration regression check build
+(`out/native/build-m04a-drawtrace-prodcheck`, `m04a-drawtrace-prodcheck-20261214`,
+`SSSVNX_NATIVE_DIAGNOSTIC=OFF`) compiled, linked and passed `AUDIT phase=native
+result=PASS` (`NRO 642B25C4...BFA3`, no `SSSV_NATIVE_LUS_LOGGING`/
+`SSSV_NATIVE_GFX_STAGE` marker strings) and is not deployed/frozen. **No second
+hardware launch in session 17.** N08 remains
+**OPEN**; R47/R48/R49 remain open, payload-boundary limitation unchanged, R50
+added for this first-draw stall.
+
+**Next action (one).** Establish non-restarting readiness (console is on HOME
+after verified close-app; D-79 forbids restart without fresh explicit owner
+instruction; `ready --no-reboot --timeout 180`; stop/report if safe readiness
+cannot be established). If positive (`canTransfer=true`; do not re-probe), run
+exactly one bounded hardware experiment of the unchanged candidate
+`out/native/build-m04a-drawtrace/sssvnx-native.nro`
+(`591F161A9F3139B05796B31913C5413A014CDF590F23C6504EFA27CB8F248072`,
+build `m04a-drawtrace-20261214`) to remote
+`/switch/sssvnx-game/sssvnx-native-drawtrace.nro`, fresh unique run ID,
+`--sha256 591F161A...8072`, args `--seconds=60 --stall-seconds=30` (no
+`--rom=`), `--log-path /switch/sssvnx-game/native-diag.log`, host timeout 90
+s, `--no-restore`, no input plan, no ROM/save transfer, no retry. Expected:
+`SSSV_NATIVE_LUS_LOGGING level=info diagnostic=1`, deko3d renderer/uam INFO
+lines, `SSSV_NATIVE_GFX_STAGE ...` sequence around the first draw, and a
+`FIRST_GRAPHICS_STAGE` durable trace; last stage/log line localizes the hang
+to uam init/worker-wait or a later draw/GUI/EndFrame stage; then fix with a
+reviewed source change. Preserve immediate/delayed logs (use verified
+non-restarting close-app if hung, then delayed read); claim no frame/title
+without hardware content evidence.

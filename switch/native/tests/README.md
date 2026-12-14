@@ -95,6 +95,12 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   switch/native/src/text_compat.c switch/native/tests/text_compat_test.cpp ^
   /Fe:$out\text_compat_test.exe /Fo:$out\\"
 
+REM Session 17 first-draw diagnostic stage mirror (header-only call order/trace names).
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
+  /I switch/native/src ^
+  switch/native/tests/gfx_draw_stages_test.cpp ^
+  /Fe:$out\gfx_draw_stages_test.exe /Fo:$out\\"
+
 REM Session 14 policy: bounded non-truncating ROM path and Horizon priority mask.
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
   switch/native/src/native_policy.c switch/native/tests/native_policy_test.cpp ^
@@ -134,6 +140,7 @@ python -m unittest switch\native\tests\test_audit_artifact.py
 .\out\native\tests\boot_store_integration_test.exe
 .\out\native\tests\control_core_test.exe
 .\out\native\tests\text_compat_test.exe
+.\out\native\tests\gfx_draw_stages_test.exe
 ```
 
 `out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
@@ -164,6 +171,7 @@ RESULT: PASS checks=25  failures=0     # controller_bridge_test (session 15)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=61  failures=0     # text_compat_test (session 16)
+RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
 ```
 
 Session 12 adds `control_core_test` (42 checks) and the Python validator suite
@@ -175,10 +183,14 @@ headers) for main-thread ControlDeck preinit, no-deck fail-closed behavior and
 guest-thread cached-mask handoff. Session 16 adds `text_compat_test` (61 checks,
 synthetic big-endian fixtures, no ROM-derived bytes) for the N64 language
 segment decode: BE32 offset 1064, BE16 message swap, original `dst+copied`
-layout, EOM requirement, bounds and safe EOM-only fallback. Eighteen native
-C++ host suites now total **1,515 checks, 0 failures** (session 11's 14-suite
-baseline was 850; session 12 was 892; session 14 was 1,429; session 15 was
-1,454). A local host probe against the RNC-decompressed lang34 output (not
+layout, EOM requirement, bounds and safe EOM-only fallback. Session 17 adds
+`gfx_draw_stages_test` (5 checks) for the diagnostic-only first-draw call-order
+mirror (`mouse_start`, `gui_start`, `interp_start`, `interp_run`, `gui_end`,
+`interp_end`, each bracketed by an entry/return marker) and updates
+`startup_diag_test` for the 59th checkpoint `FIRST_GRAPHICS_STAGE`. Nineteen
+native C++ host suites now total **1,520 checks, 0 failures** (session 11's
+14-suite baseline was 850; session 12 was 892; session 14 was 1,429; session 15
+was 1,454; session 16 was 1,515). A local host probe against the RNC-decompressed lang34 output (not
 committed) returned 20 messages with offset14=666/offset16=712 and
 data[offset]=352/339 ending EOM=30000.
 The ABI contract is not an MSVC test.
@@ -270,7 +282,7 @@ against the staged 2.0I macros; the translator is the production
 | # | Guarantee |
 |---|---|
 | 1 | Header records schema, exact build ID, run ID and path; fresh runs truncate stale content |
-| 2 | All 58 checkpoints have the exact expected ordered names; out-of-range is rejected |
+| 2 | All 59 checkpoints have the exact expected ordered names (including `FIRST_GRAPHICS_STAGE`); out-of-range is rejected |
 | 3 | Sequence numbers are monotonic with exact signed/unsigned values (including `INT64_MIN`) and tick |
 | 4 | Notes sanitize newlines, spaces and `=`; no line injection or extra-line forging |
 | 5 | Run-ID parser/validator accepts only the HIL-compatible alphabet and bounds |
@@ -365,6 +377,15 @@ append permission with 0x307202):
 | 5 | Out-of-range language (9, -1), undersized decompressed/scratch/data buffers, wild header offset 0x28040000, count >350/negative/>caller capacity, odd/zero/negative/overrunning lengths, data overflow, missing EOM and null pointers all fail with exact reason tokens and never overrun |
 | 6 | Every failure clears the message table and installs an EOM-only safe fallback (data[0]=30000) so on failure stale font bytes cannot feed COPY_MESSAGE; zero-message success is the R49 exception (US path forces language 2) |
 | 7 | A 0/1-byte reason buffer is handled without overrun and a 1-byte buffer is NUL-terminated |
+
+`gfx_draw_stages_test` (session 17; RED commit `563a55c` = C1083 missing
+`gfx_draw_stages.h`; GREEN commit `92de3ef`):
+
+| # | Guarantee |
+|---|---|
+| 1 | All 12 first-draw diagnostic stage names are exact and the enum count is 12; out-of-range fails closed to `unknown` |
+| 2 | The sequence mirrors pinned `Fast3dWindow::DrawAndRunGraphicsCommands` order: mouse StartFrame, Gui::StartDraw, Interpreter::StartFrame, Interpreter::Run, Gui::EndDraw, Interpreter::EndFrame |
+| 3 | Each of the six operations is bracketed by its enter/return trace marker in exact order |
 
 `native_policy_test` (session 14; RED 281 checks / 12 failures before implementation):
 

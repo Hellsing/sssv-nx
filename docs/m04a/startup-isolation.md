@@ -1075,3 +1075,80 @@ re-probe), run exactly one bounded experiment of
 --stall-seconds=30`, timeout 90 s, `--no-restore`) and follow the new
 `TEXT`/`TRACE`/`PUMP`/`GFX` markers to the first graphics task/frame or next
 exact blocker; claim no frame/title without hardware evidence.
+
+## 15. Session 17 hardware validation, non-restarting close-app, and first-draw diagnostic instrumentation (2026-12-14)
+
+**Outcome.** Session 17 executed one bounded run of the unchanged reviewed
+candidate `out/native/build-m04a-textfix` (`m04a-textfix-20261214`, NRO
+`04F3E6B3A2640093B39BC52E31520D1AED4EDE0FE0F98EF876AE1DC517F18BFD`,
+12,345,400 B; ELF `EC17CFDB...E884D`; map `400EFC19...9A583`; manifest
+`57A4BDA2...AAA50`) as `m04a-textfix-20261214-2023-1`, with no `--rom=`,
+remote `/switch/sssvnx-game/sssvnx-native-textfix.nro`, args
+`--seconds=60 --stall-seconds=30` + runner run ID once, timeout 90 s,
+`--no-restore`, no input/ROM/save transfer; on-card SHA matched local. The
+run hardware-validated the language-text fix through title init/font/lang
+markers (`SSSV_NATIVE_TEXT language=2 messages=20`), `OVERLAY_FRAME return
+id=1`, and the first F3DEX task accepted/translated (`GFX_TASK seq=1
+packets=28 used_words=98 sprite_draws=0`), then stopped inside the first
+`DrawAndRunGraphicsCommands` after `ImportTexture` null-tile and deko3d
+default-shader-template warnings, before `PUMP call=2 rc`/
+`FIRST_GRAPHICS_PRESENT`/10 s progress/RESULT; nxlink timed out at 90,167.58
+ms (exit 1, `processLeaked=false`, `inputCleared=true`). No new crash/fatal;
+no frame/title claim.
+
+**Preflight and proof.** Starting HEAD `77c9d18...` clean; pins/frozen
+artifacts unchanged; reviewed candidate hashes matched manifest. Host baseline
+18 suites 1,515/0, `rom_identity_test` 11/0, validator 21, HIL 71, self-check
+31/31. Preflight auth 401/200, FW 22.5.0/AMS 1.12.2/sys-autopilot 1.6.0,
+battery 40 %, uptime 20,451->20,458 s, lock absent/port 28771 free; read-only
+screenshot 156,295 B SHA `804839F9...41BE3`; metadata-only ROM hash under lock
+matched local `b125bf0d...ba473`/8,388,608; baseline logs matched session 16;
+newest crash/fatal mtime 1796973392. `ready --no-reboot --timeout 180` at
+20:20:43Z returned `ok=true`, `canTransfer=true`, `state=netloader-ready`,
+reply `626f6f746e78`, `restartAuthorized=false`, uptime 20,483 s; run launched
+without re-probe. Runner capture and pre-close delayed read (20:22:54Z) both
+returned HTTP 404 for `native-diag.log` and `native-boot.log`.
+
+**Non-restarting close-app and delayed logs.** The identified hung project NRO
+was closed with the verified owner-permitted non-restarting `close-app`
+(`recovery-20261214-202257-lftl`): two unavailable/`TransientError` frames,
+one HOME tap, active frame, X, dialog frame, A, verified HOME frame
+`close-after-202300-993250.jpg` 156,921 B SHA
+`FA79050C40B854D351A83B5A014AD0559D3F720813C5C98F04A4561DC60F4A4F`;
+`state=closed`, `ok=true`, `restartAuthorized=false`, `inputCleared=true`,
+`canTransfer=false`, uptime 20,617 s. A lock-protected post-close delayed read
+at 20:23:04Z recovered both logs with exact BUILD/RUN: `native-diag.log`
+3,148 B SHA `048C8ADBE54A118B76C8E1CA9ECB9BF2A3FDB3A5C1F09C957B0239F71991AC77`
+(54 records, ends `FIRST_GRAPHICS_DRAW_ENTER value=0 extra=56`) and
+`native-boot.log` 2,624 B SHA
+`BE623269ED78DAE935E7FEF62CD8A4C49E6313A1F00BBBE7978B1231BC342E89`
+(42 records, ends `MAIN_ENTER`). Initial 404s and attempts preserved in
+`result.json` and `delayed-read-attempts.txt` (741 B SHA `60829168...D7117D`).
+
+**Final state and policy note.** Uptime chain continuous: 20,451 -> 20,458 ->
+20,483 -> 20,617 -> 20,721 s (`final-status.json`, battery 41 %, charging
+true, controllerAttached true virtual/HOME observation); lock absent, port
+28771 free, nxlink gone, no new crash/fatal (newest mtime 1796973392 =
+2026-12-11T07:16:32Z); no restart/reboot/GDB/netloader restore/ROM-or-save
+transfer; console left on HOME. No `reset all data` lines appeared (consistent
+with readable prior native EEPROM state/magic, inferred; HIL did not stat/read
+saves), so R48 remains open; legacy save untouched. R47/R49 remain open; the
+payload-boundary latent limitation is unchanged.
+
+**Post-run diagnostic candidate.** TDD `563a55c` (RED) -> `92de3ef` (GREEN)
+added diagnostic-only first-draw stage mirror markers
+(`SSSV_NATIVE_GFX_STAGE`/`FIRST_GRAPHICS_STAGE`) and diagnostic LUS INFO
+logging, production path unchanged; 19 suites 1,520/0, rom_identity 11/0,
+validator 21, HIL 71, self-check 31/31. New candidate
+`out/native/build-m04a-drawtrace` (`m04a-drawtrace-20261214`, NRO
+`591F161A...8072`, ELF `A3E540CE...E36D3`, map `D56CB0E0...BEB5D`, manifest
+`BD8B27D9...BCEB`) built/audited PASS, **NOT DEPLOYED**; no second hardware
+launch. R50 added for the first-draw stall.
+
+**Next action.** Establish non-restarting readiness (`ready --no-reboot
+--timeout 180`; console on HOME after close-app; never restart under D-79),
+then run one bounded experiment of the unchanged `m04a-drawtrace` candidate to
+localize the first-draw stage; preserve delayed logs and claim no frame/title
+without hardware evidence. Full record: `startup-diagnostics.md` §20,
+`native-source-route.md` §24, `HIL.md` §11.10, handoff
+`out/handoffs/session-17-supervisor-handoff.txt`.

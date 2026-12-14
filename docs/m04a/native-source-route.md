@@ -2443,3 +2443,124 @@ of the fresh-context-reviewed (NON-BLOCKING; R47/R48/R49 recorded)
 the language-text fix and follow `SSSV_NATIVE_TEXT`/`TRACE`/`PUMP`/`GFX`
 markers to the first genuine graphics task/frame or next exact blocker; claim
 no frame/title without hardware evidence.
+
+## 24. Session 17 - language-text fix validated through title init and first F3DEX task; first-draw blocker localized; diagnostic candidate built (2026-12-14)
+
+**Result.** One bounded run of the unchanged reviewed candidate
+`out/native/build-m04a-textfix` (`m04a-textfix-20261214`, NRO
+`04F3E6B3A2640093B39BC52E31520D1AED4EDE0FE0F98EF876AE1DC517F18BFD`,
+12,345,400 B; ELF `EC17CFDB...E884D`; map `400EFC19...9A583`; manifest
+`57A4BDA2...AAA50`) was made as `m04a-textfix-20261214-2023-1` after
+non-restarting readiness, with no `--rom=` override, remote
+`/switch/sssvnx-game/sssvnx-native-textfix.nro`, args
+`--seconds=60 --stall-seconds=30` + runner run ID once, timeout 90 s,
+`--no-restore`, no input/ROM/save transfer; on-card SHA matched local. The
+session-16 language-text endian fix is **hardware-validated**: the live
+markers completed the full overlay-1/title-init/font/lang path
+(`SSSV_NATIVE_TRACE overlay1_frame enter/pre_title/done`,
+`title_init enter/font_enter/font_init dma_enter/dma_done/rnc_rc=0/font_done/
+images_done/lang_done/copy_enter/done/return`, `SSSV_NATIVE_TEXT language=2
+messages=20`, `SSSV_NATIVE_OVERLAY_FRAME return id=1`). The main pump returned
+`first_rc=0`, accepted and translated the first genuine F3DEX graphics task
+(`SSSV_NATIVE_GFX ucode=f3dex bytes=208 flags=0x63`,
+`GFX_TASK seq=1 microcode=f3dex bytes=208 packets=28 used_words=98
+sprite_draws=0 sprite_rects=0 arena_peak=98`), and entered the first
+`DrawAndRunGraphicsCommands` on pump call=2. Then two warnings appeared and
+output stopped: `ImportTexture: null texture address for tile 0 (both TMEM
+slots empty)` from `Interpreter::Run`, followed by `deko3d:
+shaders/deko3d/default.shader.glsl not in the archives, using the built-in
+template` from `GfxRenderingAPIDeko3d` shader creation (`BuildShader` ->
+`LoadTemplate` inside `LookupOrCreateShaderProgram`). There was no
+`PUMP call=2 rc`, `FIRST_GRAPHICS_PRESENT`, 10 s `SSSV_NATIVE_PROGRESS`,
+`RESULT`, or `APP_EXIT`; nxlink timed out at 90,167.58 ms (exit 1,
+`timedOut=true`, `processLeaked=false`, `inputCleared=true`,
+`failureCategory=timeout`). No new crash/fatal report was created. No frame or
+title rendered is claimed; the first task has `sprite_draws=0`, so Sprite2D
+on-console execution remains unobserved. The blocker is inside the first
+draw before presentation; with this artifact's release logger at `warn` and
+no inner stage markers, prism template processing, the unbounded
+`ShaderCompiler::Get` wait for the single uam worker
+(`uam::init(true)`/`uam::compile`), and later draw/EndDraw/EndFrame/present
+cannot be distinguished.
+
+**Preflight, logs and recovery.** Starting HEAD
+`77c9d18acf83710c256b825e9ea735da4e4438fd` clean; pins/frozen artifacts
+unchanged; reviewed candidate hashes matched manifest. Host baseline 18
+native suites 1,515/0, `rom_identity_test` 11/0, validator 21, HIL offline 71,
+self-check 31/31. Preflight auth 401/200; FW 22.5.0 / Atmosphère 1.12.2 /
+sys-autopilot 1.6.0, battery 40 %; uptime 20,451 s
+(`auth-status.json` 20:20:11Z) / 20,458 s (`status-before.json`); read-only
+screenshot `session17-preflight-202011-288307.jpg` 156,295 B SHA
+`804839F9...41BE3`; lock absent/port 28771 free; metadata-only ROM hash under
+lock matched local `b125bf0d...ba473`/8,388,608; baseline logs matched
+session 16; newest crash/fatal mtime 1796973392. `ready --no-reboot --timeout
+180` returned `ok=true`, `canTransfer=true`, `state=netloader-ready`, reply
+`626f6f746e78`, `restartAuthorized=false`, input cleared, uptime 20,483 s.
+The run launched without re-probe (`out/hil/evidence/session17-preflight/`).
+Runner capture and pre-close delayed read at 20:22:54Z returned HTTP 404 for
+both logs. After the verified **non-restarting `close-app`** succeeded
+(`recovery-20261214-202257-lftl`: two unavailable/`TransientError` frames,
+HOME, active frame, X, dialog frame, A, verified HOME frame 156,921 B SHA
+`FA79050C...F4A4F`; `state=closed`, `ok=true`, `restartAuthorized=false`,
+`inputCleared=true`, uptime 20,617 s), a lock-protected delayed read at
+20:23:04Z recovered both logs with exact BUILD/RUN: `native-diag.log` 3,148 B
+SHA `048C8ADBE54A118B76C8E1CA9ECB9BF2A3FDB3A5C1F09C957B0239F71991AC77`
+(54 records `#0..#53`, ends `FIRST_GRAPHICS_DRAW_ENTER value=0 extra=56`) and
+`native-boot.log` 2,624 B SHA
+`BE623269ED78DAE935E7FEF62CD8A4C49E6313A1F00BBBE7978B1231BC342E89`
+(42 records `#0..#41`, ends `MAIN_ENTER`). Raw evidence in
+`out/hil/runs/m04a-textfix-20261214-2023-1/`; full live/diagnostic traces in
+[`startup-diagnostics.md`](startup-diagnostics.md) §20 and the session handoff.
+Uptime chain continuous: 20,451 -> 20,458 -> 20,483 -> 20,617 -> 20,721 s;
+final status battery 41 %, charging true, controllerAttached true virtual/HOME
+observation; lock absent/port free/nxlink gone; no new crash/fatal; console
+left on HOME; netloader restoration NOT PERFORMED; no restart, no ROM/save
+transfer, legacy save untouched. No `reset all data` lines appeared
+(consistent with readable prior native EEPROM state/magic, inferred; HIL did
+not stat/read saves; R48 open).
+
+**Post-run diagnostic instrumentation (TDD).** Confirmed source defect from
+session 16 fixed; next blocker is inside the one-call pinned
+`Fast3dWindow::DrawAndRunGraphicsCommands` with release LUS logging suppressed
+at `warn`. Commits `563a55c` (RED: `startup_diag_test` FAIL checks=91
+failures=2 expecting 59 checkpoints; `gfx_draw_stages_test` compile C1083
+missing header) and `92de3ef` (GREEN): new project header
+`switch/native/src/gfx_draw_stages.h` mirrors the six public draw stages in
+exact pinned order with entry/return trace callbacks; diagnostic builds
+(`SSSVNX_NATIVE_DIAGNOSTIC=1`, CMake-defined when option ON) use it in
+`gfx_submit.cpp` to emit one-shot `SSSV_NATIVE_GFX_STAGE <name>` stdout lines
+and 12 durable `FIRST_GRAPHICS_STAGE value=<stage> extra=<sequence>` records
+for only the first draw, while production builds keep calling the pinned
+method directly. `lus_platform.cpp` diagnostic builds call
+`InitLogging(spdlog::level::info, spdlog::level::info)` and print
+`SSSV_NATIVE_LUS_LOGGING level=info diagnostic=1`, exposing pinned deko3d
+INFO milestones (`deko3d: renderer initialized`, `uam ready`, `compiled ...
+shader in ... ms`); production keeps `warn`. Host final: 19 native suites
+**1,520/0** (adds `gfx_draw_stages_test` 5; `startup_diag_test` 91),
+`rom_identity_test` 11/0, validator 21, HIL offline 71, self-check 31/31.
+New candidate `out/native/build-m04a-drawtrace` (`m04a-drawtrace-20261214`,
+source `563a55c`+`92de3ef` on base `77c9d18`): NRO
+`591F161A9F3139B05796B31913C5413A014CDF590F23C6504EFA27CB8F248072`
+12,345,400 B; ELF
+`A3E540CED176C9E30063E29372B60B13AF23FFF417B9FD82758584CB749E36D3`
+27,556,368 B; map
+`D56CB0E0636402E7549623988FC520DD149B2139DFE7EF48EE9CB1F419EBEB5D`
+14,750,172 B; NACP `A319F8C6...B378`; manifest
+`BD8B27D9B62CA774DC8D60784120FD55C95D9292ACA9F5450CB8D20513B4BCEB`
+8,564 B; build log SHA `6C41017A...BED1B0F`; `audit_artifact.py --profile
+full-native --expect-build-id m04a-drawtrace-20261214` PASS errors=0
+(`nro_bytes=12345400 mapped=0xf7b000 rela=74 relr_entries=805
+relr_targets=30903`); `audit_link.py --phase native` PASS bytes=14,585,325;
+`nm -u` 0; disassembly shows info-level InitLogging args and marker strings.
+**Not deployed; no second hardware launch in session 17.** N08 remains OPEN;
+R47/R48/R49 remain OPEN, payload-boundary limitation unchanged, R50 added.
+
+**Next action (one).** Establish non-restarting readiness (console on HOME
+after verified close-app; never restart under D-79), then run exactly one
+bounded experiment of the unchanged candidate
+`out/native/build-m04a-drawtrace/sssvnx-native.nro`
+(`591F161A...8072`, build `m04a-drawtrace-20261214`) with `--seconds=60
+--stall-seconds=30`, timeout 90 s, `--no-restore`, no `--rom=`, fresh unique
+run ID, to expose the first-draw stage and deko3d INFO milestones and
+localize the hang; preserve raw/delayed logs and claim no frame/title without
+hardware content evidence.

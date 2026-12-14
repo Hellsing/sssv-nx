@@ -139,6 +139,11 @@ original `uam_all.o` inline-empty abstract base vtables). **No second
 hardware launch in session 18.** N08 remains **OPEN**.
 
 Known open items in `docs/RISKS.md`: **R47** language capacity mismatch;
+**false-positive rendering risk** (pinned `DrawTriangles` skips draws when
+`curProg->valid` is false while `EndFrame`/`RenderJob` may still report a
+returned/presented frame; no invalid-shader error occurred in session 18;
+failure propagation through task/run-verdict contracts is not yet implemented;
+never treat `FIRST_GRAPHICS_PRESENT` as proof of correct pixels);
 **R48** native cwd-relative save path outside isolated policy (session 18 used
 isolated `/switch/sssvnx-hil/` cwd; normal game-dir deployment still
 unprotected; HIL write guard lacks explicit default.sav deny); **R49**

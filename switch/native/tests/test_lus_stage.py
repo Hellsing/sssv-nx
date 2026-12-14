@@ -24,7 +24,10 @@ try:
 except ImportError:
     stage_lus = None
 
-EXPECTED_TARGET = "src/fast/backends/gfx_deko3d.cpp"
+EXPECTED_TARGETS = (
+    "cmake/dependencies/switch.cmake",
+    "src/fast/backends/gfx_deko3d.cpp",
+)
 
 EXPECTED_MARKERS = (
     "worker_create_result",
@@ -71,13 +74,22 @@ class LusStageTests(unittest.TestCase):
         self.assertIsNotNone(stage_lus, "stage_lus.py must exist")
         self.assertTrue(PATCH.is_file(), "checked-in shader trace patch must exist")
 
-    def test_patch_is_lf_only_and_targets_only_gfx_deko3d(self):
+    def test_patch_is_lf_only_and_targets_only_expected_files(self):
         data = PATCH.read_bytes()
         self.assertNotIn(b"\r", data, "patch must stay LF on Windows")
         text = data.decode("utf-8")
-        self.assertEqual(stage_lus.PATCH_TARGETS, (EXPECTED_TARGET,))
-        self.assertIn(f"+++ b/{EXPECTED_TARGET}", text)
-        self.assertNotIn("+++ b/", text.replace(f"+++ b/{EXPECTED_TARGET}", ""))
+        self.assertEqual(stage_lus.PATCH_TARGETS, EXPECTED_TARGETS)
+        for target in EXPECTED_TARGETS:
+            self.assertIn(f"+++ b/{target}", text)
+            text = text.replace(f"+++ b/{target}", "")
+        self.assertNotIn("+++ b/", text)
+
+    def test_patch_includes_comdat_group_signatures_in_uam_rename(self):
+        added = self._added_lines(PATCH.read_text(encoding="utf-8"))
+        self.assertIn("nm --defined-only ${CMAKE_BINARY_DIR}/uam/uam_all.o", added)
+        self.assertIn('$2 == "n"', added)
+        self.assertIn("grep -v '^_ZN3uam'", added)
+        self.assertNotIn("nm --defined-only -g", added)
 
     @staticmethod
     def _added_lines(text):
@@ -111,7 +123,7 @@ class LusStageTests(unittest.TestCase):
         with self.assertRaises(stage_lus.StageError):
             stage_lus.verify_patch_bytes(data.replace(b"\n", b"\r\n"), digest)
         self.assertEqual(stage_lus.parse_patch_targets(data.decode("utf-8")),
-                         (EXPECTED_TARGET,))
+                         EXPECTED_TARGETS)
 
 
 if __name__ == "__main__":

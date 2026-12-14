@@ -138,13 +138,13 @@ int main() {
         "GAME_BOOT_ENTER", "GAME_ROM_ENTER", "GAME_ROM_RETURN", "GAME_ENTRY_ENTER",
         "GAME_ENTRY_RETURN", "GAME_BOOT_RETURN", "FIRST_GAME_FRAME_ENTER",
         "FIRST_GFX_PUMP_ENTER", "FIRST_GFX_PUMP_RETURN", "FIRST_GAME_FRAME_RETURN",
-        "FIRST_GFX_JOB_DEQUEUED", "FIRST_GRAPHICS_DRAW_ENTER", "FIRST_GRAPHICS_REJECT",
-        "FIRST_GRAPHICS_DRAW_FAILED", "FIRST_GRAPHICS_PRESENT", "PRECHECK",
-        "SHUTDOWN_ENTER", "LUS_SHUTDOWN_ENTER", "LUS_SHUTDOWN_RETURN", "VERDICT",
-        "SHUTDOWN_RETURN",
+        "FIRST_GFX_JOB_DEQUEUED", "FIRST_GRAPHICS_DRAW_ENTER", "FIRST_GRAPHICS_STAGE",
+        "FIRST_GRAPHICS_REJECT", "FIRST_GRAPHICS_DRAW_FAILED", "FIRST_GRAPHICS_PRESENT",
+        "PRECHECK", "SHUTDOWN_ENTER", "LUS_SHUTDOWN_ENTER", "LUS_SHUTDOWN_RETURN",
+        "VERDICT", "SHUTDOWN_RETURN",
     };
-    Check(static_cast<int>(SSSV_DIAG_COUNT) == 58, "checkpoint enum count is 58");
-    Check(static_cast<int>(sizeof(kExpectedNames) / sizeof(kExpectedNames[0])) == 58,
+    Check(static_cast<int>(SSSV_DIAG_COUNT) == 59, "checkpoint enum count is 59");
+    Check(static_cast<int>(sizeof(kExpectedNames) / sizeof(kExpectedNames[0])) == 59,
           "expected checkpoint name table is complete");
     bool names_ok = true;
     for (int i = 0; i < (int)SSSV_DIAG_COUNT; ++i) {

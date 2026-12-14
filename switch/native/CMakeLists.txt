@@ -341,6 +341,21 @@ add_library(sssvnx_game STATIC ${SSSVNX_SSSV_ALL_SOURCES})
 sssvnx_configure_game_target(sssvnx_game)
 # Compile-time game/ABI contract: packet, matrix, pad and task storage.
 target_sources(sssvnx_game PRIVATE src/abi_game_contract.c)
+# The pinned decomp ships its own libultra-era helpers in core/string.c with
+# IDO signatures and return conventions (void strncpy(u8*, u8*, s16);
+# void strcpy; s32 strcmp; void strcat; u16 rand).  As strong symbols they
+# would otherwise satisfy newlib/libnx call sites: libnx argvSetup() expects
+# the standard char* strncpy return value and its caller uses that return as
+# the next argv pointer, so the IDO copy corrupts argv before __appInit.
+# Rename the game copies so both ABIs stay intact; game callers keep their
+# original semantics, and libnx/newlib/libultraship keep the C runtime.
+target_compile_definitions(sssvnx_game PRIVATE
+    strcat=sssvnx_game_strcat
+    strcpy=sssvnx_game_strcpy
+    strncpy=sssvnx_game_strncpy
+    strcmp=sssvnx_game_strcmp
+    rand=sssvnx_game_rand
+)
 # Runtime mirror of the staged data transform. Data files use gs* (constant
 # tokens) and do not need it, but the same target also owns the 144 code files
 # that build runtime lists with g* macros.

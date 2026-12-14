@@ -35,6 +35,33 @@ FORBIDDEN_PATTERNS = (
     ("nvk", re.compile(r"libnvk|(?<![a-z0-9])nvk(?![a-z0-9])")),
 )
 
+# The pinned decomp ships its own libultra-era C library helpers in
+# src.us/core/string.c with IDO signatures/return conventions (e.g. void
+# strncpy(u8*, u8*, s16)).  If any of those strong symbols satisfy a
+# newlib/libnx call site, the C ABI mismatch can corrupt runtime state before
+# main (libnx argvSetup() relies on the standard char* strncpy return value).
+# The game target therefore renames its copies (sssvnx_game_*) and this guard
+# fails closed if any project archive supplies one of the C runtime symbols.
+RUNTIME_PROVIDER_SYMBOLS = frozenset((
+    "memset", "memcpy", "memmove", "memcmp", "bzero", "strlen", "strnlen",
+    "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat",
+    "strchr", "strrchr", "strstr", "strdup", "malloc", "calloc", "realloc",
+    "free", "abort", "exit", "_exit", "atexit", "printf", "vprintf",
+    "snprintf", "vsnprintf", "sprintf", "fprintf", "vfprintf", "fputs",
+    "puts", "putchar", "getenv", "rand", "srand", "strtol", "strtoul",
+    "atoi", "qsort",
+))
+
+ALLOWED_RUNTIME_PROVIDER_TOKENS = (
+    "libc.a",
+    "libg.a",
+    "libsysbase.a",
+    "libnx.a",
+    "libgcc.a",
+    "libstdc++.a",
+    "libm.a",
+)
+
 REQUIRED = {
     "platform": (),
     "native-no-lus": (
@@ -56,6 +83,59 @@ REQUIRED = {
 }
 
 
+def runtime_symbol_providers(text: str) -> dict[str, list[str]]:
+    """Map critical C-runtime symbols to the object files GNU ld attributed.
+
+    The map lists an input section line with its object path followed by one
+    or more symbol lines carrying the same address.  We only need the final
+    output-section attribution for the small critical-symbol set.
+    """
+    providers: dict[str, list[str]] = {}
+    current_object: str | None = None
+    section_re = re.compile(
+        r"^\s*(?:\.[A-Za-z0-9_.$-]+\s+)?0x[0-9a-fA-F]+\s+0x[0-9a-fA-F]+\s+(.+)$"
+    )
+    symbol_re = re.compile(r"^\s*0x[0-9a-fA-F]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
+    for line in text.splitlines():
+        m = section_re.match(line)
+        if m:
+            tail = m.group(1).strip()
+            if (".a(" in tail or ".o)" in tail or tail.endswith(".obj")
+                    or tail.endswith(".o")):
+                current_object = tail
+            continue
+        m = symbol_re.match(line)
+        if m and current_object:
+            name = m.group(1)
+            if name in RUNTIME_PROVIDER_SYMBOLS:
+                providers.setdefault(name, [])
+                if current_object not in providers[name]:
+                    providers[name].append(current_object)
+    return providers
+
+
+def audit_map_text(text: str, phase: str, with_lus: str) -> tuple[int, list[str], list[str], list[str]]:
+    key = phase if phase != "native" else ("native" if with_lus == "1" else "native-no-lus")
+    # ld maps echo the host path separators; normalize before matching.
+    lowered = text.replace("\\", "/").lower()
+    violations = sorted({token for token in FORBIDDEN if token in lowered})
+    violations += sorted({label for label, pattern in FORBIDDEN_PATTERNS if pattern.search(lowered)})
+    missing = [token for token in REQUIRED[key] if token.lower() not in lowered]
+
+    provider_lines: list[str] = []
+    bad_providers: list[str] = []
+    providers = runtime_symbol_providers(text)
+    for symbol in sorted(providers):
+        for provider in providers[symbol]:
+            normalized = provider.replace("\\", "/").lower()
+            if not any(token in normalized for token in ALLOWED_RUNTIME_PROVIDER_TOKENS):
+                bad_providers.append(f"{symbol}={provider}")
+                provider_lines.append(
+                    f"AUDIT violation=runtime_provider symbol={symbol} provider={provider}")
+    return (1 if (violations or missing or bad_providers) else 0,
+            violations, missing, provider_lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--map", required=True, dest="map_path")
@@ -70,19 +150,19 @@ def main() -> int:
         return 2
 
     text = map_path.read_text(encoding="utf-8", errors="replace")
-    # ld maps echo the host path separators; normalize before matching.
-    lowered = text.replace("\\", "/").lower()
+    result, violations, missing, provider_lines = audit_map_text(
+        text, args.phase, args.with_lus)
 
-    violations = sorted({token for token in FORBIDDEN if token in lowered})
-    violations += sorted({label for label, pattern in FORBIDDEN_PATTERNS if pattern.search(lowered)})
-    missing = [token for token in REQUIRED[key] if token.lower() not in lowered]
-
-    if violations or missing:
+    if result:
         for token in violations:
             print(f"AUDIT violation=forbidden token={token}")
         for token in missing:
             print(f"AUDIT violation=missing token={token}")
-        print(f"AUDIT phase={key} result=FAIL violations={len(violations)} missing={len(missing)}")
+        for line in provider_lines:
+            print(line)
+        count = len(violations) + len(missing) + len(provider_lines)
+        print(f"AUDIT phase={key} result=FAIL violations={len(violations)} "
+              f"missing={len(missing)} providers={len(provider_lines)}")
         return 1
 
     print(f"AUDIT phase={key} result=PASS map={map_path.name} bytes={len(text)}")

@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
     options.build_id = SSSVNX_BUILD_ID;
     options.sssv_pin = SSSVNX_SSSV_PIN;
     options.lus_pin = SSSVNX_LUS_PIN;
-    options.rom_path = "sdmc:/switch/sssv/rom.z64";
+    options.rom_path = SSSVNX_ROM_DEFAULT_PATH;
     options.asset_dir = "sdmc:/switch/sssv/data";
     options.seconds = 5;
     int allow_platform_only = 0;
@@ -113,9 +113,14 @@ int main(int argc, char** argv) {
     }
     sssv_diag_note("RUN_ID", run_id[0] != '\0' ? run_id : "unset");
 
-    sssv_native_rom_set_path(options.rom_path);
+    const int rom_path_rc = sssv_native_rom_set_path(options.rom_path);
+    if (rom_path_rc == 0) {
+        options.rom_path = sssv_native_rom_path();
+    } else {
+        sssv_run_state_fail("rom-path-invalid");
+    }
     sssv_diag_note("ROM_PATH", options.rom_path);
-    sssv_diag_record(SSSV_DIAG_ROM_PATH_SET, 0, 0);
+    sssv_diag_record(SSSV_DIAG_ROM_PATH_SET, (int64_t)rom_path_rc, 0);
     sssv_diag_record(SSSV_DIAG_GFX_JOB_INIT_ENTER, 0, 0);
     sssv_native_gfx_job_init();
     sssv_diag_record(SSSV_DIAG_GFX_JOB_INIT_RETURN, 0, 0);

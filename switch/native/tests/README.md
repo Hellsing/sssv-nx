@@ -82,6 +82,11 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
   switch/native/src/native_args.c switch/native/tests/native_args_test.cpp ^
   /Fe:$out\native_args_test.exe /Fo:$out\\"
 
+REM Session 14 policy: bounded non-truncating ROM path and Horizon priority mask.
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/native_policy.c switch/native/tests/native_policy_test.cpp ^
+  /Fe:$out\native_policy_test.exe /Fo:$out\\"
+
 REM Composition: real direct-FS store + boot trace + startup diagnostic core.
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
   switch/native/src/platform_diag_store.c switch/native/src/boot_diag.c ^
@@ -111,6 +116,7 @@ python -m unittest switch\native\tests\test_audit_artifact.py
 .\out\native\tests\boot_diag_test.exe
 .\out\native\tests\early_boot_sequence_test.exe
 .\out\native\tests\native_args_test.exe
+.\out\native\tests\native_policy_test.exe
 .\out\native\tests\boot_store_integration_test.exe
 .\out\native\tests\control_core_test.exe
 ```
@@ -138,15 +144,18 @@ RESULT: PASS checks=66  failures=0     # platform_diag_store_test (initial RED 6
 RESULT: PASS checks=104 failures=0     # boot_diag_test
 RESULT: PASS checks=76  failures=0     # early_boot_sequence_test
 RESULT: PASS checks=17  failures=0     # native_args_test
+RESULT: PASS checks=537 failures=0     # native_policy_test (session 14)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 ```
 
 Session 12 adds `control_core_test` (42 checks) and the Python validator suite
 `test_audit_artifact.py` (21 tests: synthetic malformed NRO/ELF fixtures,
-MOD0/BSS/relocation/provider checks, audit_link gate). Fifteen native C++ host
-suites now total **892 checks, 0 failures** (session 11's 14-suite baseline was
-850). The ABI contract is not an MSVC test.
+MOD0/BSS/relocation/provider checks, audit_link gate). Session 14 adds
+`native_policy_test` (537 checks) for the bounded ROM path and Horizon thread
+priority policy. Sixteen native C++ host suites now total **1,429 checks,
+0 failures** (session 11's 14-suite baseline was 850; session 12 was 892).
+The ABI contract is not an MSVC test.
 `switch/native/src/abi_game_contract.c` is compiled by devkitA64 with each
 target's real include order and fails the build if `Gfx != 8`, `TexRect != 16`,
 `Mtx != 64`, `OSContPad != 6`, or the OSScTask slot is not exactly 160 bytes.
@@ -308,6 +317,15 @@ append permission with 0x307202):
 | # | Guarantee |
 |---|---|
 | 1 | Strict unsigned decimal 0..3600 semantics; rejects signs, whitespace, trailing junk, hex/exponent and overflow, so host `--seconds` validation and the native parser agree on numeric values |
+
+`native_policy_test` (session 14; RED 281 checks / 12 failures before implementation):
+
+| # | Guarantee |
+|---|---|
+| 1 | The authoritative default ROM path is `sdmc:/switch/sssvnx-game/rom.z64` and fits `SSSVNX_ROM_PATH_MAX` |
+| 2 | Bounded path copy rejects NULL, empty, zero-capacity and overlong inputs without modifying the destination; exact-capacity paths are accepted and never truncated |
+| 3 | Every N64 priority 0..255 maps inside nx-hbloader's permitted Horizon range 0x1C..0x3B, monotonically (higher N64 priority is never a lower scheduling priority) |
+| 4 | N64 idle 0 maps to 0x3B (lowest), 255 maps to 0x1C (highest), out-of-range inputs clamp, and the game's 8/10/20 priorities keep order without leaving the main pump below them or producing rejected 0x3E |
 
 `boot_store_integration_test` (actual `platform_diag_store.c` + `boot_diag.c` +
 `startup_diag.c` composition against a fake Horizon filesystem):

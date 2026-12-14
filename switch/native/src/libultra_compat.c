@@ -24,6 +24,7 @@
 #include <PR/ultralog.h>
 
 #include "gfx_bridge.h"
+#include "native_policy.h"
 #include "overlay_dispatch.h"
 #include "platform.h"
 #include "run_state.h"
@@ -454,16 +455,12 @@ static void thread_table_unlock(void) {
     mutexUnlock(&g_threadMutex);
 }
 
-/* OSPriority is 0..255 with larger = more important; libnx uses 0x2C..0x3F
-   with larger = less important. Scale into the window instead of clamping,
-   so audio, graphics and idle threads keep their relative order. */
+/* OSPriority is 0..255 with larger = more important. Horizon uses lower
+   numeric values for higher scheduling priority, and nx-hbloader's NPDM mask
+   permits 0x1C..0x3B. The old 0x2C..0x3F mapping put normal game priorities
+   8-10 at 0x3E, which svcCreateThread rejects as InvalidPriority (0xE001). */
 static int map_priority(OSPri p) {
-    if (p < 0) {
-        p = 0;
-    } else if (p > OS_PRIORITY_MAX) {
-        p = OS_PRIORITY_MAX;
-    }
-    return 0x2C + (int)(((OS_PRIORITY_MAX - p) * (0x3F - 0x2C)) / (OS_PRIORITY_MAX + 1));
+    return sssv_map_n64_priority((int)p);
 }
 
 static SssvNativeThreadSlot* find_thread(OSThread* t) {
@@ -514,11 +511,18 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
     /* libnx owns the stack and the Thread handle. The handle is closed only
        after the thread has actually exited (sssv_native_threads_shutdown). */
     Result rc = threadCreate(&slot->handle, entry, arg, NULL, 0x10000, map_priority(p), -2);
+    if (R_FAILED(rc)) {
+        slot->used = 0;
+        slot->started = 0;
+        slot->thread = NULL;
+    }
     thread_table_unlock();
     if (R_FAILED(rc)) {
         printf("SSSV_NATIVE_FATAL threadCreate id=%d rc=0x%x\n", (int)id, (unsigned)rc);
         fflush(stdout);
+        sssv_run_state_fail("thread-create");
         appletExit();
+        return;
     }
 }
 
@@ -529,7 +533,9 @@ void osStartThread(OSThread* t) {
         thread_table_unlock();
         printf("SSSV_NATIVE_FATAL osStartThread unknown thread\n");
         fflush(stdout);
+        sssv_run_state_fail("thread-start");
         appletExit();
+        return;
     }
     Result rc = threadStart(&slot->handle);
     if (R_SUCCEEDED(rc)) {
@@ -539,7 +545,9 @@ void osStartThread(OSThread* t) {
     if (R_FAILED(rc)) {
         printf("SSSV_NATIVE_FATAL threadStart rc=0x%x\n", (unsigned)rc);
         fflush(stdout);
+        sssv_run_state_fail("thread-start");
         appletExit();
+        return;
     }
 }
 

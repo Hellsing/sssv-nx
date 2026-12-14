@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "native_policy.h"
 #include "run_state.h"
 #include "sssvnx_rom.h"
 
@@ -30,12 +31,11 @@
 #endif
 
 #define SSSVNX_ROM_SIZE 0x800000u
-#define SSSVNX_ROM_PATH_MAX 256
 
 static u8* g_rom;
 static u32 g_rom_size;
 static u32 g_rom_failures;
-static char g_rom_path[SSSVNX_ROM_PATH_MAX] = "sdmc:/switch/sssv/rom.z64";
+static char g_rom_path[SSSVNX_ROM_PATH_MAX] = SSSVNX_ROM_DEFAULT_PATH;
 static int g_rom_loaded;
 static char g_rom_problem[160] = "not loaded";
 
@@ -68,11 +68,8 @@ static size_t rom_trimmed_length(const char* text, size_t max) {
     return length;
 }
 
-void sssv_native_rom_set_path(const char* path) {
-    if (path == NULL || *path == '\0') {
-        return;
-    }
-    snprintf(g_rom_path, sizeof(g_rom_path), "%s", path);
+int sssv_native_rom_set_path(const char* path) {
+    return sssv_copy_bounded_path(g_rom_path, sizeof(g_rom_path), path) == 0 ? 0 : -1;
 }
 
 const char* sssv_native_rom_path(void) {

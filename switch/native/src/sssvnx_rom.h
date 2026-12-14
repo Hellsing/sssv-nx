@@ -15,7 +15,10 @@ typedef uint32_t sssvnx_u32;
 #define SSSVNX_ROM_PATH_MAX 256
 #define SSSVNX_ROM_DEFAULT_PATH "sdmc:/switch/sssvnx-game/rom.z64"
 
-void sssv_native_rom_set_path(const char* path);
+/* Store the exact ROM path. Returns 0 when accepted; returns -1 for NULL,
+   empty or overlong input and leaves the previous path unchanged. Never
+   silently truncates. */
+int sssv_native_rom_set_path(const char* path);
 const char* sssv_native_rom_path(void);
 
 /* Load and verify. Returns 0 on success; failures are sticky and logged. */

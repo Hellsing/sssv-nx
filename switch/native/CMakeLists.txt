@@ -460,6 +460,7 @@ add_library(sssvnx_libultra_compat STATIC
     src/libultra_compat.c
     src/libultra_native_extra.c
     src/gu_compat.c
+    src/native_policy.c
     src/rom_loader.c
     src/gfx_bridge.c
     src/controller_compat.c

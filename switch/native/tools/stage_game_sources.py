@@ -599,6 +599,34 @@ def main():
         ),
     ])
 
+    # devkitA64 GCC 16.1.0 miscompiles the u16-indexed strcpy loop in
+    # core/string.c (the x2 byte index never advances, so destinations become
+    # empty). Stage a pointer-loop implementation with the same IDO signature
+    # and NUL-termination semantics. The helper is renamed to sssvnx_game_strcpy
+    # by the build and is currently GC-discarded; fixing the source prevents a
+    # latent broken function if a game object ever references it.
+    stage_code("core/string.c", [
+        (
+            "void strcpy(u8* dst, u8 *src) {\n"
+            "    u16 i = 0;\n"
+            "    while (src[i] != 0) {\n"
+            "        dst[i] = src[i];\n"
+            "        i++;\n"
+            "    }\n"
+            "    dst[i] = '\\0'; // NUL terminate\n"
+            "}\n",
+            "void strcpy(u8* dst, u8 *src) {\n"
+            "    u8 *d = dst;\n"
+            "    u8 *s = src;\n"
+            "    while (*s != 0) {\n"
+            "        *d++ = *s++;\n"
+            "    }\n"
+            "    *d = '\\0'; // NUL terminate\n"
+            "}\n",
+            "strcpy codegen workaround",
+        ),
+    ])
+
     # Segment buffers: the native link owns real arrays; the decomp's linker
     # symbols are not defined by the libnx link script.
     stage_code("sssv/init.c", [
@@ -885,6 +913,7 @@ def main():
             "src.us/overlay1_6384F0.c",
             "src.us/core/audiomgr.c",
             "src.us/main_7770.c",
+            "src.us/core/string.c",
             "src.us/sssv/init.c",
             "src.us/sssv/animinit.c",
             "src.us/core/fontinit.c",

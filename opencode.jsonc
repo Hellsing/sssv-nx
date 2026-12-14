@@ -18,6 +18,8 @@
         "type": "local",
         "command": ["C:/Python315/python.exe", "tools/hil/mcp_switch_server.py"],
         "cwd": ".",
+        // Allow a 600 s recovery plus lock acquisition, cleanup and evidence.
+        "timeout": { "execution": 720000 },
         // The adapter speaks the classic initialize/tools protocol, not the
         // 2026-07-28 discovery probe.
         "protocol": "legacy"

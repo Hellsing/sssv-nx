@@ -162,9 +162,7 @@ def main() -> int:
     print(f"run_id={args.run_id} nro={nro.name} sha256={nro_sha}")
     print(f"args={run_args}")
 
-    config = hil.load_config()
-    host = hil.valid_host(config.host or config.mdns)
-    client = hil.SwitchClient(config)
+    client = hil.SwitchClient()
 
     actions: list[dict] = []
     phases = {"skip": False, "title": False, "menu": False, "overlay": False,
@@ -289,6 +287,7 @@ def main() -> int:
                 ensure=not args.no_ensure,
                 conditional=conditional,
                 post_capture=False,
+                restore=not args.no_netloader_restore,
                 input_plan=input_plan,
             )
             summary["result"] = {
@@ -302,22 +301,11 @@ def main() -> int:
                   f"category={result.get('failureCategory')} "
                   f"result={result.get('resultPath')}")
 
-            if not args.no_netloader_restore:
-                try:
-                    restored = nxlink_runner.ensure_netloader(client, host, timeout_s=90)
-                    summary["netloaderRestored"] = restored
-                    print(f"netloader_restore={restored}")
-                except hil.HilError as exc:
-                    summary["netloaderRestored"] = {"ready": False, "error": str(exc)}
-                    print(f"netloader_restore_error={exc}")
+            summary["inputCleared"] = result.get("inputCleared")
+            summary["netloaderRestored"] = result.get("netloaderRestored")
+            if summary["netloaderRestored"]:
+                print(f"netloader_restore={summary['netloaderRestored'].get('state')}")
     finally:
-        try:
-            # The main transaction lock has been released here; cleanup is
-            # still a physical-input operation, so take the lock again.
-            with hil.device_lock("m04-title-gate-cleanup", wait_seconds=30):
-                summary["inputCleared"] = client.clear_input()
-        except Exception as exc:  # cleanup must never mask the run result
-            summary["inputCleared"] = {"cleared": False, "error": str(exc)}
         run_dir = hil.RUNS_DIR / args.run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         summary_path = run_dir / "title_gate_summary.json"

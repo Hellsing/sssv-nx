@@ -248,8 +248,7 @@ def _terminate_owned(proc: subprocess.Popen, grace: float = 5.0) -> bool:
 def cleanup_input(client) -> bool:
     """Release every button/stick. Never raises; the run records the outcome."""
     try:
-        client.clear_input()
-        return True
+        return client.clear_input().get("ok") is True
     except hil.HilError:
         return False
 
@@ -354,18 +353,22 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                ensure: bool = False,
                input_plan: list[dict] | None = None,
                conditional=None,
-               post_capture: bool = True) -> dict:
+               post_capture: bool = True, restore: bool | None = None) -> dict:
     """Upload+launch one NRO over nxlink, capture live logs, verify identity.
 
     Caller holds the device lock. Readiness is the bounded nxlink transaction
-    itself; there is no pre-probe. All input cleanup and child termination
-    happen in finally blocks; the caller restores the netloader afterwards.
-    `require_capture` makes the in-run and post-exit screenshots part of the
-    verdict (used by the operational acceptance cycles).
+    itself. Optional ensure and post-run restore run under the same lock.
+    `require_capture` additionally requires a fresh post-exit HOME frame.
     """
     run_id = run_id or hil.new_run_id("nxlink")
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", run_id):
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}", run_id):
         raise NxlinkError("invalid_args", f"run id has unsupported characters: {run_id!r}")
+    if type(timeout_s) is not int or not 10 <= timeout_s <= 900:
+        raise NxlinkError("invalid_args", "timeout_s must be 10..900 seconds")
+    if type(wait_ready_s) is not int or not 0 <= wait_ready_s <= 60:
+        raise NxlinkError("invalid_args", "wait_ready_s must be 0..60 seconds")
+    if restore is None:
+        restore = post_capture
     run_dir = (run_dir or (hil.RUNS_DIR / run_id)).resolve()
     if not run_dir.is_relative_to(hil.RUNS_DIR.resolve()):
         raise NxlinkError("invalid_destination", "run directory escaped the run tree")
@@ -395,7 +398,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     # marker is seen, so nothing is injected into the netloader or a dialog.
     plan = normalize_input_plan(input_plan, timeout_s)
 
-    cfg = hil.load_config()
+    cfg = client.config
     host = hil.valid_host(cfg.host or cfg.mdns)
 
     checks: list[dict] = []
@@ -412,6 +415,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         "runId": run_id,
         "startedUtc": hil.utc_now(),
         "deploymentMethod": "nxlink",
+        "deployment_method": "nxlink",
         "fallbackReason": None,
         "localArtifact": local,
         "localSha256": local_hash,
@@ -431,47 +435,35 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                                encoding="utf-8")
         result["resultPath"] = str(result_path)
 
-    # Readiness is established by the actual nxlink transaction below. Do not
-    # pre-probe: Sphaira's UDP discovery is answered only once per poll cycle;
-    # after a reply it blocks in acceptall() and a second probe is a false
-    # negative. A TCP readiness probe is forbidden (it wedges the receiver).
-    not_performed("netloader_preprobe",
-                  "skipped: readiness is the actual nxlink transaction (UDP discovery is one-shot)")
-
+    # A positive reply is one-shot. Never probe again between ensure and send.
     if ensure:
-        try:
-            ensured = ensure_netloader(client, host, timeout_s=max(wait_ready_s, 90))
-        except hil.HilError as exc:
-            result["ensureNetloader"] = {"ready": False, "error": str(exc)}
-            result["inputCleared"] = cleanup_input(client)
-            result["failureCategory"] = "process_error"
-            finish()
-            raise NxlinkError("process_error", f"ensure_netloader failed: {exc}") from exc
+        ensured = ensure_netloader(client, host)
         result["ensureNetloader"] = ensured
-        if not ensured.get("ready"):
-            result["inputCleared"] = cleanup_input(client)
+        if not ensured["canTransfer"]:
             result["failureCategory"] = "no_netloader"
             finish()
-            raise NxlinkError("no_netloader",
-                              "Sphaira's NXLink receiver did not come up")
-        check("netloader_ensured", ensured.get("ready") is True,
-              f"attempts={ensured.get('attempts')} elapsedMs={ensured.get('elapsedMs')}")
+            return result
+        check("receiver_discovery", ensured["ready"], ensured["state"])
+    else:
+        client.verified_status()
+    result["authEnforced"] = True
 
-    if wait_ready_s > 0:
+    if not ensure and wait_ready_s > 0:
         # Optional bounded wait for Sphaira's receiver to come up after launch.
         # Not a gate: a silent probe may mean the receiver is already in
         # acceptall(); the transaction below is still attempted.
-        rdeadline = time.monotonic() + wait_ready_s
+        began_wait = time.monotonic()
+        rdeadline = began_wait + wait_ready_s
         probes = 0
         ready = False
         while time.monotonic() < rdeadline:
             probes += 1
-            if probe_netloader(host, timeout=0.5).get("ready"):
+            if probe_netloader(host, timeout=min(0.5, max(0.01, rdeadline - time.monotonic())))["ready"]:
                 ready = True
                 break
-            time.sleep(0.5)
+            time.sleep(max(0, min(0.5, rdeadline - time.monotonic())))
         result["readiness"] = {"probes": probes, "ready": ready,
-                               "waitedMs": wait_ready_s * 1000}
+                               "waitedMs": round((time.monotonic() - began_wait) * 1000)}
         check("receiver_discovery", ready,
               f"UDP discovery after {probes} probe(s)")
 
@@ -504,8 +496,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     argv = [nxlink_exe, "-a", host, "-s", "-p", remote, local]
     if args:
         argv += ["--args", args]
-    result["nxlink"]["argv"] = argv
-    result["nxlink"]["host"] = host
+    result["nxlink"]["argv"] = [argv[0], "-a", "<configured-address>", *argv[3:]]
     result["nxlink"]["nxlinkExe"] = nxlink_exe
 
     stdout_path = run_dir / "nxlink.stdout.log"
@@ -516,8 +507,6 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     proc = None
     timed_out = False
     leaked = False
-    hold_seen = False
-    in_run_shot = None
 
     try:
         out = open(stdout_path, "wb")
@@ -547,11 +536,11 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                     if proc.poll() is not None:
                         break
                     text = _read_text(stdout_path)
-                    if marker in text:
+                    if not marker_seen and marker + "\n" in text and marker in text.splitlines():
                         marker_seen = True
-                        if plan_started is None:
-                            plan_started = time.monotonic()
-                    if plan_started is not None:
+                        plan_started = time.monotonic()
+                    active = marker_seen and "APP_EXIT=" not in text
+                    if active and plan_index < len(plan):
                         elapsed_ms = (time.monotonic() - plan_started) * 1000.0
                         while plan_index < len(plan) and elapsed_ms >= plan[plan_index]["afterMs"]:
                             entry = plan[plan_index]
@@ -572,30 +561,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                                 plan_errors.append(
                                     f"afterMs={entry['afterMs']}: {exc}")
                             plan_index += 1
-                    if not hold_seen and "HOLD_START=" in text:
-                        # The launched app is foreground and has replaced the
-                        # netloader, so this capture is not the Sphaira hazard.
-                        hold_seen = True
-                        shot = None
-                        last_err = ""
-                        for attempt in range(3):
-                            try:
-                                shot = client.save_screenshot(run_dir, label="in-run")
-                                break
-                            except hil.HilError as exc:
-                                last_err = str(exc)
-                                if "refusing screenshot" in last_err:
-                                    break
-                                time.sleep(0.4)
-                        if shot is not None:
-                            in_run_shot = shot
-                            result["inRunScreenshot"] = shot
-                            check("in_run_screenshot", True, shot["path"])
-                        elif "refusing screenshot" in last_err:
-                            not_performed("in_run_screenshot", last_err)
-                        else:
-                            check("in_run_screenshot", False, last_err)
-                    if conditional is not None:
+                    if conditional is not None and active:
                         # Optional state-triggered input hook for a bounded run.
                         # The callback observes the same live log text and may
                         # call the same client input methods; it runs inside the
@@ -623,12 +589,10 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
             raise
 
     elapsed = (time.monotonic() - started) * 1000.0
-    time.sleep(0.5)  # let the log file settle after process exit
-
     stdout_text = _read_text(stdout_path)
     stderr_text = _read_text(stderr_path)
     combined = stdout_text + "\n" + stderr_text
-    marker_seen = marker in stdout_text
+    marker_seen = marker in stdout_text.splitlines()
     result_re = re.compile(r"^RESULT:\s*(PASS|FAIL)\b")
     for line in stdout_text.splitlines() + stderr_text.splitlines():
         m = result_re.match(line.strip())
@@ -666,52 +630,22 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     if self_sha:
         check("self_hash_match", self_sha == local_hash, f"{self_sha} vs {local_hash}")
 
-    try:
-        remote_digest = client.hash_file(remote)
-        remote_hash = (remote_digest.get("sha256")
-                       or remote_digest.get("hash") or "").upper()
-    except hil.HilError as exc:
-        remote_hash = ""
-        result["remoteHashError"] = str(exc)
+    # "Sending" alone precedes transfer completion. A failed connect / partial
+    # send must never cause HOME input or reuse the hash of an older file.
+    transferred = upload_started and (marker_seen or "starting server" in stdout_text.splitlines())
+    remote_hash = ""
+    if transferred:
+        try:
+            remote_digest = client.hash_file(remote)
+            remote_hash = (remote_digest.get("sha256") or remote_digest.get("hash") or "").upper()
+        except hil.HilError as exc:
+            result["remoteHashError"] = str(exc)
     on_card_matches = remote_hash == local_hash
     self_matches = bool(self_sha and self_sha == local_hash)
-    identity_ok = on_card_matches or self_matches
+    identity_ok = transferred and (on_card_matches if remote_hash else self_matches)
     result["onCardSha256"] = remote_hash
     check("on_card_identity", identity_ok,
           f"http={remote_hash or 'n/a'} self={self_sha or 'n/a'} local={local_hash}")
-
-    post = None
-    post_err = ""
-    if not post_capture:
-        not_performed("post_exit_screenshot",
-                      "post-capture disabled by caller (diagnostic gate run)")
-    else:
-        for attempt in range(8):
-            try:
-                post = client.save_screenshot(run_dir, label="post-exit")
-                break
-            except hil.HilError as exc:
-                post_err = str(exc)
-                if "refusing screenshot" in post_err:
-                    break
-                if attempt == 2:
-                    # The app has closed its socket; nudge the HOME menu render so
-                    # the capture service can recover from the app transition.
-                    try:
-                        client.tap(["HOME"], 80)
-                    except hil.HilError:
-                        pass
-                time.sleep(0.5)
-    if post is not None:
-        result["postExitScreenshot"] = post
-        check("post_exit_screenshot", True, post["path"])
-    elif not post_capture:
-        pass  # recorded as NOT_PERFORMED above
-    elif "refusing screenshot" in post_err:
-        not_performed("post_exit_screenshot",
-                      "netloader still active after the run; capture unsafe")
-    else:
-        check("post_exit_screenshot", False, post_err)
 
     category = classify_failure(
         netloader_ready=upload_started,
@@ -722,6 +656,26 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         on_card_matches=identity_ok,
     )
     result["failureCategory"] = category
+    # Restoration is separate from application success. Preserve the original
+    # timeout / missing marker even if the console is successfully recovered.
+    if restore and identity_ok and not leaked:
+        try:
+            restored = restore_netloader(
+                client, host, run_dir=run_dir,
+                post_exit=post_capture and app_exit_clean and marker_seen,
+                allow_reboot="bootPolls" not in result.get("ensureNetloader", {}),
+            )
+        except (hil.HilError, OSError) as exc:
+            restored = {"ready": False, "ok": False, "error": str(exc)}
+        result["netloaderRestored"] = restored
+        if restored.get("inputCleared") is False:
+            result["inputCleared"] = False
+        if restored.get("postExitScreenshot"):
+            result["postExitScreenshot"] = restored["postExitScreenshot"]
+    if "postExitScreenshot" in result:
+        check("post_exit_screenshot", True, result["postExitScreenshot"]["path"])
+    else:
+        not_performed("post_exit_screenshot", "no verified post-exit HOME frame")
     if plan:
         result["inputPlanErrors"] = plan_errors
         check("input_plan_applied",
@@ -735,11 +689,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     if plan:
         required_names.add("input_plan_applied")
     if require_capture:
-        # The post-exit HOME frame is the required fresh-screenshot evidence.
-        # An in-run capture of a console-framebuffer app is attempted and
-        # recorded, but this platform returns 0xe0ce for it; it cannot be a
-        # hard requirement without misclassifying a valid transaction.
-        required_names |= {"post_exit_screenshot"}
+        required_names.add("post_exit_screenshot")
     required = [c for c in checks if c["name"] in required_names]
     if any(c["name"] == "self_hash_match" for c in checks):
         required.append(next(c for c in checks if c["name"] == "self_hash_match"))
@@ -749,146 +699,17 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     return result
 
 
-def _capture_is_usable(shot: dict) -> bool:
-    """A capture is usable only if it has real content, not a black frame."""
-    try:
-        stats = hil.image_stats(Path(shot["path"]))
-    except (hil.HilError, OSError, KeyError):
-        return False
-    return (stats.get("distinctColors", 0) > 1
-            and stats.get("darkFraction", 1.0) < 0.995)
-
-
 def ensure_netloader(client, host: str, timeout_s: int = 90) -> dict:
-    """Bounded, evidence-driven Sphaira NXLink bring-up.
+    """Use the same decision path as standalone recovery, inside the caller's lock."""
+    from recovery import recover
 
-    Safety contract:
-    - At most one HOME press is used to leave a foreground app; the old
-      16-press loop is gone because repeated HOME presses trip the same-button
-      dialog guard.
-    - Every input decision is preceded by a capture. A black/unverifiable frame
-      returns `screen-unverified`; it never blind-taps.
-    - A (confirm/launch) is only pressed after a verified non-black frame, and
-      X is only followed by A when the post-X capture was verified.
-    - The UDP discovery answer remains the success gate. A silent probe is not
-      proof of absence, so a silent result only ends the attempt; it never
-      proves failure by itself.
-    - `timeout_s` bounds the whole routine, and input is always cleared.
-    """
-    started = time.monotonic()
-    deadline = started + max(15, int(timeout_s))
-    attempts = 0
-    last_shot = None
-    try:
-        probe = probe_netloader(host, timeout=1.0)
-        if probe.get("ready"):
-            return {"ready": True, "alreadyReady": True, "probe": probe}
-
-        # Reach a capturable frame. 0xe0ce means a foreground app owns the
-        # panel; one HOME is enough. Do not repeat it.
-        for capture_attempt in range(2):
-            if time.monotonic() >= deadline:
-                break
-            try:
-                last_shot = client.save_screenshot(label="ensure-screen", force=True)
-                break
-            except hil.HilError as exc:
-                if "0xe0ce" in str(exc) and capture_attempt == 0:
-                    client.tap(["HOME"], 80)
-                    time.sleep(1.0)
-                    continue
-                return {"ready": False, "state": "capture-failed",
-                        "error": str(exc),
-                        "elapsedMs": int((time.monotonic() - started) * 1000)}
-        if last_shot is None:
-            return {"ready": False, "state": "screen-unverified",
-                    "elapsedMs": int((time.monotonic() - started) * 1000)}
-        if not _capture_is_usable(last_shot):
-            return {"ready": False, "state": "screen-unverified",
-                    "screenshot": last_shot,
-                    "elapsedMs": int((time.monotonic() - started) * 1000)}
-
-        # X opens the close dialog only when a title is active. Confirm it only
-        # when the post-X capture is usable; otherwise A is the launch press.
-        for attempt in range(3):
-            if time.monotonic() >= deadline:
-                break
-            attempts = attempt + 1
-            client.tap(["X"], 80)
-            time.sleep(0.5)
-            try:
-                shot = client.save_screenshot(label="ensure-x", force=True)
-            except hil.HilError as exc:
-                if "0xe0ce" in str(exc):
-                    break
-                raise
-            if _capture_is_usable(shot):
-                client.tap(["A"], 80)   # confirm close dialog
-                time.sleep(0.8)
-            client.tap(["A"], 80)       # launch the selected tile
-
-            probe_deadline = min(deadline, time.monotonic() + 10)
-            while time.monotonic() < probe_deadline:
-                probe = probe_netloader(host, timeout=0.7)
-                if probe.get("ready"):
-                    return {"ready": True, "attempts": attempts,
-                            "elapsedMs": int((time.monotonic() - started) * 1000),
-                            "probe": probe,
-                            "screenshot": last_shot}
-                time.sleep(0.35)
-
-            if time.monotonic() >= deadline:
-                break
-            client.tap(["HOME"], 80)
-            time.sleep(0.6)
-
-        return {"ready": False, "attempts": attempts,
-                "state": "no-netloader",
-                "elapsedMs": int((time.monotonic() - started) * 1000)}
-    finally:
-        try:
-            client.clear_input()
-        except hil.HilError:
-            pass
+    return recover(client, host, timeout_s=timeout_s)
 
 
-def restore_netloader(client, host: str, timeout_s: int = 30,
-                      capture: bool = True) -> dict:
-    """Best-effort return to a verified Sphaira NXLink-ready state.
+def restore_netloader(client, host: str, timeout_s: int = 90, *,
+                      run_dir: Path | None = None, post_exit: bool = False,
+                      allow_reboot: bool = True) -> dict:
+    from recovery import recover
 
-    Assumes the first HOME tile is Sphaira and stores the receiver state. The
-    caller must verify the result; this function never claims success without
-    an answering UDP discovery probe.
-    """
-    before = probe_netloader(host)
-    if before["ready"]:
-        return {"ready": True, "alreadyReady": True, "probe": before}
-    probe = before
-    if capture:
-        try:
-            shot = client.save_screenshot(label="restore-netloader")
-            hil.record_capture(shot["path"])
-        except hil.HilError as exc:
-            if "0xe0ce" in str(exc):
-                # A foreground app owns the panel; do not inject blind input.
-                return {"ready": False, "alreadyReady": False,
-                        "state": "foreground-unverified", "error": str(exc)}
-    try:
-        client.clear_input()
-        # B is the safe wake/back button. Never use HOME here: repeated HOME
-        # taps can trigger the system's same-button-three-times guard.
-        client.tap(["B"], 80)
-        time.sleep(1.0)
-        client.tap(["A"], 80)
-        deadline = time.time() + timeout_s
-        while time.time() < deadline:
-            probe = probe_netloader(host, timeout=2.0)
-            if probe["ready"]:
-                return {"ready": True, "alreadyReady": False, "probe": probe}
-            time.sleep(1.0)
-    finally:
-        try:
-            client.clear_input()
-        except hil.HilError:
-            pass
-    return {"ready": False, "alreadyReady": False, "probe": probe_netloader(host)}
+    return recover(client, host, timeout_s=timeout_s, run_dir=run_dir,
+                   post_exit=post_exit, allow_reboot=allow_reboot)

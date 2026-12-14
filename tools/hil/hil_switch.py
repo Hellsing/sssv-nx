@@ -2,7 +2,7 @@
 
 Talks to the Switch control sysmodule (sys-autopilot) over its LAN REST API.
 Standard library only. No secrets are stored in this file: the bearer token and
-console address live in an ignored local file (out/hil/secrets/hil-config.json)
+console address live outside the repo (%LOCALAPPDATA%/sssvnx-hil)
 or in the HIL_SWITCH_HOST / HIL_SWITCH_TOKEN environment variables.
 
 Safety model (enforced here, not by prompting):
@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -124,6 +125,10 @@ class HilError(RuntimeError):
     """Raised for policy violations and transport failures."""
 
 
+class TransportError(HilError):
+    """No usable HTTP connection. A policy or authentication error is not this."""
+
+
 class NotConfigured(HilError):
     """The console endpoint has not been configured yet."""
 
@@ -162,7 +167,7 @@ def require_recent_capture() -> None:
         age = time.time() - float(json.loads(LAST_CAPTURE_PATH.read_text(encoding="utf-8"))["at"])
     except (OSError, ValueError, KeyError, TypeError):
         raise HilError("capture state unreadable; take a screenshot first")
-    if age > MAX_CAPTURE_AGE_S:
+    if not 0 <= age <= MAX_CAPTURE_AGE_S:
         raise HilError(
             f"last screenshot is {age:.0f}s old; capture the screen again before injecting input"
         )
@@ -335,11 +340,10 @@ def probe_netloader_udp(host: str, timeout: float = 2.0) -> dict:
                 "detail": str(exc) or "no reply"}
     finally:
         s.close()
-    source_ok = True
     try:
         source_ok = peer[0] == socket.gethostbyname(host)
     except OSError:
-        pass
+        source_ok = False
     ok = data == NXLINK_DISCOVERY_REPLY and source_ok
     return {"ready": ok, "status": "ready" if ok else "unexpected_reply",
             "transport": "udp-discovery", "port": NETLOADER_PORT,
@@ -407,7 +411,7 @@ def _pid_alive(pid) -> bool:
 def device_lock(owner: str = "hil", wait_seconds: int = 30):
     """Exclusive physical-device ownership across processes."""
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.time() + wait_seconds
+    deadline = time.monotonic() + wait_seconds
     acquired = False
     while True:
         try:
@@ -427,7 +431,7 @@ def device_lock(owner: str = "hil", wait_seconds: int = 30):
                 with contextlib.suppress(OSError):
                     LOCK_PATH.unlink()
                 continue
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 who = holder.get("owner", "?")
                 raise HilError(
                     f"device busy: lock held by {who} for {age:.0f}s. "
@@ -470,38 +474,60 @@ class SwitchClient:
     def __init__(self, config: HilConfig | None = None, timeout: float = 15.0):
         self.config = config or load_config()
         self.timeout = timeout
+        # Console traffic is LAN-only, including during rapid post-boot polling.
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirects())
 
     # -- low level ---------------------------------------------------------
     def _request(self, method: str, path: str, body: bytes | None = None,
-                 content_type: str = "application/json", raw: bool = False):
+                 content_type: str = "application/json", raw: bool = False,
+                 *, check_unauthorized: bool = False):
         url = self.config.base_url + path
         req = urllib.request.Request(url, data=body, method=method)
-        if self.config.token:
+        if self.config.token and not check_unauthorized:
             req.add_header("Authorization", f"Bearer {self.config.token}")
         if body is not None and content_type:
             req.add_header("Content-Type", content_type)
-        opener = urllib.request.build_opener(_RefuseRedirects())
         try:
-            with opener.open(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout) as resp:
+                if check_unauthorized:
+                    raise HilError(f"authentication check failed: expected 401, got {resp.status}")
+                if path == "/status" and resp.status != 200:
+                    raise HilError(f"unexpected status response: HTTP {resp.status}")
                 data = resp.read(MAX_UPLOAD_BYTES if not raw else MAX_READ_BYTES * 8)
                 if raw:
                     return data, resp.headers.get("Content-Type", "")
                 text = data.decode("utf-8-sig", "replace").strip()
                 return json.loads(text or "{}")
         except urllib.error.HTTPError as exc:
+            if check_unauthorized and exc.code == 401:
+                exc.close()
+                return
             detail = ""
             with contextlib.suppress(Exception):
                 detail = exc.read().decode("utf-8", "replace")[:400]
             raise HilError(f"HTTP {exc.code} from {path}: {detail}") from exc
         except urllib.error.URLError as exc:
             # Never echo the resolved console address into model-visible text.
-            raise HilError(f"cannot reach the console: {exc.reason}") from exc
-        except (TimeoutError, OSError) as exc:
-            raise HilError(f"console request timed out or failed: {exc}") from exc
+            raise TransportError(f"cannot reach the console: {type(exc.reason).__name__}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise TransportError(f"console connection failed: {type(exc).__name__}") from exc
+        except json.JSONDecodeError as exc:
+            raise HilError(f"invalid JSON from {path}") from exc
 
     # -- capabilities ------------------------------------------------------
     def status(self) -> dict:
-        return self._request("GET", "/status")
+        status = self._request("GET", "/status")
+        if not isinstance(status, dict) or type(status.get("uptimeSeconds")) is not int \
+                or status["uptimeSeconds"] < 0:
+            raise HilError("missing or invalid service uptime")
+        return status
+
+    def verified_status(self) -> dict:
+        """Check both sides of the auth boundary, reusing the authenticated status."""
+        if not self.config.token:
+            raise NotConfigured("console credentials are not configured")
+        self._request("GET", "/status", check_unauthorized=True)
+        return self.status()
 
     def screenshot_bytes(self) -> bytes:
         data, ctype = self._request("GET", "/screenshot", raw=True)
@@ -540,7 +566,7 @@ class SwitchClient:
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(label or "screen")).strip("._")[:64] or "screen"
         run_dir.mkdir(parents=True, exist_ok=True)
         data = self.screenshot_bytes()
-        stamp = datetime.now(timezone.utc).strftime("%H%M%S")
+        stamp = datetime.now(timezone.utc).strftime("%H%M%S-%f")
         path = (run_dir / f"{safe}-{stamp}.jpg").resolve()
         if not path.is_relative_to(run_dir):
             raise HilError("screenshot path escaped the run directory")

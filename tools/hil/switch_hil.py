@@ -25,7 +25,6 @@ import recovery as rec  # noqa: E402
 
 DEVKIT_GDB = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-gdb.exe"
 DEVKIT_ADDR2LINE = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-addr2line.exe"
-NXLINK = r"C:\devkitPro\tools\bin\nxlink.exe"
 
 
 def emit(obj) -> None:
@@ -50,8 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("symbolize"); s.add_argument("elf"); s.add_argument("addresses", nargs="+")
     s = sub.add_parser("gdb"); s.add_argument("--pid", type=int); s.add_argument("--elf"); s.add_argument("--timeout", type=int, default=45)
     s = sub.add_parser("run-test"); s.add_argument("test_id"); s.add_argument("--timeout", type=int, default=180)
-    s = sub.add_parser("nxlink"); s.add_argument("nro"); s.add_argument("--timeout", type=int, default=60)
-    s = sub.add_parser("nxlink-run"); s.add_argument("nro"); s.add_argument("--remote", required=True)
+    s = sub.add_parser("nxlink-run", aliases=["nxlink"])
+    s.add_argument("nro")
+    s.add_argument("--remote", required=True)
     s.add_argument("--args", default=""); s.add_argument("--marker", default="")
     s.add_argument("--log-path", default=""); s.add_argument("--timeout", type=int, default=120)
     s.add_argument("--run-id", default="")
@@ -59,7 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--require-capture", action="store_true")
     s.add_argument("--wait-ready", type=int, default=0)
     s.add_argument("--ensure", action="store_true",
-                   help="bring Sphaira's NXLink receiver up from any capturable state")
+                   help="prepare Sphaira under the run lock when receiver state is unknown")
     s.add_argument("--input-plan", default="",
                    help="JSON list of scheduled {afterMs,tap|stick,durationMs} entries applied after RUN_ID")
     s = sub.add_parser("netloader"); s.add_argument("--restore", action="store_true")
@@ -70,7 +70,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("keep-alive"); s.add_argument("--interval", type=int, default=20)
     s.add_argument("--duration", type=int, default=1800)
     s = sub.add_parser("close-app")
-    s = sub.add_parser("recover"); s.add_argument("--no-reboot", action="store_true")
+    s = sub.add_parser("ready", aliases=["recover"], help="check auth and autonomously prepare Sphaira")
+    s.add_argument("--no-reboot", action="store_true", help="disable both HTTP and nxlink restarts")
+    s.add_argument("--timeout", type=int, default=120)
     sub.add_parser("relaunch-sphaira")
     sub.add_parser("auth-check")
     sub.add_parser("stop")
@@ -87,9 +89,11 @@ def main(argv=None) -> int:
             return 0 if result["passed"] else 1
         client = hil.SwitchClient()
         if args.cmd == "status":
-            emit(client.status())
+            status = client.status()
+            emit({key: value for key, value in status.items() if key != "ssid"})
         elif args.cmd == "screenshot":
-            res = client.save_screenshot(label=args.label, force=args.force_sphaira)
+            with hil.device_lock("screenshot"):
+                res = client.save_screenshot(label=args.label, force=args.force_sphaira)
             if args.stats:
                 res["stats"] = hil.image_stats(Path(res["path"]))
             emit(res)
@@ -119,7 +123,8 @@ def main(argv=None) -> int:
                     with __import__("contextlib").suppress(Exception):
                         client.clear_input()
         elif args.cmd == "clear":
-            emit(client.clear_input())
+            with hil.device_lock("clear"):
+                emit(client.clear_input())
         elif args.cmd == "deploy":
             local = Path(args.local).resolve()
             if not local.is_relative_to(hil.REPO_ROOT.resolve()):
@@ -217,24 +222,7 @@ def main(argv=None) -> int:
             payload = json.loads(text)
             emit(payload)
             return 0 if payload.get("verdict") == "PASS" else 1
-        elif args.cmd == "nxlink":
-            cfg = hil.load_config()
-            host = hil.valid_host(cfg.host or cfg.mdns)
-            nro = Path(args.nro).resolve()
-            if not nro.is_relative_to(hil.REPO_ROOT.resolve()):
-                raise hil.HilError("nro must stay inside the repository")
-            if nro.suffix.lower() != ".nro":
-                raise hil.HilError("only .nro artifacts may be launched")
-            digest = hil.sha256_file(nro)
-            # Netloader must already be accepting on the console; this uploads and
-            # starts the app, forwarding stdout/stderr back over the connection.
-            proc = subprocess.run(
-                [NXLINK, "-a", host, "-s", str(nro)],
-                capture_output=True, text=True, timeout=args.timeout,
-            )
-            emit({"host": host, "artifactSha256": digest, "exit": proc.returncode,
-                  "output": (proc.stdout + "\n" + proc.stderr)[:12000]})
-        elif args.cmd == "nxlink-run":
+        elif args.cmd in {"nxlink-run", "nxlink"}:
             nro = Path(args.nro).resolve()
             if not nro.is_relative_to(hil.REPO_ROOT.resolve()):
                 raise hil.HilError("nro must stay inside the repository")
@@ -276,26 +264,17 @@ def main(argv=None) -> int:
             emit(res)
             return 0 if res.get("verdict") == "PASS" else 1
         elif args.cmd == "netloader":
-            cfg = hil.load_config()
-            host = hil.valid_host(cfg.host or cfg.mdns)
-            if args.restore:
-                with hil.device_lock("netloader-restore"):
-                    res = nxr.restore_netloader(client, host)
-            else:
-                res = nxr.probe_netloader(host)
+            host = hil.valid_host(client.config.host or client.config.mdns)
+            with hil.device_lock("netloader"):
+                res = nxr.restore_netloader(client, host) if args.restore else nxr.probe_netloader(host)
             emit(res)
-            return 0 if res.get("ready") else 1
-        elif args.cmd == "reboot":
-            if not args.confirm:
+            return 0 if res.get("ok", res["ready"]) else 1
+        elif args.cmd in {"reboot", "reboot-unlock", "relaunch-sphaira"}:
+            if args.cmd == "reboot" and not args.confirm:
                 emit({"ok": False, "error": "reboot requires --confirm (owner-authorized recovery)"})
                 return 2
             with hil.device_lock("reboot", wait_seconds=30):
-                res = rec.restart_http(client, args.timeout)
-            emit(res)
-            return 0 if res.get("ok") else 1
-        elif args.cmd == "reboot-unlock":
-            with hil.device_lock("reboot-unlock", wait_seconds=30):
-                res = rec.reboot_unlock(client, args.timeout)
+                res = rec.restart_http(client, getattr(args, "timeout", 180))
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "unlock":
@@ -312,40 +291,19 @@ def main(argv=None) -> int:
             res = rec.keep_alive(client, args.interval, args.duration)
             emit(res)
             return 0 if res.get("ok") else 1
-        elif args.cmd == "recover":
-            cfg = hil.load_config()
-            host = hil.valid_host(cfg.host or cfg.mdns)
-            with hil.device_lock("recover", wait_seconds=30):
-                res = rec.recover(client, host, allow_reboot=not args.no_reboot)
-            emit(res)
-            return 0 if res.get("ok") else 1
-        elif args.cmd == "relaunch-sphaira":
-            cfg = hil.load_config()
-            host = hil.valid_host(cfg.host or cfg.mdns)
-            with hil.device_lock("relaunch-sphaira", wait_seconds=30):
-                res = rec.restart_and_launch_sphaira(client, host)
+        elif args.cmd in {"ready", "recover"}:
+            with hil.device_lock("ready"):
+                res = rec.Recovery(client, args.timeout).run(allow_reboot=not args.no_reboot)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "auth-check":
-            import urllib.error
-            import urllib.request
-            cfg = hil.load_config()
-            url = cfg.base_url + "/status"
-            try:
-                with urllib.request.urlopen(url, timeout=10) as resp:
-                    unauth = f"HTTP {resp.status}"
-            except urllib.error.HTTPError as exc:
-                unauth = f"HTTP {exc.code}"
-            except urllib.error.URLError as exc:
-                raise hil.HilError(f"cannot reach the console: {exc.reason}")
-            authed = client.status()
+            authed = client.verified_status()
             emit({
-                "unauthenticatedStatus": unauth,
-                "authEnforced": unauth.startswith("HTTP 401"),
-                "authenticatedOk": bool(authed),
+                "unauthenticatedStatus": "HTTP 401",
+                "authEnforced": True,
+                "authenticatedOk": True,
                 "version": authed.get("version"),
             })
-            return 0 if unauth.startswith("HTTP 401") else 2
         elif args.cmd == "stop":
             out = {}
             try:
@@ -505,7 +463,7 @@ def hil_self_check() -> dict:
                 self.cleared = 0
             def clear_input(self):
                 self.cleared += 1
-                return {}
+                return {"ok": True}
         fake = Fake()
         if not nxr.cleanup_input(fake) or fake.cleared != 1:
             raise AssertionError("cleanup did not clear input")

@@ -30,22 +30,24 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 MAKEFILE_DIR	:=	$(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 ROOT		:=	$(abspath $(MAKEFILE_DIR)/../..)
-OUTDIR		:=	$(ROOT)/out/smoke
+OUTDIR		?=	$(ROOT)/out/smoke
 
-# [D1] Target name and relocated artifacts.
-TARGET		:=	sssvnx-smoke
+# [D1] Target name and relocated artifacts. Overridable on the make command
+# line so the M04A C0 control reuses this build system without touching the
+# frozen M01 smoke source or its out/smoke artifacts.
+TARGET		?=	sssvnx-smoke
 BUILD		:=	$(OUTDIR)/obj
-SOURCES		:=	source
-DATA		:=	data
-INCLUDES	:=	include
+SOURCES		?=	source
+DATA		?=	data
+INCLUDES	?=	include
 #ROMFS		:=	romfs
 
 #---------------------------------------------------------------------------------
 # [D2] Application metadata written into the .nacp.
 #---------------------------------------------------------------------------------
-APP_TITLE	:=	SSSVRecomp-NX M01
-APP_AUTHOR	:=	SSSVRecomp-NX
-APP_VERSION	:=	0.1.0-m01
+APP_TITLE	?=	SSSVRecomp-NX M01
+APP_AUTHOR	?=	SSSVRecomp-NX
+APP_VERSION	?=	0.1.0-m01
 
 #---------------------------------------------------------------------------------
 # [D3] Traceable, reproducible build identity.
@@ -54,7 +56,7 @@ APP_VERSION	:=	0.1.0-m01
 #---------------------------------------------------------------------------------
 GIT_REV		:=	$(shell git -C "$(ROOT)" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 GIT_DIRTY	:=	$(shell test -n "$$(git -C "$(ROOT)" status --porcelain 2>/dev/null)" && echo -dirty)
-BUILD_ID	:=	$(GIT_REV)$(GIT_DIRTY)
+BUILD_ID	?=	$(GIT_REV)$(GIT_DIRTY)
 BUILD_EPOCH	:=	$(if $(SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),$(shell date -u +%s))
 BUILD_UTC	:=	$(shell date -u -d @$(BUILD_EPOCH) +%Y-%m-%dT%H:%M:%SZ)
 

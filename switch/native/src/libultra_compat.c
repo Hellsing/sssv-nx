@@ -39,6 +39,7 @@ static int map_priority(OSPri p);
 typedef struct {
     OSThread* thread;
     Thread handle;
+    int id;
     int used;
     int started;
 } SssvNativeThreadSlot;
@@ -64,6 +65,11 @@ static volatile int g_schedulerStop = 0;
 static volatile int g_schedulerFatal = 0;
 static u8 g_contChannels = 1;
 static int g_initialized = 0;
+static int g_retraceLoggedEnter = 0;
+static int g_retraceLoggedFirst = 0;
+static int g_workerLoggedEnter = 0;
+static int g_overlayFrameLoggedEnter = 0;
+static int g_overlayFrameLoggedReturn = 0;
 
 /* Implemented by the native game glue when the renderer path is wired. Returns
    0 only when the frame was consumed by the renderer. */
@@ -225,6 +231,11 @@ void sssv_native_post_event(OSEvent event) {
 
 static void scheduler_retrace_thread(void* arg) {
     (void)arg;
+    if (!g_retraceLoggedEnter) {
+        g_retraceLoggedEnter = 1;
+        printf("SSSV_NATIVE_SCHED retrace=enter\n");
+        fflush(stdout);
+    }
     while (!g_schedulerStop) {
         ensure_mq_lock();
         OSMesgQueue* clients[SSSVNX_MAX_CLIENTS];
@@ -242,6 +253,11 @@ static void scheduler_retrace_thread(void* arg) {
         }
         /* SI is the only event the game's controller path waits on. */
         sssv_native_post_event(OS_EVENT_SI);
+        if (!g_retraceLoggedFirst) {
+            g_retraceLoggedFirst = 1;
+            printf("SSSV_NATIVE_SCHED retrace=first clients=%d\n", client_count);
+            fflush(stdout);
+        }
         svcSleepThread(16666666ULL);
     }
 }
@@ -293,6 +309,11 @@ void sssv_native_overlay_frame(s8 overlay_id) {
         sssv_run_state_fail("overlay-id");
         return;
     }
+    if (!g_overlayFrameLoggedEnter) {
+        g_overlayFrameLoggedEnter = 1;
+        printf("SSSV_NATIVE_OVERLAY_FRAME enter id=%d\n", (int)overlay_id);
+        fflush(stdout);
+    }
     if (sssv_overlay_entry_for_id(overlay_id) == 2) {
 #if defined(SSSVNX_NATIVE_OVERLAY2_LINKED)
         func_80294E50_6A6500();
@@ -302,13 +323,28 @@ void sssv_native_overlay_frame(s8 overlay_id) {
            gameplay frame instead of calling a different overlay's code. */
         sssv_run_state_fail("overlay2-not-linked");
 #endif
+        if (!g_overlayFrameLoggedReturn) {
+            g_overlayFrameLoggedReturn = 1;
+            printf("SSSV_NATIVE_OVERLAY_FRAME return id=%d\n", (int)overlay_id);
+            fflush(stdout);
+        }
         return;
     }
     func_80294E50_6384F0();
+    if (!g_overlayFrameLoggedReturn) {
+        g_overlayFrameLoggedReturn = 1;
+        printf("SSSV_NATIVE_OVERLAY_FRAME return id=%d\n", (int)overlay_id);
+        fflush(stdout);
+    }
 }
 
 static void scheduler_worker_thread(void* arg) {
     (void)arg;
+    if (!g_workerLoggedEnter) {
+        g_workerLoggedEnter = 1;
+        printf("SSSV_NATIVE_SCHED worker=enter\n");
+        fflush(stdout);
+    }
     while (!g_schedulerStop) {
         OSMesg msg = NULL;
         if (osRecvMesg(&g_schedulerCmdQ, &msg, OS_MESG_BLOCK) != 0 || msg == NULL) {
@@ -399,7 +435,9 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
             printf("SSSV_NATIVE_FATAL scheduler retrace threadCreate rc=0x%x\n",
                    (unsigned)rc);
             fflush(stdout);
+            sssv_run_state_fail("scheduler-create");
             appletExit();
+            return;
         }
         rc = threadCreate(&g_workerThread, scheduler_worker_thread, NULL, NULL,
                           0x4000, prio, -2);
@@ -407,11 +445,31 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
             printf("SSSV_NATIVE_FATAL scheduler worker threadCreate rc=0x%x\n",
                    (unsigned)rc);
             fflush(stdout);
+            sssv_run_state_fail("scheduler-create");
             appletExit();
+            return;
         }
-        threadStart(&g_retraceThread);
-        threadStart(&g_workerThread);
+        Result start_rc = threadStart(&g_retraceThread);
+        if (R_FAILED(start_rc)) {
+            printf("SSSV_NATIVE_FATAL scheduler retrace threadStart rc=0x%x\n",
+                   (unsigned)start_rc);
+            fflush(stdout);
+            sssv_run_state_fail("scheduler-start");
+            appletExit();
+            return;
+        }
+        start_rc = threadStart(&g_workerThread);
+        if (R_FAILED(start_rc)) {
+            printf("SSSV_NATIVE_FATAL scheduler worker threadStart rc=0x%x\n",
+                   (unsigned)start_rc);
+            fflush(stdout);
+            sssv_run_state_fail("scheduler-start");
+            appletExit();
+            return;
+        }
         g_schedulerStarted = 1;
+        printf("SSSV_NATIVE_SCHED threads=started prio=0x%x\n", (unsigned)prio);
+        fflush(stdout);
     }
 
     printf("SSSV_NATIVE_LIBULTRA osCreateScheduler cmdq=%d retrace=16.666ms\n",
@@ -490,7 +548,9 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
         thread_table_unlock();
         printf("SSSV_NATIVE_FATAL thread_recreate id=%d\n", (int)id);
         fflush(stdout);
+        sssv_run_state_fail("thread-create");
         appletExit();
+        return;
     }
     for (int i = 0; i < SSSVNX_MAX_THREADS; ++i) {
         if (!g_threads[i].used) {
@@ -498,6 +558,7 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
             slot->used = 1;
             slot->started = 0;
             slot->thread = t;
+            slot->id = (int)id;
             break;
         }
     }
@@ -505,16 +566,20 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
         thread_table_unlock();
         printf("SSSV_NATIVE_FATAL thread_table_full id=%d\n", (int)id);
         fflush(stdout);
+        sssv_run_state_fail("thread-create");
         appletExit();
+        return;
     }
 
     /* libnx owns the stack and the Thread handle. The handle is closed only
        after the thread has actually exited (sssv_native_threads_shutdown). */
-    Result rc = threadCreate(&slot->handle, entry, arg, NULL, 0x10000, map_priority(p), -2);
+    const u32 mapped_prio = (u32)map_priority(p);
+    Result rc = threadCreate(&slot->handle, entry, arg, NULL, 0x10000, mapped_prio, -2);
     if (R_FAILED(rc)) {
         slot->used = 0;
         slot->started = 0;
         slot->thread = NULL;
+        slot->id = 0;
     }
     thread_table_unlock();
     if (R_FAILED(rc)) {
@@ -524,6 +589,8 @@ void osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void*
         appletExit();
         return;
     }
+    printf("SSSV_NATIVE_THREAD create id=%d prio=0x%x\n", (int)id, (unsigned)mapped_prio);
+    fflush(stdout);
 }
 
 void osStartThread(OSThread* t) {
@@ -537,6 +604,7 @@ void osStartThread(OSThread* t) {
         appletExit();
         return;
     }
+    const int id = slot->id;
     Result rc = threadStart(&slot->handle);
     if (R_SUCCEEDED(rc)) {
         slot->started = 1;
@@ -549,6 +617,8 @@ void osStartThread(OSThread* t) {
         appletExit();
         return;
     }
+    printf("SSSV_NATIVE_THREAD start id=%d\n", id);
+    fflush(stdout);
 }
 
 /*
@@ -573,7 +643,9 @@ void osSetThreadPri(OSThread* t, OSPri p) {
             thread_table_unlock();
             printf("SSSV_NATIVE_FATAL osSetThreadPri unknown thread\n");
             fflush(stdout);
+            sssv_run_state_fail("thread-priority");
             appletExit();
+            return;
         }
         t->priority = p;
         handle = slot->handle.handle;
@@ -582,8 +654,11 @@ void osSetThreadPri(OSThread* t, OSPri p) {
 
     Result rc = svcSetThreadPriority(handle, prio);
     if (R_FAILED(rc)) {
-        /* Not fatal: a thread that has already exited rejects the change. */
         printf("SSSV_NATIVE_WARN osSetThreadPri prio=%d rc=0x%x\n", (int)prio, (unsigned)rc);
+        fflush(stdout);
+        sssv_run_state_fail("thread-priority");
+    } else {
+        printf("SSSV_NATIVE_THREAD setprio=0x%x\n", (unsigned)prio);
         fflush(stdout);
     }
 }

@@ -2,10 +2,13 @@
  * Controller hand-off between libultraship's 20-byte OSContPad and the game's
  * 6-byte N64 OSContPad.
  *
- * SDL owns events on the renderer/main thread. That thread writes LUS pads into
- * LUS-sized storage, converts the five game-visible fields, and publishes one
- * snapshot. The guest thread only copies that snapshot; it never calls SDL and
- * never writes the LUS struct into the game's array.
+ * SDL and libultraship controller mappings are single-owner main-thread state.
+ * The main thread initializes the ControlDeck once before the game starts any
+ * guest thread (sssv_native_input_preinit), then writes LUS pads into LUS-sized
+ * storage, converts the five game-visible fields, and publishes one snapshot.
+ * The guest thread only consumes the cached connection mask and copies that
+ * snapshot; it never initializes or mutates libultraship / SDL state and never
+ * writes the LUS struct into the game's array.
  */
 
 #pragma once
@@ -23,8 +26,14 @@ typedef struct SssvPadInput {
     uint8_t err;
 } SssvPadInput;
 
-/* Called once from the game's osContInit. Returns 0 on success and writes the
-   connected-port mask. */
+/* Called once on the renderer/main thread before the game entrypoint starts
+   any guest threads. Initializes the LUS ControlDeck mappings and caches the
+   connected-port mask. Returns 0 on success; repeated calls are idempotent. */
+int sssv_native_input_preinit(void);
+
+/* Called once from the game's osContInit (guest thread). Returns 0 only when
+   main-thread preinit completed and writes the cached connected-port mask. It
+   does not call into libultraship or SDL. */
 int sssv_native_input_init(uint8_t* connected_mask);
 
 /* Called by the renderer owner (main thread) after HandleEvents. */

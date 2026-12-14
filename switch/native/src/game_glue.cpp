@@ -41,6 +41,8 @@ int sssv_native_gfx_pump(uint64_t timeout_ns);
 void sssv_native_gfx_report(void);
 int sssv_native_gfx_failed(void);
 const char* sssv_native_gfx_failure_reason(void);
+/* controller_bridge.cpp */
+int sssv_native_input_preinit(void);
 /* ROM-loaded segment buffers (src.us/buffers). */
 extern unsigned char gfxdlist[320000];
 extern unsigned char gfxanim[95520];
@@ -48,6 +50,11 @@ extern unsigned char gfxspecific[16000];
 }
 
 extern "C" int sssv_native_game_boot(void) {
+    /* LUS controller mappings are main-thread-owned state. Initialize them on
+       this thread before func_80125950 spawns the game threads, so the guest
+       osContInit path never mutates ControlDeck/ConsoleVariables while the
+       main pump is reading them. */
+    (void)sssv_native_input_preinit();
     sssvnx_gfx_token_init();
     sssvnx_register_static_symbols();
     sssvnx_register_asset_symbols();
@@ -76,8 +83,14 @@ extern "C" int sssv_native_game_boot(void) {
                             sssv_native_rom_path());
     sssv_diag_record(SSSV_DIAG_GAME_ENTRY_ENTER, 0, 0);
     func_80125950(0);
-    sssv_diag_record(SSSV_DIAG_GAME_ENTRY_RETURN, 0, 0);
-    return 0;
+    /* func_80125950 returns after starting the game threads asynchronously.
+       A sticky failure already recorded synchronously (for example a failed
+       threadCreate/osStartThread in init2) must not be reported as a
+       successful boot entry. Asynchronous failures remain caught by the main
+       loop's run_state check. */
+    const int entry_rc = sssv_run_state_failed() ? 1 : 0;
+    sssv_diag_record(SSSV_DIAG_GAME_ENTRY_RETURN, entry_rc, 0);
+    return entry_rc;
 }
 
 /* The game owns its own threads (thread1/thread6/thread7/thread9). The main
@@ -91,6 +104,8 @@ extern "C" int sssv_native_game_run_frame(void) {
         sssv_diag_record(SSSV_DIAG_FIRST_GFX_PUMP_ENTER, 0, 0);
         const int pump_rc = sssv_native_gfx_pump(2000000ULL); /* 2 ms */
         sssv_diag_record(SSSV_DIAG_FIRST_GFX_PUMP_RETURN, pump_rc, 0);
+        std::printf("SSSV_NATIVE_PUMP first_rc=%d\n", pump_rc);
+        std::fflush(stdout);
     } else {
         (void)sssv_native_gfx_pump(2000000ULL); /* 2 ms */
     }

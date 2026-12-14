@@ -362,9 +362,10 @@ void sssv_native_platform_shutdown(void) {
 }
 
 void sssv_native_request_exit(void) {
-    /* Tear down through the normal path first: appletExit() never returns, so
-       skipping these would lose the clean APP_EXIT marker, the stdio flush and
-       the netloader restore performed by the shutdown. */
+    /* Tear down through the normal path first. In libnx 4.12 appletExit() is
+       the applet service-guard cleanup and returns to its caller; it does not
+       terminate the process. Perform the clean teardown explicitly before
+       calling it, and note this function currently has no callers. */
     sssv_diag_note("EXIT_PATH", "request-exit");
     sssv_diag_record(SSSV_DIAG_SHUTDOWN_RETURN, 0, 0);
     sssv_native_platform_shutdown();

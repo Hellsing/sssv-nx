@@ -1,5 +1,6 @@
 #include "controller_bridge.h"
 
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -16,6 +17,8 @@ namespace {
 OSContPad g_lusPads[4];
 SssvPadInput g_snapshot[4];
 uint8_t g_connected;
+bool g_preinitialized = false;
+uint8_t g_cachedConnected = 0;
 std::mutex g_lock;
 
 std::shared_ptr<LUS::ControlDeck> GetDeck() {
@@ -58,12 +61,18 @@ void Publish(const OSContPad* pads, uint8_t connected) {
 
 }  // namespace
 
-extern "C" int sssv_native_input_init(uint8_t* connected_mask) {
-    if (connected_mask != nullptr) {
-        *connected_mask = 0;
+extern "C" int sssv_native_input_preinit(void) {
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        if (g_preinitialized) {
+            return 0;
+        }
     }
+
     auto deck = GetDeck();
     if (deck == nullptr) {
+        std::printf("SSSV_NATIVE_INPUT preinit=failed reason=no-control-deck\n");
+        std::fflush(stdout);
         return -1;
     }
 
@@ -74,14 +83,42 @@ extern "C" int sssv_native_input_init(uint8_t* connected_mask) {
     deck->Init(&s_controllerBits);
 
     const uint8_t connected = ConnectedMask(deck);
-    if (connected_mask != nullptr) {
-        *connected_mask = connected;
-    }
     Publish(g_lusPads, connected);
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        g_cachedConnected = connected;
+        g_preinitialized = true;
+    }
+    std::printf("SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x%02X\n",
+                (unsigned)connected);
+    std::fflush(stdout);
+    return 0;
+}
+
+extern "C" int sssv_native_input_init(uint8_t* connected_mask) {
+    if (connected_mask != nullptr) {
+        *connected_mask = 0;
+    }
+    std::lock_guard<std::mutex> guard(g_lock);
+    if (!g_preinitialized) {
+        return -1;
+    }
+    if (connected_mask != nullptr) {
+        *connected_mask = g_cachedConnected;
+    }
     return 0;
 }
 
 extern "C" void sssv_native_input_pump(void) {
+    uint8_t connected = 0;
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        if (!g_preinitialized) {
+            return;
+        }
+        connected = g_cachedConnected;
+    }
+
     auto deck = GetDeck();
     if (deck == nullptr) {
         return;
@@ -92,7 +129,7 @@ extern "C" void sssv_native_input_pump(void) {
        input drain; it runs on the renderer owner thread. The array is static
        because ControlDeck remembers the pointer it is given. */
     deck->WriteToPad(g_lusPads);
-    Publish(g_lusPads, ConnectedMask(deck));
+    Publish(g_lusPads, connected);
 }
 
 extern "C" void sssv_native_input_snapshot(SssvPadInput pads[4], uint8_t* connected_mask) {

@@ -3,15 +3,17 @@
 The diagnostic candidate must not modify the pinned libultraship-nx checkout.
 Instead, switch/native/tools/stage_lus.py clones the pinned base into a
 build-owned tree, applies one checked-in LF patch, verifies the exact patched
-files, and CMake compiles that staged tree. The patch only emits one-shot
-stderr markers when SSSVNX_NATIVE_SHADER_TRACE=1; production builds compile the
-markers out.
+files, and CMake compiles that staged tree. The patch fixes UAM local COMDAT
+signature renaming (preventing collisions with libEGL's COMDAT groups) and
+adds one-shot stderr markers only when SSSVNX_NATIVE_SHADER_TRACE=1; the trace
+portion is observation-only and production builds compile the markers out.
 
 These tests are host-only and do not require the pinned checkout or a console.
 """
 
 import pathlib
 import sys
+import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -108,8 +110,9 @@ class LusStageTests(unittest.TestCase):
 
     def test_patch_has_no_unsafe_runtime_waits_or_sd_writes(self):
         added = self._added_lines(PATCH.read_text(encoding="utf-8"))
-        # This is observation-only: no new timeout/cancel, SD write, fstream,
-        # or replacement shader path may be introduced by the trace patch.
+        # The trace additions are observation-only: no new timeout/cancel, SD
+        # write, fstream, or replacement shader path; the switch.cmake addition
+        # only changes the rename-list symbol filter.
         for forbidden in ("mCv.wait_for", "fopen(", "ofstream", "svcSleepThread",
                           "std::thread", "abort(", "exit("):
             self.assertNotIn(forbidden, added)
@@ -124,6 +127,14 @@ class LusStageTests(unittest.TestCase):
             stage_lus.verify_patch_bytes(data.replace(b"\n", b"\r\n"), digest)
         self.assertEqual(stage_lus.parse_patch_targets(data.decode("utf-8")),
                          EXPECTED_TARGETS)
+
+    def test_stage_directory_must_stay_inside_repo_out(self):
+        with self.assertRaises(stage_lus.StageError):
+            stage_lus.validate_stage_dir(tempfile.gettempdir())
+        accepted = stage_lus.validate_stage_dir(
+            str(REPO / "out" / "native" / "deps" / "test-stage"))
+        out_root = (REPO / "out").resolve()
+        self.assertTrue(pathlib.Path(accepted).is_relative_to(out_root))
 
 
 if __name__ == "__main__":

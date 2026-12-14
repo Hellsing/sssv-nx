@@ -101,6 +101,9 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   switch/native/tests/gfx_draw_stages_test.cpp ^
   /Fe:$out\gfx_draw_stages_test.exe /Fo:$out\\"
 
+REM Session 18 staged libultraship shader-trace patch contract (Python).
+python -m unittest switch\native\tests\test_lus_stage.py
+
 REM Session 14 policy: bounded non-truncating ROM path and Horizon priority mask.
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
   switch/native/src/native_policy.c switch/native/tests/native_policy_test.cpp ^
@@ -172,7 +175,17 @@ RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=61  failures=0     # text_compat_test (session 16)
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
+
+Python: test_lus_stage.py -> Ran 7 tests ... OK (session 18)
 ```
+
+Session 18 adds `test_lus_stage.py` (7 Python tests) for the build-owned
+libultraship staging patch: the pinned checkout is never modified; the patch
+targets `cmake/dependencies/switch.cmake` and
+`src/fast/backends/gfx_deko3d.cpp`, is LF-only, fixes UAM local COMDAT group
+signature renaming, contains exact one-shot shader/prism/cache/UAM/DKSH/
+first-draw/GPU marker names under a compile-time guard, and introduces no
+timeout or SD write.
 
 Session 12 adds `control_core_test` (42 checks) and the Python validator suite
 `test_audit_artifact.py` (21 tests: synthetic malformed NRO/ELF fixtures,
@@ -386,6 +399,19 @@ append permission with 0x307202):
 | 1 | All 12 first-draw diagnostic stage names are exact and the enum count is 12; out-of-range fails closed to `unknown` |
 | 2 | The sequence mirrors pinned `Fast3dWindow::DrawAndRunGraphicsCommands` order: mouse StartFrame, Gui::StartDraw, Interpreter::StartFrame, Interpreter::Run, Gui::EndDraw, Interpreter::EndFrame |
 | 3 | Each of the six operations is bracketed by its enter/return trace marker in exact order |
+
+`test_lus_stage.py` (session 18; 7 tests OK; RED commits `9f92533` for the
+trace patch and `86aec9a` for local COMDAT signature renaming):
+
+| # | Guarantee |
+|---|---|
+| 1 | `stage_lus.py` and `switch/native/patches/lus-native-shader-trace.patch` exist |
+| 2 | The patch is LF-only and touches only `cmake/dependencies/switch.cmake` and `src/fast/backends/gfx_deko3d.cpp` |
+| 3 | The added trace lines contain the exact bounded shader-worker/cache/prism/DKSH/first-draw/GPU marker names and the compile-time `SSSVNX_NATIVE_SHADER_TRACE` guard |
+| 4 | The trace additions are observation-only: no timeout/cancel, SD write, new thread, abort/exit or replacement shader path is introduced; the switch.cmake addition only fixes the rename-list filter |
+| 5 | The rename pipeline includes local COMDAT group signature symbols (`nm --defined-only`, uppercase globals or `n`) and still excludes `^_ZN3uam` public API names |
+| 6 | Patch hash/CR rejection and target parsing are fail-closed |
+| 7 | The staging directory (which may be removed/recreated) must stay inside this repository's `out/` tree |
 
 `native_policy_test` (session 14; RED 281 checks / 12 failures before implementation):
 

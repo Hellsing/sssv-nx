@@ -7,9 +7,13 @@ commit with core.autocrlf=false (the source blobs are LF), and the checked-in
 patch is applied and verified. CMake points its libultraship subdirectory at
 the staged copy.
 
-The patch is observation-only and compile-time gated by
-SSSVNX_NATIVE_SHADER_TRACE, which only diagnostic builds define. Production
-builds compile the markers out.
+The patch has two parts: (1) it corrects libultraship's UAM rename pipeline
+to include local COMDAT group signature symbols so UAM's private Mesa/nv50
+definitions cannot collide with libEGL's COMDAT groups; (2) it adds
+compile-time gated one-shot shader/prism/cache/UAM/DKSH/GPU trace markers
+under SSSVNX_NATIVE_SHADER_TRACE, which only diagnostic builds define. The
+trace portion is observation-only (no timeouts, SD writes or replacements);
+production builds compile the markers out and use the pinned clean source.
 
 Fail-closed rules:
   * the pinned checkout must be at the expected commit and tracked-clean;

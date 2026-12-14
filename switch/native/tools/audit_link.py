@@ -62,6 +62,18 @@ ALLOWED_RUNTIME_PROVIDER_TOKENS = (
     "libm.a",
 )
 
+# Match only the archive basename in an input-section path, never an arbitrary
+# substring of a directory name (e.g. a project directory named libc.a.bak).
+ALLOWED_RUNTIME_PROVIDER_RE = re.compile(
+    r"(?:^|/)(?:" + "|".join(re.escape(token) for token in ALLOWED_RUNTIME_PROVIDER_TOKENS)
+    + r")\("
+)
+
+
+def is_allowed_runtime_provider(provider: str) -> bool:
+    normalized = provider.replace("\\", "/").lower()
+    return ALLOWED_RUNTIME_PROVIDER_RE.search(normalized) is not None
+
 REQUIRED = {
     "platform": (),
     "native-no-lus": (
@@ -103,6 +115,10 @@ def runtime_symbol_providers(text: str) -> dict[str, list[str]]:
             if (".a(" in tail or ".o)" in tail or tail.endswith(".obj")
                     or tail.endswith(".o")):
                 current_object = tail
+            else:
+                # Reset on any non-provider output-section/fill/linker-script
+                # line so stale attribution cannot leak into later symbols.
+                current_object = None
             continue
         m = symbol_re.match(line)
         if m and current_object:
@@ -127,8 +143,7 @@ def audit_map_text(text: str, phase: str, with_lus: str) -> tuple[int, list[str]
     providers = runtime_symbol_providers(text)
     for symbol in sorted(providers):
         for provider in providers[symbol]:
-            normalized = provider.replace("\\", "/").lower()
-            if not any(token in normalized for token in ALLOWED_RUNTIME_PROVIDER_TOKENS):
+            if not is_allowed_runtime_provider(provider):
                 bad_providers.append(f"{symbol}={provider}")
                 provider_lines.append(
                     f"AUDIT violation=runtime_provider symbol={symbol} provider={provider}")

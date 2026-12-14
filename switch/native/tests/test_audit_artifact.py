@@ -349,6 +349,24 @@ class AuditArtifactTest(unittest.TestCase):
         result, _, _, lines = audit_link.audit_map_text(bad, "platform", "0")
         self.assertEqual(result, 1)
         self.assertTrue(any("strncpy" in line for line in lines), lines)
+        spoof = "\n".join([
+            " .text.strncpy 0x0 0x20 native/libc.a.backup/evil.a(o.o)",
+            "                0x0000000000000000                strncpy",
+            "",
+        ])
+        result, _, _, lines = audit_link.audit_map_text(spoof, "platform", "0")
+        self.assertEqual(result, 1)
+        # A project-side requester is not a provider; a reset output section
+        # must not inherit stale object attribution.
+        requester = "\n".join([
+            "Archive member included to satisfy reference by file (symbol)",
+            "native/libsssvnx_game.a(credits.c.obj)",
+            " .text.out 0x0 0x10 *fill*",
+            "                0x0000000000000000                strncpy",
+            "",
+        ])
+        result, _, _, lines = audit_link.audit_map_text(requester, "platform", "0")
+        self.assertEqual(result, 0, lines)
 
 
 if __name__ == "__main__":

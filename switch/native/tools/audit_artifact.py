@@ -639,8 +639,7 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
         if name not in symbols:
             continue
         for provider in providers.get(name, []):
-            normalized = provider.replace("\\", "/").lower()
-            if not any(tok in normalized for tok in audit_link.ALLOWED_RUNTIME_PROVIDER_TOKENS):
+            if not audit_link.is_allowed_runtime_provider(provider):
                 _err(errors, "runtime_provider_conflict",
                      f"{name} provided by {provider}")
     if map_path is not None:

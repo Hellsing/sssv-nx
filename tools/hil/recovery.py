@@ -34,7 +34,8 @@ CAPTURE_TIMEOUT_S = 5.0
 
 
 class Recovery:
-    """One operation, one deadline, at most one reboot and one HOME press."""
+    """One operation, one deadline. Automatic modes never restart (D-79);
+    only an explicitly owner-authorized manual restart mode may reboot."""
 
     def __init__(self, client, timeout_s: int, *, run_dir: Path | None = None):
         if type(timeout_s) is not int or not 1 <= timeout_s <= 600:
@@ -53,6 +54,7 @@ class Recovery:
         }
         self.dirty = False
         self.boot_settling = False
+        self.owner_authorized = False
 
     def _remaining(self) -> float:
         remaining = self.deadline - time.monotonic()
@@ -202,7 +204,13 @@ class Recovery:
                     return
             self._pause(max(0, POLL_S - (time.monotonic() - tick)))
 
+    def _require_restart_authorization(self) -> None:
+        if self.owner_authorized is not True:
+            raise hil.HilError(
+                "restart requires fresh explicit owner authorization (D-79)")
+
     def _restart_http(self) -> None:
+        self._require_restart_authorization()
         previous = self.result["uptimeSeconds"]
         self.result.update(method="http-power-restart", previousUptimeSeconds=previous)
         self._limit(2)
@@ -217,6 +225,7 @@ class Recovery:
 
     def _restart_nro(self) -> None:
         """Last resort when HTTP is down. The native send tests even silent receivers."""
+        self._require_restart_authorization()
         local, digest = nxr.artifact_identity(REBOOT_NRO, REBOOT_SHA256)
         remote = nxr.validate_nxlink_destination(REBOOT_REMOTE)
         self.result.update(method="nxlink-reboot-nro", deployment_method="nxlink",
@@ -310,7 +319,7 @@ class Recovery:
         self.result["state"] = "screen-unverified"
         raise hil.HilError(f"cannot establish receiver from {screen}")
 
-    def _navigate(self, screen: str, mode: str, allow_reboot: bool, window: int) -> None:
+    def _navigate(self, screen: str, mode: str, window: int) -> None:
         if mode == "keep-alive":
             if screen not in HOME:
                 raise hil.HilError("keep-alive stopped outside HOME")
@@ -335,28 +344,27 @@ class Recovery:
                 self.boot_settling = False
             if screen in NO_FRAME:
                 # One foreground escape, only after unreadable frames. No
-                # blind X/A, no HOME retries and no reboot from an unknown dialog.
+                # blind X/A, no HOME retries and no restart from unreadable
+                # frames under the owner's D-79 no-restart directive.
                 self._tap("HOME")
                 screen = self._observe("after-home", leaving=screen, attempts=5,
                                        timeout_s=5)
-                if screen in NO_FRAME and mode == "ready" and allow_reboot:
-                    self._restart_after_stall()
-                    screen = self._boot(via_nxlink=False, window=window)
+                if screen in NO_FRAME:
+                    self.result.update(
+                        state="screen-unverified", ok=False, ready=False,
+                        canTransfer=False, physicalActionRequired=False)
+                    raise hil.HilError(
+                        "cannot establish foreground from unreadable frames (restart prohibited)")
         screen = self._close(self._unlock(screen))
         if mode == "close":
             self.result.update(state="closed" if screen == "home" else screen, ok=screen == "home")
             return
         self._launch(screen)
 
-    def _restart_after_stall(self) -> None:
-        self._limit(3)
-        self._status(self.client.verified_status())
-        self.result["fallbackReason"] = "persistent black/unavailable foreground after HOME"
-
-    def _start(self, mode: str, allow_reboot: bool, window: int, post_exit: bool) -> None:
+    def _start(self, mode: str, window: int, post_exit: bool) -> None:
         if mode == "nxlink-reboot":
             screen = self._boot(via_nxlink=True, window=window)
-            return self._navigate(screen, "restart", False, window)
+            return self._navigate(screen, "restart", window)
         # A console that was just powered on may be sitting on the Entrance
         # Screen before Wi-Fi has finished reconnecting. Wait for the
         # authenticated service instead of immediately trying a fallback.
@@ -364,7 +372,7 @@ class Recovery:
         # fallback and its boot/unlock window instead of consuming it here.
         total = max(0.0, self.deadline - self.started)
         reserve = min(SERVICE_RESERVE_S, max(0.0, total * 0.25))
-        if allow_reboot and mode in {"ready", "restart"}:
+        if self.owner_authorized and mode == "restart":
             reserve = max(reserve, min(FALLBACK_BOOT_RESERVE_S, max(0.0, total * 0.75)))
         wait_until = min(self.deadline, time.monotonic() + min(
             SERVICE_WAIT_S,
@@ -382,9 +390,9 @@ class Recovery:
                 break
             self._pause(min(0.5, max(0.0, wait_until - time.monotonic())))
         if status is None:
-            if mode in {"ready", "restart"} and allow_reboot:
+            if mode == "restart" and self.owner_authorized:
                 screen = self._boot(via_nxlink=True, window=window)
-                return self._navigate(screen, "restart", False, window)
+                return self._navigate(screen, "restart", window)
             raise last_transport or hil.HilError("console service did not become reachable")
         self._status(status)
         uptime = status.get("uptimeSeconds")
@@ -401,14 +409,23 @@ class Recovery:
             return
         else:
             screen = self._observe("post-exit" if post_exit else "before")
-        self._navigate(screen, mode, allow_reboot, window)
+        self._navigate(screen, mode, window)
 
-    def run(self, mode: str = "ready", *, allow_reboot: bool = True,
-            window: int = 30, post_exit: bool = False) -> dict:
+    def run(self, mode: str = "ready", *, allow_reboot: bool = False,
+            owner_authorized: bool = False, window: int = 30,
+            post_exit: bool = False) -> dict:
+        if mode in ("restart", "nxlink-reboot") and owner_authorized is not True:
+            raise hil.HilError(
+                "restart requires fresh explicit owner authorization (D-79)")
+        self.owner_authorized = bool(
+            owner_authorized and mode in ("restart", "nxlink-reboot"))
         original_timeout = self.client.timeout
         self.result["method"] = mode
+        self.result["restartAuthorized"] = self.owner_authorized
+        if mode not in ("restart", "nxlink-reboot") and allow_reboot:
+            self.result["restartSuppressed"] = True
         try:
-            self._start(mode, allow_reboot, window, post_exit)
+            self._start(mode, window, post_exit)
         except (hil.HilError, OSError) as exc:
             self.result.update(ok=False, error=str(exc))
         finally:
@@ -428,35 +445,53 @@ class Recovery:
         return self.result
 
 
-def recover(client, host: str, allow_reboot: bool = True, *, timeout_s: int = 180,
+def recover(client, host: str, allow_reboot: bool = False, *, timeout_s: int = 180,
             run_dir: Path | None = None, post_exit: bool = False) -> dict:
+    """Automatic/non-restarting recovery. Never calls the restart backends."""
     flow = Recovery(client, timeout_s, run_dir=run_dir)
     if host != flow.host:
         raise hil.HilError("recovery must target the configured console")
-    return flow.run(allow_reboot=allow_reboot, post_exit=post_exit)
+    return flow.run(allow_reboot=allow_reboot, owner_authorized=False,
+                    post_exit=post_exit)
 
 
-def restart_http(client, timeout_s: int = 180) -> dict:
-    return Recovery(client, timeout_s).run("restart")
+def _require_owner(owner_authorized: bool) -> None:
+    if owner_authorized is not True:
+        raise hil.HilError(
+            "restart requires fresh explicit owner authorization (D-79)")
 
 
-def reboot_unlock(client, timeout_s: int = 120, capture_timeout_s: int = 20) -> dict:
-    return Recovery(client, timeout_s).run("restart", window=capture_timeout_s)
+def restart_http(client, timeout_s: int = 180, *, owner_authorized: bool = False) -> dict:
+    _require_owner(owner_authorized)
+    return Recovery(client, timeout_s).run("restart", allow_reboot=True,
+                                          owner_authorized=True)
 
 
-def restart_via_nxlink(client, host: str, timeout_s: int = 180) -> dict:
+def reboot_unlock(client, timeout_s: int = 120, capture_timeout_s: int = 20,
+                  *, owner_authorized: bool = False) -> dict:
+    _require_owner(owner_authorized)
+    return Recovery(client, timeout_s).run("restart", window=capture_timeout_s,
+                                          allow_reboot=True, owner_authorized=True)
+
+
+def restart_via_nxlink(client, host: str, timeout_s: int = 180,
+                       *, owner_authorized: bool = False) -> dict:
+    _require_owner(owner_authorized)
     flow = Recovery(client, timeout_s)
     if host != flow.host:
         raise hil.HilError("recovery must target the configured console")
-    return flow.run("nxlink-reboot")
+    return flow.run("nxlink-reboot", owner_authorized=True)
 
 
 def restart_and_launch_sphaira(client, host: str, boot_timeout_s: int = 150,
-                               launch_window_s: int = 45) -> dict:
+                               launch_window_s: int = 45,
+                               *, owner_authorized: bool = False) -> dict:
+    _require_owner(owner_authorized)
     flow = Recovery(client, boot_timeout_s)
     if host != flow.host:
         raise hil.HilError("recovery must target the configured console")
-    return flow.run("restart", window=launch_window_s)
+    return flow.run("restart", window=launch_window_s, allow_reboot=True,
+                    owner_authorized=True)
 
 
 def unlock_console(client, capture_timeout_s: int = 20) -> dict:

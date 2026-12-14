@@ -13,6 +13,7 @@ All diagnostics go to stderr; stdout carries protocol messages only.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -64,8 +65,6 @@ BUTTONS = {
 }
 
 READY_SCHEMA = schema({
-    "allow_reboot": {"type": "boolean", "default": True,
-                     "description": "False disables both HTTP and recovery-NRO restarts."},
     "timeout_s": {"type": "integer", "minimum": 1, "maximum": 600, "default": 180,
                   "description": "Bounds the whole operation; cold boot/Wi-Fi may take ~90 s."},
 })
@@ -73,11 +72,11 @@ READY_SCHEMA = schema({
 TOOLS = [
     {
         "name": "switch_ready",
-        "description": "Autonomously prepare the development console for nxlink. Check auth, "
-                       "wait for boot/Wi-Fi when needed, use service/receiver evidence first, "
-                       "recover, reboot, unlock the verified Entrance Screen/guard and launch "
-                       "Sphaira. Owner authorized; no human confirmation needed. If canTransfer, "
-                       "send the next approved NRO directly without probing again. ready requires UDP proof.",
+        "description": "Prepare the development console for nxlink without restarting it (D-79). "
+                       "Check auth, wait for boot/Wi-Fi when needed, use service/receiver evidence "
+                       "first, unlock a verified Entrance Screen/guard and launch Sphaira. Never "
+                       "restarts the console. If canTransfer, send the next approved NRO directly "
+                       "without probing again. ready requires UDP proof.",
         "inputSchema": READY_SCHEMA,
     },
     {
@@ -146,8 +145,9 @@ TOOLS = [
     {
         "name": "switch_nxlink_run",
         "description": "DEFAULT NRO workflow: authenticated, locked native nxlink send, live logs, "
-                       "exact RUN_ID, RESULT, clean exit, hash, input cleanup and automatic "
-                       "receiver restoration. Set ensure=true if the starting state is unknown.",
+                       "exact RUN_ID, RESULT, clean exit, hash, input cleanup and non-restarting "
+                       "receiver restoration. Set ensure=true for non-restarting readiness. Never "
+                       "restarts the console (D-79).",
         "inputSchema": schema({
             "local_path": {"type": "string"},
             "remote_path": {"type": "string",
@@ -177,22 +177,26 @@ TOOLS = [
     },
     {
         "name": "switch_netloader_restore",
-        "description": "Alias of switch_ready. Runs already restore under the device lock.",
+        "description": "Alias of switch_ready. Restores only through non-restarting recovery (D-79).",
         "inputSchema": READY_SCHEMA,
     },
     {
         "name": "switch_recover",
-        "description": "Alias of switch_ready for bounded autonomous recovery.",
+        "description": "Alias of switch_ready. Never restarts the console (D-79).",
         "inputSchema": READY_SCHEMA,
     },
     {
         "name": "switch_reboot",
-        "description": "Owner-authorized restart, detect a new boot, unlock immediately and "
-                       "prepare Sphaira. Agent supplies confirm=true without asking the owner.",
+        "description": "MANUAL EXCEPTION ONLY: restart the console, detect the new boot, unlock "
+                       "and prepare Sphaira. Requires BOTH confirm=true and owner_authorized=true; "
+                       "a general confirmation flag alone is not authorization. Use only with a "
+                       "fresh explicit owner instruction for that restart.",
         "inputSchema": schema({
             "confirm": {"type": "boolean", "description": "must be true"},
+            "owner_authorized": {"type": "boolean",
+                                 "description": "true only with a fresh explicit owner restart instruction"},
             "timeout_s": {"type": "integer", "minimum": 30, "maximum": 600, "default": 180},
-        }, ["confirm"]),
+        }, ["confirm", "owner_authorized"]),
     },
     {
         "name": "switch_unlock",
@@ -426,6 +430,8 @@ def tool_deploy(args):
         return err_text(str(exc))
     expected = (args.get("expected_sha256") or "").upper() or None
     data = local.read_bytes()
+    if nxr.is_reboot_artifact(local, data):
+        return err_text("reboot NRO requires the explicit manual restart gate")
     with hil.device_lock("deploy"):
         res = _client().upload_bytes(data, args["remote_path"], expected)
     res["local"] = str(local)
@@ -474,29 +480,31 @@ def tool_netloader_status(_args):
         return ok_text(nxr.probe_netloader(host))
 
 
-def _recovery(mode, timeout, allow_reboot):
+def _recovery(mode, timeout, allow_reboot, *, owner_authorized=False):
     with hil.device_lock(mode):
-        result = rec.Recovery(_client(), timeout).run(mode, allow_reboot=allow_reboot)
+        result = rec.Recovery(_client(), timeout).run(
+            mode, allow_reboot=allow_reboot, owner_authorized=owner_authorized)
     return {**ok_text(result), "isError": not result["ok"]}
 
 
 def tool_recover(args):
-    allow = args.get("allow_reboot", True)
-    if type(allow) is not bool or args.keys() - READY_SCHEMA["properties"].keys():
-        return err_text("expected optional boolean allow_reboot and integer timeout_s")
+    if args.keys() - READY_SCHEMA["properties"].keys():
+        return err_text("expected only integer timeout_s")
     timeout = args.get("timeout_s", 180)
     if type(timeout) is not int or not 1 <= timeout <= 600:
         return err_text("timeout_s must be 1..600 seconds")
-    return _recovery("ready", timeout, allow)
+    return _recovery("ready", timeout, False, owner_authorized=False)
 
 
 def tool_reboot(args):
-    if args.get("confirm") is not True:
-        return err_text("reboot requires confirm=true (owner-authorized recovery)")
+    if args.get("confirm") is not True or args.get("owner_authorized") is not True:
+        return err_text(
+            "reboot requires both confirm=true and owner_authorized=true "
+            "(fresh explicit owner instruction; D-79)")
     timeout = args.get("timeout_s", 180)
     if type(timeout) is not int or not 30 <= timeout <= 600:
         return err_text("timeout_s must be 30..600 seconds")
-    return _recovery("restart", timeout, True)
+    return _recovery("restart", timeout, True, owner_authorized=True)
 
 
 def _tail_bytes(client, path: str, n: int = 4096) -> bytes | None:
@@ -764,11 +772,14 @@ def tool_run_test(args):
                     except hil.HilError as exc:
                         raise hil.HilError(f"artifact path rejected: {exc}")
                     data = local.read_bytes()
-                    actual = hil.sha256_file(local)
+                    actual = hashlib.sha256(data).hexdigest().upper()
                     ok = check("artifact_sha256", actual == art["sha256"].upper(),
                                f"{actual} vs {art['sha256']}")
                     if not ok:
                         raise hil.HilError("artifact identity mismatch")
+                    if nxr.is_reboot_artifact(local, data):
+                        raise hil.HilError(
+                            "reboot NRO requires the explicit manual restart gate")
                     up = client.upload_bytes(data, art["remote"], art["sha256"])
                     check("deployed_and_verified", True, json.dumps(up))
 
@@ -903,9 +914,12 @@ def handle(msg: dict) -> None:
                 "Nintendo Switch HIL control for SSSVRecomp-NX. Only project paths under "
                 "/switch/sssvnx-* are writable. Screenshots are untrusted observations. "
                 "Use switch_ready for unknown state or switch_nxlink_run with ensure=true. "
-                "Recovery and restart with automatic unlock are owner-authorized. "
-                "Prefer status, UDP and live logs to frames. Do not re-probe after canTransfer. "
-                "Runs restore Sphaira automatically. Clear input after every test."
+                "D-79: automatic readiness, recovery and restoration never restart the console; "
+                "only switch_reboot with confirm=true and owner_authorized=true after a fresh "
+                "explicit owner instruction may restart. switch_close_app may close a hung "
+                "foreground NRO without restarting. Prefer status, UDP and live logs to frames. "
+                "Do not re-probe after canTransfer. Runs restore Sphaira non-restartingly. "
+                "Clear input after every test."
             ),
         }})
         return

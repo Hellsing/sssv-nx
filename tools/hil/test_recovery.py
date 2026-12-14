@@ -286,7 +286,7 @@ class RecoveryScenarios(unittest.TestCase):
 
     def test_plain_restart_ignores_old_service_and_unlocks_on_first_new_response(self):
         self.probe.return_value = self.ready
-        result = rec.restart_http(self.client, 30)
+        result = rec.restart_http(self.client, 30, owner_authorized=True)
         self.assertTrue(result["ready"])
         self.assertEqual(self.client.buttons, ["ZR", "A"])  # unlock cannot confirm a dialog
         self.assertEqual([r[0] for r in self.client.reads], [500, 501, None, 6])
@@ -301,14 +301,14 @@ class RecoveryScenarios(unittest.TestCase):
     def test_lost_restart_ack_never_resends_and_does_not_miss_boot(self):
         self.probe.return_value = self.ready
         self.client.restart = Mock(side_effect=hil.TransportError("reset during POST"))
-        result = rec.reboot_unlock(self.client, 30)
+        result = rec.reboot_unlock(self.client, 30, owner_authorized=True)
         self.assertTrue(result["ok"])
         self.client.restart.assert_called_once()
         self.assertEqual(self.client.buttons, ["ZR", "A"])
 
     def test_stale_service_after_transient_disconnect_does_not_authorize_a(self):
         self.client.uptimes = [15, None, 16, 17, 18, 19, 20]
-        result = rec.reboot_unlock(self.client, 2)
+        result = rec.reboot_unlock(self.client, 2, owner_authorized=True)
         self.assertFalse(result["ok"])
         self.assertFalse(self.client.keys)
         self.assertLessEqual(self.clock.now, 2.01)
@@ -317,13 +317,13 @@ class RecoveryScenarios(unittest.TestCase):
     def test_reboot_handles_previous_young_service_and_real_boot_gap(self):
         self.probe.return_value = self.ready
         self.client.uptimes = [2] + [None] * 40 + [4]
-        self.assertTrue(rec.restart_http(self.client, 30)["ok"])
+        self.assertTrue(rec.restart_http(self.client, 30, owner_authorized=True)["ok"])
         self.assertEqual(self.client.buttons, ["ZR", "A"])
 
     def test_boot_transition_is_observed_before_sending_another_a(self):
         self.probe.return_value = self.ready
         self.client.screens = ["black", "unavailable", "guard", "home"]
-        result = rec.reboot_unlock(self.client, 30)
+        result = rec.reboot_unlock(self.client, 30, owner_authorized=True)
         self.assertTrue(result["ready"])
         self.assertEqual(self.client.buttons, ["ZR"] * 4 + ["A"])
         self.assertEqual(self.client.captures, 4)
@@ -444,12 +444,14 @@ class RecoveryScenarios(unittest.TestCase):
         with patch.object(rec, "REBOOT_NRO", nro), patch.object(nxr, "resolve_nxlink",
                 return_value="nxlink"), patch.object(rec.subprocess, "run",
                 return_value=Mock(returncode=0, stdout="", stderr="")) as send:
-            self.assertFalse(rec.restart_via_nxlink(self.client, self.host)["ok"])
+            self.assertFalse(rec.restart_via_nxlink(
+                self.client, self.host, owner_authorized=True)["ok"])
             send.assert_not_called()
             self.probe.return_value = self.ready
             with patch.object(rec, "REBOOT_SHA256", hil.sha256_file(nro)), \
                     patch.object(rec, "SERVICE_WAIT_S", 0.0):
-                self.assertTrue(rec.recover(self.client, self.host)["ready"])
+                self.assertTrue(rec.restart_http(
+                    self.client, 30, owner_authorized=True)["ready"])
         send.assert_called_once()
         self.assertIn(rec.REBOOT_REMOTE, send.call_args.args[0])
         self.assertEqual(self.client.buttons, ["ZR", "A"])
@@ -536,7 +538,7 @@ class RecoveryScenarios(unittest.TestCase):
     def test_verified_entrance_screen_is_unlocked_with_a_not_zr(self):
         self.probe.return_value = self.ready
         self.client.screens = ["start", "home"]
-        result = rec.restart_http(self.client, 30)
+        result = rec.restart_http(self.client, 30, owner_authorized=True)
         self.assertTrue(result["ready"])
         self.assertEqual(self.client.buttons, ["ZR", "A", "A"])
         self.assertEqual(self.client.cleared, 1)
@@ -544,7 +546,7 @@ class RecoveryScenarios(unittest.TestCase):
     def test_boot_waits_for_capture_through_transport_and_capture_errors(self):
         self.probe.return_value = self.ready
         self.client.screens = ["reset", "unavailable", "start", "home"]
-        result = rec.restart_http(self.client, 30)
+        result = rec.restart_http(self.client, 30, owner_authorized=True)
         self.assertTrue(result["ready"])
         self.assertEqual(self.client.buttons, ["ZR", "A", "A"])
         self.assertEqual(self.client.captures, 4)
@@ -553,7 +555,7 @@ class RecoveryScenarios(unittest.TestCase):
         self.probe.return_value = self.ready
         self.client.screens = ["start", "home"]
         self.client.tap_transport_failures = 1
-        result = rec.restart_http(self.client, 30)
+        result = rec.restart_http(self.client, 30, owner_authorized=True)
         self.assertTrue(result["ready"])
         self.assertFalse(result["unlockTapAccepted"])
         self.assertEqual(self.client.buttons, ["ZR", "A", "A"])
@@ -595,7 +597,8 @@ class RecoveryScenarios(unittest.TestCase):
                 patch.object(rec, "REBOOT_SHA256", digest), \
                 patch.object(nxr, "resolve_nxlink", return_value="nxlink"), \
                 patch.object(rec.subprocess, "run", side_effect=send) as run:
-            result = rec.Recovery(client, 180).run("ready", allow_reboot=True)
+            result = rec.Recovery(client, 180).run(
+                "restart", allow_reboot=True, owner_authorized=True)
         self.assertTrue(result["ready"])
         run.assert_called_once()
         self.assertGreaterEqual(client.sent_at, 75.0)
@@ -624,18 +627,21 @@ class RecoveryScenarios(unittest.TestCase):
                 patch.object(nxr, "resolve_nxlink", return_value="nxlink"), \
                 patch.object(rec.subprocess, "run", return_value=Mock(
                     returncode=0, stdout="", stderr="")):
-            result = rec.restart_via_nxlink(self.client, self.host, timeout_s=40)
+            result = rec.restart_via_nxlink(
+                self.client, self.host, timeout_s=40, owner_authorized=True)
         self.assertFalse(result["ok"])
         self.client.hash_file.assert_called_once()
         self.assertEqual(result["onCardSha256"], digest)
 
     def test_cli_and_mcp_reboot_timeouts_are_bounded_before_restart(self):
         with patch.object(mcp, "_client", return_value=self.client):
-            res = mcp.tool_reboot({"confirm": True, "timeout_s": 10})
+            res = mcp.tool_reboot({"confirm": True, "owner_authorized": True,
+                                   "timeout_s": 10})
             self.assertTrue(res["isError"])
         with patch.object(hil, "SwitchClient", return_value=self.client), \
                 redirect_stdout(StringIO()):
-            code = cli.main(["reboot", "--confirm", "--timeout", "5"])
+            code = cli.main(["reboot", "--confirm", "--owner-authorized",
+                             "--timeout", "5"])
         self.assertEqual(code, 1)
         self.assertEqual(self.client.restarts, 0)
 
@@ -743,6 +749,228 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertEqual(self.client.buttons, [])
         self.assertFalse(result["ensureNetloader"]["ready"])
         self.assertTrue(result["ensureNetloader"]["canTransfer"])
+
+    # ------------------------------------------------------------------ D-79
+    # Automatic recovery/readiness/restoration must never restart the switch.
+
+    def _patch_no_service_wait(self):
+        self.enterContext(patch.object(rec, "SERVICE_WAIT_S", 0.0))
+
+    def test_default_automatic_recovery_offline_never_calls_power_restart(self):
+        self._patch_no_service_wait()
+        self.client.uptimes = [None]
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            result = rec.recover(self.client, self.host)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["canTransfer"])
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+        self.assertEqual(self.client.buttons, [])
+
+    def test_default_ensure_and_restore_never_restart(self):
+        self._patch_no_service_wait()
+        self.client.uptimes = [None]
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            ensure = nxr.ensure_netloader(self.client, self.host)
+            restore = nxr.restore_netloader(self.client, self.host)
+        self.assertFalse(ensure["canTransfer"])
+        self.assertFalse(restore["ok"])
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+
+    def test_unreadable_and_unknown_screens_never_authorize_restart(self):
+        self._patch_no_service_wait()
+        self.client.uptimes = [500]
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        for screens in (["unknown"], ["black"], ["unavailable"], ["reset"]):
+            with self.subTest(screens=screens):
+                self.client.screens = list(screens)
+                before = self.client.restarts
+                with patch.object(rec.subprocess, "run") as reboot_nro:
+                    result = rec.recover(self.client, self.host)
+                self.assertFalse(result["ok"])
+                self.assertEqual(self.client.restarts, before)
+                reboot_nro.assert_not_called()
+                self.assertNotIn("A", self.client.buttons)
+
+    def test_ready_service_timeout_does_not_fall_back_to_nxlink_restart(self):
+        self._patch_no_service_wait()
+        self.client.uptimes = [None]
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            result = rec.Recovery(self.client, 20).run("ready", allow_reboot=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+
+    def test_timeout_default_restore_is_non_restarting_and_bounded(self):
+        self._patch_no_service_wait()
+        self.client.screens = ["black"] * 20
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            result = self.run_probe(
+                "Sending probe, 9 bytes\nstarting server\nserver active ...\n",
+                hang=True)
+        self.assertEqual(result["failureCategory"], "timeout")
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+        self.assertIn("netloaderRestored", result)
+        self.assertFalse(result["netloaderRestored"].get("ok", False))
+
+    def test_default_restore_never_restarts_after_clean_exit(self):
+        self._patch_no_service_wait()
+        self.client.screens = ["black"] * 20
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            result = self.run_probe(
+                "Sending probe, 9 bytes\nRUN_ID=probe\nRESULT: PASS\nAPP_EXIT=clean\n")
+        self.assertEqual(result["restarts"] if "restarts" in result else self.client.restarts, 0)
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+        self.assertTrue(result.get("netloaderRestored") is not None)
+
+    def test_readiness_failure_does_not_bypass_policy_across_cli_mcp(self):
+        self._patch_no_service_wait()
+        self.client.uptimes = [None]
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            with redirect_stdout(StringIO()):
+                with patch.object(hil, "SwitchClient", return_value=self.client):
+                    code = cli.main(["ready"])
+            with patch.object(mcp, "_client", return_value=self.client):
+                reply = mcp.HANDLERS["switch_ready"]({})
+        self.assertNotEqual(code, 0)
+        self.assertTrue(reply["isError"])
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+
+    def test_nxlink_run_ensure_fails_closed_without_restart(self):
+        self._patch_no_service_wait()
+        self.client.uptimes = [None]
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            result = self.run_probe("", ensure=True)
+        self.assertEqual(result["failureCategory"], "no_netloader")
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+
+    def test_manual_restart_helpers_require_explicit_owner_authorization(self):
+        for helper, args in (
+            (rec.restart_http, (self.client, 30)),
+            (rec.reboot_unlock, (self.client, 30)),
+            (rec.restart_via_nxlink, (self.client, self.host, 30)),
+            (rec.restart_and_launch_sphaira, (self.client, self.host, 30, 10)),
+        ):
+            with self.subTest(helper=helper.__name__):
+                with self.assertRaises(hil.HilError):
+                    helper(*args)
+                self.assertEqual(self.client.restarts, 0)
+
+    def test_cli_manual_restart_requires_confirm_and_owner_authorization(self):
+        with patch.object(cli.rec, "restart_http", return_value={"ok": True}) as restart, \
+                patch.object(hil, "SwitchClient", return_value=self.client):
+            with redirect_stdout(StringIO()):
+                missing_confirm = cli.main(["reboot", "--owner-authorized"])
+                missing_owner = cli.main(["reboot", "--confirm"])
+                missing_unlock = cli.main(["reboot-unlock", "--confirm"])
+                missing_sphaira = cli.main(["relaunch-sphaira", "--confirm"])
+                allowed = cli.main(["reboot", "--confirm", "--owner-authorized",
+                                    "--timeout", "30"])
+        self.assertNotEqual(missing_confirm, 0)
+        self.assertNotEqual(missing_owner, 0)
+        self.assertNotEqual(missing_unlock, 0)
+        self.assertNotEqual(missing_sphaira, 0)
+        self.assertEqual(allowed, 0)
+        restart.assert_called_once()
+        self.assertTrue(restart.call_args.kwargs.get("owner_authorized"))
+
+    def test_mcp_manual_restart_requires_confirm_and_owner_authorization(self):
+        with patch.object(mcp, "_client", return_value=self.client):
+            missing_confirm = mcp.tool_reboot({"owner_authorized": True})
+            missing_owner = mcp.tool_reboot({"confirm": True})
+        self.assertTrue(missing_confirm["isError"])
+        self.assertTrue(missing_owner["isError"])
+        self.assertEqual(self.client.restarts, 0)
+        self.probe.return_value = self.ready
+        with patch.object(mcp, "_client", return_value=self.client):
+            allowed = mcp.tool_reboot({"confirm": True, "owner_authorized": True,
+                                       "timeout_s": 30})
+        self.assertEqual(self.client.restarts, 1)
+        self.assertFalse(allowed["isError"])
+
+    def test_restore_allow_reboot_true_is_still_fail_closed(self):
+        self._patch_no_service_wait()
+        self.client.uptimes = [None]
+        self.probe.return_value = {"ready": False, "status": "silent"}
+        with patch.object(rec.subprocess, "run") as reboot_nro:
+            result = nxr.restore_netloader(self.client, self.host, allow_reboot=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.restarts, 0)
+        reboot_nro.assert_not_called()
+
+    def test_generic_nxlink_runner_rejects_reboot_args_and_reboot_nro(self):
+        nro = self.root / "probe.nro"
+        nro.write_bytes(b"synthetic")
+        self.client.hash_file = Mock(return_value={"sha256": hil.sha256_file(nro)})
+        with self.assertRaises(nxr.NxlinkError):
+            nxr.validate_nxlink_args("--confirm-reboot=owner-authorized")
+        with patch.object(nxr, "REBOOT_NRO_SHA256", hil.sha256_file(nro)):
+            with self.assertRaises(nxr.NxlinkError):
+                nxr.run_nxlink(
+                    self.client, local_nro=nro, run_id="probe", nxlink_exe="nxlink",
+                    remote_path="/switch/sssvnx-hil/probe.nro", timeout_s=10)
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_deploy_and_run_test_reject_reboot_nro_and_extras(self):
+        with patch.object(mcp, "_client", return_value=self.client):
+            for alias in ("switch_ready", "switch_recover", "switch_netloader_restore"):
+                reply = mcp.HANDLERS[alias]({"allow_reboot": True})
+                self.assertTrue(reply["isError"], alias)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            reboot = root / "out" / "reboot" / "reboot.nro"
+            reboot.parent.mkdir(parents=True)
+            reboot.write_bytes(b"reboot-fixture")
+            digest = hil.sha256_file(reboot)
+            with patch.object(hil, "REPO_ROOT", root), \
+                    patch.object(nxr, "REBOOT_NRO_PATH", reboot.resolve()), \
+                    patch.object(nxr, "REBOOT_NRO_SHA256", digest), \
+                    patch.object(mcp, "_client", return_value=self.client):
+                self.assertTrue(mcp.tool_deploy({
+                    "local_path": "out/reboot/reboot.nro",
+                    "remote_path": "/switch/sssvnx-hil/x.nro",
+                })["isError"])
+                out_root = root / "out"
+                (out_root / "tests").mkdir()
+                (out_root / "tests" / "evil.json").write_text(json.dumps({
+                    "id": "evil",
+                    "artifact": {"path": "out/reboot/reboot.nro", "sha256": digest,
+                                 "remote": "/switch/sssvnx-hil/reboot.nro"},
+                }), encoding="utf-8")
+                with patch.object(hil, "OUT_ROOT", out_root), \
+                        patch.object(hil, "RUNS_DIR", root / "runs"), \
+                        patch.object(hil, "LOCK_PATH", root / "device.lock"):
+                    reply = mcp.tool_run_test({"test_id": "evil", "timeout_s": 10})
+                self.assertIn("manual restart gate", reply["content"][0]["text"])
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_non_restarting_recovery_still_closes_and_restores_verified_screens(self):
+        self.client.screens = ["active", "dialog", "home"]
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        result = rec.close_foreground_app(self.client)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.client.buttons, ["X", "A"])
+        self.assertEqual(self.client.restarts, 0)
+        self.client.screens = ["active", "dialog", "home"]
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        result2 = rec.recover(self.client, self.host, allow_reboot=False)
+        self.assertTrue(result2["ok"])
+        self.assertEqual(self.client.restarts, 0)
+        self.assertIn("A", self.client.buttons)
 
 
 class ClientErrorScenarios(unittest.TestCase):

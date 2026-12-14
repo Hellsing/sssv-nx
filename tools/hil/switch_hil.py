@@ -71,21 +71,28 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--require-capture", action="store_true")
     s.add_argument("--wait-ready", type=int, default=0)
     s.add_argument("--ensure", action="store_true",
-                   help="prepare Sphaira under the run lock when receiver state is unknown")
+                   help="non-restarting Sphaira readiness under the run lock when receiver state is unknown")
+    s.add_argument("--no-restore", action="store_true",
+                   help="skip post-run non-restarting netloader restoration")
     s.add_argument("--input-plan", default="",
                    help="JSON list of scheduled {afterMs,tap|stick,durationMs} entries applied after RUN_ID")
     s = sub.add_parser("netloader"); s.add_argument("--restore", action="store_true")
     s = sub.add_parser("reboot"); s.add_argument("--confirm", action="store_true")
+    s.add_argument("--owner-authorized", action="store_true")
     s.add_argument("--timeout", type=int, default=180)
-    s = sub.add_parser("reboot-unlock"); s.add_argument("--timeout", type=int, default=120)
+    s = sub.add_parser("reboot-unlock"); s.add_argument("--confirm", action="store_true")
+    s.add_argument("--owner-authorized", action="store_true")
+    s.add_argument("--timeout", type=int, default=120)
     s = sub.add_parser("unlock")
     s = sub.add_parser("keep-alive"); s.add_argument("--interval", type=int, default=20)
     s.add_argument("--duration", type=int, default=1800)
     s = sub.add_parser("close-app")
-    s = sub.add_parser("ready", aliases=["recover"], help="check auth and autonomously prepare Sphaira")
-    s.add_argument("--no-reboot", action="store_true", help="disable both HTTP and nxlink restarts")
+    s = sub.add_parser("ready", aliases=["recover"], help="check auth and prepare Sphaira without restarting")
+    s.add_argument("--no-reboot", action="store_true", help="retained compatibility flag; ready never restarts (D-79)")
     s.add_argument("--timeout", type=int, default=180)
-    sub.add_parser("relaunch-sphaira")
+    s = sub.add_parser("relaunch-sphaira"); s.add_argument("--confirm", action="store_true")
+    s.add_argument("--owner-authorized", action="store_true")
+    s.add_argument("--timeout", type=int, default=180)
     sub.add_parser("auth-check")
     sub.add_parser("stop")
     sub.add_parser("self-check")
@@ -143,8 +150,11 @@ def main(argv=None) -> int:
                 raise hil.HilError("local path must stay inside the repository")
             if local.suffix.lower() != ".nro":
                 raise hil.HilError("only .nro artifacts may be deployed")
+            data = local.read_bytes()
+            if nxr.is_reboot_artifact(local, data):
+                raise hil.HilError("reboot NRO requires the explicit manual restart gate")
             with hil.device_lock("deploy"):
-                emit(client.upload_bytes(local.read_bytes(), args.remote, args.sha))
+                emit(client.upload_bytes(data, args.remote, args.sha))
         elif args.cmd == "launch":
             if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", args.spec or ""):
                 raise hil.HilError("invalid spec name")
@@ -263,6 +273,7 @@ def main(argv=None) -> int:
                         wait_ready_s=args.wait_ready,
                         ensure=args.ensure,
                         input_plan=input_plan,
+                        restore=False if getattr(args, "no_restore", False) else None,
                     )
             except nxr.NxlinkError as exc:
                 emit({"ok": False, "runId": run_id, "deploymentMethod": "nxlink",
@@ -278,17 +289,19 @@ def main(argv=None) -> int:
         elif args.cmd == "netloader":
             host = hil.valid_host(client.config.host or client.config.mdns)
             with hil.device_lock("netloader"):
-                res = nxr.restore_netloader(client, host) if args.restore else nxr.probe_netloader(host)
+                res = nxr.restore_netloader(client, host, allow_reboot=False) if args.restore else nxr.probe_netloader(host)
             emit(res)
             return 0 if res.get("ok", res["ready"]) else 1
         elif args.cmd in {"reboot", "reboot-unlock", "relaunch-sphaira"}:
-            if args.cmd == "reboot" and not args.confirm:
-                emit({"ok": False, "error": "reboot requires --confirm (owner-authorized recovery)"})
+            if not args.confirm or not args.owner_authorized:
+                emit({"ok": False, "error":
+                      "restart requires --confirm --owner-authorized "
+                      "(fresh explicit owner instruction; D-79)"})
                 return 2
-            timeout = (_reboot_timeout(args.timeout) if args.cmd != "relaunch-sphaira"
-                       else 180)
+            timeout = (_reboot_timeout(args.timeout) if args.cmd == "reboot"
+                       else (120 if args.cmd == "reboot-unlock" else 180))
             with hil.device_lock("reboot", wait_seconds=30):
-                res = rec.restart_http(client, timeout)
+                res = rec.restart_http(client, timeout, owner_authorized=True)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "unlock":
@@ -308,7 +321,7 @@ def main(argv=None) -> int:
         elif args.cmd in {"ready", "recover"}:
             timeout = _ready_timeout(args.timeout)
             with hil.device_lock("ready"):
-                res = rec.Recovery(client, timeout).run(allow_reboot=not args.no_reboot)
+                res = rec.Recovery(client, timeout).run(allow_reboot=False)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "auth-check":

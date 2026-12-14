@@ -33,6 +33,24 @@ import hil_switch as hil  # noqa: E402
 NETLOADER_PORT = hil.NETLOADER_PORT
 NXLINK_CLIENT_PORT = hil.NXLINK_CLIENT_PORT
 DEFAULT_NXLINK = r"C:\devkitPro\tools\bin\nxlink.exe"
+REBOOT_NRO_SHA256 = "F38B14D08056E1E4B64D7488147456BD3CC32256891E4E61EE13278979F0C49F"
+REBOOT_NRO_PATH = (hil.REPO_ROOT / "out" / "reboot" / "reboot.nro").resolve()
+
+
+def is_reboot_artifact(path, data: bytes | None = None) -> bool:
+    """True for the pinned recovery reboot NRO (path or content hash)."""
+    try:
+        resolved = Path(path).resolve()
+    except (OSError, TypeError, ValueError):
+        return False
+    if resolved == REBOOT_NRO_PATH:
+        return True
+    if data is None:
+        try:
+            data = resolved.read_bytes()
+        except OSError:
+            return False
+    return hashlib.sha256(data).hexdigest().upper() == REBOOT_NRO_SHA256
 
 DEST_RE = re.compile(r"^/switch/(sssvnx-[a-z0-9-]{1,32})/([A-Za-z0-9._-]{1,80})\.nro$")
 ARGS_RE = re.compile(r"^[A-Za-z0-9 _.:=/+@,-]{0,512}$")
@@ -120,6 +138,10 @@ def validate_nxlink_args(args: str) -> str:
     if SENSITIVE_RE.search(args):
         raise NxlinkError("invalid_args", "args appear to carry credentials")
     for token in args.split():
+        if token.lower().startswith("--confirm-reboot"):
+            raise NxlinkError(
+                "invalid_args",
+                "restart arguments are not allowed through the generic nxlink runner")
         if token == "--seconds" or token.startswith("--seconds="):
             if not token.startswith("--seconds="):
                 raise NxlinkError("invalid_args", "--seconds requires a decimal value")
@@ -477,6 +499,11 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     run_dir.mkdir(parents=True, exist_ok=True)
 
     local, local_hash = artifact_identity(Path(local_nro), expected_sha256)
+    if is_reboot_artifact(local):
+        raise NxlinkError(
+            "invalid_args",
+            "reboot NRO is blocked in the generic nxlink runner; "
+            "restart requires the explicit manual restart gate")
     remote = validate_nxlink_destination(remote_path)
     expected_marker = f"RUN_ID={run_id}"
     if marker and marker != expected_marker:
@@ -775,7 +802,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
             restored = restore_netloader(
                 client, host, run_dir=run_dir,
                 post_exit=post_capture and app_exit_clean and marker_seen,
-                allow_reboot="bootPolls" not in result.get("ensureNetloader", {}),
+                allow_reboot=False,
             )
         except (hil.HilError, OSError) as exc:
             restored = {"ready": False, "ok": False, "error": str(exc)}
@@ -812,16 +839,18 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
 
 
 def ensure_netloader(client, host: str, timeout_s: int = 180) -> dict:
-    """Use the same decision path as standalone recovery, inside the caller's lock."""
+    """Non-restarting readiness/recovery under the caller's lock (D-79)."""
     from recovery import recover
 
-    return recover(client, host, timeout_s=timeout_s)
+    return recover(client, host, allow_reboot=False, timeout_s=timeout_s)
 
 
 def restore_netloader(client, host: str, timeout_s: int = 180, *,
                       run_dir: Path | None = None, post_exit: bool = False,
-                      allow_reboot: bool = True) -> dict:
+                      allow_reboot: bool = False) -> dict:
+    """Non-restarting restore. allow_reboot is accepted for compatibility only;
+    D-79 forbids automatic restart, so it is never forwarded as authorization."""
     from recovery import recover
 
-    return recover(client, host, timeout_s=timeout_s, run_dir=run_dir,
-                   post_exit=post_exit, allow_reboot=allow_reboot)
+    return recover(client, host, allow_reboot=False, timeout_s=timeout_s,
+                   run_dir=run_dir, post_exit=post_exit)

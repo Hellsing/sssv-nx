@@ -31,10 +31,13 @@ the owner) and raw evidence lives in the gitignored `out/hil/` tree.
 The MCP adapter is registered in the project `opencode.jsonc` as server `hil`,
 so its tool names are `switch_*` (e.g. `switch_ready`, `switch_nxlink_run`). It
 exposes **25** tools and no other console route. `switch_ready` (aliases
-`switch_recover`, `switch_netloader_restore`), `switch_reboot`, `switch_unlock`
-and `switch_close_app` share one bounded recovery state machine; `switch_ready`
-is the preferred first call for an unknown state and agents supply
-`confirm=true` for `switch_reboot` without asking the owner. The sysmodule's
+`switch_recover`, `switch_netloader_restore`) is the preferred first call for
+an unknown state and is **always non-restarting** under D-79; `switch_unlock`
+and `switch_close_app` are non-restarting too (a hung foreground NRO may and
+should be closed with `switch_close_app` to continue autonomous testing).
+`switch_reboot` is a separate manual exception requiring BOTH `confirm=true`
+and `owner_authorized=true` only after a fresh explicit owner instruction;
+a general confirmation flag alone is not authorization. The sysmodule's
 wider surface (title install/uninstall, saves, power-off, settings, DNS,
 arbitrary delete) is not exposed by the adapter and no tool can construct a
 request to it. The operator CLI additionally offers `auth-check` and
@@ -205,9 +208,15 @@ Still binding:
 - no broadening of the HIL filesystem allowlist (`/switch/sssvnx-perf/` is the
   approved performance destination);
 - a new, explicit owner stop instruction is obeyed immediately. **Owner
-  directive 2026-12-14:** the console must not be restarted without a fresh,
-  explicit owner instruction for that restart; ambiguous `screen-unverified` /
-  `unknown` frames do not authorize a restart (see §11.2).
+  directive 2026-12-14 (D-79):** the console must not be restarted without a
+  fresh, explicit owner instruction for that restart; ambiguous
+  `screen-unverified` / `unknown` frames do not authorize a restart (see
+  §11.2). Automatic readiness/recovery/restore paths fail closed and never
+  restart. Manual restart additionally requires explicit `owner_authorized`
+  in addition to confirmation. **Owner follow-up 2026-12-14:** a hung NRO
+  running on the console may and should be closed via the verified
+  non-restarting `close-app` path to continue autonomous testing; closing is
+  not restart authorization.
 
 A physical action that the harness cannot perform (dock insertion, panel
 observation) is requested from the owner at the point it is needed, without
@@ -624,7 +633,7 @@ The newer self-hashing acceptance NRO (`out/nxlink-accept/nxlink-accept.nro`,
 `33A3E26C…`) adds `SELF_SHA256` and a short hold; it compiled but the
 hardware run is **blocked** by the Sphaira freeze below.
 
-### 11.2 Autonomous recovery - owner-authorized, unified (2026-12-14)
+### 11.2 Recovery state machine - D-79 fail-closed defaults (2026-12-14)
 
 > **Owner no-restart directive (2026-12-14, overrides earlier autonomous-restart
 > guidance in this section).** After the agent wrongly escalated a `ready
@@ -635,47 +644,81 @@ hardware run is **blocked** by the Sphaira freeze below.
 > `ready`/`recover` with restart fallback enabled, or any post-run recovery that
 > can restart, without a fresh explicit owner instruction for that restart.
 > `screen-unverified`, `unknown` frames and unreadable captures are **not**
-> restart authorization. Use `ready --no-reboot` only for non-restarting checks,
-> and for bounded launches disable post-run restore/recovery (`restore=False` or
-> an equivalent non-restarting path). The descriptive autonomous-recovery details
-> below remain as historical/tooling reference only where they do not conflict
-> with this directive.
+> restart authorization. Use `ready` (always non-restarting) for checks, and
+> for bounded launches disable optional post-run restoration (`--no-restore` /
+> `restore=False`) or use the non-restarting default. The historical
+> autonomous-recovery description below remains as reference only where it
+> does not conflict with this directive.
 
-`sys-autopilot` 1.6.0 exposes authenticated `POST /power/restart` and the owner
-authorized autonomous recovery on 2026-12-11 (clarified 2026-12-13: ordinary
-bounded runs and recovery need no fresh confirmation; a new explicit stop is
-obeyed). The 2026-12-14 rework (hardened after independent review the same day) unifies
-all recovery paths into one bounded state machine (`tools/hil/recovery.py`)
-shared by the MCP adapter and CLI:
+**Implemented fail-closed policy (session 12, 2026-12-14).** The old
+autonomous-restart defaults were a real code gap even after D-79 was
+documented. `tools/hil/recovery.py`, `nxlink_runner.py`, `switch_hil.py` and
+`mcp_switch_server.py` now enforce D-79 in code:
+
+- Automatic modes (`ready`/`recover`, `ensure_netloader`, `restore_netloader`,
+  `run_nxlink` restore, CLI `ready`/`netloader --restore`, MCP `switch_ready` /
+  `switch_recover` / `switch_netloader_restore` / `switch_nxlink_run`) have no
+  path to `_restart_http` or `_restart_nro`. `allow_reboot=True` passed to an
+  automatic path is recorded as `restartSuppressed` and ignored.
+- Unreadable/black/unavailable/unknown frames after one HOME escape fail closed
+  with `state=screen-unverified`; no restart branch exists. Offline service
+  readiness fails with the transport error instead of falling back to the
+  reboot NRO. Timeout restore is non-restarting and bounded.
+- Manual restart is a separate exceptional operation: `restart_http` /
+  `reboot_unlock` / `restart_via_nxlink` / `restart_and_launch_sphaira` require
+  keyword-only `owner_authorized=True`; `Recovery.run("restart"|...,
+  owner_authorized=False)` refuses to start; CLI `reboot`, `reboot-unlock` and
+  `relaunch-sphaira` require BOTH `--confirm` and `--owner-authorized`; MCP
+  `switch_reboot` requires BOTH `confirm=true` and `owner_authorized=true`.
+  A general confirmation flag alone is not fresh authorization.
+- Generic nxlink runners reject `--confirm-reboot` arguments (case-insensitive)
+  and the pinned reboot NRO path/hash; CLI/MCP deploy and MCP run-test uploads
+  apply the same guard. `out/reboot/reboot.nro` is reachable only from the
+  explicitly owner-authorized manual restart backend.
+- Non-restarting recovery remains available: verified unlock, verified
+  close-app (including closing a hung foreground NRO per the owner follow-up),
+  service wait, diagnostic capture before cleanup, input cleanup, and
+  non-restarting Sphaira/netloader restore.
+
+`sys-autopilot` 1.6.0 exposes authenticated `POST /power/restart`. The
+2026-12-14 unified bounded state machine remains in `tools/hil/recovery.py`,
+shared by the MCP adapter and CLI, with the D-79 defaults above:
 
 ```
-python tools/hil/switch_hil.py ready --timeout 180   # preferred first call
-python tools/hil/switch_hil.py reboot --confirm      # restart -> unlock -> Sphaira
+python tools/hil/switch_hil.py ready --timeout 180   # non-restarting first call
 python tools/hil/switch_hil.py unlock                # verified start/guard only
-python tools/hil/switch_hil.py close-app             # verified dialog/crash -> HOME
+python tools/hil/switch_hil.py close-app             # verified active/dialog/crash -> HOME (also closes hung NRO)
 python tools/hil/switch_hil.py keep-alive
-python tools/hil/switch_hil.py netloader [--restore]
+python tools/hil/switch_hil.py netloader [--restore] # non-restarting restore
+python tools/hil/switch_hil.py nxlink-run ... --no-restore  # skip optional restore
+# Manual exception only after a fresh explicit owner instruction:
+python tools/hil/switch_hil.py reboot --confirm --owner-authorized
+python tools/hil/switch_hil.py reboot-unlock --confirm --owner-authorized
 ```
 
-MCP: `switch_ready` (aliases `switch_recover`, `switch_netloader_restore`),
-`switch_reboot` (`confirm=true` supplied by the agent), `switch_unlock`,
-`switch_close_app`. `switch_nxlink_run` now restores Sphaira and input cleanup
-under the same run lock and persists the restoration (`netloaderRestored`,
-`postExitScreenshot`) in the run result, so future agents do not ask a human to
-confirm or restore.
+MCP: `switch_ready` (aliases `switch_recover`, `switch_netloader_restore`) is
+always non-restarting; `switch_reboot` requires `confirm=true` AND
+`owner_authorized=true`; `switch_unlock` and `switch_close_app` are
+non-restarting. `switch_nxlink_run` restores Sphaira and input cleanup
+non-restartingly under the same run lock and persists the restoration
+(`netloaderRestored`, `postExitScreenshot`) in the run result. **The running
+MCP server process must be restarted by its operator to load the new tool
+schemas/instructions**; a session holding the old process still receives the
+old schema.
 
 Decision rules, in order:
 
 1. **Authenticated service first.** `verified_status()` checks the
    unauthenticated 401 boundary and the authenticated 200 status. If the console
-   is on but Wi-Fi/Horizon is still coming up, `ready` waits (up to 120 s,
-   bounded by `timeout_s` minus a 100 s fallback-restart/unlock reserve when a
-   restart is allowed; 80 s at the default 180 s timeout) before treating it as
-   unreachable. A genuine auth error is not retried; transient 5xx, invalid or
-   empty JSON responses and connection resets are retried inside the deadline.
-   If the service answers while the UI is still drawing, a young-boot
-   (`uptimeSeconds < 120`) observation window waits for the Entrance Screen
-   instead of pressing HOME or restarting a booting console.
+   is on but Wi-Fi/Horizon is still coming up, `ready` waits for the service
+   (bounded by `timeout_s` minus `SERVICE_RESERVE_S`; only an explicitly
+   owner-authorized manual restart mode reserves the 100 s fallback/NXLink boot
+   window) before declaring it unreachable. A genuine auth error is not retried;
+   transient 5xx, invalid or empty JSON responses and connection resets are
+   retried inside the deadline. If the service answers while the UI is still
+   drawing, a young-boot (`uptimeSeconds < 120`) observation window waits for
+   the Entrance Screen instead of pressing HOME. Automatic readiness never
+   escalates to a restart.
 2. **Receiver evidence next.** A positive official UDP reply is terminal:
    no capture, no input, no navigation. `canTransfer` lets the caller go straight
    to the bounded native nxlink transaction without re-probing a one-shot
@@ -686,35 +729,40 @@ Decision rules, in order:
    transfer, as observed in `m04a-diag-20261214-143821-j0z1`). A verified
    Sphaira screen (`sphaira-visible`) also permits the
    transaction with one advisory silent probe.
-3. **Restart/boot detection.** `POST /power/restart` acknowledgement may be lost
-   on shutdown; a transport error is never replayed as a second restart. The
-   service uptime is polled every 0.25 s (timeout ≤ 1 s per poll); a new boot is
-   proven by an uptime reset below the prior uptime or by a strictly gap-bounded
-   young uptime after observed transport loss. On the first new-boot response it
-   sends a non-confirming **ZR** nudge so the pre-sleep window is not missed,
-   then observes the verified screen while retrying capture/HTTP failures
-   (`0xe0ce`, timeouts, resets) until the boot window is actionable.
+3. **Manual restart/boot detection (owner-authorized exception only).**
+   `POST /power/restart` acknowledgement may be lost on shutdown; a transport
+   error is never replayed as a second restart. The service uptime is polled
+   every 0.25 s (timeout ≤ 1 s per poll); a new boot is proven by an uptime
+   reset below the prior uptime or by a strictly gap-bounded young uptime after
+   observed transport loss. On the first new-boot response it sends a
+   non-confirming **ZR** nudge so the pre-sleep window is not missed, then
+   observes the verified screen while retrying capture/HTTP failures (`0xe0ce`,
+   timeouts, resets) until the boot window is actionable. This path is
+   unreachable from automatic modes under D-79.
 4. **Verified screens only.** `start` (Entrance Screen, "A Start") is advanced
    with **A**; `guard` (3-press screen lock) is dismissed with ZR×3; `active` is
    closed with X and only a verified Sphaira close dialog or software-error
    prompt is confirmed with **one** A (a dialog that stays is not confirmed
    twice); `home` launches Sphaira with A; `sphaira` is terminal. Black,
-   unavailable and unknown frames never authorize input. At most one HOME
-   foreground escape is used after two unreadable frames, and never as a repeated
-   wake button.
+   unavailable and unknown frames never authorize input or restart. At most one
+   HOME foreground escape is used after two unreadable frames; if still
+   unreadable the operation ends `screen-unverified` (never restarts), and HOME
+   is never used as a repeated wake button. `close-app` uses the same verified
+   X/A path and may close a hung foreground NRO (owner follow-up 2026-12-14).
 5. **Cleanup and evidence.** Every input action dirty-marks the run; cleanup
    clears input (retried only on transient transport loss with a bounded 2 s
    request timeout, failure recorded as `inputCleared: false`, never success),
    restores the original client timeout, writes `out/hil/runs/<runId>/result.json`
    and the latest state to `out/hil/state/last-wake.json` under the exclusive
    `device.lock`. `recover`/`ensure_netloader`/`restore_netloader` default to a
-   180 s bound. The nxlink reboot-NRO fallback (`out/reboot/reboot.nro`, pinned
-   SHA-256 `F38B14D0…F0C49F`, `spsmShutdown(true)`) is used only when HTTP is
-   down and the receiver is reachable; it verifies the on-card hash immediately
-   after the new-boot signal (before spending the UI observation window) and
-   proves the new boot before unlocking.
+   180 s bound and are non-restarting. During an explicitly owner-authorized
+   manual restart, the nxlink reboot-NRO fallback (`out/reboot/reboot.nro`,
+   pinned SHA-256 `F38B14D0…F0C49F`, `spsmShutdown(true)`) is used only when
+   HTTP is down and the receiver is reachable; generic nxlink/deploy/run-test
+   paths reject that artifact and `--confirm-reboot=` arguments.
 
-Hardware evidence (2026-12-14):
+Hardware evidence (2026-12-14, historical pre-D-79 validation of the state
+machine; the later manual surface also requires `--owner-authorized`):
 
 - Run `recovery-20261214-105300-3qd7` on `switch_hil.py reboot --confirm
   --timeout 180`: acknowledged, new boot detected after 132 polls (~79.8 s),
@@ -730,15 +778,17 @@ Hardware evidence (2026-12-14):
   `state: sphaira-visible`, `canTransfer: true`, `ok: true` in 862 ms with no
   input and no redundant capture beyond one verified screen.
 
-Offline regression: `python -m unittest discover -s tools/hil -p "test_*.py"`
-runs **56** console-free scenarios (including verified Entrance Screen A
-unlock, boot capture retry through `0xe0ce`/transport resets, lost tap reply,
-late Wi-Fi service wait, fallback budget reserve, transient 5xx/malformed JSON,
-hash-before-UI-window, young-boot settle, bounded cleanup retry, CLI/MCP
-timeout bounds, lost restart ack, stale uptime, receiver terminality, exact
-read/write policy for both N08 diagnostic logs, FAT/exFAT ROM/save alias
-denial, strict `--seconds` validation, raw partial/malformed diagnostic
-evidence capture before recovery and stale run-identity rejection).
+Offline regression (session 12): `python -m unittest discover -s tools/hil -p
+"test_*.py"` runs **71** console-free scenarios. The 56-scenario pre-session-12
+set is augmented by 15 D-79 policy cases: automatic offline recovery cannot
+call the restart backend; unreadable/black/unavailable/unknown screens cannot
+authorize restart; readiness timeout cannot fall back to NXLink restart;
+`ensure`/`restore` defaults and explicit `allow_reboot=True` remain
+non-restarting; timeout/default restore stay bounded; CLI/MCP `ready` fail
+closed; `nxlink-run --ensure` fails closed; manual helpers and CLI/MCP reboot
+require separate `owner_authorized`; generic nxlink runner rejects
+`--confirm-reboot` and the reboot NRO; deploy/run-test reject the reboot NRO;
+and verified non-restarting close/restore still work.
 `switch_hil.py self-check` is **31/31 PASS**.
 
 ### 11.3 Control-plane hazards (must be respected)
@@ -802,9 +852,11 @@ policy, destination policy, artifact identity, stale marker, fallback
 classification, process ownership, timeout, input cleanup, device-lock
 ownership, UDP discovery/one-shot, screenshot guard, vision oracle, input-plan
 validation). Console-free recovery scenarios live in
-`tools/hil/test_recovery.py` (56 tests, all PASS on 2026-12-14); they mock the
-client and need no network. Hardware verification for the unified flow is
-recorded in §11.2. Restart the MCP process after changing
+`tools/hil/test_recovery.py` (71 tests, all PASS on 2026-12-14 including the
+D-79 no-restart policy matrix); they mock the client and need no network.
+Hardware verification for the pre-D-79 unified flow is recorded in §11.2; the
+fail-closed D-79 implementation is host-tested only in session 12 (no console
+interaction). Restart the MCP process after changing
 `mcp_switch_server.py` so the new tool list/schema is loaded. Both N08
 diagnostic files (`/switch/sssvnx-game/native-diag.log` and
 `/switch/sssvnx-game/native-boot.log`) are exact `READ_FILES` entries and are
@@ -887,10 +939,10 @@ during run `recovery-20261214-105300-3qd7`, `/status` + the 401 auth boundary
 succeeded, ZR was dispatched at 79.8 s, and the verified HOME screen appeared
 0.7 s later; in the earlier run `mcp switch_ready` at `10:54:34Z` the service
 responded while Sphaira was foreground. If a boot or Wi-Fi reconnect takes
-longer, `ready` waits for the authenticated service before falling back (up to
-120 s, bounded by `timeout_s` minus a 100 s fallback restart/boot reserve;
-`SERVICE_WAIT_S`, `SERVICE_RESERVE_S`, `FALLBACK_BOOT_RESERVE_S` in
-`recovery.py`). If the console is powered off, or the panel is already asleep
-with Wi-Fi unreachable, no LAN tool can act and that remains a physical/network
-blocker; the harness reports `physicalActionRequired` only after bounded
-attempts.
+longer, `ready` waits for the authenticated service before failing closed
+(bounded by `timeout_s` minus `SERVICE_RESERVE_S`; the 100 s
+`FALLBACK_BOOT_RESERVE_S` applies only to an explicitly owner-authorized manual
+restart, never to automatic `ready`). If the console is powered off, or the
+panel is already asleep with Wi-Fi unreachable, no LAN tool can act and that
+remains a physical/network blocker; automatic recovery never restarts the
+console under D-79.

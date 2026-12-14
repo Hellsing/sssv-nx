@@ -6,7 +6,7 @@ Operational contract for any agent session working in this repository.
 
 **SSSV-NX** — a native Nintendo Switch port of *Silicon Valley* (N64, US 1.0). Since ADR 0004 the production path compiles the original game C from the pinned mkst/sssv checkout for ARM64 Horizon OS and hosts it on MintCarasique/libultraship-nx; the earlier Recompile artifact is retained as a frozen legacy target and regression oracle. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
-**Current state: M03 DONE (owner accepted 2026-12-12); M04A ACTIVE (native source route is the production path per ADR 0004 / D-73; N03 host completion and N04 asset/address closure (overlay-2 still open); N05 Sprite2D host proof 200/200; N08: the frozen NRO launched on 2026-12-14 but produced no `SSSV_NATIVE_BOOT`/`RUN_ID` and stayed on a black screen, no frame/title; the old 5.65 MB transfer-limit reading is retired); M04 ACTIVE for the legacy Recompile artifact, frozen as the N06 regression oracle (post-input guest freeze open; T02 not accepted). M02 DONE. T06 COMPLETE for the official A-H matrix; the separate save-persistence blocker is fixed (2026-12-12).** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored — never commit it. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary `build-m02\SSSVRecompiled.exe` reaches the title screen. M03-T01 recorded the link graph in `docs/m03/link-graph.md`; T02 added `switch/CMakeLists.txt` (stub AArch64 NRO); T03 built the runtime static libraries; T04's interface decision is **ADR 0002, accepted** (D-16). T05's RT64 compile matrix and V01–V05 hardware probes are recorded; **ADR 0003A is accepted route-only, ADR 0003B remains proposed**, and the production renderer has not migrated. T06 executed the real SSSV entrypoint and presented native game output; the continuation correction is the empty dummy workload. The save-write failure was the libstdc++ `copy_file`/libnx incompatibility; patch `0004` provides the Switch rename rotation, write/close propagation and read fallback. Final artifact `7D754719...` passed the disposable Runtime persistence and two 120 s native game runs with `RESULT: PASS`, `failures=0`, clean shutdown and HIL PASS. Read `docs/m03/t06/persistence.md` and `docs/m03/t06/final-report.md` §22 before touching saving; read `docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before touching `switch/` or the RT64 patch set. No game code is committed in this tree; the native route compiles the pinned out-of-tree decomp checkout at build time.
+**Current state: M03 DONE (owner accepted 2026-12-12); M04A ACTIVE (native source route is the production path per ADR 0004 / D-73; N03 host completion and N04 asset/address closure (overlay-2 still open); N05 Sprite2D host proof 200/200; N08: the frozen NRO launched on 2026-12-14 but produced no `SSSV_NATIVE_BOOT`/`RUN_ID` and stayed on a black screen, no frame/title; session-12 host-only audit confirmed the game `string.c` IDO helpers overrode libc `strncpy`/etc., corrupting libnx argv before `__appInit`/`main`, corrected in `switch/native/CMakeLists.txt`; no hardware run of the corrected artifact yet; the old 5.65 MB transfer-limit reading is retired); M04 ACTIVE for the legacy Recompile artifact, frozen as the N06 regression oracle (post-input guest freeze open; T02 not accepted). M02 DONE. T06 COMPLETE for the official A-H matrix; the separate save-persistence blocker is fixed (2026-12-12).** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored — never commit it. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary `build-m02\SSSVRecompiled.exe` reaches the title screen. M03-T01 recorded the link graph in `docs/m03/link-graph.md`; T02 added `switch/CMakeLists.txt` (stub AArch64 NRO); T03 built the runtime static libraries; T04's interface decision is **ADR 0002, accepted** (D-16). T05's RT64 compile matrix and V01–V05 hardware probes are recorded; **ADR 0003A is accepted route-only, ADR 0003B remains proposed**, and the production renderer has not migrated. T06 executed the real SSSV entrypoint and presented native game output; the continuation correction is the empty dummy workload. The save-write failure was the libstdc++ `copy_file`/libnx incompatibility; patch `0004` provides the Switch rename rotation, write/close propagation and read fallback. Final artifact `7D754719...` passed the disposable Runtime persistence and two 120 s native game runs with `RESULT: PASS`, `failures=0`, clean shutdown and HIL PASS. Read `docs/m03/t06/persistence.md` and `docs/m03/t06/final-report.md` §22 before touching saving; read `docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before touching `switch/` or the RT64 patch set. No game code is committed in this tree; the native route compiles the pinned out-of-tree decomp checkout at build time.
 
 ## Read order when starting a session
 
@@ -106,17 +106,25 @@ buttons, sticks, input cleanup, SD-card hash verification, scoped log retrieval,
 crash retrieval, netloader navigation, ordinary-exit recovery and unlock
 (`switch_ready`, `switch_unlock`, `switch_close_app`).
 
-**Owner no-restart directive (2026-12-14, binding):** never restart the Switch
-without a fresh, explicit owner instruction for that restart. Do not use
-`switch_reboot`/`reboot --confirm`, `ready`/`recover` restart fallbacks, or a
-post-run restore/recovery path that can restart. An unreadable screenshot,
-`screen=unknown` or `state=screen-unverified` is **not** authorization to
-restart; stop and report instead. When authorized to test without restarting,
-use a non-restarting bounded launch (`restore=False`/no recovery) and do not
-inject restart-capable recovery afterward. For unlock, close-app or receiver
-restore that does not restart, agents supply `confirm=true` themselves and
-must not ask the owner to confirm what these bounded non-restarting tools can
-perform. `switch_ready` prefers authenticated service
+**Owner no-restart directive (2026-12-14, binding; D-79):** never restart the
+Switch without a fresh, explicit owner instruction for that restart. Automatic
+readiness, recovery, restoration and `nxlink-run` defaults fail closed in
+`tools/hil/recovery.py`, `tools/hil/nxlink_runner.py`, `tools/hil/switch_hil.py`
+and `tools/hil/mcp_switch_server.py`; do not restore restart-capable defaults.
+An unreadable screenshot, `screen=unknown` or `state=screen-unverified` is
+**not** authorization to restart; stop and report instead. Manual restart is a
+separate exceptional operation and requires a fresh explicit owner instruction
+plus BOTH confirmation and an explicit owner-authorized flag (`reboot --confirm
+--owner-authorized`; MCP `switch_reboot` with `confirm=true` and
+`owner_authorized=true`); a general confirmation flag alone is not
+authorization. When authorized to test without restarting, use a non-restarting
+bounded launch (`--no-restore`/`restore=False`/no recovery) and do not inject
+restart-capable recovery afterward. For unlock, close-app or non-restarting
+receiver restore, agents do not ask the owner to confirm what these bounded
+non-restarting tools can perform. **Owner follow-up (2026-12-14): a hung NRO
+running on the console may and should be closed via the verified non-restarting
+close-app path (`switch_close_app` / `close-app`) to continue autonomous testing
+and development; this is not restart authorization.** `switch_ready` prefers authenticated service
 and UDP/native evidence, waits for a booting console or reconnecting Wi-Fi
 (bounded by `timeout_s`, default 180 s), unlocks the verified Entrance Screen
 and restores Sphaira. Research note: the Entrance Screen is stock Horizon

@@ -1,16 +1,22 @@
 # M04A N08 — Native startup diagnostics and logging lifecycle (2026-12-14)
 
-**Status:** host implementation + diagnostic artifact built and reviewed
-(session 9; details in §§1–12 preserved as the historical record).
-**Hardware verification: PERFORMED 2026-12-14 (session 10) — one bounded run of
-the reviewed diagnostic artifact; no durable diagnostic file was created
-(`/switch/sssvnx-game/native-diag.log` HTTP 404 before and after), capture
-remained unavailable (`0xe0ce`) through the 300 s host bound with no live marker
-or clean exit, and no crash/fatal report was created. The boundary is localized
-to before successful durable file creation in `userAppInit()`
-(`fsOpenSdCardFileSystem`/`fsFsCreateFile`; a create-success then open/write
-failure would leave an existing empty/partial file, which the console 404 rules
-out). See §13. N08 remains open; no frame/title claim.**
+**Status:** host implementation + diagnostic artifacts built and reviewed
+(sessions 9–12; §§1–14 preserved as the historical record). **Hardware
+observations: session 10 and session 11 each performed one bounded native
+diagnostic run; neither established any accessible application-authored
+diagnostic file or live marker.** Session 10: `/switch/sssvnx-game/native-diag.log`
+HTTP 404 pre/post, `0xe0ce`, 300 s timeout, no new crash/fatal. Session 11:
+`/switch/sssvnx-game/native-boot.log` and `native-diag.log` HTTP 404, `0xe0ce`,
+300 s timeout, no new crash/fatal, no recovery. The historical "before durable
+file creation" wording was an inference assuming the observer was reached; the
+session-12 host binary audit established a concrete earlier defect (game
+`string.c` providers overriding libc `strncpy`/`strcmp`/etc., corrupting argv in
+libnx `argvSetup()` before `__appInit`/`main`, including the strong observer's
+`sssv_diag_parse_run_id()` and the frozen title's argv loop). Missing files
+therefore do **not** localize the failure to loader/chainload or FS open; no
+hardware run of the correction was performed in session 12. See §15 and
+[`startup-isolation.md`](startup-isolation.md). N08 remains open; no frame/title
+claim.**
 
 **Scope boundary.** This record covers the host-side localization work requested
 by [`../PROGRESS.md`](../PROGRESS.md) after the black-screen run
@@ -1488,36 +1494,66 @@ Preserved evidence in `out/hil/runs/m04a-bootdiag-20261214-1441/`:
 Verdict FAIL (`failureCategory=timeout`); `inputCleared=true` (no input was
 injected).
 
-**Interpretation (honest boundary).** No accessible `native-boot.log` or
-`native-diag.log` was established. The synthetic 404 caveat from §14.2 still
-applies to errno precision, but the retrieval was followed by successful
-authenticated status and crash/fatal listings, so the evidence supports absence
-of any accessible diagnostic file at retrieval time. Because the early strong
-`__appInit` observer opens/creates the dedicated boot log before
-`appletInitialize`, a successful early boot-sink attach would have left a file
-(and a successful create followed by open/write failure would leave at least a
-zero-length file, not 404). Therefore no file means the early observer did not
-achieve a durable attach: the stop/failure is at or before successful
-`fsFsCreateFile` in the early `__appInit` path, i.e. pre-`__appInit`
-launch/loader failure or hang, `smInitialize`/early `fsInitialize` failure or
-block, or early SD delete/create/open failure or block (and, if early attach
-failed, a later `appletInitialize`/`__nx_win_init`/`userAppInit` hang remains
-possible because no later event could persist). The corrected write/append
-permission path was **not exercised end-to-end on hardware** in this run
-because no file was created; its proof remains host tests plus ELF `mode #0x6`.
-H2-H6 remain not testable; no frame, title, graphics, input or gameplay is
-claimed. N08 remains open. Because post-run recovery was intentionally disabled
-to enforce the owner's no-restart order, the application was not closed or
-restored; the console was left untouched after the 14:46Z read-only checks.
+**Interpretation (honest boundary, corrected in session 12).** No accessible
+`native-boot.log` or `native-diag.log` was established. The synthetic 404 caveat
+from §14.2 applies to errno precision; retrieval was followed by successful
+authenticated status and crash/fatal listings, supporting absence of any
+accessible diagnostic file at retrieval time. The paragraph originally written
+here inferred that, because the early strong `__appInit` observer opens the boot
+log before `appletInitialize`, no file meant the early observer did not achieve
+a durable attach (pre-`__appInit` launch/loader failure, service failure/block,
+or early SD open failure/block). **Session 12's binary audit shows that
+inference was overconfident about the observer path:** the game archive supplied
+`strncpy`/`strcmp`/`strcpy`/`strcat`/`rand` with IDO signatures that overrode
+libc; libnx `argvSetup()` uses the standard `strncpy` return value and the game
+implementation leaves `x0 = dst + len`, corrupting the argv array before
+`__appInit`. In this artifact the strong `__appInit` calls
+`sssv_diag_parse_run_id(__system_argc, __system_argv, ...)` before
+`sssv_boot_diag_init`/`sssv_diag_store_open`, dereferencing corrupted
+`argv[0]`; the frozen title's `main()` similarly dereferences corrupted
+`argv[1]` before platform init. No hardware run of the corrected artifact was
+performed in session 12, so the correction is a host-verified, falsifiable
+explanation rather than a hardware PASS. The append-mode fix still has no
+end-to-end hardware proof; H2–H6 remain untested; no frame/title/graphics/
+input/gameplay claim is made. N08 remains open. Post-run recovery remained
+intentionally disabled in session 11; session 12 was host-only and left the
+console untouched.
 
-### 14.11 Next action
+### 14.11 Next action (superseded by session 12)
 
-Do not restart the console without a fresh explicit owner instruction. The
-single launch for this artifact has been consumed (do not repeat it). The next
-host-only step is to diagnose why even the earliest strong-`__appInit` observer
-leaves no file: verify the on-card launch path/chainload visibility with
-non-restarting evidence and add a mechanism that can produce durable evidence
-before/without the SD open (for example a distinct early observable path that
-does not depend on `fsp-srv`/SD create) only after a new reviewed design; do not
-claim the append fix fixed the hang. Preserve all session-10/11 evidence and
-frozen artifacts; no push.
+The session-11 next action (diagnose pre-`fsFsCreateFile` failure without
+repeating the artifact) was executed host-only in session 12: full NRO/ELF/
+relocation/symbol-provider audit, confirmed argv-corruption defect, narrow
+CMAKE symbol-isolation correction, `audit_artifact.py` validator, HIL D-79
+fail-closed enforcement, and minimal libnx-only C0 control artifact. See §15
+and [`startup-isolation.md`](startup-isolation.md) for the single recommended
+subsequent hardware experiment. The previous paragraph's "do not repeat this
+artifact" still applies to the frozen session-10/11 hashes; do not rebuild or
+overwrite them.
+
+### 15. Session 12 host-only startup isolation and confirmed symbol defect (2026-12-14)
+
+Session 12 was **host-only**: no console deployment, input, recovery, restart
+or physical interaction occurred. It verified frozen hashes unchanged, audited
+the session-11 NRO/ELF/map against pinned libnx v4.12.0 and nx-hbloader v2.4.5,
+and established the concrete runtime-symbol-provider defect described above
+(`libsssvnx_game.a(string.c.obj)` supplying `strncpy`/`strcmp`/`strcpy`/
+`strcat`/`rand`; `argvSetup()` comparing standard ABI vs IDO). It:
+- added the link-map regression gate in `switch/native/tools/audit_link.py`
+  and renamed the game helpers to `sssvnx_game_*` in `switch/native/CMakeLists.txt`;
+- built corrected artifact `out/native/build-m04a-symfix` (build ID
+  `m04a-symfix-20261214`, NRO
+  `9B64D9F448C09709D863B7AF94AAB39C4D85959CC2B5918E077F179BDA0498BD`, ELF
+  `58957823805BFD76AB477387600D6806A1D714CD80840234364B2728EE316872`, map
+  `32006653859D98C35CFE26837FBE820F8A98499375DB7D252016F29705A3B5CE`);
+- added `switch/native/tools/audit_artifact.py` + synthetic tests validating
+  NRO/ELF/MOD0/RELA/RELR/BSS/providers; `19` then `20` then `21` tests PASS;
+- built minimal libnx-only control `out/native/build-m04a-control-c0`
+  (`m04a-control-c0-20261214`, NRO `10E23A47...5490`, 182,469 B; weak libnx
+  `__appInit`, no game/LUS/SDL/deko3d/Fast3D/Mesa/ROM data; 42-check host core
+  tests; bounded 5-attempt nxlink retry window; return-to-loader protocol);
+- enforced D-79 in HIL code with 71 offline tests and 31/31 self-check
+  (`recovery.py`, `nxlink_runner.py`, `switch_hil.py`, `mcp_switch_server.py`);
+- did not deploy or run either new artifact on hardware and did not mark N08
+  complete. Full tables, reviewer findings and the one recommended next
+  hardware experiment are in [`startup-isolation.md`](startup-isolation.md).

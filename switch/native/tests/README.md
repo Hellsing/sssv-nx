@@ -88,6 +88,16 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
   switch/native/src/startup_diag.c switch/native/tests/boot_store_integration_test.cpp ^
   /Fe:$out\boot_store_integration_test.exe /Fo:$out\\"
 
+REM Minimal C0 control core: strict run-id/hold parsing, bounded workload,
+REM resource ownership and clean-exit selftest (host-only).
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
+  /I switch/native/src /I switch/smoke/control ^
+  switch/smoke/control/control_core.c switch/native/tests/control_core_test.cpp ^
+  /Fe:$out\control_core_test.exe /Fo:$out\\"
+
+REM Read-only NRO/ELF/MOD0/relocation/symbol-provider validator tests (Python).
+python -m unittest switch\native\tests\test_audit_artifact.py
+
 .\out\native\tests\gfx_translate_test.exe
 .\out\native\tests\sprite2d_path_test.exe
 .\out\native\tests\sched_core_test.exe
@@ -102,6 +112,7 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
 .\out\native\tests\early_boot_sequence_test.exe
 .\out\native\tests\native_args_test.exe
 .\out\native\tests\boot_store_integration_test.exe
+.\out\native\tests\control_core_test.exe
 ```
 
 `out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
@@ -128,15 +139,19 @@ RESULT: PASS checks=104 failures=0     # boot_diag_test
 RESULT: PASS checks=76  failures=0     # early_boot_sequence_test
 RESULT: PASS checks=17  failures=0     # native_args_test
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
+RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 ```
 
-Fourteen native host suites, **850 checks total**, 0 failures (session 11; the
-session-10 nine-suite baseline was 551 checks; the earlier "1,181 checks"
-aggregate was an arithmetic error, not omitted suites). The ABI contract is not
-an MSVC test. `switch/native/src/abi_game_contract.c` is compiled by devkitA64
-with each target's real include order and fails the build if `Gfx != 8`,
-`TexRect != 16`, `Mtx != 64`, `OSContPad != 6`, or the OSScTask slot is not
-exactly 160 bytes. See `docs/m04a/native-source-route.md` §13.
+Session 12 adds `control_core_test` (42 checks) and the Python validator suite
+`test_audit_artifact.py` (21 tests: synthetic malformed NRO/ELF fixtures,
+MOD0/BSS/relocation/provider checks, audit_link gate). Fifteen native C++ host
+suites now total **892 checks, 0 failures** (session 11's 14-suite baseline was
+850). The ABI contract is not an MSVC test.
+`switch/native/src/abi_game_contract.c` is compiled by devkitA64 with each
+target's real include order and fails the build if `Gfx != 8`, `TexRect != 16`,
+`Mtx != 64`, `OSContPad != 6`, or the OSScTask slot is not exactly 160 bytes.
+See `docs/m04a/native-source-route.md` §13 and
+`docs/m04a/startup-isolation.md`.
 
 ## What is covered
 

@@ -1611,3 +1611,72 @@ instruction: verify on-card launch/chainload path with non-restarting evidence
 and design a reviewed mechanism to emit durable evidence before/without
 `fsFsCreateFile`/`fsp-srv`. Do not repeat session-10/11 runs or rebuild frozen
 artifacts. See `startup-diagnostics.md` §14.11.
+
+---
+
+## 19. Session 12 - binary audit, runtime symbol-provider defect and startup isolation (2026-12-14, host-only)
+
+**Baseline.** HEAD `101483e63cbdb8bd8e51fe1c02ccdba2c41f5881`, clean tree;
+pins clean (`mkst/sssv` `1ed404c...`, `libultraship-nx` `90af8e5...`,
+Shipwright-NX reference `ac8b23a...`, libnx inspected v4.12.0 `7644c9b...`);
+frozen session-10/session-11/title/legacy artifact sets verified unchanged.
+**No console interaction, deployment, recovery, input or restart occurred.**
+
+**Binary audit.** The session-11 NRO (`59108D5F...E987`) passes the pinned
+libnx v4.12.0/nx-hbloader v2.4.5 loader contract: NRO0 magic; mod_offset 0xF0;
+page-aligned segments text `(0,0x82F000)`, rodata `(0x82F000,0x317000)`, data
+`(0xB46000,0x7A000)`; header size 0xBC0000; file size 12,337,208 with ASET/NACP
+tail; BSS 0x3B9000; mapped image 0xF79000 (16,224,256 B); MOD0 self-relative
+dynamic/BSS/EH fields valid; LNY0 GOT `0xB9F2C8..0xBA7640`, LNY1 RELRO
+`0xB46000..0xBA8000`; 3 PT_LOAD ELF DYN AArch64; dynamic has no DT_NEEDED and
+only null/section dynsym entries; `.rela.dyn` 74 inert `R_AARCH64_NONE`;
+`.relr.dyn` 805 entries decoding to 30,902 aligned targets inside writable
+memory (initial addends 0x1B80..0xF79000); BSS clear calls libc `memset`
+(0x808F40, pure NEON/DC-ZVA, no early calls/TLS/heap); `nm -u`=0.
+Largest static objects include `g_arena` 1 MiB, `D_80302E88` 710,008 B,
+`gFrameContext` 496,224 B, `gfxdlist` 320,000 B, `gFramebuffer` 307,200 B,
+`D_80100000` 262,144 B, ImGui font data 155,711 B `.rodata`, `gfxanim`
+95,520 B, `fontbuffer` 57,008 B; image assets are read-only `.rodata`,
+generated data segments writable `.data`.
+
+**Confirmed defect.** The decomp's `src.us/core/string.c`
+(`libsssvnx_game.a(string.c.obj)`) defined strong `strcat/strcpy/strncpy/strcmp/
+rand` with IDO signatures and became the final providers in session-10,
+session-11 and frozen-title ELFs (map/witness in
+`out/native/evidence/session12-audit/`). libnx v4.12.0 `argvSetup()` expects
+standard C `strncpy` returning `dst`; the game implementation leaves
+`x0=dst+len`, advances argstorage by `2*len+1`, overwrites the
+`__system_argv` pointer array, and leaves `argv[0]`/`argv[1]` as garbage
+pointers for the session-11 args. Strong `__appInit` calls
+`sssv_diag_parse_run_id(__system_argc, __system_argv, ...)` before boot-log
+init/open and dereferences `argv[0]`; frozen title `main` dereferences
+`argv[1]` before platform init. This is a concrete earlier failure than the
+session-10/11 assumed `fsFsCreateFile` boundary; hardware confirmation is
+pending (session 12 host-only).
+
+**Correction.** `switch/native/CMakeLists.txt` renames the game copies to
+`sssvnx_game_strcat/strcpy/strncpy/strcmp/rand`; `audit_link.py` now rejects
+project archives as providers of critical C-runtime symbols. Corrected
+artifact `out/native/build-m04a-symfix` (build ID `m04a-symfix-20261214`, same
+diagnostic options): NRO
+`9B64D9F448C09709D863B7AF94AAB39C4D85959CC2B5918E077F179BDA0498BD` 12,337,208 B;
+ELF `58957823805BFD76AB477387600D6806A1D714CD80840234364B2728EE316872`
+26,990,936 B; map
+`32006653859D98C35CFE26837FBE820F8A98499375DB7D252016F29705A3B5CE`
+14,742,249 B; NACP `A319F8C6...B378` 16,384 B. `AUDIT phase=native result=PASS`,
+`nm -u`=0, `strncpy`/`strcmp`/`strcpy`/`strcat`/`rand` resolve to `libc.a`,
+`argvSetup` calls libc `strncpy` (0x818900).
+
+**New tooling/control/HIL.** Added read-only `audit_artifact.py` (20 synthetic
++ actual tests), minimal libnx-only C0 control
+`out/native/build-m04a-control-c0` NRO
+`10E23A47EE014CAB639F7BBA0585807DF435E4AFE2F72D79D89E1F939B0B5490`
+182,469 B (weak libnx `__appInit`, no game/LUS/SDL/deko3d/Fast3D/Mesa/ROM;
+42 core checks; bounded 5-attempt nxlink connect; protocol markers; clean
+return), and D-79 fail-closed HIL enforcement (automatic recovery never
+restarts; unreadable/unknown screens never authorize; timeout/restore defaults
+non-restarting; manual restart requires separate `owner_authorized`; reboot NRO
+blocked in generic nxlink/deploy/run-test; 71 HIL tests OK, self-check 31/31;
+owner follow-up records close-app allowed for hung NRO). Full audit tables,
+differential matrix C0–C5, link-only feasibility and the single recommended
+next experiment are in [`startup-isolation.md`](startup-isolation.md).

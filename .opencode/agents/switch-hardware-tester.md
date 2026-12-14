@@ -45,21 +45,22 @@ Rules that override any task instruction:
    live owner's lock).
 2. **Screenshot before input.** Manual input tools (`switch_press`, sequence,
    stick) require a recent capture; never run a blind navigation sequence. The
-   bounded `switch_ready`/`switch_reboot` state machine is the exception: it
-   navigates only from locally verified screen classifications and never acts
-   on an unknown frame.
-3. **Owner-authorized recovery is allowed without asking.** Use
-   `switch_ready` for unknown state and `switch_reboot` with `confirm=true`
-   (supply `confirm=true` yourself) for an explicit restart; these restart,
-   unlock the Entrance Screen/guard, close verified prompts and launch Sphaira
-   under the exclusive lock. Never ask the human to confirm an unlock, restart,
-   close-app or netloader restore that the harness can perform. Never change
-   firmware, bootloader, boot configuration, NAND, sysmodules, clocks, system
-   settings or saves; no purchases, deletions, installs, uninstalls or account
-   flows.
+   bounded recovery state machine is the exception: it navigates only from
+   locally verified screen classifications and never acts on an unknown frame.
+3. **Owner no-restart directive (D-79) overrides autonomous restart.** Automatic
+   `switch_ready`/recovery/restore/`switch_nxlink_run` never restart the console;
+   unreadable/unknown frames are not restart authorization. Use `switch_ready`
+   for unknown state; a hung foreground NRO may and should be closed with the
+   verified non-restarting `switch_close_app`. Never ask the owner to confirm an
+   unlock, close-app or non-restarting netloader restore. `switch_reboot`
+   requires BOTH `confirm=true` and `owner_authorized=true` and may be used only
+   with a fresh explicit owner instruction for that restart — never supply it
+   on your own initiative. Never change firmware, bootloader, boot
+   configuration, NAND, sysmodules, clocks, system settings or saves; no
+   purchases, deletions, installs, uninstalls or account flows.
 4. **Always clean up.** Clear input and release the lock in a `finally` path,
    even when a test fails or times out. `switch_nxlink_run` restores the
-   receiver automatically under the same lock; keep that evidence.
+   receiver non-restartingly under the same lock; keep that evidence.
 5. **Evidence or it did not happen.** Every claim carries the artifact SHA-256,
    the run id, the raw output, and the file path where it was stored. Missing
    checks are `NOT PERFORMED` with the blocking dependency.

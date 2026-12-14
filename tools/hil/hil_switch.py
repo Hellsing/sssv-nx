@@ -129,6 +129,10 @@ class TransportError(HilError):
     """No usable HTTP connection. A policy or authentication error is not this."""
 
 
+class TransientError(TransportError):
+    """A retryable service response (5xx or malformed/empty JSON)."""
+
+
 class NotConfigured(HilError):
     """The console endpoint has not been configured yet."""
 
@@ -505,6 +509,8 @@ class SwitchClient:
             detail = ""
             with contextlib.suppress(Exception):
                 detail = exc.read().decode("utf-8", "replace")[:400]
+            if exc.code >= 500:
+                raise TransientError(f"HTTP {exc.code} from {path}: {detail}") from exc
             raise HilError(f"HTTP {exc.code} from {path}: {detail}") from exc
         except urllib.error.URLError as exc:
             # Never echo the resolved console address into model-visible text.
@@ -512,14 +518,14 @@ class SwitchClient:
         except (OSError, http.client.HTTPException) as exc:
             raise TransportError(f"console connection failed: {type(exc).__name__}") from exc
         except json.JSONDecodeError as exc:
-            raise HilError(f"invalid JSON from {path}") from exc
+            raise TransientError(f"invalid JSON from {path}") from exc
 
     # -- capabilities ------------------------------------------------------
     def status(self) -> dict:
         status = self._request("GET", "/status")
         if not isinstance(status, dict) or type(status.get("uptimeSeconds")) is not int \
                 or status["uptimeSeconds"] < 0:
-            raise HilError("missing or invalid service uptime")
+            raise TransientError("missing or invalid service uptime")
         return status
 
     def verified_status(self) -> dict:

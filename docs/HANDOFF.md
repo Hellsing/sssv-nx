@@ -11,10 +11,61 @@ Overwritten each handoff. Not a log.
 **M04A `ACTIVE`** (native source route - **the production path since ADR 0004 /
 D-73**), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1).
 
-Reviewed HEAD `1bcdb44`; Sprite2D is `9c0217a`. No source, pin, executable or
-harness change was made in this session.
+Reviewed HEAD `bed2c1f` plus the 2026-12-14 HIL recovery finish commit; Sprite2D
+is `9c0217a`. The frozen title artifact was not rebuilt or substituted.
 
-## What this session established
+## HIL recovery finish (2026-12-14)
+
+- **Unified recovery state machine** (`tools/hil/recovery.py`, shared by CLI and
+  MCP): `switch_ready` is the one-call first action for unknown state;
+  `switch_reboot` requires `confirm=true` which the agent supplies itself;
+  `switch_unlock`/`switch_close_app` cover verified-only transitions.
+  `switch_ready` checks the 401/200 auth boundary, waits for a booting console
+  or reconnecting Wi-Fi (up to 120 s, bounded by `timeout_s` default 180 s minus
+  a 100 s fallback boot reserve), prefers UDP receiver evidence (positive reply
+  is terminal — no capture/input), otherwise observes verified screens. Young
+  boot UP (<120 s) gets a settle window for the Entrance Screen rather than a
+  HOME/restart reaction; transient 5xx/malformed JSON, resets and capture
+  failures retry inside the bounded deadline; cleanup uses a capped 2 s request
+  timeout and only retries transport failures.
+- **Boot/sleep timing fixed:** authenticated `/status` is polled every 0.25 s; a
+  new boot is proven by uptime reset or a gap-bounded young uptime; a
+  non-confirming ZR nudge is sent on the first new-boot response; capture/HTTP
+  errors (`0xe0ce`, timeout, reset) are retried; the verified Entrance Screen
+  (`start`, "A Start") is unlocked with **A**; the 3-press guard with ZR×3;
+  only a verified close dialog/software-error prompt is confirmed once (never
+  twice); verified `home` launches Sphaira with A. Input cleanup retries on
+  transient transport loss and records failures honestly.
+- **Automatic receiver restore:** `switch_nxlink_run` restores Sphaira and
+  persists `netloaderRestored`/`postExitScreenshot` in the same `result.json`
+  under the run lock; no separate manual restore or owner confirmation.
+- **Hardware evidence:** run `recovery-20261214-105300-3qd7`
+  (`switch_hil.py reboot --confirm --timeout 180`) — acknowledged, 132 status
+  polls (~79.8 s), ZR sent, verified `home` 0.7 s later, A launched Sphaira,
+  UDP ready at 83.9 s, `inputCleared=true`, `ok/ready/canTransfer=true`, exit 0.
+  MCP `switch_ready({timeout_s: 30})` returned `state: sphaira-visible`,
+  `canTransfer: true`, `ok: true` in 862 ms with no input/navigation. Earlier
+  failure `recovery-20261214-104805-i2vt` (ZR too early, Entrance Screen held,
+  capture timeout aborted) is the regression this fix closes.
+- **Offline:** 47 console-free scenarios PASS (`python -m unittest discover -s
+  tools/hil -p "test_*.py"`), `switch_hil.py self-check` 30/30. Independent ECC
+  Python review findings (fallback budget reserve, helper defaults, transient
+  5xx/JSON retry, bounded cleanup, hash-before-UI-window, boot-settle, CLI
+  timeout bounds) were applied with regression tests.
+- **Research (recorded in `docs/HIL.md` §11.6):** the "A Start" screen is the
+  stock Switch **Entrance Screen** (always shown after power-on/wake; Atmosphère
+  configuration has no option to disable it; replacing qlaunch or a boot-time
+  auto-input sysmodule is not justified/risky). The separate 3-press **Screen
+  Lock** is stock System Settings → Screen Lock and is already disabled on this
+  console. Wi-Fi/authenticated HTTP is reachable before unlock on this console;
+  if slow, `ready` waits (up to 120 s minus the fallback boot reserve).
+- **Wiring:** `AGENTS.md`, `.opencode/skills/switch-hardware-testing/SKILL.md`,
+  `.opencode/agents/switch-hardware-tester.md`, `docs/HIL.md` and `docs/PROGRESS.md`
+  now tell future agents to use the harness for restart/unlock/close/restore
+  without asking a human; only a genuine physical/network blocker (powered off,
+  panel asleep with no network path, dock/panel observation) is reported.
+
+## What the prior session established
 
 1. **The frozen artifact is exact.** `out/native/build-m04a-sprite2d/` matches
    §14.4 with no rebuild or substitution:
@@ -107,6 +158,9 @@ legacy Recompile/RT64 artifact remains frozen as the regression oracle.
   nxlink, bounded watchdog, isolated save, netloader restore. No firmware,
   bootloader, NAND, sysmodule, clock or HIL-permission change. A new explicit
   stop is obeyed immediately.
+- Owner-authorized recovery/restart/unlock/close/restore is performed by the
+  harness (`switch_ready`/`switch_reboot`) without human confirmation. Only
+  report a physical blocker after bounded recovery with the exact reason.
 - B-only wake; never use HOME as a wake button. `0xe0ce` = capture unavailable,
   not sleep. Always `clear` input after failures.
 - No push, no release. Public source only (D-14). Raw logs, captures, binaries,

@@ -23,6 +23,14 @@ LAST_WAKE_PATH = hil.OUT_ROOT / "state" / "last-wake.json"
 POLL_S = 0.25
 NO_FRAME = {"black", "unavailable"}
 HOME = {"home", "active"}
+# HTTP is unavailable while Horizon boots and while Wi-Fi reconnects. Wait
+# for the service before treating the console as unreachable; keep enough of
+# the operation deadline to unlock and prepare Sphaira afterwards.
+SERVICE_WAIT_S = 120.0
+SERVICE_RESERVE_S = 20.0
+FALLBACK_BOOT_RESERVE_S = 100.0
+BOOT_SETTLE_UPTIME_S = 120
+CAPTURE_TIMEOUT_S = 5.0
 
 
 class Recovery:
@@ -44,6 +52,7 @@ class Recovery:
             "resultPath": str(self.folder / ("restore.json" if run_dir else "result.json")),
         }
         self.dirty = False
+        self.boot_settling = False
 
     def _remaining(self) -> float:
         remaining = self.deadline - time.monotonic()
@@ -60,12 +69,20 @@ class Recovery:
     def _event(self, **data) -> None:
         self.actions.append({"ms": round((time.monotonic() - self.started) * 1000), **data})
 
-    def _tap(self, button: str) -> None:
+    def _tap(self, button: str) -> bool:
         self._limit(2)
         self.dirty = True
         self._event(tap=button)
-        if self.client.tap([button], 80).get("ok") is not True:
+        try:
+            response = self.client.tap([button], 80)
+        except hil.TransportError as exc:
+            # The POST may already have reached the console. Never replay it
+            # blindly; let the next observation decide what the screen shows.
+            self._event(tapTransportError=type(exc).__name__)
+            return False
+        if response.get("ok") is not True:
             raise hil.HilError("input not acknowledged")
+        return True
 
     def _status(self, status: dict) -> None:
         self.result.update({key: status.get(key) for key in (
@@ -86,11 +103,17 @@ class Recovery:
         return False
 
     def _frame(self, label: str) -> str:
-        self._limit(3)
+        self._limit(CAPTURE_TIMEOUT_S)
         try:
             # Discovery was already checked or the service has just restarted.
             # A second guard probe would consume the receiver's one-shot reply.
             shot = self.client.save_screenshot(self.folder, label=label, force=True)
+        except hil.TransportError as exc:
+            # Boot and Wi-Fi transitions reset connections; the next frame or
+            # status poll retries within the bounded deadline.
+            self._event(screen="unavailable", transportError=type(exc).__name__)
+            self.result["lastTransportError"] = type(exc).__name__
+            return "unavailable"
         except hil.HilError as exc:
             if "0xe0ce" not in str(exc):
                 raise
@@ -103,13 +126,47 @@ class Recovery:
         self.result["screenshot"] = shot
         return screen
 
-    def _observe(self, label: str, *, leaving: str = "", attempts: int = 2) -> str:
-        """Allow animations and unavailable frames to settle, never repeat a tap."""
-        for i in range(attempts):
+    def _observe(self, label: str, *, leaving: str = "", attempts: int | None = None,
+                 timeout_s: float | None = None) -> str:
+        """Allow animations and unavailable frames to settle, never repeat a tap.
+
+        Without timeout_s, stop after `attempts` frames (default 2). With
+        timeout_s, keep observing until the screen is actionable or the bounded
+        window expires (used after a reboot while the HOME menu loads); at
+        least one frame is attempted whenever the deadline still allows it.
+        """
+        if attempts is None and timeout_s is None:
+            attempts = 2
+        screen = "unavailable"
+        limit = None
+        if timeout_s is not None:
+            limit = min(self.deadline, time.monotonic() + max(0.0, timeout_s))
+        i = 0
+        while True:
             if i or leaving:
-                self._pause(0.35)
+                if limit is not None:
+                    left = limit - time.monotonic()
+                    if left <= 0:
+                        if i == 0 and time.monotonic() < self.deadline:
+                            pass  # still allow one frame if the deadline permits
+                        else:
+                            break
+                    else:
+                        self._pause(min(0.35, left))
+                else:
+                    self._pause(0.35)
+            if limit is not None and i > 0 and time.monotonic() >= limit:
+                break
+            if time.monotonic() >= self.deadline:
+                break
             screen = self._frame(label)
+            i += 1
             if screen != leaving and screen not in NO_FRAME and screen != "unknown":
+                break
+            if limit is not None:
+                if time.monotonic() >= limit:
+                    break
+            elif attempts is not None and i >= attempts:
                 break
         self.result["screen"] = screen
         return screen
@@ -138,8 +195,9 @@ class Recovery:
                 if uptime < 60 and (reset or during_gap):
                     self._status(status)
                     self.result.update(bootPolls=polls, state="unlocking")
-                    self._tap("ZR")  # cannot confirm a prompt or launch a HOME tile
-                    self.result["unlockDispatchMs"] = self.actions[-1]["ms"] - round(
+                    dispatch_ms = round((time.monotonic() - self.started) * 1000)
+                    self.result["unlockTapAccepted"] = self._tap("ZR")
+                    self.result["unlockDispatchMs"] = dispatch_ms - round(
                         (start - self.started) * 1000)
                     return
             self._pause(max(0, POLL_S - (time.monotonic() - tick)))
@@ -186,28 +244,45 @@ class Recovery:
             self._restart_nro()
         else:
             self._restart_http()
-        self.deadline = min(self.deadline, time.monotonic() + window)
-        screen = self._observe("unlock", leaving="boot", attempts=12)
         if via_nxlink:
-            self._limit(4)
-            digest = self.client.hash_file(REBOOT_REMOTE).get("sha256", "").upper()
+            # The service is already answering here; verify the on-card
+            # recovery artifact before spending the UI observation window.
+            digest = ""
+            for attempt in range(3):
+                try:
+                    self._limit(4)
+                    digest = self.client.hash_file(REBOOT_REMOTE).get("sha256", "").upper()
+                    break
+                except hil.TransportError:
+                    if attempt == 2:
+                        raise
+                    self._pause(0.35)
             self.result["onCardSha256"] = digest
             if digest != REBOOT_SHA256:
                 raise hil.HilError("recovery NRO on-card identity mismatch")
+        self.deadline = min(self.deadline, time.monotonic() + window)
+        screen = self._observe("unlock", leaving="boot", timeout_s=window)
         return screen
 
     def _unlock(self, screen: str) -> str:
         if screen == "start":
-            self._tap("ZR")
-            screen = self._observe("unlock", leaving="start", attempts=5)
+            # Verified Entrance Screen: the UI explicitly requires A. ZR or
+            # other buttons are not guaranteed to advance it.
+            self._tap("A")
+            screen = self._observe("unlock", leaving="start", attempts=8,
+                                   timeout_s=10)
         if screen == "guard":
             # This prompt specifically requires three identical taps. ZR has
             # no confirm action if the prompt disappears during the sequence.
+            failed = False
             for i in range(3):
                 if i:
                     self._pause(0.12)
-                self._tap("ZR")
-            screen = self._observe("unlock", leaving="guard", attempts=7)
+                if not self._tap("ZR"):
+                    failed = True
+                    break
+            screen = self._observe("unlock", leaving="guard", attempts=7,
+                                   timeout_s=10 if failed else None)
         return screen
 
     def _close(self, screen: str) -> str:
@@ -250,13 +325,23 @@ class Recovery:
             self._tap("HOME")
             screen = self._observe("close-before", leaving="sphaira", attempts=5)
         elif mode != "restart" and screen in NO_FRAME:
-            # One foreground escape, only after two unreadable frames. No
-            # blind X/A, no HOME retries and no reboot from an unknown dialog.
-            self._tap("HOME")
-            screen = self._observe("after-home", leaving=screen, attempts=5)
-            if screen in NO_FRAME and mode == "ready" and allow_reboot:
-                self._restart_after_stall()
-                screen = self._boot(via_nxlink=False, window=window)
+            if mode == "ready" and self.boot_settling:
+                # The HTTP service can answer before qlaunch has drawn the
+                # Entrance Screen. Wait for the UI instead of treating that
+                # as a stalled application and pressing HOME/restarting.
+                screen = self._observe(
+                    "boot-settle", leaving=screen,
+                    timeout_s=min(20.0, max(0.0, self.deadline - time.monotonic())))
+                self.boot_settling = False
+            if screen in NO_FRAME:
+                # One foreground escape, only after unreadable frames. No
+                # blind X/A, no HOME retries and no reboot from an unknown dialog.
+                self._tap("HOME")
+                screen = self._observe("after-home", leaving=screen, attempts=5,
+                                       timeout_s=5)
+                if screen in NO_FRAME and mode == "ready" and allow_reboot:
+                    self._restart_after_stall()
+                    screen = self._boot(via_nxlink=False, window=window)
         screen = self._close(self._unlock(screen))
         if mode == "close":
             self.result.update(state="closed" if screen == "home" else screen, ok=screen == "home")
@@ -272,19 +357,38 @@ class Recovery:
         if mode == "nxlink-reboot":
             screen = self._boot(via_nxlink=True, window=window)
             return self._navigate(screen, "restart", False, window)
-        self._limit(3)
-        try:
-            self._status(self.client.verified_status())
-        except hil.TransportError:
-            self._pause(POLL_S)
+        # A console that was just powered on may be sitting on the Entrance
+        # Screen before Wi-Fi has finished reconnecting. Wait for the
+        # authenticated service instead of immediately trying a fallback.
+        # When a restart is allowed, reserve enough budget for the nxlink
+        # fallback and its boot/unlock window instead of consuming it here.
+        total = max(0.0, self.deadline - self.started)
+        reserve = min(SERVICE_RESERVE_S, max(0.0, total * 0.25))
+        if allow_reboot and mode in {"ready", "restart"}:
+            reserve = max(reserve, min(FALLBACK_BOOT_RESERVE_S, max(0.0, total * 0.75)))
+        wait_until = min(self.deadline, time.monotonic() + min(
+            SERVICE_WAIT_S,
+            max(0.0, self.deadline - time.monotonic() - reserve)))
+        status = None
+        last_transport: hil.TransportError | None = None
+        while True:
             self._limit(3)
             try:
-                self._status(self.client.verified_status())
-            except hil.TransportError:
-                if mode not in {"ready", "restart"} or not allow_reboot:
-                    raise
+                status = self.client.verified_status()
+                break
+            except hil.TransportError as exc:
+                last_transport = exc
+            if time.monotonic() >= wait_until:
+                break
+            self._pause(min(0.5, max(0.0, wait_until - time.monotonic())))
+        if status is None:
+            if mode in {"ready", "restart"} and allow_reboot:
                 screen = self._boot(via_nxlink=True, window=window)
                 return self._navigate(screen, "restart", False, window)
+            raise last_transport or hil.HilError("console service did not become reachable")
+        self._status(status)
+        uptime = status.get("uptimeSeconds")
+        self.boot_settling = type(uptime) is int and uptime < BOOT_SETTLE_UPTIME_S
         if mode == "restart":
             screen = self._boot(via_nxlink=False, window=window)
         elif self._probe():
@@ -310,7 +414,7 @@ class Recovery:
         finally:
             if self.dirty:
                 self.client.timeout = 2
-                cleared = nxr.cleanup_input(self.client)
+                cleared = nxr.cleanup_input(self.client, timeout_s=2.0)
                 self.result["inputCleared"] = cleared
                 if not cleared:
                     self.result.update(ok=False, ready=False, canTransfer=False, cleanupError="input clear failed")
@@ -324,7 +428,7 @@ class Recovery:
         return self.result
 
 
-def recover(client, host: str, allow_reboot: bool = True, *, timeout_s: int = 120,
+def recover(client, host: str, allow_reboot: bool = True, *, timeout_s: int = 180,
             run_dir: Path | None = None, post_exit: bool = False) -> dict:
     flow = Recovery(client, timeout_s, run_dir=run_dir)
     if host != flow.host:

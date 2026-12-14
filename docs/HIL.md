@@ -1,6 +1,6 @@
 # HIL — hardware-in-the-loop console harness
 
-Status: **OPERATIONAL — B01 boot PASS; V01–V04 PASS, V05 measured; native nxlink cycle proven; autonomous restart added** (2026-12-11).
+Status: **OPERATIONAL — B01 boot PASS; V01–V04 PASS, V05 measured; native nxlink cycle proven; unified autonomous ready/reboot/unlock and automatic receiver restore hardware-verified** (2026-12-14).
 
 The resource-reduced B01 build is installed and boots the console. Screenshots, controller input,
 file access and authenticated status all work from the host, and the frozen NVK probe was launched
@@ -29,12 +29,17 @@ the owner) and raw evidence lives in the gitignored `out/hil/` tree.
 | Backups + manifests | `out/hil/sd-backups/`, `out/hil/manifests/` | no (local) |
 
 The MCP adapter is registered in the project `opencode.jsonc` as server `hil`,
-so its tools appear to the agent as `hil_switch_*`. It exposes **17** tools and
-no other console route. The sysmodule's wider surface (title install/uninstall,
-saves, power, settings, DNS, arbitrary delete) is not exposed by the adapter and
-no tool can construct a request to it. The operator CLI additionally offers
-`auth-check` and `nxlink`; `nxlink` is repo-contained, `.nro`-only, hash-printed
-and documented, and it is not reachable through the MCP surface.
+so its tool names are `switch_*` (e.g. `switch_ready`, `switch_nxlink_run`). It
+exposes **25** tools and no other console route. `switch_ready` (aliases
+`switch_recover`, `switch_netloader_restore`), `switch_reboot`, `switch_unlock`
+and `switch_close_app` share one bounded recovery state machine; `switch_ready`
+is the preferred first call for an unknown state and agents supply
+`confirm=true` for `switch_reboot` without asking the owner. The sysmodule's
+wider surface (title install/uninstall, saves, power-off, settings, DNS,
+arbitrary delete) is not exposed by the adapter and no tool can construct a
+request to it. The operator CLI additionally offers `auth-check` and
+`nxlink-run`; `nxlink-run` is repo-contained, `.nro`-only, hash-printed and
+documented, and it is not reachable through the MCP surface.
 
 ## 2. Console software state (as prepared)
 
@@ -605,24 +610,99 @@ The newer self-hashing acceptance NRO (`out/nxlink-accept/nxlink-accept.nro`,
 `33A3E26C…`) adds `SELF_SHA256` and a short hold; it compiled but the
 hardware run is **blocked** by the Sphaira freeze below.
 
-### 11.2 Autonomous recovery — owner-authorized
+### 11.2 Autonomous recovery — owner-authorized, unified (2026-12-14)
 
-`sys-autopilot` 1.6.0 exposes authenticated `POST /power/restart` even though the
-restricted adapter previously did not surface it. The owner authorized autonomous
-recovery on 2026-12-11. New commands/tools:
+`sys-autopilot` 1.6.0 exposes authenticated `POST /power/restart` and the owner
+authorized autonomous recovery on 2026-12-11 (clarified 2026-12-13: ordinary
+bounded runs and recovery need no fresh confirmation; a new explicit stop is
+obeyed). The 2026-12-14 rework (hardened after independent review the same day) unifies
+all recovery paths into one bounded state machine (`tools/hil/recovery.py`)
+shared by the MCP adapter and CLI:
 
 ```
-python tools/hil/switch_hil.py reboot --confirm
-python tools/hil/switch_hil.py recover
-python tools/hil/switch_hil.py relaunch-sphaira
+python tools/hil/switch_hil.py ready --timeout 180   # preferred first call
+python tools/hil/switch_hil.py reboot --confirm      # restart -> unlock -> Sphaira
+python tools/hil/switch_hil.py unlock                # verified start/guard only
+python tools/hil/switch_hil.py close-app             # verified dialog/crash -> HOME
+python tools/hil/switch_hil.py keep-alive
+python tools/hil/switch_hil.py netloader [--restore]
 ```
 
-`reboot --confirm` was executed successfully on hardware: the console returned
-with `uptimeSeconds=8`, same firmware/Atmosphere. The nxlink recovery-NRO fallback
-(`out/reboot/reboot.nro`, `spsmShutdown(true)`) is built and hash-recorded but not
-exercised because Sphaira's netloader was wedged. A **sleeping** console still
-needs a physical wake: injected input cannot wake the OS, and the HTTP listener
-wakes only the sysmodule, not the panel.
+MCP: `switch_ready` (aliases `switch_recover`, `switch_netloader_restore`),
+`switch_reboot` (`confirm=true` supplied by the agent), `switch_unlock`,
+`switch_close_app`. `switch_nxlink_run` now restores Sphaira and input cleanup
+under the same run lock and persists the restoration (`netloaderRestored`,
+`postExitScreenshot`) in the run result, so future agents do not ask a human to
+confirm or restore.
+
+Decision rules, in order:
+
+1. **Authenticated service first.** `verified_status()` checks the
+   unauthenticated 401 boundary and the authenticated 200 status. If the console
+   is on but Wi-Fi/Horizon is still coming up, `ready` waits (up to 120 s,
+   bounded by `timeout_s` minus a 100 s fallback-restart/unlock reserve when a
+   restart is allowed; 80 s at the default 180 s timeout) before treating it as
+   unreachable. A genuine auth error is not retried; transient 5xx, invalid or
+   empty JSON responses and connection resets are retried inside the deadline.
+   If the service answers while the UI is still drawing, a young-boot
+   (`uptimeSeconds < 120`) observation window waits for the Entrance Screen
+   instead of pressing HOME or restarting a booting console.
+2. **Receiver evidence next.** A positive official UDP reply is terminal:
+   no capture, no input, no navigation. `canTransfer` lets the caller go straight
+   to the bounded native nxlink transaction without re-probing a one-shot
+   receiver. A verified Sphaira screen (`sphaira-visible`) also permits the
+   transaction with one advisory silent probe.
+3. **Restart/boot detection.** `POST /power/restart` acknowledgement may be lost
+   on shutdown; a transport error is never replayed as a second restart. The
+   service uptime is polled every 0.25 s (timeout ≤ 1 s per poll); a new boot is
+   proven by an uptime reset below the prior uptime or by a strictly gap-bounded
+   young uptime after observed transport loss. On the first new-boot response it
+   sends a non-confirming **ZR** nudge so the pre-sleep window is not missed,
+   then observes the verified screen while retrying capture/HTTP failures
+   (`0xe0ce`, timeouts, resets) until the boot window is actionable.
+4. **Verified screens only.** `start` (Entrance Screen, "A Start") is advanced
+   with **A**; `guard` (3-press screen lock) is dismissed with ZR×3; `active` is
+   closed with X and only a verified Sphaira close dialog or software-error
+   prompt is confirmed with **one** A (a dialog that stays is not confirmed
+   twice); `home` launches Sphaira with A; `sphaira` is terminal. Black,
+   unavailable and unknown frames never authorize input. At most one HOME
+   foreground escape is used after two unreadable frames, and never as a repeated
+   wake button.
+5. **Cleanup and evidence.** Every input action dirty-marks the run; cleanup
+   clears input (retried only on transient transport loss with a bounded 2 s
+   request timeout, failure recorded as `inputCleared: false`, never success),
+   restores the original client timeout, writes `out/hil/runs/<runId>/result.json`
+   and the latest state to `out/hil/state/last-wake.json` under the exclusive
+   `device.lock`. `recover`/`ensure_netloader`/`restore_netloader` default to a
+   180 s bound. The nxlink reboot-NRO fallback (`out/reboot/reboot.nro`, pinned
+   SHA-256 `F38B14D0…F0C49F`, `spsmShutdown(true)`) is used only when HTTP is
+   down and the receiver is reachable; it verifies the on-card hash immediately
+   after the new-boot signal (before spending the UI observation window) and
+   proves the new boot before unlocking.
+
+Hardware evidence (2026-12-14):
+
+- Run `recovery-20261214-105300-3qd7` on `switch_hil.py reboot --confirm
+  --timeout 180`: acknowledged, new boot detected after 132 polls (~79.8 s),
+  ZR dispatched, verified `home` frame 0.7 s later, A launched Sphaira, UDP
+  `ready` at 83.9 s, `inputCleared: true`, `ok/ready/canTransfer: true`,
+  `state: netloader-ready`, exit 0.
+- Earlier run `recovery-20261214-104805-i2vt` exposed the exact failure fixed
+  here: ZR was sent too early (at uptime 10 s), the Entrance Screen stayed at
+  `start`, a capture timed out, and the recovery aborted instead of retrying.
+  Repeated hardware check after the fix (`104704-wfqz`) showed the terminal
+  `sphaira-visible` path with zero navigation.
+- MCP path `tools.hil.switch_ready({timeout_s: 30})` returned
+  `state: sphaira-visible`, `canTransfer: true`, `ok: true` in 862 ms with no
+  input and no redundant capture beyond one verified screen.
+
+Offline regression: `python -m unittest discover -s tools/hil -p "test_*.py"`
+runs **47** console-free scenarios (including verified Entrance Screen A
+unlock, boot capture retry through `0xe0ce`/transport resets, lost tap reply,
+late Wi-Fi service wait, fallback budget reserve, transient 5xx/malformed JSON,
+hash-before-UI-window, young-boot settle, bounded cleanup retry, CLI/MCP
+timeout bounds, lost restart ack, stale uptime and receiver terminality).
+`switch_hil.py self-check` is **30/30 PASS**.
 
 ### 11.3 Control-plane hazards (must be respected)
 
@@ -647,14 +727,20 @@ wakes only the sysmodule, not the panel.
    build is from the HATS 2026-11-17 pack. Earlier text calling the freeze
    "Sphaira 1.6.0" conflated the two. The freeze is the TCP-probe defect above,
    not a Sphaira release property.
-4. **Sleep.** `setsysGetSleepSettings` reports handheld and console plans **5
-   (Never)** on this console; the console still sleeps at HOME after roughly a
-   minute. Injected input **cannot** wake a sleeping panel. `reboot-unlock` polls
-   status every 0.25 s, presses A on the first response, then polls captures; it
-   catches the short pre-HOME window that the old 3 s `restart_http` missed.
-   `keep-alive` taps B only while a capture proves HOME. A physical POWER press
-   is still required once the panel is off. The test apps call
-   `appletSetAutoSleepDisabled(true)` while they run.
+4. **Sleep and boot timing.** `setsysGetSleepSettings` reports handheld and
+   console plans **5 (Never)** on this console; the console still sleeps at HOME
+   after roughly a minute. Injected input **cannot** wake a sleeping panel.
+   `ready`/`reboot` now poll the authenticated `/status` every 0.25 s, wait for
+   a booting console/reconnecting Wi-Fi up to 120 s (bounded by `timeout_s`
+   minus the fallback boot reserve), send a non-confirming ZR on the first
+   new-boot response, then retry captures until the verified Entrance Screen
+   appears and unlock it with A (or dismiss the verified 3-press guard with
+   ZR×3). This catches the boot/UI readiness window before idle sleep; it
+   replaces the old 3 s `restart_http` poll and the blind A-on-first-response
+   unlock. `keep-alive` taps B only while a capture proves HOME. A physical
+   POWER press is still required only once the panel is already off with no
+   network path. The test apps call `appletSetAutoSleepDisabled(true)` while
+   they run.
 5. **Repeated HOME presses trigger a system guard.** The "Drücke denselben Knopf
    dreimal hintereinander" dialog can appear after repeated HOME wake taps and
    blocks input until dismissed with B. The wake path now uses **B only**; do
@@ -665,12 +751,15 @@ wakes only the sysmodule, not the panel.
 
 ### 11.4 HIL tooling regression
 
-`python tools/hil/switch_hil.py self-check` is **26/26 PASS** (16 original +
-10 nxlink/guard/lock checks: default nxlink selection, destination policy,
+`python tools/hil/switch_hil.py self-check` is **30/30 PASS** (16 original +
+14 nxlink/guard/lock checks: default nxlink selection, destination policy,
 artifact identity, stale marker, fallback classification, process ownership,
-timeout, input cleanup, device-lock ownership, screenshot guard). There is no
-hardware recovery test in that set. The MCP server code exposes the new tools;
-the already-running MCP process must be restarted to pick them up.
+timeout, input cleanup, device-lock ownership, UDP discovery/one-shot,
+screenshot guard, vision oracle, input-plan validation). Console-free recovery
+scenarios live in `tools/hil/test_recovery.py` (47 tests, all PASS on
+2026-12-14); they mock the client and need no network. Hardware verification for
+the unified flow is recorded in §11.2. Restart the MCP process after changing
+`mcp_switch_server.py` so the new tool list/schema is loaded.
 
 ### 11.5 M04 native-input preflight (2026-12-12)
 
@@ -706,3 +795,48 @@ consumption is evidenced separately by the app's `[input] guest controller` and
 `Get-FileHash` under an inherited PowerShell 7 `PSModulePath`. Self-check is
 **30/30 PASS** after that fix (including pure validation of malformed input
 plans).
+
+### 11.6 Entrance Screen / Screen Lock research (2026-12-14)
+
+Question: can the "locked" state shown after boot/wake be disabled on custom
+firmware, especially when the console is on but Wi-Fi is not yet connected?
+
+Two different screens were conflated:
+
+1. **Entrance Screen** — the screen with the large HOME icon, news/highlights
+   panel and `A Start` (`hil_screen.py` classifies it as `start`). Nintendo
+   Support ("Nintendo Switch Entrance Screen Overview", answer 22297) documents
+   it as the welcome screen always shown after powering on or waking from sleep,
+   from which you resume the application or open News. How-To Geek (2017,
+   verified against the same behaviour) notes the first screen still appears
+   even after the lock screen is disabled, and any normal button can advance it.
+   Atmosphère's configuration documentation (`override_config.ini`,
+   `system_settings.ini`, `stratosphere.ini`) has **no** option to disable it.
+2. **Screen Lock** — the follow-up `Drücke denselben Knopf dreimal
+   hintereinander` prompt (`guard`) shown when the console wakes from sleep with
+   screen lock enabled. Nintendo Support ("How to Enable/Disable Screen Lock",
+   answer 22371) documents the stock setting **System Settings → Screen Lock →
+   Lock Console in Sleep Mode**; it can be switched off (not while in TV mode).
+   On this console it is already off: after the 2026-12-14 reboots the console
+   reached HOME without the 3-press guard.
+
+No mainstream CFW/Atmosphère/HATS switch or sysmodule was found that disables the
+Entrance Screen itself. The only ways to change it are replacing the HOME menu
+(`qlaunch`, e.g. uLaunch/SwitchU — a large, compatibility-risking system-applet
+replacement) or a boot-time custom sysmodule that injects input (not present;
+System Memory Pool 2 on FW 22.x is already tight and the B01 sysmodule had to
+be shrunk to 2.4 MB BSS to boot). Neither is justified for this harness.
+
+Measured instead: **Wi-Fi and the authenticated sys-autopilot HTTP service are
+already reachable before the Entrance Screen is unlocked** on this console —
+during run `recovery-20261214-105300-3qd7`, `/status` + the 401 auth boundary
+succeeded, ZR was dispatched at 79.8 s, and the verified HOME screen appeared
+0.7 s later; in the earlier run `mcp switch_ready` at `10:54:34Z` the service
+responded while Sphaira was foreground. If a boot or Wi-Fi reconnect takes
+longer, `ready` waits for the authenticated service before falling back (up to
+120 s, bounded by `timeout_s` minus a 100 s fallback restart/boot reserve;
+`SERVICE_WAIT_S`, `SERVICE_RESERVE_S`, `FALLBACK_BOOT_RESERVE_S` in
+`recovery.py`). If the console is powered off, or the panel is already asleep
+with Wi-Fi unreachable, no LAN tool can act and that remains a physical/network
+blocker; the harness reports `physicalActionRequired` only after bounded
+attempts.

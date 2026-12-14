@@ -29,7 +29,7 @@ import nxlink_runner as nxr  # noqa: E402
 import recovery as rec  # noqa: E402
 
 SERVER_NAME = "sssvnx-hil"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 PROTOCOL_VERSION = "2025-06-18"
 
 DEVKIT_GDB = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-gdb.exe"
@@ -66,16 +66,18 @@ BUTTONS = {
 READY_SCHEMA = schema({
     "allow_reboot": {"type": "boolean", "default": True,
                      "description": "False disables both HTTP and recovery-NRO restarts."},
-    "timeout_s": {"type": "integer", "minimum": 1, "maximum": 600, "default": 120},
+    "timeout_s": {"type": "integer", "minimum": 1, "maximum": 600, "default": 180,
+                  "description": "Bounds the whole operation; cold boot/Wi-Fi may take ~90 s."},
 })
 
 TOOLS = [
     {
         "name": "switch_ready",
         "description": "Autonomously prepare the development console for nxlink. Check auth, "
-                       "use service/receiver evidence first, recover, reboot and unlock if needed. "
-                       "Owner authorized; no human confirmation needed. If canTransfer, send the "
-                       "next approved NRO directly without probing again. ready requires UDP proof.",
+                       "wait for boot/Wi-Fi when needed, use service/receiver evidence first, "
+                       "recover, reboot, unlock the verified Entrance Screen/guard and launch "
+                       "Sphaira. Owner authorized; no human confirmation needed. If canTransfer, "
+                       "send the next approved NRO directly without probing again. ready requires UDP proof.",
         "inputSchema": READY_SCHEMA,
     },
     {
@@ -482,7 +484,10 @@ def tool_recover(args):
     allow = args.get("allow_reboot", True)
     if type(allow) is not bool or args.keys() - READY_SCHEMA["properties"].keys():
         return err_text("expected optional boolean allow_reboot and integer timeout_s")
-    return _recovery("ready", args.get("timeout_s", 120), allow)
+    timeout = args.get("timeout_s", 180)
+    if type(timeout) is not int or not 1 <= timeout <= 600:
+        return err_text("timeout_s must be 1..600 seconds")
+    return _recovery("ready", timeout, allow)
 
 
 def tool_reboot(args):

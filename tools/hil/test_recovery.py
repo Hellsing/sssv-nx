@@ -1,8 +1,10 @@
 """Console-free scenarios. A second A on the wrong screen can launch a real app."""
 
+import inspect
 import json
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -42,6 +44,8 @@ class Console:
         self.cleared = 0
         self.captures = 0
         self.checked = 0
+        self.tap_transport_failures = 0
+        self.clear_transport_failures = 0
 
     def status(self):
         value = self.uptimes.pop(0) if len(self.uptimes) > 1 else self.uptimes[0]
@@ -60,10 +64,16 @@ class Console:
 
     def tap(self, buttons, duration_ms):
         self.keys.append((buttons[0], self.clock.now))
+        if self.tap_transport_failures:
+            self.tap_transport_failures -= 1
+            raise hil.TransportError("console connection failed: RemoteDisconnected")
         return {"ok": True}
 
     def clear_input(self):
         self.cleared += 1
+        if self.clear_transport_failures:
+            self.clear_transport_failures -= 1
+            raise hil.TransportError("console connection failed: RemoteDisconnected")
         return {"ok": True}
 
     def save_screenshot(self, *args, **kwargs):
@@ -71,6 +81,8 @@ class Console:
         screen = self.screens.pop(0) if len(self.screens) > 1 else self.screens[0]
         if screen == "unavailable":
             raise hil.HilError("capture: 0xe0ce")
+        if screen == "reset":
+            raise hil.TransportError("console connection failed: RemoteDisconnected")
         return {"path": screen}
 
     @property
@@ -261,7 +273,8 @@ class RecoveryScenarios(unittest.TestCase):
             self.assertFalse(rec.restart_via_nxlink(self.client, self.host)["ok"])
             send.assert_not_called()
             self.probe.return_value = self.ready
-            with patch.object(rec, "REBOOT_SHA256", hil.sha256_file(nro)):
+            with patch.object(rec, "REBOOT_SHA256", hil.sha256_file(nro)), \
+                    patch.object(rec, "SERVICE_WAIT_S", 0.0):
                 self.assertTrue(rec.recover(self.client, self.host)["ready"])
         send.assert_called_once()
         self.assertIn(rec.REBOOT_REMOTE, send.call_args.args[0])
@@ -346,6 +359,158 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertFalse(self.client.keys)
         self.probe.assert_called_once()
 
+    def test_verified_entrance_screen_is_unlocked_with_a_not_zr(self):
+        self.probe.return_value = self.ready
+        self.client.screens = ["start", "home"]
+        result = rec.restart_http(self.client, 30)
+        self.assertTrue(result["ready"])
+        self.assertEqual(self.client.buttons, ["ZR", "A", "A"])
+        self.assertEqual(self.client.cleared, 1)
+
+    def test_boot_waits_for_capture_through_transport_and_capture_errors(self):
+        self.probe.return_value = self.ready
+        self.client.screens = ["reset", "unavailable", "start", "home"]
+        result = rec.restart_http(self.client, 30)
+        self.assertTrue(result["ready"])
+        self.assertEqual(self.client.buttons, ["ZR", "A", "A"])
+        self.assertEqual(self.client.captures, 4)
+
+    def test_lost_boot_nudge_reply_is_not_replayed_and_recovery_still_unlocks(self):
+        self.probe.return_value = self.ready
+        self.client.screens = ["start", "home"]
+        self.client.tap_transport_failures = 1
+        result = rec.restart_http(self.client, 30)
+        self.assertTrue(result["ready"])
+        self.assertFalse(result["unlockTapAccepted"])
+        self.assertEqual(self.client.buttons, ["ZR", "A", "A"])
+
+    def test_service_wait_catches_console_whose_network_comes_up_late(self):
+        self.client.uptimes = [None, None, None, 4]
+        self.probe.return_value = self.ready
+        with patch.object(rec.subprocess, "run") as send:
+            result = rec.recover(self.client, self.host)
+        self.assertTrue(result["ready"])
+        send.assert_not_called()
+        self.assertEqual(self.client.restarts, 0)
+        self.assertGreater(self.clock.now, 1.0)
+
+    def test_service_wait_reserves_budget_for_nxlink_fallback_and_boot(self):
+        class OfflineUntilFallback(Console):
+            def __init__(self, clock):
+                super().__init__(clock)
+                self.sent_at = None
+
+            def status(self):
+                self.reads.append((None, self.clock.now, self.timeout))
+                if self.sent_at is None:
+                    raise hil.TransportError("disconnected")
+                return {"uptimeSeconds": 4, "version": "1.6.0"}
+
+        client = OfflineUntilFallback(self.clock)
+        nro = self.root / "reboot.nro"
+        nro.write_bytes(b"fixture")
+        digest = hil.sha256_file(nro)
+        client.hash_file = Mock(return_value={"sha256": digest})
+        self.probe.return_value = self.ready
+
+        def send(argv, **options):
+            client.sent_at = self.clock.now
+            return Mock(returncode=0, stdout="", stderr="")
+
+        with patch.object(rec, "REBOOT_NRO", nro), \
+                patch.object(rec, "REBOOT_SHA256", digest), \
+                patch.object(nxr, "resolve_nxlink", return_value="nxlink"), \
+                patch.object(rec.subprocess, "run", side_effect=send) as run:
+            result = rec.Recovery(client, 180).run("ready", allow_reboot=True)
+        self.assertTrue(result["ready"])
+        run.assert_called_once()
+        self.assertGreaterEqual(client.sent_at, 75.0)
+        self.assertLessEqual(client.sent_at, 85.0)
+        self.assertLess(result["elapsedMs"], 180_000)
+
+    def test_young_boot_waits_for_entrance_ui_instead_of_home_or_restart(self):
+        self.client.uptimes = [10]
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        self.client.screens = ["unavailable", "unavailable", "start", "home"]
+        result = rec.recover(self.client, self.host)
+        self.assertTrue(result["ready"])
+        self.assertEqual(self.client.buttons, ["A", "A"])
+        self.assertEqual(self.client.restarts, 0)
+        self.assertEqual(self.client.captures, 4)
+
+    def test_nxlink_reboot_verifies_hash_before_spending_ui_window(self):
+        nro = self.root / "reboot.nro"
+        nro.write_bytes(b"fixture")
+        digest = hil.sha256_file(nro)
+        self.client.hash_file = Mock(return_value={"sha256": digest})
+        self.client.screens = ["unavailable"]
+        with patch.object(rec, "REBOOT_NRO", nro), \
+                patch.object(rec, "REBOOT_SHA256", digest), \
+                patch.object(rec, "SERVICE_WAIT_S", 0.0), \
+                patch.object(nxr, "resolve_nxlink", return_value="nxlink"), \
+                patch.object(rec.subprocess, "run", return_value=Mock(
+                    returncode=0, stdout="", stderr="")):
+            result = rec.restart_via_nxlink(self.client, self.host, timeout_s=40)
+        self.assertFalse(result["ok"])
+        self.client.hash_file.assert_called_once()
+        self.assertEqual(result["onCardSha256"], digest)
+
+    def test_cli_and_mcp_reboot_timeouts_are_bounded_before_restart(self):
+        with patch.object(mcp, "_client", return_value=self.client):
+            res = mcp.tool_reboot({"confirm": True, "timeout_s": 10})
+            self.assertTrue(res["isError"])
+        with patch.object(hil, "SwitchClient", return_value=self.client), \
+                redirect_stdout(StringIO()):
+            code = cli.main(["reboot", "--confirm", "--timeout", "5"])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_recovery_helper_timeout_defaults_match_one_call_flow(self):
+        self.assertEqual(inspect.signature(rec.recover).parameters["timeout_s"].default, 180)
+        self.assertEqual(
+            inspect.signature(nxr.ensure_netloader).parameters["timeout_s"].default, 180)
+        self.assertEqual(
+            inspect.signature(nxr.restore_netloader).parameters["timeout_s"].default, 180)
+
+    def test_cleanup_timeout_is_bounded_and_restored(self):
+        class Fake:
+            timeout = 15.0
+
+            def __init__(self):
+                self.seen = []
+
+            def clear_input(self):
+                self.seen.append(self.timeout)
+                return {"ok": True}
+
+        client = Fake()
+        self.assertTrue(nxr.cleanup_input(client, timeout_s=2.0))
+        self.assertEqual(client.seen, [2.0])
+        self.assertEqual(client.timeout, 15.0)
+
+        class Rejected:
+            timeout = 15.0
+
+            def __init__(self):
+                self.calls = 0
+
+            def clear_input(self):
+                self.calls += 1
+                raise hil.HilError("HTTP 401 from /input/clear")
+
+        rejected = Rejected()
+        self.assertFalse(nxr.cleanup_input(rejected, timeout_s=2.0))
+        self.assertEqual(rejected.calls, 1)
+        self.assertEqual(rejected.timeout, 15.0)
+
+    def test_transient_clear_failure_is_retried_before_reporting_cleanup_error(self):
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        self.client.clear_transport_failures = 1
+        result = rec.recover(self.client, self.host)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["inputCleared"])
+        self.assertEqual(self.client.cleared, 2)
+
     def test_longer_marker_does_not_enable_input_or_success(self):
         result = self.run_probe("Sending probe, 9 bytes\nRUN_ID=probe-2\nRESULT: PASS\nAPP_EXIT=clean\n",
                                 hang=True, post_capture=False, input_plan=[{"tap": ["B"]}])
@@ -386,6 +551,49 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertEqual(self.client.buttons, [])
         self.assertFalse(result["ensureNetloader"]["ready"])
         self.assertTrue(result["ensureNetloader"]["canTransfer"])
+
+
+class ClientErrorScenarios(unittest.TestCase):
+    def _client(self):
+        cfg = hil.HilConfig(host="127.0.0.1", token="offline")
+        return hil.SwitchClient(cfg)
+
+    def test_http_5xx_is_retryable_transport_error_but_4xx_is_not(self):
+        client = self._client()
+        err503 = urllib.error.HTTPError(
+            "http://127.0.0.1:4150/status", 503, "busy", {}, None)
+        err403 = urllib.error.HTTPError(
+            "http://127.0.0.1:4150/status", 403, "forbidden", {}, None)
+        try:
+            with patch.object(client._opener, "open", side_effect=err503):
+                with self.assertRaises(hil.TransportError):
+                    client.status()
+            with patch.object(client._opener, "open", side_effect=err403):
+                with self.assertRaises(hil.HilError) as caught:
+                    client.status()
+            self.assertNotIsInstance(caught.exception, hil.TransportError)
+        finally:
+            err503.close()
+            err403.close()
+
+    def test_malformed_status_json_is_retryable_transport_error(self):
+        class Response:
+            status = 200
+            headers = {}
+
+            def read(self, _n):
+                return b"not-json"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        client = self._client()
+        with patch.object(client._opener, "open", return_value=Response()):
+            with self.assertRaises(hil.TransportError):
+                client.status()
 
 
 class ScreenScenarios(unittest.TestCase):

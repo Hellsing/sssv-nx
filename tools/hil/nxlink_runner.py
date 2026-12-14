@@ -245,12 +245,40 @@ def _terminate_owned(proc: subprocess.Popen, grace: float = 5.0) -> bool:
     return proc.poll() is not None
 
 
-def cleanup_input(client) -> bool:
-    """Release every button/stick. Never raises; the run records the outcome."""
+def cleanup_input(client, attempts: int = 3, delay: float = 0.25,
+                  timeout_s: float | None = None) -> bool:
+    """Release every button/stick. Never raises; the run records the outcome.
+
+    Only transport-level failures are retried; deterministic policy/auth
+    errors return immediately. A caller-supplied timeout_s caps each request
+    and is restored afterwards so cleanup cannot stall past the run budget.
+    """
+    original = getattr(client, "timeout", None)
+    if timeout_s is not None:
+        try:
+            current = float(original) if original is not None else float(timeout_s)
+            client.timeout = min(current, max(0.1, float(timeout_s)))
+        except (AttributeError, TypeError, ValueError):
+            pass
     try:
-        return client.clear_input().get("ok") is True
-    except hil.HilError:
+        for attempt in range(max(1, attempts)):
+            try:
+                response = client.clear_input()
+                if isinstance(response, dict) and response.get("ok") is True:
+                    return True
+            except hil.TransportError:
+                pass
+            except Exception:  # noqa: BLE001 - never mask the run result
+                return False
+            if attempt + 1 < max(1, attempts):
+                time.sleep(delay)
         return False
+    finally:
+        if timeout_s is not None and original is not None:
+            try:
+                client.timeout = original
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def run_bounded(argv: list[str], timeout_s: int, stdout_path: Path,
@@ -522,7 +550,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                                     stdin=subprocess.DEVNULL)
         except OSError as exc:
             result["nxlink"]["spawnError"] = str(exc)
-            result["inputCleared"] = cleanup_input(client)
+            result["inputCleared"] = cleanup_input(client, timeout_s=2.0)
             finish()
             raise NxlinkError("process_error", f"nxlink could not be started: {exc}")
         result["nxlink"]["pid"] = proc.pid
@@ -580,7 +608,7 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
             finally:
                 if proc.poll() is None:
                     leaked = not _terminate_owned(proc)
-                result["inputCleared"] = cleanup_input(client)
+                result["inputCleared"] = cleanup_input(client, timeout_s=2.0)
                 if not result["inputCleared"]:
                     result["inputClearError"] = "clear_input failed"
         except BaseException:
@@ -699,14 +727,14 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
     return result
 
 
-def ensure_netloader(client, host: str, timeout_s: int = 90) -> dict:
+def ensure_netloader(client, host: str, timeout_s: int = 180) -> dict:
     """Use the same decision path as standalone recovery, inside the caller's lock."""
     from recovery import recover
 
     return recover(client, host, timeout_s=timeout_s)
 
 
-def restore_netloader(client, host: str, timeout_s: int = 90, *,
+def restore_netloader(client, host: str, timeout_s: int = 180, *,
                       run_dir: Path | None = None, post_exit: bool = False,
                       allow_reboot: bool = True) -> dict:
     from recovery import recover

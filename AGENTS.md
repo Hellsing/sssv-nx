@@ -69,12 +69,16 @@ on-card artifact can and must be re-hashed after launch.
 the hbmenu netloader is the fallback. Sphaira is a netloader provider and
 recovery interface, not a file browser for routine deployment. After a
 successful test exit, restore a verified netloader-ready state before the next
-build.
+build. The `switch_nxlink_run` harness restores Sphaira and input cleanup
+automatically under the run lock and persists the restoration evidence in the
+run result; do not ask the owner or run a separate manual restore.
 
 **Default workflow:** build → verify local artifact → acquire exclusive device
-lock → verify current screen → ensure netloader → nxlink transfer and launch →
-verify on-card identity → collect live logs → evaluate → capture evidence →
-clean exit → restore netloader. Every run result records
+lock → `switch_ready`/`ensure=true` (one call: auth check, bounded service wait,
+receiver evidence, restart/unlock if needed; if `canTransfer`, go straight to
+the transfer without re-probing) → nxlink transfer and launch → verify on-card
+identity → collect live logs → evaluate → capture evidence → clean exit →
+automatic netloader restore. Every run result records
 `deployment_method = nxlink`. A fallback must diagnose the actual nxlink
 failure, make at most two justified recovery attempts, record the failure
 category and the exact fallback reason, and must not be silently normalized.
@@ -97,7 +101,16 @@ identified instrumented build is made when needed.
 **Mandatory primary tool: the repaired sys-autopilot through the restricted
 `hil` MCP adapter** (or its operator CLI). Use it for status, screenshots,
 buttons, sticks, input cleanup, SD-card hash verification, scoped log retrieval,
-crash retrieval, netloader navigation and ordinary-exit recovery. Do not use
+crash retrieval, netloader navigation, ordinary-exit recovery and owner-authorized
+restart/unlock (`switch_ready`, `switch_reboot`, `switch_unlock`,
+`switch_close_app`). Agents must supply `confirm=true` themselves and must not
+ask the owner to confirm a restart, unlock, close-app or receiver restore that
+these bounded tools can perform. `switch_ready` prefers authenticated service
+and UDP/native evidence, waits for a booting console or reconnecting Wi-Fi
+(bounded by `timeout_s`, default 180 s), unlocks the verified Entrance Screen
+and restores Sphaira. Research note: the Entrance Screen is stock Horizon
+behaviour with no Atmosphère/HATS disable setting; the separate 3-press Screen
+Lock is a stock System Settings toggle (currently disabled). Do not use
 sys-autopilot's file upload as the default NRO deployment mechanism; use it only
 for scoped non-NRO files, verification, diagnostics or a documented nxlink
 fallback. Preserve authentication and every HIL access restriction. Never bypass

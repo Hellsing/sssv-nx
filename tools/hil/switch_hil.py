@@ -27,6 +27,18 @@ DEVKIT_GDB = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-gdb.exe"
 DEVKIT_ADDR2LINE = r"C:\devkitPro\devkitA64\bin\aarch64-none-elf-addr2line.exe"
 
 
+def _ready_timeout(value) -> int:
+    if type(value) is not int or not 1 <= value <= 600:
+        raise hil.HilError("timeout must be 1..600 seconds")
+    return value
+
+
+def _reboot_timeout(value) -> int:
+    if type(value) is not int or not 30 <= value <= 600:
+        raise hil.HilError("reboot timeout must be 30..600 seconds")
+    return value
+
+
 def emit(obj) -> None:
     print(json.dumps(obj, indent=2, sort_keys=True))
 
@@ -72,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("close-app")
     s = sub.add_parser("ready", aliases=["recover"], help="check auth and autonomously prepare Sphaira")
     s.add_argument("--no-reboot", action="store_true", help="disable both HTTP and nxlink restarts")
-    s.add_argument("--timeout", type=int, default=120)
+    s.add_argument("--timeout", type=int, default=180)
     sub.add_parser("relaunch-sphaira")
     sub.add_parser("auth-check")
     sub.add_parser("stop")
@@ -273,8 +285,10 @@ def main(argv=None) -> int:
             if args.cmd == "reboot" and not args.confirm:
                 emit({"ok": False, "error": "reboot requires --confirm (owner-authorized recovery)"})
                 return 2
+            timeout = (_reboot_timeout(args.timeout) if args.cmd != "relaunch-sphaira"
+                       else 180)
             with hil.device_lock("reboot", wait_seconds=30):
-                res = rec.restart_http(client, getattr(args, "timeout", 180))
+                res = rec.restart_http(client, timeout)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "unlock":
@@ -292,8 +306,9 @@ def main(argv=None) -> int:
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd in {"ready", "recover"}:
+            timeout = _ready_timeout(args.timeout)
             with hil.device_lock("ready"):
-                res = rec.Recovery(client, args.timeout).run(allow_reboot=not args.no_reboot)
+                res = rec.Recovery(client, timeout).run(allow_reboot=not args.no_reboot)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "auth-check":

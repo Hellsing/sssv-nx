@@ -91,7 +91,9 @@ RESULT: PASS checks=91  failures=0     # startup_diag_test
 RESULT: PASS checks=61  failures=0     # platform_logging_test
 ```
 
-The ABI contract is not an MSVC test. `switch/native/src/abi_game_contract.c` is
+Nine native host suites, **551 checks total**, 0 failures (re-run and verified
+2026-12-14 in session 10; the earlier "1,181 checks" aggregate was an arithmetic
+error, not omitted suites). The ABI contract is not an MSVC test. `switch/native/src/abi_game_contract.c` is
 compiled by devkitA64 with each target's real include order and fails the build
 if `Gfx != 8`, `TexRect != 16`, `Mtx != 64`, `OSContPad != 6`, or the OSScTask
 slot is not exactly 160 bytes. See `docs/m04a/native-source-route.md` §13.

@@ -40,7 +40,7 @@ records stay valid for their artifact.
 | N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; Sprite2D BASE/SCALEFLIP/DRAW now expand to standard F3DEX/RDP (200-check host proof), descriptors staged and validated, no raw sprite command emitted; S2DEX still fails closed; the 2026-12-14 hardware run launched the app but stayed black, so the title frame is not observed |
 | N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - host oracle 38/38; the staged drain uses the tested production rule; done message follows actual execution only; hardware oracle not re-run |
 | N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` - explicitly deferred for the first native run (audio disabled) |
-| N08 | Bounded hardware verification and evidence freeze | N03-N07 | **IN PROGRESS** - the frozen NRO was re-verified and one bounded title-only run was made on 2026-12-14. The app launched (owner-observed) but produced no `SSSV_NATIVE_BOOT`/`RUN_ID`/`RESULT`, stayed on a black screen, and was still active after the 300 s host timeout. No confirmed frame/title/verdict. The old 5.65 MB transfer-limit reading is retired. Console restored to HOME + Sphaira; one frozen-title attempt used. **2026-12-14 session 9 (host only):** early-startup durable SD diagnostics, checked logging lifecycle, build-ID/pin compile defs and HIL read-only diagnostic path implemented and reviewed; separately identified diagnostic NRO `out/native/build-m04a-diag` (build `m04a-diag-20261214`, NRO `1CA4790D...FC2BF`) built with `AUDIT phase=native result=PASS`, `nm -u`=0; **hardware run NOT PERFORMED** (next action) |
+| N08 | Bounded hardware verification and evidence freeze | N03-N07 | **IN PROGRESS** - the frozen NRO was re-verified and one bounded title-only run was made on 2026-12-14. The app launched (owner-observed) but produced no `SSSV_NATIVE_BOOT`/`RUN_ID`/`RESULT`, stayed on a black screen, and was still active after the 300 s host timeout. No confirmed frame/title/verdict. The old 5.65 MB transfer-limit reading is retired. Console restored to HOME + Sphaira; one frozen-title attempt used. **Session 9 (host only):** durable startup diagnostics, checked logging lifecycle, build-ID/pin defs and HIL read-only diagnostic path implemented/reviewed; diagnostic NRO `out/native/build-m04a-diag` (build `m04a-diag-20261214`, NRO `1CA4790D...FC2BF`) built with `AUDIT phase=native result=PASS`, `nm -u`=0. **Session 10 (2026-12-14, hardware):** one bounded run of that reviewed diagnostic NRO (`m04a-diag-20261214-143846-l2wk`) transferred completely with matching on-card SHA-256, no live `RUN_ID`/`RESULT`/`APP_EXIT`, timeout 300,774 ms; **no durable `/switch/sssvnx-game/native-diag.log` file was created** (HTTP 404 pre- and post-run) and screenshots returned `0xe0ce` (capture unavailable; not proof of app identity/black content) with no new crash/fatal report; automatic recovery rebooted and restored Sphaira/netloader-ready with input cleared. Boundary localized to before successful durable file creation (`fsOpenSdCardFileSystem`/`fsFsCreateFile`) in `userAppInit()` (pre-`userAppInit` libnx `__appInit` including strong `__nx_win_init` and Application focus wait, or FS create/open failure/block; a later open/write failure is ruled out by the stat 404); H2-H6 not testable. Host nine suites re-verified 551 checks total (not 1,181); HIL one-shot/`--ensure` re-probe behavior corrected in `HIL.md`. Next: earlier pre-`userAppInit` durable markers in a distinct non-truncated stage file in a new reviewed diagnostic artifact (see `startup-diagnostics.md` §13) |
 
 ---
 
@@ -655,3 +655,39 @@ with the reviewed artifact exactly as in
 [`../m04a/startup-diagnostics.md`](../m04a/startup-diagnostics.md) §10; collect
 `/switch/sssvnx-game/native-diag.log` and classify the last completed checkpoint.
 Do not repeat the frozen title run or attempt gameplay/overlay2/audio.
+
+**Session 10 (2026-12-14, hardware) — reviewed diagnostic NRO run, no durable header.**
+Baseline HEAD `72240cd`, clean; pins clean; diagnostic artifact hashes/sizes and
+frozen title artifact hashes verified unchanged. Preflight: HIL self-check 30/30
+PASS, unittest 48 tests OK, auth 401/200, `ready` 61 ms `canTransfer=true`
+(FW 22.5.0/AMS 1.12.2/battery 62 % charging); lock absent, port 28771 free. Host
+nine suites re-run: all PASS, **551 checks** (68/200/38/35/32/4/22/91/61); the
+1,181 aggregate was wrong and docs were corrected. `nxlink-run --ensure` after
+positive `ready` repeated recovery on the consumed one-shot discovery reply and
+failed `no_netloader`/`screen-unverified` in 1.464 s without transfer or launch
+(run `m04a-diag-20261214-143821-j0z1`); preserved, not the app run. The single
+bounded run `m04a-diag-20261214-143846-l2wk` (diagnostic NRO `1CA4790D...FC2BF`,
+remote `/switch/sssvnx-game/sssvnx-native-diag.nro`, args `--seconds=240
+--stall-seconds=30`, host timeout 300 s) completed transfer (5,669,484 compressed
+bytes = 46.00 %, 482 blocks), printed `starting server`/`server active`, matched
+on-card SHA-256, then timed out at 300,773.57 ms with no live output
+(`RUN_ID`/`RESULT`/`APP_EXIT` absent). `/switch/sssvnx-game/native-diag.log`
+returned HTTP 404 pre-run and post-run (file never created); no new
+crash/fatal/fatal_error report (latest 2026-12-11). During recovery every
+screenshot returned `0xe0ce`; after 6 s unavailable, authorized HTTP power
+restart restored HOME, Sphaira and netloader (`ok=true`,
+`state=netloader-ready`, `canTransfer=true`, `inputCleared=true`); post-run
+`clear` `{"ok": true}`, status healthy, lock absent, no nxlink process, port
+free. No frame/title/graphics/owner observation for this run. Compiled ELF
+confirmed libnx `__appInit` calls strong `__nx_win_init` (from
+`default_window.o`, GOT `0xba17e8 -> 0x5f19f0`) **before** strong
+`userAppInit` (GOT `0xba1d90 -> 0x18ef0`), correcting the earlier call graph;
+boundary is before successful durable file creation
+(`fsOpenSdCardFileSystem`/`fsFsCreateFile`) in `userAppInit()`
+(`_appletInitialize` unbounded focus/AM-busy wait, service/`__nx_win_init`, or
+FS create/open failure/block; a later open/write failure is ruled out by the
+stat 404; launch failure weakly possible). H1 weakened as sole explanation;
+H2-H6 not testable; H7/H9/H10/H11/H12 classified. N08 remains open. Full
+evidence, hashes, upstream research and falsifiable next experiment:
+[`../m04a/startup-diagnostics.md`](../m04a/startup-diagnostics.md) §13 and
+[`../m04a/native-source-route.md`](../m04a/native-source-route.md) §17.

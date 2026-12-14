@@ -1431,3 +1431,84 @@ action is one bounded title-only hardware diagnostic run of the reviewed
 artifact per [`startup-diagnostics.md`](startup-diagnostics.md) §10, then
 classification of `/switch/sssvnx-game/native-diag.log`. N08 and M04A remain
 open.
+
+## 17. Diagnostic hardware run: no durable startup header persisted (2026-12-14, session 10)
+
+**Starting state.** HEAD `72240cddf9845856b19c8786e0832bc592432d81`, clean;
+pins verified clean (`mkst/sssv` `1ed404c...`, `libultraship-nx` `90af8e5...`,
+`Shipwright-NX` reference `ac8b23a...`); diagnostic artifact hashes/sizes and
+frozen title artifact hashes re-verified unchanged; no rebuild. Full record,
+evidence hashes, hypothesis classifications and upstream table:
+[`startup-diagnostics.md`](startup-diagnostics.md) §13.
+
+**Preflight.** `switch_hil.py self-check` **30/30 PASS**; HIL unittest **48
+tests OK**; `auth-check` 401/200; `ready --timeout 180` returned in 61 ms with
+`canTransfer=true`/`netloader-ready` (FW 22.5.0, AMS 1.12.2, battery 62 %,
+charging); lock absent, no nxlink process, port 28771 free. Nine native host
+suites were re-run: all PASS, **551 checks total** (68/200/38/35/32/4/22/91/61);
+the session-9 handoff's 1,181 aggregate was an arithmetic/reference error, not
+omitted suites, and affected docs were corrected (`switch/native/tests/README.md`).
+The prepared command with `--ensure` after `ready` was rejected at
+`ensureNetloader` (`no_netloader` / `screen-unverified`, run
+`m04a-diag-20261214-143821-j0z1`, 1.464 s, no transfer/launch) because `--ensure`
+re-probes the consumed one-shot UDP discovery reply. That failed pre-deployment
+attempt is preserved; the HIL procedure was corrected (`HIL.md` §11.2/§11.3):
+after `canTransfer=true`, omit `--ensure`.
+
+**The one bounded run.** `m04a-diag-20261214-143846-l2wk` on diagnostic NRO
+`1CA4790D...FC2BF` (build `m04a-diag-20261214`), native nxlink to
+`/switch/sssvnx-game/sssvnx-native-diag.nro`, args
+`--seconds=240 --stall-seconds=30 --run-id=m04a-diag-20261214-143846-l2wk`,
+host bound 300 s, no input plan. Complete send:
+`5669484 sent (46.00%), 482 blocks`; `starting server` / `server active ...`;
+stderr empty; on-card SHA-256 matched local. No live `RUN_ID`/`RESULT`/
+`APP_EXIT`; nxlink timed out at 300,773.57 ms (exit 1, PID 19612 terminated,
+`processLeaked=false`). Pre-run, immediate post-run and archived 13:58:57Z
+rechecks of `/switch/sssvnx-game/native-diag.log` returned HTTP 404 `no such
+file or directory`; the durable file never existed (not tail truncation: the
+locally built sys-autopilot 1.6.0 source
+`out/hil/build/sys-autopilot-1.6.0/source/common/files.c:312-315` returns 404
+only when `stat` fails). Therefore no header, schema, run ID, sequence,
+checkpoint or verdict was persisted. During recovery, every screenshot attempt
+returned `0xe0ce` / `HTTP 500 capture failed` before a HOME escape; after 6 s
+unavailable, automatic recovery performed an authorized HTTP power restart
+(`acknowledged=true`, `bootPolls=97`, 69,729 ms), unlocked HOME, relaunched
+Sphaira and restored `netloader-ready`/`canTransfer=true` with
+`inputCleared=true`. Post-run CLI `clear` returned `{"ok": true}`; status
+healthy (FW 22.5.0, AMS 1.12.2, battery 66 % charging in the archived check);
+lock absent; no nxlink process; port free; archived
+`out/hil/runs/m04a-diag-20261214-143846-l2wk/post-run-checks.txt` 7,235 B
+SHA-256 `BE424ED69B698DE1FDDF80CA19907C0CF06883C1BDDD5D948F8685E7B9C39ED3`.
+Crash/fatal/fatal_error listings contained no entry newer than 2026-12-11
+(max mtime `1796973392`); no new report. No owner observation or in-app
+screenshot for this run; `0xe0ce` is capture unavailable, not proof of sleep,
+foreground app identity or black display content.
+
+**Boundary and source correction.** Execution did not complete successful
+durable diagnostic file creation in `userAppInit()`: either libnx `__appInit`
+stopped before `userAppInit` (including the newly identified `__nx_win_init`
+from `libnx.a(default_window.o)`, called immediately before `userAppInit`, and
+the unbounded Application focus/AM-busy wait in `_appletInitialize`) or
+`fsOpenSdCardFileSystem`/`fsFsCreateFile` failed or blocked inside
+`userAppInit` (no file, sticky failure, app may continue). A successful
+`fsFsCreateFile` would leave an existing (empty/partial) file even if
+`fsFsOpenFile`/`fsFileWrite`/flush later failed, so the `stat` 404 rules those
+later steps out. A launch/chainload failure is weakly possible; `0xe0ce`
+capture failures plus no crash are consistent with execution but not proof of
+identity or black content. All later H2–H6 subsystem hypotheses are **NOT
+TESTABLE** from this run; H1 is **WEAKENED** as sole explanation; H7/pre-header,
+H9 diagnostic-open failure, H10 applet focus wait, H11 `__nx_win_init` and H12
+launch failure are classified in
+[`startup-diagnostics.md`](startup-diagnostics.md) §13.6. No frame, title,
+graphics job, present marker, input or gameplay is claimed. N08 remains open;
+the frozen title artifact and legacy Recompile/RT64 evidence are untouched.
+
+**Next action (one).** Build and review a new diagnostic artifact (new build ID)
+with durable pre-`userAppInit` markers in a **distinct non-truncated bounded
+stage file** (e.g. `/switch/sssvnx-game/native-boot.log`, with exact read-only
+HIL allowlist and write-deny tests) at the earliest legal filesystem point in
+`__appInit`, bracketing `appletInitialize`/`__nx_win_init`, capturing each init
+`Result` and `diag_sink_open` Results (with a `sdmc:` devoptab fallback and
+duplicate-guard verification), then run one bounded hardware diagnostic run; do
+not retry or rebuild the session-10 artifact. Details and falsifiable
+predictions: `startup-diagnostics.md` §13.8. No push; local changes docs only.

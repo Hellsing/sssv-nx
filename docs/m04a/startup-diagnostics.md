@@ -1,8 +1,16 @@
 # M04A N08 — Native startup diagnostics and logging lifecycle (2026-12-14)
 
-**Status:** host implementation + diagnostic artifact built and reviewed. **Hardware
-verification: NOT PERFORMED.** No NRO was deployed, launched or run on the console
-in this iteration.
+**Status:** host implementation + diagnostic artifact built and reviewed
+(session 9; details in §§1–12 preserved as the historical record).
+**Hardware verification: PERFORMED 2026-12-14 (session 10) — one bounded run of
+the reviewed diagnostic artifact; no durable diagnostic file was created
+(`/switch/sssvnx-game/native-diag.log` HTTP 404 before and after), capture
+remained unavailable (`0xe0ce`) through the 300 s host bound with no live marker
+or clean exit, and no crash/fatal report was created. The boundary is localized
+to before successful durable file creation in `userAppInit()`
+(`fsOpenSdCardFileSystem`/`fsFsCreateFile`; a create-success then open/write
+failure would leave an existing empty/partial file, which the console 404 rules
+out). See §13. N08 remains open; no frame/title claim.**
 
 **Scope boundary.** This record covers the host-side localization work requested
 by [`../PROGRESS.md`](../PROGRESS.md) after the black-screen run
@@ -688,3 +696,395 @@ card, compare case-folded paths and ignore trailing dots/spaces, and test case
 and trailing-character variants alongside normal `..`/suffix/save denies.  
 **Signal:** an allow/deny list for device filesystem paths with string equality
 on a Windows-hosted FAT/exFAT card.
+
+### One-shot UDP discovery must not be re-probed between ready and transfer
+
+**Context:** after `ready --timeout 180` returned `canTransfer=true` from a
+positive Sphaira UDP discovery reply, `nxlink-run ... --ensure` was invoked as
+the reviewed §10 procedure specified. `--ensure` starts a fresh recovery flow;
+its second UDP probe got `silent` (the one-shot reply had been consumed), the
+forced screenshot classified `unknown`, and the runner returned
+`no_netloader`/`screen-unverified` in 1.464 s with no transfer or launch. The
+next invocation without `--ensure` transferred normally.
+**Root cause:** Sphaira's discovery responder answers once and then stays in
+`acceptall()`; recovery treats a silent probe as needing a screenshot, while an
+unknown screen without a receiver proof is a fail-closed `no_netloader`.
+**Pattern:** next time `ready`/`switch_ready` returns a positive receiver
+confirmation, go directly to the bounded native nxlink transfer and omit
+`--ensure` (do not probe again). **Signal:** a positive UDP `bootnx` reply has
+already been observed in this operation, followed by an `--ensure` flow that
+reports `silent`/`screen-unverified` before `Sending ...`.
+
+### Earliest durable-header absence localizes to pre-header startup, not merely "not launched"
+
+**Context:** the session 10 diagnostic run transferred and hash-matched the NRO;
+capture remained unavailable (`0xe0ce`) for 300 s and no exit/result marker
+arrived, but the durable file `/switch/sssvnx-game/native-diag.log` never existed
+(HTTP 404 on stat before and after the run). Durable file creation happens in
+`userAppInit()`; therefore the failure is before that create completed, not in
+the later game, renderer or shutdown checkpoints. Binary inspection also showed
+that libnx's strong `__nx_win_init` (from `default_window.o`, pulled in by
+`nwindowGetDefault`) runs immediately before `userAppInit`, and
+`_appletInitialize` can wait unbounded for Application focus earlier in
+`__appInit`.
+**Root cause:** absence of the earliest checkpoint cannot distinguish failure
+before the hook, a framework call before the hook, or an open/create failure
+inside the hook; the reviewed call graph had omitted `__nx_win_init`.
+**Pattern:** next time the earliest durable marker is absent while no exit/
+result marker arrives, enumerate every framework hook before it (including
+strong libnx hooks linked by transitive objects) and add an earlier marker using
+the first legal filesystem point, recording libnx `Result` values. Do not
+attribute the hang to a later subsystem. **Signal:** no fresh file at the
+earliest hook, capture unavailable (`0xe0ce`), and no crash/fatal report.
+
+### Recompute test aggregates from per-suite output
+
+**Context:** the session 9 handoff quoted “nine suites, 1,181 checks” while its
+enumerated counts were 68/200/38/35/32/4/22/91/61; session 10 re-ran all nine
+executables and confirmed **551** total checks, with no omitted suite. The 1,181
+number matches the unrelated legacy M03/T06 VI-present counter.
+**Root cause:** an aggregate was copied or conflated rather than summed from
+the executed outputs. **Pattern:** next time a test total appears in a handoff,
+compute it directly from the per-suite `RESULT: ... checks=N` lines and re-run
+if raw logs are absent; never propagate an unverified aggregate. **Signal:** an
+aggregate that cannot be reproduced by adding the listed suite counts.
+
+---
+
+## 13. Hardware diagnostic run: no durable startup header persisted (2026-12-14, session 10)
+
+**Outcome.** The reviewed diagnostic artifact was deployed once and transferred
+completely with a matching on-card SHA-256, but **no durable diagnostic file or
+header was created** (`/switch/sssvnx-game/native-diag.log` returned HTTP 404
+before the run and on immediate and archived post-run checks). Capture remained
+unavailable (`0xe0ce` on every screenshot attempt during the timeout/recovery
+window), no live `RUN_ID`/`RESULT`/`APP_EXIT` arrived, and no new crash, fatal
+or fatal_error report was found. Automatic recovery performed the authorized
+HTTP power restart, unlocked HOME, relaunched Sphaira and restored the
+netloader. The narrowest defensible boundary is **before successful durable
+file creation in `userAppInit()`**: either libnx `__appInit` did not reach or
+complete a pre-hook service/`__nx_win_init`, or
+`fsOpenSdCardFileSystem`/`fsFsCreateFile` failed or blocked inside
+`userAppInit()` before any file existed. A successful `fsFsCreateFile` leaves
+an existing (possibly empty) file even if later `fsFsOpenFile`/`fsFileWrite`/
+flush fails, so the console `stat` 404 rules those later steps out as the cause
+of a completely absent file. N08 remains open; no frame, title, gameplay or
+audio claim is made.
+
+### 13.1 Baseline, artifact identity and preflight
+
+- Starting HEAD `72240cddf9845856b19c8786e0832bc592432d81`, working tree clean;
+  pins verified clean at `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`,
+  `libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, reference
+  `Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`. ADR 0004 route,
+  overlay 2 OFF, N07 deferred and frozen legacy Recompile/RT64 oracles remain
+  unchanged.
+- Diagnostic artifact hashes and sizes verified from disk:
+  - `out/native/build-m04a-diag/sssvnx-native.nro`
+    `1CA4790DBBA3E518C90241D1E02F14881B13F15EFF0872D3C0CB316537BFC2BF`,
+    12,324,920 B;
+  - `native/sssvnx-native.elf`
+    `CD8A8A510ED98A77E933828BB7A3629A518DAD5251BC7C2E4E64EF8EE9E6A366`,
+    26,896,864 B;
+  - `sssvnx-native.map`
+    `B6CB40DDE181A0576AB388FAFE085A809198013C4AB8F9E28E1034CD1872B63A`,
+    14,705,997 B;
+  - `sssvnx-native.nacp`
+    `A35F1E2435A538BF62F6A003DBAAC9B4247366FC615E2BFB98B6081744940242`,
+    16,384 B.
+  CMake cache confirmed `SSSVNX_BUILD_NATIVE=ON`, `SSSVNX_NATIVE_LUS=ON`,
+  `SSSVNX_NATIVE_LINK_GAME=ON`, `SSSVNX_BUILD_GAME=OFF`,
+  `SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`, `SSSVNX_NATIVE_DIAGNOSTIC=ON`,
+  `SSSVNX_NATIVE_BUILD_ID=m04a-diag-20261214`. Embedded build ID, both pins,
+  `SSSV-DIAG v1` and the fixed path are present in the ELF/NRO; ELF symbols
+  match the linker map (`main` `0x78e0`, `userAppInit` `0x18ef0`,
+  `sssv_diag_init` `0x19730`, `sssv_native_platform_init` `0x18f90`). Frozen
+  title artifact hashes unchanged (`300EDE65...5EBE` / `CDBEFA39...C1FE` /
+  `9908BE5D...F62C`). Local manifest note: its SHA-256 fields match, but its
+  ELF/map/audit `bytes=` metadata is stale (26,896,760/14,705,804/14,541,717 vs
+  actual 26,896,864/14,705,997; do not use those bytes fields for identity).
+- Preflight (actual results): `python tools/hil/switch_hil.py self-check` →
+  **30/30 PASS**, exit 0; `python -m unittest discover -s tools/hil -p
+  "test_*.py"` → **Ran 48 tests, OK**, exit 0; `auth-check` → 401 unauthorised +
+  200 authenticated, `authEnforced=true`, `authenticatedOk=true`, version
+  `1.6.0`, exit 0; `ready --timeout 180` → exit 0 in **61 ms**,
+  `alreadyReady=true`, `canTransfer=true`, `ready=true`,
+  `state=netloader-ready`, UDP `bootnx` reply `sourceOk=true`, uptime 9,809 s,
+  FW 22.5.0 / AMS 1.12.2, battery 62 %, charging. `device.lock` absent, no
+  `nxlink` process, host TCP 28771 free. Remote write path
+  `/switch/sssvnx-game/sssvnx-native-diag.nro` and exact read-only
+  `/switch/sssvnx-game/native-diag.log` policy verified (write denied).
+- **Test-count correction:** the nine enumerated native suites sum to **551
+  checks**, not 1,181: `gfx_translate 68`, `sprite2d_path 200`, `sched_core 38`,
+  `run_verdict 35`, `dma_contract 32`, `overlay_dispatch 4`, `f3dex_accept 22`,
+  `startup_diag 91`, `platform_logging 61`. All nine executables were re-run on
+  2026-12-14 and each printed `RESULT: PASS checks=<n> failures=0` (total
+  551/0); no omitted suite was found and no saved original test logs were
+  present under `out/native/tests`. The prior 1,181 aggregate was an arithmetic/
+  reference error (the number 1181/1181 belongs to the unrelated legacy M03/T06
+  VI-present counter). `switch/native/tests/README.md` and related records
+  corrected; the reviewed executable was not rebuilt.
+
+### 13.2 Pre-deployment HIL sequencing finding (not the application run)
+
+After `ready` returned a positive one-shot UDP discovery reply, the procedure
+was attempted with `nxlink-run ... --ensure`. Because `--ensure` starts a fresh
+recovery flow, it re-probed the already-consumed receiver, received `silent`,
+captured two screenshots classified `unknown`, and failed in 1.464 s with
+`failureCategory=no_netloader`, `state=screen-unverified`, error `cannot
+establish receiver from unknown` (run `m04a-diag-20261214-143821-j0z1`,
+`out/hil/runs/m04a-diag-20261214-143821-j0z1/result.json`, 2,390 B, SHA-256
+`E41DBB0981848B92375C644B95C7098F6E3CDB8DC7AD56A4BE61E15D137C0C4A`). No
+device-lock contention was observed; `result.json` records `nxlink: {}` (no
+transfer), no NRO was sent, no nxlink transfer was invoked and no input was
+injected. This preserves the failed attempt as pre-deployment evidence and is
+**not** the application launch. The verified correction (`docs/HIL.md`
+§11.2/§11.3): once `ready` reports `canTransfer=true`, invoke `nxlink-run`
+without `--ensure` and go straight to the bounded transfer.
+
+### 13.3 The single bounded diagnostic application run
+
+- **RUN_ID:** `m04a-diag-20261214-143846-l2wk`; **BUILD_ID:**
+  `m04a-diag-20261214`; **local NRO:** `out/native/build-m04a-diag/sssvnx-native.nro`
+  (`1CA4790D...FC2BF`); **remote:**
+  `/switch/sssvnx-game/sssvnx-native-diag.nro`; **args:**
+  `--seconds=240 --stall-seconds=30 --run-id=m04a-diag-20261214-143846-l2wk`;
+  `--log-path /switch/sssvnx-game/native-diag.log`; host timeout **300 s**,
+  native nxlink, exclusive lock, no input plan, `--ensure` omitted after
+  `canTransfer=true`.
+- **Transfer:** complete. Raw `nxlink.stdout.log` (139 B, SHA-256
+  `9F69DB3BA338ABA26A48383D905B980A73D9B43A4EF485143D334D4B654B15F0`):
+  ```text
+  Sending /switch/sssvnx-game/sssvnx-native-diag.nro, 12324920 bytes
+  5669484 sent (46.00%), 482 blocks
+  starting server
+  server active ...
+  ```
+  `nxlink.stderr.log` empty (SHA-256
+  `E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855`).
+  `onCardSha256` after timeout =
+  `1CA4790DBBA3E518C90241D1E02F14881B13F15EFF0872D3C0CB316537BFC2BF` =
+  local. Pre-launch log baseline read failed with HTTP 404 (`no such file or
+  directory`), so no stale marker was present.
+- **Execution:** `startedUtc=2026-12-14T13:38:49Z`, nxlink elapsed
+  **300,773.57 ms**, timeout, nxlink exit 1, owned PID 19612 terminated,
+  `processLeaked=false`, `failureCategory=timeout`, verdict FAIL. No live
+  application output: `run_marker_seen=false`, `app_result_pass=false`,
+  `app_exit_clean=false`, `resultLine=null`, `selfSha256=""`; no
+  `SSSV_NATIVE_BOOT`/`RUN_ID`/`RESULT`/`APP_EXIT`. Host wrapper total elapsed
+  **371,670 ms** (13:38:49Z–13:45:01Z). At timeout the top-level runner
+  `inputCleared` was `false` (`clear_input failed`), then automatic recovery
+  cleared successfully (below).
+- **Automatic recovery (`restore.json`, 3,849 B, SHA-256
+  `FFFDA5FA31E1B92B563D5BA0B9E28B0EE14E73BADB8163855D25312F69A063FD`):**
+  discovery silent at 646 ms; every `/screenshot` attempt before and after the
+  HOME tap returned `0xe0ce` (`TransientError` in `restore.json`; sys-autopilot
+  log shows `screen: capture failed rc=0xe0ce`); the HOME tap itself recorded
+  `tapTransportError=TransientError`; after 6 s of unavailable frames, bounded
+  recovery called `verified_status()`, then authorized `POST /power/restart`
+  (`acknowledged=true`, `previousUptimeSeconds=10194`, `bootPolls=97`,
+  `unlockDispatchMs=58981`), tapped ZR on the new boot, saw `home`, tapped A,
+  probed silent three times then `ready` at 69,707 ms. Final restore:
+  `ok=true`, `state=netloader-ready`, `canTransfer=true`, `ready=true`,
+  `inputCleared=true`, `method=http-power-restart`, `elapsedMs=69729`,
+  `screen=home`, screenshot `unlock-134457-938099.jpg` (154,364 B, SHA-256
+  `55126C4B4FD82BA52E7056DCE786D33B9297C79BE1916C993D15CD1B3724DC51`), other
+  screenshot `unlock-134457-337668.jpg` (55,938 B, SHA-256
+  `0440DF80530435C2781DE392AED2D6977154830E4F13B3AAD4DEE8580EFFE948`).
+  `restore.json` `at=2026-12-14T13:43:51Z` is the recovery operation's start
+  timestamp; its steps run for 69,729 ms and the final screenshot was captured
+  at 13:44:57Z. The application did not exit cleanly; it was terminated by the
+  authorized reboot.
+- **Final host/console state:** post-run `switch_hil.py clear` returned
+  `{"ok": true}`; `status` returned FW 22.5.0, AMS 1.12.2, sys-autopilot 1.6.0,
+  battery 64 %, charging, uptime 403 s, SD free 13,071,187,968 B,
+  `controllerAttached=true`. A recheck archived in
+  `out/hil/runs/m04a-diag-20261214-143846-l2wk/post-run-checks.txt` (7,235 B,
+  SHA-256 `BE424ED69B698DE1FDDF80CA19907C0CF06883C1BDDD5D948F8685E7B9C39ED3`,
+  captured 2026-12-14T13:58:57Z) recorded `clear {"ok": true}`, status uptime
+  856 s / battery 66 % charging, unchanged crash/fatal listings, empty
+  `fatal_errors`, `device_lock_present=False`, no nxlink process, no TCP 28771
+  listener, and another HTTP 404 for `native-diag.log`. Checked on the host:
+  `device.lock` absent, no `nxlink` process, port 28771 free. No input plan or
+  save/ROM transfer was used.
+- **Crash/fatal evidence:** `/atmosphere/crash_reports/` 44 entries, max mtime
+  `1796973392` (2026-12-11T07:16:32Z); `/atmosphere/fatal_reports/` 1 old entry
+  (same mtime); `/atmosphere/fatal_errors/` 0 entries. First crash listing
+  attempt returned `ConnectionResetError`; retry succeeded. **No new report for
+  the 2026-12-14 run.** Absence of a report is not proof that no crash occurred.
+- **Other preserved evidence:** `result.json` 7,984 B SHA-256
+  `EA6800CF01D5A83F7B14BF0BA01EA976C035A01E3F3299D22C242B8E87811D2C`;
+  `sys-autopilot-log-tail.txt` 8,192 B SHA-256
+  `0DE531B2F857AE5920B29D1FE4D9F3AF6079E2B18C00415F6263997CCDC36CD6`
+  (raw tail saved from the approved read-only path; contains the `0xe0ce`
+  lines, first clear attempts, on-card hash, power-restart and post-run reads).
+  Pre-transfer `ready`/`--ensure` screenshots remain under
+  `out/hil/runs/recovery-20261214-133830-6i33/`.
+
+### 13.4 Durable diagnostic retrieval
+
+- **Retrieval status: FAILED — file did not exist.** Pre-run baseline read:
+  HTTP 404 `{"error":"no such file or directory"}`. Post-run exact-file read via
+  `SwitchClient.read_file('/switch/sssvnx-game/native-diag.log', max_bytes=65536)`
+  and CLI `switch_hil.py log ... --bytes 65536` both returned HTTP 404 `no such
+  file or directory`; the archived 13:58:57Z recheck also returned HTTP 404.
+  Some intermediate checks intermittently returned
+  `TransportError ConnectionResetError` from the console service, but never
+  returned file bytes. The locally built sys-autopilot 1.6.0 source at
+  `out/hil/build/sys-autopilot-1.6.0/source/common/files.c:312-315` returns
+  that 404 only when `stat()` fails, ruling out client-side tail truncation or
+  an empty-but-existing file.
+- `out/hil/runs/m04a-diag-20261214-143846-l2wk/native-diag.log` does not exist;
+  no header, schema, build ID, run ID, sequence, records, notes or partial
+  trailing record exists to validate. **No raw trace can be pasted without
+  fabricating it.**
+- **Last persisted record:** none. **Last completed meaningful execution
+  boundary:** execution did not complete durable diagnostic file creation
+  (`fsOpenSdCardFileSystem`/`fsFsCreateFile`) in `userAppInit()`; therefore no
+  later checkpoint (platform, libultraship, ROM/game, frame, graphics,
+  shutdown, verdict) can be attributed from durable evidence.
+- **Graphics/title evidence:** graphics job dequeued: none observed; draw
+  entered: none observed; draw completed: none observed; present recorded: none
+  observed; physical game content observed: none; title confirmed: no;
+  in-app screenshot available: no (`0xe0ce` on every attempt while capture
+  remained unavailable); owner observation: none supplied for this run.
+  Post-reboot screenshots show HOME/Entrance and Sphaira relaunch only. `0xe0ce`
+  is capture unavailable, not proof of sleep, of black display content, or of
+  which foreground app is running.
+
+### 13.5 Source-localized boundary (updated from compiled ELF and pinned sources)
+
+The reviewed binary's libnx v4.12.0 startup order is confirmed in the actual
+ELF disassembly at `__appInit` (`0x2c040`):
+
+```text
+smInitialize -> setsys version block -> appletInitialize -> hidInitialize (type != None)
+-> timeInitialize -> __libnx_init_time -> fsInitialize -> fsdevMountSdmc -> __libnx_init_cwd
+-> __nx_win_init (strong from libnx default_window.o; GOT slot 0xba17e8 = 0x5f19f0)
+-> userAppInit (strong in platform_switch.c; GOT slot 0xba1d90 = 0x18ef0)
+-> __libc_init_array -> main
+```
+
+`__nx_win_init` is linked because `nwindowGetDefault` pulls in
+`libnx.a(default_window.o)`. It calls `viInitialize(ViServiceType_Default)`,
+`viOpenDefaultDisplay`, `viCreateLayer`, `viSetLayerScalingMode`,
+`nwindowCreateFromLayer` and `nwindowSetDimensions`; any failure calls
+`diagAbortWithResult` (`svcBreak` panic, which would normally leave a
+crash/fatal report). `_appletInitialize` for an Application can also wait
+unbounded in `eventWait(&g_appletMessageEvent, UINT64_MAX)` until
+`AppletFocusState_InFocus`. Either call runs **before** `userAppInit`.
+
+In `switch/native/src/platform_switch.c:174-186`, `userAppInit()` parses the
+run ID, sets the failure hook, calls `sssv_diag_init()` and records `PREMAIN`.
+`sssv_diag_init()` calls `diag_sink_open()` (`platform_switch.c:93-122`):
+`fsOpenSdCardFileSystem` → `fsFsDeleteFile` (result ignored) → `fsFsCreateFile`
+→ `fsFsOpenFile`, then writes the header with `fsFileWrite(...,
+FsWriteOption_Flush)`. The fixed path is verified embedded in the ELF/NRO and
+matches HIL; libnx `fs_dev.c` passes leading-slash paths directly to `fsFs*`,
+matching this path. If `fsFsCreateFile` succeeds, an existing (possibly empty)
+file would remain even if `fsFsOpenFile` or `fsFileWrite(Flush)` fails;
+`out/hil/build/sys-autopilot-1.6.0/source/common/files.c:312-315` proves `stat`
+failed, so those later steps are ruled out as the cause of a completely absent
+file. Thus the boundary is before or at `diag_sink_open()`'s
+`fsOpenSdCardFileSystem`/`fsFsCreateFile` step (including a pre-`__appInit`
+block, or `fsFsDeleteFile` blocking before create); a later `fsFileWrite`
+failure, game, renderer, shutdown or diagnostic-reader truncation cannot be
+the cause of the completely absent file. The durable sink uses a direct
+`fsOpenSdCardFileSystem` handle and absolute `/switch/...` paths; it does not
+use the `sdmc:` devoptab that `fsdevMountSdmc` mounts (a failed mount would
+affect stdio/devoptab fallback, not direct header creation). Retrieval failure
+is independently ruled out (`stat` 404 from the console API that successfully
+hashed the NRO and listed crash/fatal directories).
+
+**Return-value analysis:** no durable `Result`, `errno`, fd, checkpoint value
+or tick exists; none can be decoded. The pre-existing implementation conventions
+remain as documented in §5.3/§6 for a future successful checkpoint run (LUS
+`Step()` `value=1` success/0 failure; `LUS_INIT_RETURN` `0` success/`1` failure;
+libnx `Result` `0` success; `NXLINK_CONNECT_RETURN value=fd`).
+
+### 13.6 Hypothesis reassessment (H1–H8 and new candidates)
+
+| Hypothesis | Classification | Evidence / bounds |
+|---|---|---|
+| H1 nxlink logging failure concealed later execution | **WEAKENED as sole explanation; possible co-factor** | Live output is absent and cannot prove `socketInitializeDefault`/`nxlinkStdio` success, but the independent durable file is also absent, so a later execution hidden only by nxlink failure is not sufficient. If `diag_sink_open` failed and the app later hung, nxlink failure could still be a co-factor; not demonstrated. |
+| H2 libultraship init failure or hang | **NOT TESTABLE FROM CURRENT EVIDENCE** | No header or checkpoint exists; main is not proven reached. A post-diagnostic-failure hang in LUS cannot be excluded but has zero positive evidence; no LUS step marker. |
+| H3 ResourceManager recursive archive scan | **NOT TESTABLE FROM CURRENT EVIDENCE** | No `LUS_RESOURCE_*` record; app did not reach a persisted pre-main header. |
+| H4 First RenderJob / Fast3D / shader / deko3d block | **NOT TESTABLE FROM CURRENT EVIDENCE** | No `FIRST_GFX_JOB_DEQUEUED`/`DRAW_ENTER`/`PRESENT`; no frame or present evidence. |
+| H5 ROM/game boot failure followed by shutdown failure | **NOT TESTABLE FROM CURRENT EVIDENCE** | No `GAME_ROM_*`/`ROM_PROBLEM`/shutdown record; ROM path/CRC not evaluated observably. |
+| H6 Game thread, scheduler, input or DMA issue | **NOT TESTABLE FROM CURRENT EVIDENCE** | No game-start or first-frame checkpoint; no input plan. |
+| H7 Pre-main initialization or constructor failure | **STRONGLY SUPPORTED for the pre-header interval; refined** | Missing file places the stop before/at `fsOpenSdCardFileSystem`/`fsFsCreateFile` in `userAppInit()`. Static-constructor hang is **ELIMINATED** as the explanation when diagnostics work (constructors run after `userAppInit` and would have left header+`PREMAIN`); a constructor hang after a failed diagnostic create is not observable. Leading concrete pre-hook candidates are `_appletInitialize` focus/AM-busy wait and `__nx_win_init`/service startup, newly identified in the ELF call graph. |
+| H8 Lower-level logging/config/audio/filesystem side effects | **WEAKENED / partly superseded** | Config/audio/logging spdlog effects are post-main and unobservable; SD filesystem failure inside `userAppInit` is now a leading alternative (H9). No evidence for other lower-level side effects. |
+| **H9 (new) Diagnostic sink open/create failed or blocked inside `userAppInit` before a file existed** | **STRONGLY SUPPORTED ALTERNATIVE** | `fsOpenSdCardFileSystem` or `fsFsCreateFile` could fail (or block), or `fsFsDeleteFile` could block before create; app continues with no durable channel if open returns failure. Path/API semantics look valid in source, the parent directory existed (Sphaira wrote the hashed NRO there), and legacy/libnx write to sdmc normally, so the failure mechanism is unproven. A failure after `fsFsCreateFile` succeeded (`fsFsOpenFile`/header write/flush) is ruled out because the file would still exist (empty/partial). Falsifiable prediction: an earlier marker written after `fsdevMountSdmc` plus recorded Result codes, and/or a devoptab `sdmc:` fallback write, will distinguish this from H7/H10/H11. |
+| **H10 (new) libnx `_appletInitialize` unbounded Application-focus wait** | **STRONGLY SUPPORTED CANDIDATE within H7** | Fits no file + no crash/fatal + capture-unavailable (`0xe0ce`) window; libnx v4.12.0 applet.c:272-300 waits with no timeout until `AppletFocusState_InFocus`. Legacy NROs on the same Sphaira path normally focus, no public report of this wait hanging on FW 22.x/AMS 1.12.2 was found, so why this artifact would differ is unknown. Falsifiable prediction: a durable marker written before `appletInitialize` (or moving the first legal FS/diag open before that wait) shows pre-applet but no return if this is the block. |
+| **H11 (new) libnx default-window `__nx_win_init` blocks/fails before `userAppInit`** | **STILL POSSIBLE** | Verified called before `userAppInit` via strong default_window.o; failure path panics (no new crash/fatal report, so a pure failure is not supported), while an IPC hang would fit. Legacy artifacts also contain/call it successfully, so weaker. Falsifiable prediction: markers before/after `__nx_win_init`. |
+| **H12 (new) launch/chainload failure (app never actually executed)** | **STILL POSSIBLE / WEAKENED** | Transfer + on-card match + `starting server`; pre-transfer screenshot succeeded (content classified `unknown`), post-transfer screenshots failed with `0xe0ce` and no new crash report; Sphaira's `nro_launch` calls `envSetNextLoad` and exits on success. No owner visual observation or in-app screenshot proves which process owned the foreground; `0xe0ce` does not identify the app or prove black content, so launch is consistent/strongly suggested but not directly confirmed. Falsifiable prediction: an early on-card marker requires execution; owner observation or a launch-status witness would independently confirm. |
+
+The reviewed session-10 artifact and all frozen title/legacy Recompile/RT64
+artifacts remain unchanged, and no second launch was made.
+
+### 13.7 Post-run upstream research (boundary-focused)
+
+| Repository | Revision | Source path / function | Relevant behavior | Applicability / remaining uncertainty |
+|---|---|---|---|---|
+| `switchbrew/libnx` | tag `v4.12.0` = `7644c9b26099aa2d2145bc72a21ee24190e92085`; installed `4.12.0-1` | `nx/source/runtime/init.c` `__libnx_init`, `__appInit` | `argvSetup` runs before `__appInit`; `__appInit` performs sm/setsys/applet/hid/time/fs init, `fsdevMountSdmc`, `__libnx_init_cwd`, then conditionally calls strong `__nx_win_init` and `userAppInit`; `fsdevMountSdmc` Result is ignored; service-init failures call `diagAbortWithResult`. | Exact call order confirmed in the reviewed ELF; `__nx_win_init` is a newly documented pre-`userAppInit` boundary. `fsdevMountSdmc` failure would be silent and break the `sdmc:` devoptab/stdio fallback, but the current durable sink opens `fsOpenSdCardFileSystem` directly and does not depend on that mount for header creation. |
+| `switchbrew/libnx` | same | `nx/source/runtime/argv.c`, `runtime/nxlink.c` | argv and trailing 16-char `<hex>_NXLINK_` host arg are parsed before `__appInit`. | Args are available to `userAppInit`; no evidence of argv failure. Host `nxlink` still received no connection; `nxlink` fd/errno unknown. |
+| `switchbrew/libnx` | same | `nx/source/display/default_window.c` `__nx_win_init` | Opens default VI display/layer/default `NWindow`; on any failed Result calls `diagAbortWithResult(LibnxError_BadGfxInit)`. Pulled into the executable by `nwindowGetDefault` from `libnx.a(default_window.o)`. | Runs before `userAppInit`; a failure should generate a crash/fatal report (none new), so a hang is the only fit. Legacy artifacts also link it and run, weakening this as the cause. |
+| `switchbrew/libnx` | same | `nx/source/services/applet.c` `_appletInitialize` | For `AppletType_Application` (`__nx_applet_type`), retries `AM_BUSY_ERROR` in a 100 ms loop without a timeout and waits on `g_appletMessageEvent` with `UINT64_MAX` until `AppletFocusState_InFocus` before acquiring foreground rights. | Unbounded pre-`userAppInit` wait capable of producing no file/no crash/foreground active; focus normally arrives for Application launches, so difference between this artifact and legacy runs is unresolved. |
+| `switchbrew/libnx` | same | `nx/source/services/fs.c`, `nx/source/runtime/devices/fs_dev.c` | `fsOpenSdCardFileSystem` opens an SD filesystem session; `fsFsCreateFile`/`fsFsOpenFile` pass leading-slash paths; `fsdev_open` uses the same path convention. | The fixed `/switch/sssvnx-game/native-diag.log` path and `FsOpenMode_Write` sequence are semantically valid; no source-level path/flag defect found. A FS Result failure in `userAppInit` remains possible and is not logged if the file cannot be opened. |
+| `switchbrew/libnx` | same | `nx/source/runtime/diag.c` `diagAbortWithResult` | Calls `svcBreak(BreakReason_Panic, &res, sizeof(res))`. | A service/VI init failure should panic/fatal; no new crash/fatal/fatal_error report exists, so a clean service-init abort is not supported (a hang remains). |
+| `NaGaa95/sphaira` | tag `1.1.0` = `5beb09cde782064c76b00884aa824b35dfbe0f32` (contemporaneous with the HATS 2026-11-17 card; exact on-card version not independently read; `nxlink.cpp`/`launch_internal` identical to master `0672508...`) | `sphaira/source/nxlink.cpp`, `nro.cpp`, `app.cpp`; `hbl/source/main.c` | NXLink receiver writes compressed upload to temp, renames, sends `ERR_OK`, calls `nro_verify` (magic/size) and reads args (≤255 B, NUL→space), appends `<hex>_NXLINK_`, calls `nro_launch`: prepends `sdmc:`, builds argv, checks 32-bit, calls `envSetNextLoad`; on success pushes `LaunchNroEventData`; app sets `__nx_applet_exit_mode=0` and `m_quit=true`; Sphaira exits without IPC process-exit and its hbl reloads the next NRO, passing `Argv` and `AppletType` (always `SystemApplication+ApplicationOverride` → Application). Invalid NRO/load errors abort (would produce a crash). | Consistent with successful upload/hash and with the foreground changing from capturable Sphaira to uncapturable `0xe0ce`; not direct proof the diagnostic NRO executed or reached libnx init. If no crash report exists, “never launched” would require Sphaira/hbl stalling before the trampoline; exact installed build not directly verified. |
+| `switchbrew/nx-hbloader` / `libnx` env | `nx-hbloader` `v2.4.5` `82b95122c5ae8dc059bf23893ba7623c72c86773`; libnx v4.12.0 `nx/source/runtime/env.c:envSetup` | `loadNro`; `EntryType_AppletType` | Loader environment sets `__nx_applet_type`. Standard hbl passes LibraryApplet unless the hbl process is `InfoType_IsApplication`; Sphaira's hbl fork passes `SystemApplication+ApplicationOverride` → Application, activating libnx's `_appletInitialize` focus wait. | Supports that the launch path through Sphaira should use the Application branch (focus wait active). No public libnx/Atmosphere/Sphaira report found of this focus wait hanging on FW 22.x/AMS 1.12.2; libnx master after v4.12.0 has no applet/focus fix, so H10 remains an unproven theoretical candidate rather than a known defect. |
+| `switchbrew/switch-tools` (installed `1.13.1-1`) / master source cross-check | installed package; source `src/nxlink.c` | `sendNROFile` | Sends name/size/compressed chunks, receives ack, sends command-line args, then prints `starting server` and binds host TCP 28771 (`server active`). 46.00 % is compressed bytes / original size after complete send. | Confirms transfer/args path; not the cause of missing app output or missing SD file. |
+
+Parent-directory evidence: Sphaira created the temp/final NRO in
+`/switch/sssvnx-game/` and the on-card hash matched, so the parent directory
+existed before launch; the robust next instrumentation should still verify the
+directory/stat and record raw `Result` values if `fsFsCreateFile` fails.
+
+The smallest source-backed next experiment is therefore **earlier durable
+instrumentation before `__nx_win_init`/`userAppInit` completion**, not a fix in
+libultraship, Fast3D, deko3d, ROM loading or game code. See §13.8.
+
+### 13.8 Remaining uncertainty and next action
+
+- **Root cause status:** localized interval, not confirmed single cause:
+  pre-header startup (libnx `__appInit`, including `appletInitialize` focus/AM-busy
+  wait and `__nx_win_init`) versus `userAppInit` diagnostic open/create failure
+  (`fsOpenSdCardFileSystem`/`fsFsCreateFile`); launch/chainload failure remains
+  a weaker unproven alternative. No durable record exists to narrow further,
+  and no second launch of the reviewed artifact was made.
+- **Risks/limitations:** no owner visual observation or in-app screenshot;
+  `0xe0ce` cannot identify the foreground app, prove a black screen, or prove
+  sleep; absence of a crash report is not proof of no crash; recovery rebooted
+  the console and terminated the app; HIL `--ensure` re-probe behavior required
+  the documented correction; manifest byte metadata stale; no GDB used; no
+  checkpoints, graphics, title, frame or gameplay evidence; N04 overlay 2
+  remains open and N07 audio deferred.
+- **One next action:** prepare and review a new instrumented diagnostic artifact
+  (new build ID; diagnostic-only build definition; production code otherwise
+  unchanged) with a project-owned strong `__appInit` override preserving libnx
+  v4.12.0 service order. **Use a distinct bounded stage file** such as
+  `/switch/sssvnx-game/native-boot.log` (add the exact read-only HIL allowlist
+  entry and write-deny tests) rather than the existing
+  `/switch/sssvnx-game/native-diag.log`: `userAppInit()` →
+  `sssv_diag_init()` calls `diag_sink_open(..., truncate_existing=1)`, which
+  would delete pre-`__appInit` markers when startup reaches `userAppInit`.
+  Alternatively change initialization to append/merge without truncation. At
+  the earliest legal filesystem point write stage markers and record raw
+  `Result` values, bracket `appletInitialize`/`hidInitialize`/`timeInitialize`/
+  `fsInitialize`/`fsdevMountSdmc`/`__libnx_init_cwd`/`__nx_win_init`/
+  `userAppInit`, and record `diag_sink_open` Results with a `sdmc:` devoptab
+  fallback. To split the Application focus wait in one run, initialize/mount FS
+  and write a pre-`appletInitialize` stage marker first (verify and preserve the
+  duplicate-guard behavior of the original fs init/mount calls in the override),
+  then run the original sequence. Expected outcomes: no marker and no crash →
+  pre-`__appInit`/launch failure; marker before applet only → hang inside
+  `_appletInitialize` (focus or AM busy); marker after applet but none after
+  `__nx_win_init` → default-window VI setup hang; early markers present but
+  `diag_sink_open` fails → diagnostic FS failure (raw Result); header present →
+  later stages become observable. Falsifiable hypothesis: the first missing
+  stage is the single startup operation that blocks before successful durable
+  file creation. Required tests: host tests for new portable formatter/note/
+  failure behavior and schema bounds, HIL read-only allowlist/denial tests,
+  build/link audit, review with no pin changes. Run exactly one bounded
+  title-only hardware run; do not retry or rebuild the session-10 artifact.

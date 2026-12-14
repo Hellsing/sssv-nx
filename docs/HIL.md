@@ -650,7 +650,12 @@ Decision rules, in order:
 2. **Receiver evidence next.** A positive official UDP reply is terminal:
    no capture, no input, no navigation. `canTransfer` lets the caller go straight
    to the bounded native nxlink transaction without re-probing a one-shot
-   receiver. A verified Sphaira screen (`sphaira-visible`) also permits the
+   receiver; **invoke `nxlink-run` without `--ensure` after a positive `ready`**
+   (2026-12-14 session 10: `nxlink-run --ensure` starts a fresh recovery flow
+   that re-probes the already-consumed one-shot receiver, gets `silent`, captures
+   an unclassified screen and returns `no_netloader`/`screen-unverified` before
+   transfer, as observed in `m04a-diag-20261214-143821-j0z1`). A verified
+   Sphaira screen (`sphaira-visible`) also permits the
    transaction with one advisory silent probe.
 3. **Restart/boot detection.** `POST /power/restart` acknowledgement may be lost
    on shutdown; a transport error is never replayed as a second restart. The
@@ -749,6 +754,14 @@ N08 native diagnostic log's narrow read-only policy).
    close dialog → A, and refuses to confirm if no dialog is captured.
 6. **Do not infer application mode from the UI.** Use `appletGetAppletType()`; the
    proved value is `0` (`Application`).
+7. **One-shot discovery vs `--ensure` (verified 2026-12-14).** `ready` returning
+   a positive UDP reply consumes Sphaira's one-shot discovery response. Passing
+   `--ensure` to `nxlink-run` immediately afterwards runs a new `recover()`
+   probe, sees `silent`, treats the captured screen as `unknown`, and fails with
+   `failureCategory=no_netloader` / `state=screen-unverified` without sending
+   the NRO or injecting input. After `ready` reports `canTransfer: true`, run
+   `nxlink-run` without `--ensure` and go straight to the transfer; never
+   re-probe a receiver that already answered.
 
 ### 11.4 HIL tooling regression
 

@@ -1308,3 +1308,126 @@ hang on the host. Audit `sssv_native_gfx_job_init`, `sssv_native_platform_init`
 `sssv_native_game_run_frame`; prepare a durable pre-logging marker or SD log
 only in a new reviewed artifact. Do not repeat the deployment or attempt
 gameplay until that artifact is reviewed.
+
+## 16. N08 startup diagnostics, logging lifecycle and diagnostic artifact (2026-12-14, session 9)
+
+**Starting state.** HEAD `97edab86a356536515ebee46b93b53f38797f2d6`, clean tree.
+Pins re-verified clean at configure: `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`; Shipwright-NX reference
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`. Frozen title artifact re-hashed
+unchanged (`300EDE65...5EBE` / `CDBEFA39...C1FE` / `9908BE5D...F62C`). No
+source/pin/executable change to the legacy Recompile/RT64 oracle or overlay 2;
+N07 audio remains deferred. **This pass was strictly host-side; no NRO was
+deployed or launched.** Full record:
+[`startup-diagnostics.md`](startup-diagnostics.md).
+
+### 16.1 Verified blind spots and startup analysis
+
+- `platform_switch.c` called `socketInitializeDefault()`/`nxlinkStdio()` with
+  unchecked returns and printed `SSSV_NATIVE_BOOT` only afterwards; shutdown
+  called `socketExit()` unconditionally and never closed a successful nxlink
+  fd. Combined with no durable pre-logging marker, failed logging and an early
+  hang were indistinguishable.
+- `native_main.cpp` deadline starts after platform/libultraship/game boot and
+  is checked only between `sssv_native_game_run_frame()` calls; the stall
+  watchdog is only checked there after `game_frames > 0`. Blocking calls in
+  `sssv_native_lus_init` (notably window/SDL/deko3d/shader-compiler), game boot
+  or the first `RenderJob` defeat it; the 300 s host HIL bound is the external
+  safety boundary. No forced termination/GPU cancellation/watchdog silo was
+  added.
+- The native target compiled without `SSSVNX_BUILD_ID`/pin definitions, so the
+  frozen artifact reports `build=m04a-native-bringup`, pins `unknown/unknown`.
+  The diagnostic target now defines and validates them.
+- Upstream sources verified at pinned/installed revisions: libnx `v4.12.0`
+  (`7644c9b26099aa2d2145bc72a21ee24190e92085`) startup/`userAppInit`/BSD/nxlink/
+  applet/condvar; `switch-tools 1.13.1` nxlink upload semantics (compressed-size
+  ratio printed after send; Sphaira supplies `_NXLINK_`); libultraship-nx
+  `90af8e5` Context/Fast3dWindow/deko3d/SwitchImpl/Audio; Shipwright-NX
+  `ac8b23a` InitOTR order (reference only, no code copied). Ranked hypotheses
+  H1–H8 and required discriminating checkpoints are recorded in
+  [`startup-diagnostics.md`](startup-diagnostics.md) §2–§4.
+
+### 16.2 Implemented diagnostics and logging lifecycle
+
+- Portable allocation-free `startup_diag.{h,c}` with fixed SD path
+  `/switch/sssvnx-game/native-diag.log`; Switch sink in `platform_switch.c`
+  uses direct libnx `fsOpenSdCardFileSystem`/`fsFs*`/`fsFileWrite(...,
+  FsWriteOption_Flush)`/`armGetSystemTick` and is initialized in weak libnx
+  **`userAppInit()`** after `fsInitialize`/`fsdevMountSdmc`/`__libnx_init_cwd`
+  and before `.init_array` constructors. Header records schema/build/run/path;
+  58 ordered checkpoints + sanitized notes; records bounded to 256 / 64 KiB;
+  new run truncates stale content; open/write/limit failure is sticky,
+  `sssv_diag_unavailable()` is true, and final verdict is recomputed after all
+  fallible writes and before any `RESULT`/`APP_EXIT` output. No diagnostic
+  writes occur after result output. Chronological first-failure ordering
+  (`diag_first`) is tracked across diagnostics and run_state without blocking
+  boot/frames.
+- Checkpoints cover `PREMAIN`, main/arg/run-state/ROM/GFX-job init, platform
+  init and auto-sleep/socket/nxlink enter-return values, every libultraship
+  `Init*` step enter/return, game boot/ROM/entry, first run-frame/pump/job/
+  draw-enter/reject/draw-failed and `FIRST_GRAPHICS_PRESENT` (recorded only
+  after `DrawAndRunGraphicsCommands` returns true, i.e. after deko3d
+  `dkQueueSubmitCommands`+`dkQueuePresentImage`+`dkQueueFlush`), precheck/
+  verdict/shutdown/LUS shutdown, plus bounded notes.
+- `platform_logging.{h,c}` + `platform_switch.c`: one logging owner (no
+  `Ship::Switch::Init(PreInitPhase)`); exact raw `Result` for auto-sleep and
+  socket init and fd/errno for `nxlinkStdio` (errno normalized to 0 on
+  success); close owned nxlink fd before `socketExit()`; failed socket init
+  skips nxlink and never calls `socketExit()`; nxlink failure after socket
+  success releases the socket once; auto-sleep restored only if acquired;
+  malformed repeat init preserves live ownership; shutdown idempotent and
+  performs no diagnostic writes. **Decision:** continue startup when nxlink is
+  unavailable (logging failure is recorded and is not classified as a
+  game-rendering failure; durable diagnostics and verdict remain independent).
+- Build identity: CMake validates `BuildId` (`[A-Za-z0-9._-]{1,64}`) and both
+  40-hex pins; effective ID computed per configure; `build_native.ps1` always
+  passes effective ID and validates `-BuildId`; fixed non-macro diagnostic path
+  with runtime exact-path check; stdout/ROM path/log argument sanitization;
+  shared validated `--run-id` parser used for header, notes, `RUN_ID` and
+  `HOLD_START`. Diagnostic NACP `SSSV-NX (native diag)` / `0.1.0-m04a-diag`.
+  HIL adds exact read-only `READ_FILES` entry for the diag log and write-denies
+  it; game dir remains non-listable, ROM/save denied; offline suite 48 tests.
+
+### 16.3 Host tests, build and review
+
+TDD RED commit `bec4097`; GREEN host suite (MSVC x64, commands in
+`switch/native/tests/README.md`): `gfx_translate` 68/0, `sprite2d_path`
+200/0, `sched_core` 38/0, `run_verdict` 35/0, `dma_contract` 32/0,
+`overlay_dispatch` 4/0, `f3dex_accept` 22/0, `startup_diag` 91/0,
+`platform_logging` 61/0. HIL `python -m unittest discover -s tools/hil -p
+"test_*.py"` 48 tests OK; self-check 30/30 PASS.
+
+Fresh diagnostic build `out/native/build-m04a-diag` with
+`-LinkGame -Diagnostic -BuildId m04a-diag-20261214`:
+`SSSVNX_BUILD_NATIVE=ON`, `SSSVNX_NATIVE_LUS=ON`, `SSSVNX_NATIVE_LINK_GAME=ON`,
+`SSSVNX_BUILD_GAME=OFF`, `SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`,
+`SSSVNX_NATIVE_DIAGNOSTIC=ON`; `AUDIT phase=native result=PASS map bytes
+14541717`; `nm -u` = 0; ELF64 DYN AArch64; `userAppInit` occurs after
+`fsInitialize`/`fsdevMountSdmc`/`__libnx_init_cwd` in `__appInit`; embedded
+build/pin strings and diagnostic symbols verified; forbidden tokens
+(Recompile/N64ModernRuntime/RT64/plume/NVK/Vulkan/MIPS libultra/GLideN64)
+absent.
+
+| Diagnostic artifact | SHA-256 | Bytes |
+|---|---|---:|
+| `out/native/build-m04a-diag/sssvnx-native.nro` | `1CA4790DBBA3E518C90241D1E02F14881B13F15EFF0872D3C0CB316537BFC2BF` | 12,324,920 |
+| `native/sssvnx-native.elf` | `CD8A8A510ED98A77E933828BB7A3629A518DAD5251BC7C2E4E64EF8EE9E6A366` | 26,896,864 |
+| `sssvnx-native.map` | `B6CB40DDE181A0576AB388FAFE085A809198013C4AB8F9E28E1034CD1872B63A` | 14,705,997 |
+| `sssvnx-native.nacp` | `A35F1E2435A538BF62F6A003DBAAC9B4247366FC615E2BFB98B6081744940242` | 16,384 |
+
+Fresh-context ECC reviews (`cpp-reviewer`, `security-reviewer`,
+`code-reviewer`) found late-write false-PASS risk, build-ID cache/injection,
+fail-open uninitialized/invalid configuration, stale nxlink errno, malformed
+repeat init ownership loss, first-failure chronology, partial LUS cleanup,
+sanitization/run-id consistency and test documentation gaps; all were fixed and
+affected tests and the build rerun.
+
+### 16.4 Boundary and next action
+
+**Hardware: NOT PERFORMED.** No deployment, launch, title claim, frame claim or
+gameplay attempt occurred; the frozen title artifact is untouched. The next
+action is one bounded title-only hardware diagnostic run of the reviewed
+artifact per [`startup-diagnostics.md`](startup-diagnostics.md) §10, then
+classification of `/switch/sssvnx-game/native-diag.log`. N08 and M04A remain
+open.

@@ -8,171 +8,146 @@ Overwritten each handoff. Not a log.
 
 **M01 `DONE`**, **M02 `DONE`**, **M03 `DONE` (owner accepted 2026-12-12)**,
 **M04 `ACTIVE`** (legacy Recompile artifact, frozen as the regression oracle),
-**M04A `ACTIVE`** (native source route - **the production path since ADR 0004 /
-D-73**), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1).
+**M04A `ACTIVE`** (native source route - the production path since ADR 0004 /
+D-73), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1).
 
-Reviewed HEAD `bed2c1f` plus the 2026-12-14 HIL recovery finish commit; Sprite2D
-is `9c0217a`. The frozen title artifact was not rebuilt or substituted.
+M04A status: N01/N02/N03 host-complete, N04 asset/address closure complete with
+overlay 2 open, N05 Sprite2D host proof 200/200, N06 host oracle, N07 deferred
+by owner, **N08 blocked by the missing first native hardware frame**.
 
-## HIL recovery finish (2026-12-14)
+**This session (2026-12-14, session 9) was strictly host-side** for N08: the
+black-screen startup hang is now instrumented in a separately identified,
+reviewed diagnostic artifact. **No hardware run was performed.** The frozen
+Sprite2D title artifact was not rebuilt or substituted.
 
-- **Unified recovery state machine** (`tools/hil/recovery.py`, shared by CLI and
-  MCP): `switch_ready` is the one-call first action for unknown state;
-  `switch_reboot` requires `confirm=true` which the agent supplies itself;
-  `switch_unlock`/`switch_close_app` cover verified-only transitions.
-  `switch_ready` checks the 401/200 auth boundary, waits for a booting console
-  or reconnecting Wi-Fi (up to 120 s, bounded by `timeout_s` default 180 s minus
-  a 100 s fallback boot reserve), prefers UDP receiver evidence (positive reply
-  is terminal — no capture/input), otherwise observes verified screens. Young
-  boot UP (<120 s) gets a settle window for the Entrance Screen rather than a
-  HOME/restart reaction; transient 5xx/malformed JSON, resets and capture
-  failures retry inside the bounded deadline; cleanup uses a capped 2 s request
-  timeout and only retries transport failures.
-- **Boot/sleep timing fixed:** authenticated `/status` is polled every 0.25 s; a
-  new boot is proven by uptime reset or a gap-bounded young uptime; a
-  non-confirming ZR nudge is sent on the first new-boot response; capture/HTTP
-  errors (`0xe0ce`, timeout, reset) are retried; the verified Entrance Screen
-  (`start`, "A Start") is unlocked with **A**; the 3-press guard with ZR×3;
-  only a verified close dialog/software-error prompt is confirmed once (never
-  twice); verified `home` launches Sphaira with A. Input cleanup retries on
-  transient transport loss and records failures honestly.
-- **Automatic receiver restore:** `switch_nxlink_run` restores Sphaira and
-  persists `netloaderRestored`/`postExitScreenshot` in the same `result.json`
-  under the run lock; no separate manual restore or owner confirmation.
-- **Hardware evidence:** run `recovery-20261214-105300-3qd7`
-  (`switch_hil.py reboot --confirm --timeout 180`) — acknowledged, 132 status
-  polls (~79.8 s), ZR sent, verified `home` 0.7 s later, A launched Sphaira,
-  UDP ready at 83.9 s, `inputCleared=true`, `ok/ready/canTransfer=true`, exit 0.
-  MCP `switch_ready({timeout_s: 30})` returned `state: sphaira-visible`,
-  `canTransfer: true`, `ok: true` in 862 ms with no input/navigation. Earlier
-  failure `recovery-20261214-104805-i2vt` (ZR too early, Entrance Screen held,
-  capture timeout aborted) is the regression this fix closes.
-- **Offline:** 47 console-free scenarios PASS (`python -m unittest discover -s
-  tools/hil -p "test_*.py"`), `switch_hil.py self-check` 30/30. Independent ECC
-  Python review findings (fallback budget reserve, helper defaults, transient
-  5xx/JSON retry, bounded cleanup, hash-before-UI-window, boot-settle, CLI
-  timeout bounds) were applied with regression tests.
-- **Research (recorded in `docs/HIL.md` §11.6):** the "A Start" screen is the
-  stock Switch **Entrance Screen** (always shown after power-on/wake; Atmosphère
-  configuration has no option to disable it; replacing qlaunch or a boot-time
-  auto-input sysmodule is not justified/risky). The separate 3-press **Screen
-  Lock** is stock System Settings → Screen Lock and is already disabled on this
-  console. Wi-Fi/authenticated HTTP is reachable before unlock on this console;
-  if slow, `ready` waits (up to 120 s minus the fallback boot reserve).
-- **Wiring:** `AGENTS.md`, `.opencode/skills/switch-hardware-testing/SKILL.md`,
-  `.opencode/agents/switch-hardware-tester.md`, `docs/HIL.md` and `docs/PROGRESS.md`
-  now tell future agents to use the harness for restart/unlock/close/restore
-  without asking a human; only a genuine physical/network blocker (powered off,
-  panel asleep with no network path, dock/panel observation) is reported.
+## What was built (host)
 
-## What the prior session established
+- **Durable, nxlink-independent startup diagnostics** in
+  `switch/native/src/startup_diag.{h,c}` with the Switch backend in
+  `platform_switch.c`:
+  - fixed SD path `/switch/sssvnx-game/native-diag.log`, HIL exact-file
+    read-only (write-denied through HIL; no ROM/save/dir access);
+  - initialized in libnx **`userAppInit()`** after `fsInitialize`,
+    `fsdevMountSdmc` and `__libnx_init_cwd`, before all `.init_array`
+    constructors; uses only direct libnx `fs*`/`armGetSystemTick` calls and an
+    allocation-free formatter (no stdio/malloc/libultraship/SDL/graphics);
+  - header (`SSSV-DIAG v1`, `BUILD=`, `RUN=`, `PATH=`), monotonic
+    `#seq POINT value= extra= tick=` records and sanitized `NOTE` lines;
+    58 checkpoints covering pre-main, platform/logging, every libultraship
+    `Init*`, game boot/ROM/entry, first pump/job/draw/present, verdict and
+    shutdown; bounded 256 records / 64 KiB; fresh run truncates stale content;
+  - any open/write/limit failure is sticky, makes diagnostics unavailable, and
+    forces final verdict FAIL before any `RESULT` output; no diagnostic write
+    happens after final result output; failure chronology is preserved across
+    runtime first-failure via `sssv_run_state_mark_diag_failure()`/`diag_first`.
+- **Logging lifecycle fixed** in `switch/native/src/platform_logging.{h,c}` +
+  `platform_switch.c`: one owner of socket/nxlink (no `PreInitPhase` call);
+  records exact `appletSetAutoSleepDisabled` Result,
+  `socketInitializeDefault()` Result and `nxlinkStdio()` fd/errno (errno
+  normalized to 0 on successful fd); closes owned nxlink fd before
+  `socketExit()`; partial nxlink failure releases the socket immediately and is
+  not double-cleaned; auto-sleep restored only if acquired; startup continues
+  without nxlink (logging failure is not classified as a rendering failure).
+- **Build identity/provenance fixed:** native target now compiles the actual
+  build ID and both pins; CMake/build script validate `BuildId`
+  (`[A-Za-z0-9._-]{1,64}`) and 40-hex pins; effective build ID computed per
+  configure; stdout/console/path args sanitized; `--run-id` parsed/validated
+  once for header, notes, `RUN_ID`, `HOLD_START`. Diagnostic NACP title is
+  `SSSV-NX (native diag)`, short `SSSV-NX diag`, version `0.1.0-m04a-diag`.
+- **HIL:** added exact read-only `READ_FILES` entry
+  `/switch/sssvnx-game/native-diag.log` (write-denied, game folder
+  non-listable, ROM/save denied); test suite now 48 scenarios (30/30
+  self-check unchanged). No recovery-flow changes.
 
-1. **The frozen artifact is exact.** `out/native/build-m04a-sprite2d/` matches
-   §14.4 with no rebuild or substitution:
+## Diagnostic artifact identity
 
-   | Artifact | SHA-256 | Bytes |
-   |---|---|---:|
-   | `sssvnx-native.nro` | `300EDE652EA9725CB7BFE047D17BD3AAE4BBA6B2139D6D0A8B219258CAF35EBE` | 12,312,632 |
-   | `native/sssvnx-native.elf` | `CDBEFA39003E7AACBD369A227DF54A7DAA89CE7D1E1E00191EC80A3EAFDBC1FE` | 26,816,208 |
-   | `sssvnx-native.map` | `9908BE5DF0AA0C9E95CDE7FE20045550C0E4EEE1EF78712359D1BA581153F62C` | 14,688,430 |
+Built fresh in `out/native/build-m04a-diag` via
+`pwsh switch/native/tools/build_native.ps1 -BuildDir out/native/build-m04a-diag -LinkGame -Diagnostic -BuildId m04a-diag-20261214 -Jobs 8`:
 
-   Build cache: `SSSVNX_BUILD_NATIVE=ON`, `SSSVNX_NATIVE_LUS=ON`,
-   `SSSVNX_NATIVE_LINK_GAME=ON`, `SSSVNX_BUILD_GAME=OFF`,
-   `SSSVNX_NATIVE_OVERLAY2_LINKED=OFF`.
+```text
+SSSVNX_BUILD_NATIVE=ON
+SSSVNX_NATIVE_LUS=ON
+SSSVNX_NATIVE_LINK_GAME=ON
+SSSVNX_BUILD_GAME=OFF
+SSSVNX_NATIVE_OVERLAY2_LINKED=OFF
+SSSVNX_NATIVE_DIAGNOSTIC=ON
+SSSVNX_NATIVE_BUILD_ID=m04a-diag-20261214
+AUDIT phase=native result=PASS map=sssvnx-native.map bytes=14541717
+nm -u = 0; ELF64 DYN AArch64; userAppInit called after fs* init in __appInit
+```
 
-2. **The old diagnosis is corrected.** In upstream nxlink the final
-   `5,660,625 sent (45.97%), 482 blocks` line is the **compressed byte count
-   divided by the original file size**, printed after the send loop consumed the
-   whole NRO. It is not a 5.65 MB transfer limit. The sender then received
-   Sphaira's post-rename acknowledgement, sent the args, and bound its log
-   listener (`starting server` / `server active ...`). The wait was the host
-   listener, not an incomplete upload. The 5.65 MB transfer-limit theory is
-   **retired**.
+| Artifact | SHA-256 | Bytes |
+|---|---|---:|
+| `out/native/build-m04a-diag/sssvnx-native.nro` | `1CA4790DBBA3E518C90241D1E02F14881B13F15EFF0872D3C0CB316537BFC2BF` | 12,324,920 |
+| `out/native/build-m04a-diag/native/sssvnx-native.elf` | `CD8A8A510ED98A77E933828BB7A3629A518DAD5251BC7C2E4E64EF8EE9E6A366` | 26,896,864 |
+| `out/native/build-m04a-diag/sssvnx-native.map` | `B6CB40DDE181A0576AB388FAFE085A809198013C4AB8F9E28E1034CD1872B63A` | 14,705,997 |
+| `out/native/build-m04a-diag/sssvnx-native.nacp` | `A35F1E2435A538BF62F6A003DBAAC9B4247366FC615E2BFB98B6081744940242` | 16,384 |
 
-3. **Previous run records were corrected.** `m04a-native-20261213-2` was a
-   2.3 s `Connection to <configured-switch-address> failed`, not a 300 s stall.
-   Run 3 carried the `F069...` build with a duplicate `nxlinkStdio()` in
-   `native_main.cpp.obj` as well as `platform_switch.c.obj`; it is not an
-   identical logging build to the sprite2d artifact. Run 1's "predated
-   `nxlinkStdio`" sentence is withdrawn: `platform_switch.c` had it from the
-   first native-route commit. The earlier "Sphaira never launched it" is
-   unproven for runs 1/3 and is false for the new run.
+Local manifest: `out/native/build-m04a-diag/DIAGNOSTIC_MANIFEST.txt`; build log
+`out/native/m04a-diag-build2.log`; evidence under
+`out/native/build-m04a-diag/evidence/`.
 
-4. **One bounded title-only run was made.** Run
-   `m04a-title-20261214-110509` on the frozen NRO, native nxlink with live
-   logging, `--seconds=240 --stall-seconds=30`, 300 s host bound, exclusive
-   lock, no input, overlay 2 disabled. Complete stdout:
+Frozen title artifact remains unchanged:
+NRO `300EDE652EA9725CB7BFE047D17BD3AAE4BBA6B2139D6D0A8B219258CAF35EBE`
+(12,312,632 B), ELF `CDBEFA39...C1FE` (26,816,208 B), map `9908BE5D...F62C`
+(14,688,430 B). Legacy Recompile/RT64 evidence untouched.
 
-   ```
-   Sending /switch/sssvnx-game/sssvnx-native.nro, 12312632 bytes
-   5660625 sent (45.97%), 482 blocks
-   starting server
-   server active ...
-   ```
+## Verification
 
-   stderr empty. Timeout at 300.2 s, nxlink exit 1, `processLeaked=false`,
-   `inputCleared=true`, on-card SHA-256 matched `300EDE65...5EBE`.
-
-5. **The app did launch, but never reached a host-visible marker or a frame.**
-   The owner observed the NRO launch and a persistent black screen; the app was
-   still active after the 300 s host timeout and the console was not asleep.
-   No `SSSV_NATIVE_BOOT`, `RUN_ID`, `HOLD_START`, `SSSV_NATIVE_GAME linked=yes`,
-   `SSSV_NATIVE_VERDICT`, `RESULT: PASS`, `APP_EXIT=clean`,
-   `SSSV_NATIVE_GFX_SPRITE_LIST` or `SSSV_NATIVE_GFX_SPRITE_PRESENTED` was
-   received. There is no title; no first presented frame is claimed.
-
-6. **Cleanup and restoration.** The owner closed the still-active black app
-   physically and restored HOME + Sphaira with NXLink enabled. UDP discovery is
-   ready, no `nxlink` process remains, the device lock is absent, and input is
-   cleared. No crash report was found for this run (latest is 2026-12-11); the
-   fatal-report listing failed with a connection reset and is **NOT PERFORMED**.
-   No second run was made.
+- TDD RED commit `bec4097`: `startup_diag_test` 66/41, `platform_logging_test`
+  54/33, `run_verdict_test` 26/5 failures before implementation.
+- GREEN host suite (MSVC x64; commands in `switch/native/tests/README.md`):
+  `gfx_translate` 68/0, `sprite2d_path` 200/0, `sched_core` 38/0,
+  `run_verdict` 35/0, `dma_contract` 32/0, `overlay_dispatch` 4/0,
+  `f3dex_accept` 22/0, `startup_diag` 91/0, `platform_logging` 61/0.
+- HIL: `python -m unittest discover -s tools/hil -p "test_*.py"` 48 tests OK;
+  `python tools/hil/switch_hil.py self-check` 30/30 PASS.
+- Three fresh-context ECC reviews (`cpp-reviewer`, `security-reviewer`,
+  `code-reviewer`) found two blocking issues and several medium/low issues
+  (late-write false PASS, build-ID injection/stale cache, fail-open
+  uninitialized/invalid config, stale nxlink errno, malformed repeat init
+  ownership loss, failure chronology, partial LUS cleanup, sanitization,
+  run-id consistency, tests README); all were fixed and the affected tests/
+  build rerun. Artifact includes the final review fixes.
 
 ## The exact boundary
 
-**The NRO launches, but the app does not reach `SSSV_NATIVE_BOOT` or a frame.**
-The app did not complete the 240 s bounded run or exit on its own. The
-`--seconds=240` deadline is checked between `sssv_native_game_run_frame()` calls;
-a blocking call in initialization or the first frame can prevent it from firing.
-`platform_switch.c` calls `socketInitializeDefault()`/`nxlinkStdio()` with
-unchecked returns and prints `SSSV_NATIVE_BOOT` only afterwards. Missing markers
-therefore cannot distinguish a failed log connection from an early hang; the
-launch itself is proven by the owner observation. The exact blocking call is not
-localized.
+**The old frozen NRO launched and stayed black with no markers.** The new
+diagnostic artifact distinguishes: pre-`userAppInit`/libnx or diagnostic-FS
+failure (no fresh `RUN=` header), static-constructor hang (`PREMAIN` only),
+platform/logging failures (`SOCKET_*`/`NXLINK_*` values), each libultraship
+Init* step, game ROM/boot, and first-frame pump/job/draw/deko3d-present
+(`FIRST_GRAPHICS_PRESENT` is recorded only after
+`DrawAndRunGraphicsCommands` returned true, i.e. after `dkQueueSubmitCommands` +
+`dkQueuePresentImage` + `dkQueueFlush`). The `--seconds`/stall watchdogs still
+cannot interrupt a blocking main-thread call; no forced termination/watchdog
+silo was added; the 300 s host HIL bound remains external. Full checkpoint
+semantics, ranked hypotheses, upstream research and the hardware procedure are
+in [`m04a/startup-diagnostics.md`](m04a/startup-diagnostics.md).
 
-The previous evidence showed only that no app bytes reached the host; it did not
-prove whether Sphaira launched the NRO. The old post-exit HOME image is not
-launch evidence because the runner may tap HOME after a failed capture. This run
-removes that ambiguity for the sprite2d artifact: it launches and stays black.
+## Immediate next action (one)
 
-## The one thing to know
-
-**Do not treat the upload, the launch or a black screen as a frame.** The next
-work is host-side localization of the pre-first-marker hang, not another
-deployment. Keep the frozen NRO/ELF/map; do not rebuild or substitute them. The
-legacy Recompile/RT64 artifact remains frozen as the regression oracle.
+**Run one bounded title-only hardware diagnostic session with the reviewed
+artifact** `out/native/build-m04a-diag/sssvnx-native.nro`
+(SHA `1CA4790D...FC2BF`) exactly as in `docs/m04a/startup-diagnostics.md` §10:
+unique run ID, args `--seconds=240 --stall-seconds=30`, 300 s host bound,
+native `nxlink` via `switch_hil.py nxlink-run --ensure` to
+`/switch/sssvnx-game/sssvnx-native-diag.nro`, then read
+`/switch/sssvnx-game/native-diag.log` and classify the last completed
+checkpoint. Do not repeat the frozen title run, deploy any other artifact,
+attempt gameplay, enable overlay 2 or enable audio, and claim no frame/title
+until hardware evidence establishes it.
 
 ## Control-plane rules (unchanged)
 
 - Bounded hardware runs are authorized (HIL §5.1): exclusive device lock, native
-  nxlink, bounded watchdog, isolated save, netloader restore. No firmware,
-  bootloader, NAND, sysmodule, clock or HIL-permission change. A new explicit
-  stop is obeyed immediately.
+  nxlink, bounded watchdog (60-600 s), isolated save, netloader restore. No
+  firmware, bootloader, NAND, sysmodule, clock or HIL-permission change. A new
+  explicit owner stop is obeyed immediately.
 - Owner-authorized recovery/restart/unlock/close/restore is performed by the
   harness (`switch_ready`/`switch_reboot`) without human confirmation. Only
   report a physical blocker after bounded recovery with the exact reason.
 - B-only wake; never use HOME as a wake button. `0xe0ce` = capture unavailable,
-  not sleep. Always `clear` input after failures.
+  not proof of sleep. Always clear input after failures.
 - No push, no release. Public source only (D-14). Raw logs, captures, binaries,
   ROMs, assets and saves stay local.
-
-## Immediate next action
-
-**One action:** host-side localization of the launched app's pre-first-marker
-black-screen hang. Audit `sssv_native_gfx_job_init`,
-`sssv_native_platform_init` (`socketInitializeDefault`/`nxlinkStdio`),
-`sssv_native_lus_init` and the first `sssv_native_game_run_frame`; add a durable
-pre-logging marker or SD log only in a new reviewed artifact. Do not repeat the
-deployment or attempt gameplay until that artifact is reviewed. Full record:
-[`m04a/native-source-route.md`](m04a/native-source-route.md) §15; milestone:
-[`M04A`](milestones/M04A-native-source-route.md).

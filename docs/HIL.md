@@ -697,11 +697,12 @@ Hardware evidence (2026-12-14):
   input and no redundant capture beyond one verified screen.
 
 Offline regression: `python -m unittest discover -s tools/hil -p "test_*.py"`
-runs **47** console-free scenarios (including verified Entrance Screen A
+runs **48** console-free scenarios (including verified Entrance Screen A
 unlock, boot capture retry through `0xe0ce`/transport resets, lost tap reply,
 late Wi-Fi service wait, fallback budget reserve, transient 5xx/malformed JSON,
 hash-before-UI-window, young-boot settle, bounded cleanup retry, CLI/MCP
-timeout bounds, lost restart ack, stale uptime and receiver terminality).
+timeout bounds, lost restart ack, stale uptime, receiver terminality, and the
+N08 native diagnostic log's narrow read-only policy).
 `switch_hil.py self-check` is **30/30 PASS**.
 
 ### 11.3 Control-plane hazards (must be respected)
@@ -756,10 +757,13 @@ timeout bounds, lost restart ack, stale uptime and receiver terminality).
 artifact identity, stale marker, fallback classification, process ownership,
 timeout, input cleanup, device-lock ownership, UDP discovery/one-shot,
 screenshot guard, vision oracle, input-plan validation). Console-free recovery
-scenarios live in `tools/hil/test_recovery.py` (47 tests, all PASS on
+scenarios live in `tools/hil/test_recovery.py` (48 tests, all PASS on
 2026-12-14); they mock the client and need no network. Hardware verification for
 the unified flow is recorded in §11.2. Restart the MCP process after changing
-`mcp_switch_server.py` so the new tool list/schema is loaded.
+`mcp_switch_server.py` so the new tool list/schema is loaded. The N08 diagnostic
+file `/switch/sssvnx-game/native-diag.log` is an exact `READ_FILES` entry and is
+write-denied through HIL; `/switch/sssvnx-game/` remains non-listable and its
+ROM/save paths remain denied.
 
 ### 11.5 M04 native-input preflight (2026-12-12)
 

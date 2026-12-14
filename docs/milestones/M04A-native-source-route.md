@@ -40,7 +40,7 @@ records stay valid for their artifact.
 | N05 | Display-list translation to F3DGfx, title capture/draw, Level 1 checkpoint | N03/N04 | **IN PROGRESS** - F3DEX hook executes and presents through Fast3D/deko3d; Sprite2D BASE/SCALEFLIP/DRAW now expand to standard F3DEX/RDP (200-check host proof), descriptors staged and validated, no raw sprite command emitted; S2DEX still fails closed; the 2026-12-14 hardware run launched the app but stayed black, so the title frame is not observed |
 | N06 | Frame ownership (zero-done and real-completion cases), frame context lifetime | N04 | **IN PROGRESS** - host oracle 38/38; the staged drain uses the tested production rule; done message follows actual execution only; hardware oracle not re-run |
 | N07 | Original sequencing/synthesis to libultraship PCM; Eep4k save path | N05 | `PENDING` - explicitly deferred for the first native run (audio disabled) |
-| N08 | Bounded hardware verification and evidence freeze | N03-N07 | **IN PROGRESS** - the frozen NRO was re-verified and one bounded title-only run was made on 2026-12-14. The app launched (owner-observed) but produced no `SSSV_NATIVE_BOOT`/`RUN_ID`/`RESULT`, stayed on a black screen, and was still active after the 300 s host timeout. No confirmed frame/title/verdict. The old 5.65 MB transfer-limit reading is retired. Console restored to HOME + Sphaira; one attempt used |
+| N08 | Bounded hardware verification and evidence freeze | N03-N07 | **IN PROGRESS** - the frozen NRO was re-verified and one bounded title-only run was made on 2026-12-14. The app launched (owner-observed) but produced no `SSSV_NATIVE_BOOT`/`RUN_ID`/`RESULT`, stayed on a black screen, and was still active after the 300 s host timeout. No confirmed frame/title/verdict. The old 5.65 MB transfer-limit reading is retired. Console restored to HOME + Sphaira; one frozen-title attempt used. **2026-12-14 session 9 (host only):** early-startup durable SD diagnostics, checked logging lifecycle, build-ID/pin compile defs and HIL read-only diagnostic path implemented and reviewed; separately identified diagnostic NRO `out/native/build-m04a-diag` (build `m04a-diag-20261214`, NRO `1CA4790D...FC2BF`) built with `AUDIT phase=native result=PASS`, `nm -u`=0; **hardware run NOT PERFORMED** (next action) |
 
 ---
 
@@ -628,3 +628,30 @@ black-screen hang. Audit `sssv_native_gfx_job_init`,
 `sssv_native_lus_init` and the first `sssv_native_game_run_frame`; add a durable
 pre-logging marker or SD log only in a new reviewed artifact. Do not repeat the
 deployment or attempt gameplay until that artifact is reviewed.
+
+**Session 8 (2026-12-14, session 9) — N08 diagnostic instrumentation (host
+only).** Implemented the durable SD startup diagnostic core/backend
+(`/switch/sssvnx-game/native-diag.log`, `userAppInit()` before constructors,
+58 ordered checkpoints + sanitized notes, bounded/stale-safe, fail-closed into
+verdict before result output), corrected the single-owner logging lifecycle in
+`platform_switch.c`/`platform_logging.c` (recorded `Result` for auto-sleep,
+socket init and nxlink fd/errno; close fd before `socketExit`; partial cleanup;
+continue without nxlink), fixed native build/pin compile definitions, shared
+validated run-ID parsing, CMake/script `BuildId`/pin validation, diagnostic NACP
+and HIL exact read-only log policy. Host: TDD RED `bec4097`; GREEN 9 native
+suites (including `startup_diag` 91/0, `platform_logging` 61/0, `run_verdict`
+35/0), HIL 48 tests OK, self-check 30/30. New fresh build
+`out/native/build-m04a-diag`: `AUDIT phase=native result=PASS`, `nm -u`=0,
+NRO `1CA4790D...FC2BF` 12,324,920 B, ELF `CD8A8A51...A366` 26,896,864 B, map
+`B6CB40DD...2B63A` 14,705,997 B, NACP `A35F1E24...40242`; build
+`m04a-diag-20261214`, NACP title `SSSV-NX (native diag)`; frozen
+`build-m04a-sprite2d` hashes unchanged. Independent reviews applied (late-write
+false PASS, build injection/cache, fail-closed diagnostics, errno normalization,
+chronology, cleanup). **Hardware run NOT PERFORMED**; N08 remains open. Record
+[`../m04a/startup-diagnostics.md`](../m04a/startup-diagnostics.md).
+
+**Next action (one).** Run one bounded title-only hardware diagnostic session
+with the reviewed artifact exactly as in
+[`../m04a/startup-diagnostics.md`](../m04a/startup-diagnostics.md) §10; collect
+`/switch/sssvnx-game/native-diag.log` and classify the last completed checkpoint.
+Do not repeat the frozen title run or attempt gameplay/overlay2/audio.

@@ -959,3 +959,45 @@ restart, never to automatic `ready`). If the console is powered off, or the
 panel is already asleep with Wi-Fi unreachable, no LAN tool can act and that
 remains a physical/network blocker; automatic recovery never restarts the
 console under D-79.
+
+### 11.7 Session 14 ROM metadata check and single ROM-path hardware run (2026-12-14)
+
+**Metadata-only ROM hash.** There is no `switch_hil.py` hash subcommand; use
+the Python client `SwitchClient.hash_file(path, expected=...)` inside an
+explicit `hil.device_lock(...)` (the method does not lock itself). The
+deployed sys-autopilot `GET /files/hash?path=...` route ignores the `expected`
+query parameter and returns `{"algorithm":"sha256","hash":"<lower>","path":...,
+"size":<bytes>}`; compare `hash` case-insensitively locally. `.z64` content
+reads stay denied; `hash_file` is allowed on approved write prefixes including
+`/switch/sssvnx-game/`. Session 14 verified
+`/switch/sssvnx-game/rom.z64` = `b125bf0d...ba473`, `size=8388608`, matching
+the local verified ROM SHA-256 `B125BF0D...BA473`.
+
+**Non-restarting readiness and run.** `ready --no-reboot --timeout 180` (D-79
+no-restart path) returned `state=netloader-ready`, `canTransfer=true`,
+`restartAuthorized=false`, no input; `nxlink-run` was then executed without
+`--ensure`/re-probe. The single bounded run `m04a-rompath-20261214-1727-1`
+used the unchanged symfix artifact with
+`--args "--seconds=60 --stall-seconds=30 --rom=sdmc:/switch/sssvnx-game/rom.z64"`,
+fresh `--run-id` (runner appended it once), `--sha256`, `--log-path
+/switch/sssvnx-game/native-diag.log`, `--timeout 90`, `--no-restore`, no
+input plan. On-card SHA matched; nxlink exit 0 in 65,109.54 ms;
+`timedOut=false`, `processLeaked=false`, `inputCleared=true`; device lock
+released; port 28771 free; no restart/close-app; uptime continuous.
+
+**Evidence classification lessons.** (1) `native-boot.log` can return HTTP 404
+in the runner's immediate post-run capture and become readable later: session
+13's 2,740 B trace (`SD_MOUNT_RETURN value=0`) appeared before session 14, and
+session 14's 2,737 B trace (`RUN=m04a-rompath-20261214-1727-1`,
+`SD_MOUNT_RETURN value=0`, `DIAG_FLUSH_RETURN extra=3491`) appeared after
+immediate capture. Re-read the exact approved path before concluding the boot
+trace is lost. (2) `--no-restore` skips netloader restoration but does not
+prevent a later read-only screenshot; session 14's post-run HOME frame
+(1280x720 JPEG, 156,536 B SHA `FEC8B46D...C71D7`, Sphaira tile selected) was
+captured successfully, unlike session 13's 0xe0ce failure; do not generalize
+either result. (3) The host runner's `app_exit_clean` check requires exact
+`APP_EXIT=clean` (PASS-only in native_main); a clean FAIL teardown prints
+`SSSV_NATIVE_APP_EXIT status=clean` and its check message "teardown
+incomplete, crashed or hung" is misleading when nxlink exit 0,
+`timedOut=false` and the explicit clean marker are present. No HIL code or
+failure classification was changed; this is a documented interpretation caveat.

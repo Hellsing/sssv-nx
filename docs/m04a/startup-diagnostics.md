@@ -755,6 +755,40 @@ compute it directly from the per-suite `RESULT: ... checks=N` lines and re-run
 if raw logs are absent; never propagate an unverified aggregate. **Signal:** an
 aggregate that cannot be reproduced by adding the listed suite counts.
 
+### Decode Horizon Result codes before changing code; check the process's actual priority mask
+
+**Context:** after ROM load, `SSSV_NATIVE_FATAL threadCreate id=1 rc=0xe001`
+and `threadStart rc=0xe401` appeared. The raw hex `0xe001` is not a generic
+libnx failure: it is `MAKERESULT(Module_Kernel, 112 InvalidPriority)`; the
+following `0xe401` is `InvalidHandle` because the failed create left no valid
+handle. `map_priority` had put game priority 10 at `0x3E`, but nx-hbloader's
+NPDM grants only `0x1C..0x3B` (`main_thread_priority=44=0x2C`,
+`highest_thread_priority=59=0x3B`, `lowest_thread_priority=28=0x1C`), and
+Atmosphere rejects a priority outside the process mask with `InvalidPriority`.
+**Pattern:** next time a Switch syscall/libnx call returns a non-zero `Result`,
+decode module and description (`MAKERESULT`), identify the exact kernel check,
+and verify the process capability/mask from the actual loader NPDM reference
+rather than assuming the full `0x00..0x3F` API range is permitted. Keep the
+mapping strictly inside the observed mask and add a host test enumerating all
+input values. **Signal:** a thread/process/syscall failure whose raw `Result`
+is being treated as one generic "failed" value.
+
+### Absence of a diagnostic file is time-scoped; re-read delayed SD writes under lock
+
+**Context:** session 13's runner capture, immediate post-run re-read, and
+follow-up reported `native-boot.log` HTTP 404; session 14 preflight later read
+the full session-13 boot trace (`2,740 B`, `SD_MOUNT_RETURN value=0`,
+`DIAG_FLUSH_RETURN extra=3126`). Session 14 repeated the pattern: immediate
+runner capture got 404, a later locked read recovered the 2,737 B boot trace
+for the new run (`RUN=m04a-rompath-20261214-1727-1`, `DIAG_FLUSH_RETURN
+extra=3491`). **Root cause/pattern:** the file becomes visible after the
+console's filesystem/flush timing window; a single 404 at capture time is not
+proof the sink never existed. Re-check the exact approved path read-only under
+the device lock before declaring the trace lost, and record both observations
+and timestamps. **Signal:** the early boot log is missing at immediate capture
+while `native-diag.log` and live output prove the same run reached `main` and
+clean teardown.
+
 ---
 
 ## 13. Hardware diagnostic run: no durable startup header persisted (2026-12-14, session 10)
@@ -1705,3 +1739,178 @@ no restart, no close-app, `--no-restore` (netloader restoration not performed;
 final UDP probe silent). Evidence directory:
 `out/hil/runs/m04a-symfix-20261214-170952-1/` (result.json 4,327 B SHA
 `50EF2864...1CB3F`).
+
+### 17. Session 14 hardware run - ROM-path override loads verified ROM and reaches original game entry; next blocker is thread priority (2026-12-14)
+
+**Result.** One bounded run of the unchanged reviewed symfix artifact with
+`--rom=sdmc:/switch/sssvnx-game/rom.z64` (`m04a-rompath-20261214-1727-1`,
+65,109.54 ms, nxlink exit 0, on-card SHA matched) proved the ROM-path hypothesis
+and crossed into original game startup. The ROM loaded and passed all
+validation; `GAME_ROM_RETURN=0`, `ROM_PROBLEM=ok`, `GAME_ENTRY_ENTER`,
+`GAME_ENTRY_RETURN=0`, `GAME_BOOT_RETURN=0` (wrapper return markers are
+unconditional; actual original-code execution is proven by live
+`SSSV_NATIVE_LIBULTRA osInitialize` and the `init2` `threadCreate` failure
+inside `func_80125950`); live
+`SSSV_NATIVE_LIBULTRA osInitialize` then `threadCreate id=1 rc=0xe001`
+(Kernel `InvalidPriority`) and `threadStart rc=0xe401` (`InvalidHandle`).
+No game thread, ROM header DMA, scheduler, controllers/EEPROM, overlay or
+graphics task ran; `game_frames=0`, FAIL `no-game-frame`, clean exit. Raw
+hash response/recheck archived at
+`out/hil/evidence/session14-preflight/rom-hash.json`; pinned hbl.json
+priority excerpt at
+`out/hil/evidence/session14-preflight/nx-hbloader-82b95122-hbl.json`
+(SHA-256 `1EFEF8EDB477E36AC9D1F60F53D7EFCB03E0220276AAEB61CB67FA4C59EF4EBA`);
+post-run status snapshot in the run directory `post-run-status.json`
+(17:54:39Z, uptime 11,720 s).
+
+**ROM metadata (read-only, under lock, 2026-12-14T17:26:34Z).** Local ROM
+size 8,388,608 B, XXH3-64 `912a068aadb0d0c5`, SHA-256
+`B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473`.
+`GET /files/hash?path=/switch/sssvnx-game/rom.z64` returned
+`hash=b125bf0d761547ba878e44ef83f9e1ec3f400da7c46cf9a404b6caee6f9ba473`,
+`size=8388608` (response `hash` key; HTTP endpoint ignores `expected`; local
+comparison only; no content read/upload). Exact match.
+
+**Pre-run boot log capture correction.** `native-boot.log` was readable before
+the session-14 run with the session-13 trace: 2,740 B SHA
+`4EF3F11B287202E71F36CBE76519AA5158EBBC1C528F80BEB60CC19D471E4301`,
+`BUILD=m04a-symfix-20261214`, `RUN=m04a-symfix-20261214-170952-1`, 44 records
+`#0..#43` including `EARLY_FS_INIT_RETURN value=0`,
+`BOOT_SINK_OPEN_RETURN value=0`, `SD_MOUNT_RETURN value=0`,
+`DIAG_FLUSH_RETURN value=0 extra=3126`. Saved to
+`out/hil/evidence/session14-preflight/`. Session 13's 404 was therefore a
+capture-timing gap (the file became visible later), not proof that no boot
+sink existed; session 13's raw records are now recovered. Pre-run
+`native-diag.log` was the unchanged 3,126 B SHA `5DE4F91A...F0CA2`.
+
+**Fresh `native-diag.log` (3,491 B, SHA-256
+`89D8656060D512DEE82CAE489FD4AAC5713F256C39F129A7E775219FA5769031`).**
+Header exact `SSSV-DIAG v1` / `BUILD=m04a-symfix-20261214` /
+`RUN=m04a-rompath-20261214-1727-1` /
+`PATH=/switch/sssvnx-game/native-diag.log`; 61 records `#0..#60` monotonic,
+final newline, no partial. Raw trace:
+
+```text
+SSSV-DIAG v1
+BUILD=m04a-symfix-20261214
+RUN=m04a-rompath-20261214-1727-1
+PATH=/switch/sssvnx-game/native-diag.log
+#0 PREMAIN value=0 extra=0 tick=193795819838
+#1 MAIN_ENTER value=0 extra=0 tick=193796214203
+#2 NOTE ARGV0=sdmc:/switch/sssvnx-game/sssvnx-native-symfix.nro tick=193796322106
+#3 RUN_STATE_RESET_ENTER value=0 extra=0 tick=193796419071
+#4 RUN_STATE_RESET_RETURN value=0 extra=0 tick=193796526395
+#5 NOTE RUN_ID=m04a-rompath-20261214-1727-1 tick=193796625684
+#6 NOTE ROM_PATH=sdmc:/switch/sssvnx-game/rom.z64 tick=193796724492
+#7 ROM_PATH_SET value=0 extra=0 tick=193796828193
+#8 GFX_JOB_INIT_ENTER value=0 extra=0 tick=193796930032
+#9 GFX_JOB_INIT_RETURN value=0 extra=0 tick=193797027341
+#10 PLATFORM_INIT_ENTER value=0 extra=0 tick=193797132499
+#11 AUTO_SLEEP_ENTER value=0 extra=0 tick=193797232897
+#12 AUTO_SLEEP_RETURN value=0 extra=0 tick=193797402678
+#13 SOCKET_INIT_ENTER value=0 extra=0 tick=193797503019
+#14 SOCKET_INIT_RETURN value=0 extra=0 tick=193797699342
+#15 NXLINK_CONNECT_ENTER value=0 extra=0 tick=193797807131
+#16 NXLINK_CONNECT_RETURN value=3 extra=0 tick=193798048434
+#17 PLATFORM_INIT_RETURN value=0 extra=0 tick=193798171138
+#18 NOTE APPLET_TYPE=0 tick=193798278353
+#19 NOTE OP_MODE=0 tick=193798376984
+#20 LUS_INIT_ENTER value=0 extra=0 tick=193798488858
+#21 LUS_CONTEXT_RETURN value=1 extra=0 tick=193798646996
+#22 LUS_LOG_ENTER value=0 extra=0 tick=193798746890
+#23 LUS_LOG_RETURN value=1 extra=0 tick=193799029411
+#24 LUS_CONFIG_ENTER value=0 extra=0 tick=193799136871
+#25 LUS_CONFIG_RETURN value=1 extra=0 tick=193799320712
+#26 LUS_CVARS_ENTER value=0 extra=0 tick=193799427162
+#27 LUS_CVARS_RETURN value=1 extra=0 tick=193799591013
+#28 LUS_CONTROLDECK_ENTER value=0 extra=0 tick=193799697203
+#29 LUS_CONTROLDECK_RETURN value=1 extra=0 tick=193799847720
+#30 LUS_RESOURCE_ENTER value=0 extra=0 tick=193799950773
+#31 LUS_RESOURCE_RETURN value=1 extra=0 tick=193800908411
+#32 LUS_CONSOLE_ENTER value=0 extra=0 tick=193801047961
+#33 LUS_CONSOLE_RETURN value=1 extra=0 tick=193801146597
+#34 LUS_WINDOW_ENTER value=0 extra=0 tick=193801253160
+#35 LUS_WINDOW_RETURN value=1 extra=0 tick=193803983686
+#36 LUS_AUDIO_ENTER value=0 extra=0 tick=193804094932
+#37 LUS_AUDIO_RETURN value=1 extra=0 tick=193804635398
+#38 LUS_EVENTS_ENTER value=0 extra=0 tick=193804751151
+#39 LUS_EVENTS_RETURN value=1 extra=0 tick=193804864475
+#40 LUS_INIT_RETURN value=0 extra=0 tick=193805064201
+#41 GAME_BOOT_ENTER value=0 extra=0 tick=193805187841
+#42 GAME_ROM_ENTER value=0 extra=0 tick=193805292038
+#43 GAME_ROM_RETURN value=0 extra=0 tick=193807589018
+#44 NOTE ROM_PROBLEM=ok tick=193807682895
+#45 GAME_ENTRY_ENTER value=0 extra=0 tick=193807769861
+#46 GAME_ENTRY_RETURN value=0 extra=0 tick=193814844327
+#47 GAME_BOOT_RETURN value=0 extra=0 tick=193814930499
+#48 FIRST_GAME_FRAME_ENTER value=0 extra=0 tick=193815023676
+#49 FIRST_GFX_PUMP_ENTER value=0 extra=0 tick=193815107134
+#50 FIRST_GFX_PUMP_RETURN value=0 extra=0 tick=193815233769
+#51 FIRST_GAME_FRAME_RETURN value=0 extra=0 tick=193815324584
+#52 PRECHECK value=0 extra=0 tick=194967054239
+#53 NOTE PRECHECK_REASON=no-game-frame tick=194967151295
+#54 SHUTDOWN_ENTER value=0 extra=0 tick=194967269950
+#55 LUS_SHUTDOWN_ENTER value=0 extra=0 tick=194967359662
+#56 LUS_SHUTDOWN_RETURN value=0 extra=0 tick=194969626041
+#57 SHUTDOWN_RETURN value=0 extra=0 tick=194969724449
+#58 NOTE VERDICT_NAME=FAIL tick=194969820276
+#59 NOTE FIRST_FAILURE=no-game-frame tick=194969910874
+#60 VERDICT value=0 extra=0 tick=194970004659
+```
+
+**Delayed `native-boot.log` (now captured).** Runner capture got HTTP 404,
+but a later read-only read under the lock succeeded: 2,737 B SHA
+`97FDD5D75AF3672A27A3D14685089E5CA63CD864ACD09C6A0BCAF5453512EA79`,
+`BUILD=m04a-symfix-20261214`, `RUN=m04a-rompath-20261214-1727-1`,
+`#0..#43` including `EARLY_FS_INIT_RETURN value=0`,
+`BOOT_SINK_OPEN_RETURN value=0`, `SD_MOUNT_RETURN value=0`,
+`DIAG_FILE_DELETE_RETURN value=0`, `DIAG_FILE_CREATE_RETURN value=0`,
+`DIAG_FILE_OPEN_RETURN value=0`, `DIAG_HEADER_WRITE_RETURN value=0
+extra=114`, `DIAG_FS_OPEN...`, `MAIN_ENTER`,
+`DIAG_FLUSH_RETURN value=0 extra=3491`. Saved to the run directory. Evidence
+classification: `native-boot.log` visibility lags the runner's immediate
+capture; both session 13 and session 14 traces are now recovered, and no
+strict claim that the boot sink failed to exist should have been made from the
+404 alone.
+
+**Live stdout and verdicts.** `SSSV_NATIVE_ROM loaded bytes=8388608
+name=Silicon Valley country=E crc=BFE23884/EF48EAAF`;
+`SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native:
+sdmc:/switch/sssvnx-game/rom.z64`; `SSSV_NATIVE_LIBULTRA osInitialize`;
+`SSSV_NATIVE_FATAL threadCreate id=1 rc=0xe001`;
+`SSSV_NATIVE_FATAL threadStart rc=0xe401`; `HOLD_START=...`; six progress
+lines (frames 997..4989, game_frames=0); zero graphics counters;
+`SSSV_NATIVE_GAME_REPORT failures=0 first=none dma=0 rom=0`;
+`SSSV_NATIVE_PRECHECK/VERDICT FAIL reason=no-game-frame frames_run=5986
+game_frames=0 dma=0 rom=0`; `RESULT: FAIL`;
+`SSSV_NATIVE_APP_EXIT status=clean`. Application exit confirmed; exact
+`APP_EXIT=clean` absent by design on FAIL path (host runner
+`app_exit_clean=false` wording remains a known classification caveat).
+`native-diag` PRECHECK `value=0` is `SSSV_RUN_FAIL`; `VERDICT` value=0 FAIL.
+
+**Root cause and correction.** `threadCreate id=1` failed because
+`map_priority(10)` returned `0x3E`, outside nx-hbloader's NPDM mask
+`0x1C..0x3B` (Atmosphere `CheckThreadPriority` => `InvalidPriority`; old map
+also collapsed idle 0 with priorities 8-10 to `0x3E`). Host TDD fix
+`7596bb3` RED (281/12) -> `797e2d5` GREEN (537/0): bounded non-truncating
+ROM path helper, shared default `sdmc:/switch/sssvnx-game/rom.z64`, invalid
+override fails closed `rom-path-invalid`, `sssv_map_n64_priority` maps
+0/8/9-10/20/255 to 0x3B/0x3A/0x39/0x38/0x1C, thread-create/start sticky
+failure cleanup. Candidate `out/native/build-m04a-rompath`
+(`m04a-rompath-20261214`, NRO `F83568B8...F41DF`, ELF `4CA4875A...66D338`,
+map `3B932E04...16BFED`, manifest `84E5FF64...B3A0`) built/audited PASS
+(16 suites 1,429/0, validator 21, HIL 71, self-check 31/31), NOT deployed.
+
+**Post-run.** No new crash/fatal (newest 2026-12-11T07:16:32Z); uptime
+10,026 -> 10,048 -> 10,143 -> 10,892 -> 10,908 s continuous (no restart); no
+close-app; device lock released; port 28771 free; `inputCleared=true`;
+`--no-restore`. Post-run screenshot succeeded
+(`post-run-174111-318818.jpg` 156,536 B SHA
+`FEC8B46DF89306F0FFD13523F87C409856133620017D7EA4F69DD414FD4C71D7`,
+1280x720, HOME menu visible with Sphaira selected; visual evidence only, not
+game content). Evidence directory
+`out/hil/runs/m04a-rompath-20261214-1727-1/` (result.json 4,228 B
+`0C9700BA...C689F5D5`; stdout 2,338 B `79B78295...B66B1E`; stderr 26 B
+`B2CF22C8...607BFC`; native-diag 3,491 B `89D86560...69031`; native-boot
+2,737 B `97FDD5D7...2EA79`; screenshot above). Next action: one bounded
+hardware run of `out/native/build-m04a-rompath/sssvnx-native.nro`.

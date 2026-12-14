@@ -692,3 +692,169 @@ action, recorded in `docs/PROGRESS.md`, is to verify the on-card metadata hash
 of the established ROM path read-only, then (if present/expected) run one
 bounded experiment of the unchanged artifact with `--rom=sdmc:/switch/sssvnx-game/rom.z64`;
 if open repeats, diagnose devoptab/mount/ROM presence before any source change.
+
+---
+
+## 12. Session 14 hardware validation and corrections (2026-12-14)
+
+**Outcome.** Session 14 executed the recorded single experiment on the
+unchanged reviewed symfix artifact
+(`out/native/build-m04a-symfix/sssvnx-native.nro`, build
+`m04a-symfix-20261214`, NRO
+`9B64D9F448C09709D863B7AF94AAB39C4D85959CC2B5918E077F179BDA0498BD`,
+ELF `58957823...16872`, map `32006653...3B5CE`, NACP `A319F8C6...B378`,
+manifest `959F4921...AEE53`, all re-hashed byte-identical; no rebuild), with
+only the effective ROM path and run ID changed. It hardware-confirmed the
+ROM-path discrepancy: the verified ROM at
+`/switch/sssvnx-game/rom.z64` loaded and validated under
+`--rom=sdmc:/switch/sssvnx-game/rom.z64`, and original game entry
+(`func_80125950`) was reached. `GAME_ROM_RETURN=0`, `ROM_PROBLEM=ok`,
+`GAME_ENTRY_ENTER`, `GAME_ENTRY_RETURN=0`, `GAME_BOOT_RETURN=0` (wrapper return markers are unconditional; actual original-code execution is proven by live `osInitialize` and the `init2`/`threadCreate id=1` failure inside the call); then
+`osInitialize` -> `init2` -> `osCreateThread(&gThread1, 1, ..., 10)` failed
+with `threadCreate id=1 rc=0xe001` (Kernel `InvalidPriority`) and
+`threadStart rc=0xe401` (`InvalidHandle`). No ROM header DMA, scheduler,
+controllers/EEPROM, overlay 1, graphics task, frame, title or gameplay ran;
+`game_frames=0`; verdict FAIL `no-game-frame`; app exit clean
+(`SSSV_NATIVE_APP_EXIT status=clean`). Host runner verdict FAIL (exact
+`APP_EXIT=clean` is PASS-only; `app_exit_clean=false` wording remains a known
+caveat). No restart; no close-app; no ROM/save transfer.
+
+**Metadata verification (read-only, under device lock,
+2026-12-14T17:26:34Z).** Local verified US 1.0 ROM
+`rom/SpaceStation Silicon Valley (USA).z64`: 8,388,608 B, XXH3-64
+`912a068aadb0d0c5`, SHA-256
+`B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473`.
+HIL metadata endpoint `GET /files/hash?path=/switch/sssvnx-game/rom.z64`
+returned `hash=b125bf0d761547ba878e44ef83f9e1ec3f400da7c46cf9a404b6caee6f9ba473`,
+`size=8388608`; identity match. The HTTP endpoint ignores `expected` and
+returns `hash` rather than `sha256`; comparison was performed locally;
+no ROM bytes were transferred. `/files/hash` hashes locally on-console and
+returns metadata only; content read of `.z64` remains denied. Raw response and
+later recheck are archived in `out/hil/evidence/session14-preflight/rom-hash.json`;
+post-run status snapshot in the run directory `post-run-status.json` (17:54:39Z,
+uptime 11,720 s); pinned nx-hbloader `hbl.json` excerpt in
+`out/hil/evidence/session14-preflight/nx-hbloader-82b95122-hbl.json` (SHA-256
+`1EFEF8ED...4EBA`).
+
+**Non-restarting preflight and D-79 audit.** Local CLI used (not a stale MCP
+process). `auth-check` 401/200, version 1.6.0; FW 22.5.0, Atmosphère 1.12.2,
+battery 76 % not charging, controller unattached, port 28771 free, device lock
+absent; `ready --no-reboot --timeout 180` returned in 69 ms `ok=true`,
+`ready=true`, `canTransfer=true`, `state=netloader-ready`,
+`restartAuthorized=false`, no input/navigation, uptime 10,048 s. Security
+reviewer independently verified before the run: `ready` always
+`allow_reboot=False`, automatic recovery/restore fail closed, unreadable/
+unknown frames never restart, manual restart requires `--confirm
+--owner-authorized`, `--no-restore` skips restore while still capturing
+diagnostics and clearing input, `close-app` is non-restarting, and
+`hash_file` must be called under an explicit lock (no CLI subcommand; Python
+client only). All followed. Uptime continuous 10,026 -> 10,048 -> 10,143 ->
+10,892 -> 10,908 s; no restart. Residual limitations: declarative
+`owner_authorized`; direct REST outside adapter possible with bearer token;
+on-card app own SD access outside HIL path policy.
+
+**Pre-run and delayed boot log.** `native-diag.log` baseline 3,126 B SHA
+`5DE4F91A...F0CA2`. `native-boot.log` was now readable pre-run with the
+session-13 trace: 2,740 B SHA
+`4EF3F11B287202E71F36CBE76519AA5158EBBC1C528F80BEB60CC19D471E4301`, 44
+records `#0..#43`, including `SD_MOUNT_RETURN value=0`,
+`BOOT_SINK_OPEN_RETURN value=0`, `DIAG_FLUSH_RETURN value=0 extra=3126`;
+preserved under `out/hil/evidence/session14-preflight/`. This corrects
+session 13's 404-only conclusion: the file appeared after that session's
+capture. Session 14's own `native-boot.log` also returned 404 in immediate
+runner capture and later read successfully under lock: 2,737 B SHA
+`97FDD5D75AF3672A27A3D14685089E5CA63CD864ACD09C6A0BCAF5453512EA79`,
+header `BUILD=m04a-symfix-20261214` / `RUN=m04a-rompath-20261214-1727-1`,
+`#0..#43`, including `SD_MOUNT_RETURN value=0`, `DIAG_FILE_DELETE_RETURN
+value=0`, `DIAG_FLUSH_RETURN value=0 extra=3491`; saved in the run directory.
+Thus `sdmc:` mount failure is ruled out; this matches libnx v4.12.0
+`fsdevMountSdmc` returning 0 and LUS `InitLogging` requiring a successful
+`fopen("./logs/SSSV native.log")`.
+
+**Hardware run details.** Run `m04a-rompath-20261214-1727-1`
+(17:26:57Z-17:28:03Z), remote
+`/switch/sssvnx-game/sssvnx-native-symfix.nro`, on-card SHA matched local,
+effective args `--seconds=60 --stall-seconds=30
+--rom=sdmc:/switch/sssvnx-game/rom.z64
+--run-id=m04a-rompath-20261214-1727-1` (runner appended run ID once), host
+timeout 90 s, `--no-restore`, no input plan, no ROM/save transfer. nxlink
+exit 0, 65,109.54 ms, `timedOut=false`, `processLeaked=false`,
+`inputCleared=true`; stderr `socket error 0x0 on poll`. Live markers include
+`SSSV_NATIVE_LIMITS rom=sdmc:/switch/sssvnx-game/rom.z64`, `SSSV_NATIVE_ROM
+loaded bytes=8388608 name=Silicon Valley country=E
+crc=BFE23884/EF48EAAF`, `SSSV_NATIVE_GAME boot=func_80125950
+entrypoint=native: sdmc:/switch/sssvnx-game/rom.z64`,
+`SSSV_NATIVE_LIBULTRA osInitialize`, `SSSV_NATIVE_FATAL threadCreate id=1
+rc=0xe001`, `SSSV_NATIVE_FATAL threadStart rc=0xe401`, progress lines
+frames 997..4989 game_frames=0, zero graphics counters, report failures=0
+first=none dma=0 rom=0, verdict FAIL `no-game-frame` frames_run=5986
+game_frames=0, `SSSV_NATIVE_APP_EXIT status=clean`. Fresh `native-diag.log`
+3,491 B SHA
+`89D8656060D512DEE82CAE489FD4AAC5713F256C39F129A7E775219FA5769031`,
+61 valid records `#0..#60`: `GAME_ROM_RETURN value=0`, `ROM_PROBLEM=ok`,
+`GAME_ENTRY_ENTER`, `GAME_ENTRY_RETURN=0`, `GAME_BOOT_RETURN=0`,
+`FIRST_GAME_FRAME_ENTER`/`FIRST_GFX_PUMP_ENTER`/`RETURN=0`/`FIRST_GAME_FRAME_RETURN=0`,
+then `PRECHECK value=0` reason `no-game-frame`, LUS shutdown 0,
+`VERDICT value=0` FAIL. Full trace in
+[`startup-diagnostics.md`](startup-diagnostics.md) §17.
+
+**Root cause and focused corrections (TDD `7596bb3` -> `797e2d5`).**
+`0xe001` is `MAKERESULT(1, 112 InvalidPriority)`; `0xe401` is
+`InvalidHandle(114)` because the failed create left no valid handle. Old
+`map_priority` mapped N64 priorities 0..12 including the game's 8/9/10 to
+`0x3E`. Atmosphere `CreateThread` checks
+`process.CheckThreadPriority(priority)` and rejects priorities outside the
+process mask; nx-hbloader `v2.4.5` `hbl.json` gives
+`main_thread_priority=44 (0x2C)`, `highest_thread_priority=59 (0x3B)`,
+`lowest_thread_priority=28 (0x1C)` -> allowed mask `0x1C..0x3B`. Fixed with
+`sssv_map_n64_priority` in `native_policy.c`: 0 -> 0x3B (lowest), 8 -> 0x3A,
+9/10 -> 0x39, 20 -> 0x38, 255 -> 0x1C (highest). Also implemented shared
+authoritative ROM default `sdmc:/switch/sssvnx-game/rom.z64` in
+`sssvnx_rom.h`/`native_main.cpp`/`rom_loader.c`, non-truncating
+`sssv_copy_bounded_path` with NULL/empty/overlong rejection and fail-closed
+`rom-path-invalid` override handling, effective-path logging, and sticky
+thread-create/thread-start failure cleanup. `options.asset_dir` has no code
+consumer beyond `SSSV_NATIVE_LIMITS`; actual assets are compiled/ROM-backed;
+no asset-path correction made. New host test
+`native_policy_test` RED 281 checks/12 failures -> GREEN 537/0; full host
+16 suites 1,429/0, validator 21, HIL 71, self-check 31/31.
+
+**New reviewed candidate (NOT deployed).**
+`out/native/build-m04a-rompath` (build `m04a-rompath-20261214`, base
+`c39de915`, commits `7596bb3`+`797e2d5`, same flags, overlay2 OFF):
+NRO `F83568B872F28CEC3AA6648A21AC8554D2157068066F25EBB4E6030AFBEF41DF`
+12,337,208 B; ELF
+`4CA4875A781EC02C8725D2DD06EF6AB1AAA7274BA3570D2D47C6E58A9A66D338`
+26,992,264 B; map
+`3B932E04EA73C872A4DBB5E198C996E63FEA63060EA9CEAA3E3E5ED76416BFED`
+14,744,597 B; NACP `A319F8C6...B378` 16,384 B; manifest
+`84E5FF64156F2673EBD2D4FC29E130215C89422403B36E987A82BAA59134B3A0`
+5,171 B. `audit_artifact.py --profile full-native --expect-build-id
+m04a-rompath-20261214` PASS errors=0; `audit_link.py --phase native` PASS
+bytes=14579825; `nm -u` 0; ELF has new default string, no old
+`sdmc:/switch/sssv/rom.z64` literal, asset literal present; disassembly
+verifies priority formula. Candidate audit: **NOT PERFORMED on hardware.**
+
+**Post-run.** No new crash/fatal (newest 2026-12-11T07:16:32Z); device lock
+released; port 28771 free; no nxlink process; input cleared; no close-app;
+`--no-restore` (netloader not restored). One read-only post-run screenshot
+succeeded: 156,536 B SHA
+`FEC8B46DF89306F0FFD13523F87C409856133620017D7EA4F69DD414FD4C71D7`,
+1280x720, HOME menu with Sphaira tile selected (not game content). Raw run
+evidence `out/hil/runs/m04a-rompath-20261214-1727-1/`: `result.json` 4,228 B
+SHA `0C9700BA...C689F5D5`; `nxlink.stdout.log` 2,338 B
+`79B78295...B66B1E`; `nxlink.stderr.log` 26 B `B2CF22C8...607BFC`;
+`native-diag.log` 3,491 B `89D86560...69031`; `native-boot.log` 2,737 B
+`97FDD5D7...2EA79`; post-run screenshot.
+
+**Independent review and next action.** ECC planner, explorer, architect,
+security-reviewer, cpp-reviewer, deep-research and fresh-context
+code-reviewer findings are recorded in
+`out/handoffs/session-14-supervisor-handoff.txt`. One next action: one bounded
+hardware experiment of the new candidate `out/native/build-m04a-rompath`
+(`F83568B8...F41DF`, build `m04a-rompath-20261214`, no `--rom` override,
+`--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`) after
+non-restarting readiness; expect ROM load/game entry + thread1/6/7/9 creation,
+header DMA, scheduler, controller/EEPROM, overlay 1, then first graphics
+task/frame or next exact blocker. Never restart without fresh explicit owner
+instruction.

@@ -87,7 +87,7 @@ class LusStageTests(unittest.TestCase):
     def test_patch_includes_comdat_group_signatures_in_uam_rename(self):
         added = self._added_lines(PATCH.read_text(encoding="utf-8"))
         self.assertIn("nm --defined-only ${CMAKE_BINARY_DIR}/uam/uam_all.o", added)
-        self.assertIn('$2 == "n"', added)
+        self.assertIn(r'$2 == \"n\"', added)
         self.assertIn("grep -v '^_ZN3uam'", added)
         self.assertNotIn("nm --defined-only -g", added)
 

@@ -31,8 +31,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-PATCH_TARGETS = ("src/fast/backends/gfx_deko3d.cpp",)
+PATCH_TARGETS = (
+    "cmake/dependencies/switch.cmake",
+    "src/fast/backends/gfx_deko3d.cpp",
+)
 FWD_MARKERS = {
+    "cmake/dependencies/switch.cmake": (
+        "nm --defined-only ${CMAKE_BINARY_DIR}/uam/uam_all.o",
+        r'$2 == \"n\"',
+        "grep -v '^_ZN3uam'",
+        "--redefine-syms=${CMAKE_BINARY_DIR}/uam/uam_rename.txt",
+    ),
     "src/fast/backends/gfx_deko3d.cpp": (
         "SSSV_NATIVE_SHADER_TRACE",
         "worker_create_result",
@@ -66,6 +75,16 @@ def sha256_file(path: str | os.PathLike[str]) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def validate_stage_dir(stage: str) -> str:
+    """Refuse destructive staging paths outside this repository's out/ tree."""
+    repo_root = Path(__file__).resolve().parents[3]
+    out_root = (repo_root / "out").resolve()
+    resolved = Path(stage).resolve()
+    if resolved == out_root or not resolved.is_relative_to(out_root):
+        raise StageError(f"stage directory must be a child of {out_root}: {resolved}")
+    return str(resolved)
 
 
 def verify_patch_bytes(data: bytes, expected_sha256: str) -> str:
@@ -211,7 +230,7 @@ def main(argv: list[str]) -> int:
     try:
         git_exe = os.path.abspath(args.git)
         lus_src = os.path.abspath(args.lus)
-        stage = os.path.abspath(args.stage)
+        stage = validate_stage_dir(args.stage)
         src = os.path.join(stage, "libultraship-src")
         patch_copy = os.path.join(stage, "patch", "lus-native-shader-trace.patch")
         manifest_path = os.path.join(stage, "manifest.json")

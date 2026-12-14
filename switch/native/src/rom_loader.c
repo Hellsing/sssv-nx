@@ -42,7 +42,14 @@ static char g_rom_problem[160] = "not loaded";
 static int fail(const char* reason) {
     ++g_rom_failures;
     snprintf(g_rom_problem, sizeof(g_rom_problem), "%s", reason);
-    printf("SSSV_NATIVE_ROM_REJECT reason=%s path=%s\n", reason, g_rom_path);
+    char safe_path[SSSVNX_ROM_PATH_MAX];
+    size_t n = 0;
+    for (size_t i = 0; g_rom_path[i] != '\0' && n + 1 < sizeof(safe_path); ++i) {
+        const unsigned char c = (unsigned char)g_rom_path[i];
+        safe_path[n++] = (c >= 0x20 && c <= 0x7E) ? (char)c : '_';
+    }
+    safe_path[n] = '\0';
+    printf("SSSV_NATIVE_ROM_REJECT reason=%s path=%s\n", reason, safe_path);
     fflush(stdout);
     char sticky[160];
     snprintf(sticky, sizeof(sticky), "rom-%s", reason);

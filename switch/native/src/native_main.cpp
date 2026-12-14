@@ -19,6 +19,7 @@
 #include "run_state.h"
 #include "run_verdict.h"
 #include "sssvnx_rom.h"
+#include "startup_diag.h"
 
 #ifndef SSSVNX_BUILD_ID
 #define SSSVNX_BUILD_ID "m04a-native-bringup"
@@ -55,10 +56,30 @@ int64_t SecondsSince(Clock::time_point start) {
     return std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - start).count();
 }
 
+void UpdateDiagFacts(SssvRunFacts& facts) {
+    facts.diag_failed = sssv_diag_unavailable() ? 1 : 0;
+    facts.diag_reason = sssv_diag_status_reason();
+    facts.diag_first = sssv_run_state_diag_first();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    sssv_diag_record(SSSV_DIAG_MAIN_ENTER, 0, 0);
+    /* A diagnostic failure in userAppInit happened before main and before any
+       runtime failure. Capture it before run_state_reset clears the ordering
+       marker, then re-mark it after reset. */
+    const int diag_unavailable_at_main = sssv_diag_unavailable();
+    if (argc > 0 && argv != NULL && argv[0] != NULL) {
+        sssv_diag_note("ARGV0", argv[0]);
+    }
+
+    sssv_diag_record(SSSV_DIAG_RUN_STATE_RESET_ENTER, 0, 0);
     sssv_run_state_reset();
+    if (diag_unavailable_at_main) {
+        sssv_run_state_mark_diag_failure();
+    }
+    sssv_diag_record(SSSV_DIAG_RUN_STATE_RESET_RETURN, 0, 0);
 
     SssvNativeBootOptions options;
     memset(&options, 0, sizeof(options));
@@ -82,8 +103,6 @@ int main(int argc, char** argv) {
             options.rom_path = argv[i] + 6;
         } else if (strncmp(argv[i], "--assets=", 9) == 0) {
             options.asset_dir = argv[i] + 9;
-        } else if (strncmp(argv[i], "--run-id=", 9) == 0) {
-            run_id = argv[i] + 9;
         } else if (strcmp(argv[i], "--platform-checkpoint") == 0) {
             /* Explicit opt-in: the image has no game linked, so a PASS only
                means the platform booted. Production runs must not set this. */
@@ -93,18 +112,38 @@ int main(int argc, char** argv) {
     if (stall_seconds < 2) {
         stall_seconds = 2;
     }
+    /* Parse and validate the run ID exactly as userAppInit does, so the header,
+       durable note, RUN_ID marker and HOLD_START always agree. */
+    char parsed_run_id[65];
+    if (sssv_diag_parse_run_id(argc, argv, parsed_run_id, sizeof(parsed_run_id)) != 0) {
+        run_id = parsed_run_id;
+    }
+    sssv_diag_note("RUN_ID", run_id[0] != '\0' ? run_id : "unset");
 
     sssv_native_rom_set_path(options.rom_path);
+    sssv_diag_note("ROM_PATH", options.rom_path);
+    sssv_diag_record(SSSV_DIAG_ROM_PATH_SET, 0, 0);
+    sssv_diag_record(SSSV_DIAG_GFX_JOB_INIT_ENTER, 0, 0);
     sssv_native_gfx_job_init();
+    sssv_diag_record(SSSV_DIAG_GFX_JOB_INIT_RETURN, 0, 0);
 
     /* Logging (socket + nxlink) has exactly one owner: platform_init. */
     if (sssv_native_platform_init(&options) != 0) {
         sssv_run_state_fail("platform-init");
         printf("SSSV_NATIVE_RESULT FAIL\n");
         printf("RESULT: FAIL\n");
+        printf("SSSV_NATIVE_FIRST_FAILURE platform-init\n");
         fflush(stdout);
+        sssv_diag_record(SSSV_DIAG_SHUTDOWN_ENTER, 0, 0);
+        sssv_diag_record(SSSV_DIAG_SHUTDOWN_RETURN, 0, 0);
+        sssv_diag_record(SSSV_DIAG_VERDICT, SSSV_RUN_FAIL, 0);
+        sssv_diag_note("VERDICT_NAME", "FAIL");
+        sssv_diag_note("FIRST_FAILURE", "platform-init");
+        sssv_diag_shutdown();
         return 1;
     }
+    sssv_diag_note_int("APPLET_TYPE", (int64_t)appletGetAppletType());
+    sssv_diag_note_int("OP_MODE", (int64_t)appletGetOperationMode());
     if (run_id[0] != '\0') {
         printf("RUN_ID=%s\n", run_id);
         fflush(stdout);
@@ -133,7 +172,10 @@ int main(int argc, char** argv) {
     facts.boot_ok = 1;
 
     if (!sssv_run_state_failed() && has_game) {
-        if (sssv_native_game_boot() != 0) {
+        sssv_diag_record(SSSV_DIAG_GAME_BOOT_ENTER, 0, 0);
+        const int boot_rc = sssv_native_game_boot();
+        sssv_diag_record(SSSV_DIAG_GAME_BOOT_RETURN, boot_rc, 0);
+        if (boot_rc != 0) {
             facts.boot_ok = 0;
             sssv_run_state_fail("game-boot");
         } else if (run_id[0] != '\0') {
@@ -151,8 +193,19 @@ int main(int argc, char** argv) {
 
     if (facts.boot_ok && has_game && !sssv_run_state_failed() &&
         sssv_native_game_run_frame != NULL) {
+        bool first_frame_entered = false;
+        bool first_frame_returned = false;
         while (Clock::now() < deadline) {
-            if (sssv_native_game_run_frame() != 0) {
+            if (!first_frame_entered) {
+                first_frame_entered = true;
+                sssv_diag_record(SSSV_DIAG_FIRST_GAME_FRAME_ENTER, 0, 0);
+            }
+            const int frame_rc = sssv_native_game_run_frame();
+            if (!first_frame_returned) {
+                first_frame_returned = true;
+                sssv_diag_record(SSSV_DIAG_FIRST_GAME_FRAME_RETURN, frame_rc, 0);
+            }
+            if (frame_rc != 0) {
                 run_frame_failure = 1;
                 sssv_run_state_fail("game-run-frame");
                 break;
@@ -197,6 +250,7 @@ int main(int argc, char** argv) {
     sssv_run_state_reason(reason, sizeof(reason));
     facts.failure_active = sssv_run_state_failed();
     facts.failure_reason = reason;
+    UpdateDiagFacts(facts);
 
     if (has_game && sssv_native_game_report != NULL) {
         sssv_native_game_report();
@@ -211,8 +265,11 @@ int main(int argc, char** argv) {
         facts.failure_active = 1;
         sssv_run_state_reason(reason, sizeof(reason));
     }
+    UpdateDiagFacts(facts);
 
     const SssvRunVerdict precheck = sssv_run_verdict(&facts, reason, sizeof(reason));
+    sssv_diag_record(SSSV_DIAG_PRECHECK, (int64_t)precheck, 0);
+    sssv_diag_note("PRECHECK_REASON", reason);
     printf("SSSV_NATIVE_PRECHECK %s reason=%s frames_run=%d game_frames=%d dma=%u rom=%u\n",
            sssv_run_verdict_name(precheck), reason, facts.frames_run, facts.game_frames,
            (unsigned)sssv_native_dma_failures(), (unsigned)sssv_native_rom_failures());
@@ -220,6 +277,7 @@ int main(int argc, char** argv) {
     /* Stop producers before destroying the renderer. The worker can only be
        waiting on the hand-off, so abort that job first. A shutdown failure is
        recorded in the same first-failure record and changes the final verdict. */
+    sssv_diag_record(SSSV_DIAG_SHUTDOWN_ENTER, 0, 0);
     sssv_native_gfx_job_abort();
     sssv_native_scheduler_shutdown();
     sssv_native_threads_shutdown();
@@ -230,8 +288,25 @@ int main(int argc, char** argv) {
     facts.failure_active = sssv_run_state_failed();
     sssv_run_state_reason(reason, sizeof(reason));
     facts.failure_reason = reason;
-    const SssvRunVerdict verdict = sssv_run_verdict(&facts, reason, sizeof(reason));
+    UpdateDiagFacts(facts);
+    SssvRunVerdict verdict = sssv_run_verdict(&facts, reason, sizeof(reason));
     const char* verdict_name = sssv_run_verdict_name(verdict);
+
+    /* All fallible diagnostic writes happen here, before any RESULT line is
+       printed. Re-sample the diagnostic state after each group so a write/limit
+       failure can only turn the result into FAIL, never a false PASS. No
+       diagnostic write is performed after the final verdict record below. */
+    sssv_diag_record(SSSV_DIAG_SHUTDOWN_RETURN, 0, 0);
+    sssv_diag_note("VERDICT_NAME", verdict_name);
+    sssv_diag_note("FIRST_FAILURE", reason);
+    UpdateDiagFacts(facts);
+    verdict = sssv_run_verdict(&facts, reason, sizeof(reason));
+    verdict_name = sssv_run_verdict_name(verdict);
+
+    sssv_diag_record(SSSV_DIAG_VERDICT, (int64_t)verdict, 0);
+    UpdateDiagFacts(facts);
+    verdict = sssv_run_verdict(&facts, reason, sizeof(reason));
+    verdict_name = sssv_run_verdict_name(verdict);
 
     printf("SSSV_NATIVE_VERDICT %s reason=%s frames_run=%d game_frames=%d dma=%u rom=%u\n",
            verdict_name, reason, facts.frames_run, facts.game_frames,
@@ -247,7 +322,10 @@ int main(int argc, char** argv) {
         printf("APP_EXIT=clean\n");
     }
     fflush(stdout);
+    /* Platform teardown performs no diagnostic writes, so it cannot invalidate
+       the already-final verdict. */
     sssv_native_platform_shutdown();
+    sssv_diag_shutdown();
 
     if (verdict == SSSV_RUN_FAIL) {
         return 1;

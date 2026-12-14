@@ -66,7 +66,7 @@ static const char* const kCheckpointNames[SSSV_DIAG_COUNT] = {
     "FIRST_GFX_PUMP_RETURN",
     "FIRST_GAME_FRAME_RETURN",
     "FIRST_GFX_JOB_DEQUEUED",
-    "FIRST_GRAPHICS_SUBMISSION",
+    "FIRST_GRAPHICS_DRAW_ENTER",
     "FIRST_GRAPHICS_REJECT",
     "FIRST_GRAPHICS_DRAW_FAILED",
     "FIRST_GRAPHICS_PRESENT",
@@ -75,8 +75,6 @@ static const char* const kCheckpointNames[SSSV_DIAG_COUNT] = {
     "LUS_SHUTDOWN_ENTER",
     "LUS_SHUTDOWN_RETURN",
     "VERDICT",
-    "PLATFORM_SHUTDOWN_ENTER",
-    "PLATFORM_SHUTDOWN_RETURN",
     "SHUTDOWN_RETURN",
 };
 
@@ -90,6 +88,7 @@ static const char* g_failure_reason = "none";
 static uint32_t g_seq;
 static uint32_t g_records;
 static size_t g_bytes;
+static void (*g_failure_hook)(const char* reason);
 
 typedef struct Buf {
     char data[SSSV_DIAG_LINE_MAX];
@@ -178,7 +177,8 @@ static void append_bounded(char* dst, size_t capacity, size_t* pos, const char* 
     dst[*pos] = '\0';
 }
 
-/* Keep only printable non-space ASCII, replacing anything else with '_'. */
+/* Keep only printable non-space ASCII, replacing anything else (including
+   '=' and newlines) with '_'. */
 static void sanitize_into(char* out, size_t capacity, const char* in, size_t max_len) {
     if (out == NULL || capacity == 0u) {
         return;
@@ -190,7 +190,7 @@ static void sanitize_into(char* out, size_t capacity, const char* in, size_t max
     if (in != NULL) {
         for (size_t i = 0; in[i] != '\0' && n < max_len; ++i) {
             const unsigned char c = (unsigned char)in[i];
-            out[n++] = (c >= 0x21u && c <= 0x7Eu) ? (char)c : '_';
+            out[n++] = (c >= 0x21u && c <= 0x7Eu && c != '=') ? (char)c : '_';
         }
     }
     out[n] = '\0';
@@ -203,6 +203,9 @@ static void set_failure(int code, const char* reason) {
     if (!g_failed) {
         g_failed = 1;
         g_failure_reason = reason;
+        if (g_failure_hook != NULL) {
+            g_failure_hook(reason);
+        }
     }
 }
 
@@ -238,6 +241,8 @@ int sssv_diag_init(const SssvDiagSink* sink, const SssvDiagInfo* info) {
     }
     if (sink == NULL || sink->open == NULL || sink->write == NULL ||
         info == NULL || info->path == NULL || info->path[0] == '\0') {
+        g_attempted = 1;
+        set_failure(SSSV_DIAG_ERR_INVALID, "diag-invalid-config");
         return SSSV_DIAG_ERR_INVALID;
     }
 
@@ -253,9 +258,8 @@ int sssv_diag_init(const SssvDiagSink* sink, const SssvDiagInfo* info) {
     g_bytes = 0;
 
     if (sink->open(sink->user, info->path, 1) != 0) {
-        g_failed = 1;
-        g_failure_reason = "diag-open-failed";
         g_init_error = SSSV_DIAG_ERR_OPEN;
+        set_failure(SSSV_DIAG_ERR_OPEN, "diag-open-failed");
         return SSSV_DIAG_ERR_OPEN;
     }
     g_open_ok = 1;
@@ -318,8 +322,23 @@ int sssv_diag_failed(void) {
     return g_failed;
 }
 
+int sssv_diag_unavailable(void) {
+    return (!g_initialized || g_failed) ? 1 : 0;
+}
+
 const char* sssv_diag_failure_reason(void) {
     return g_failure_reason != NULL ? g_failure_reason : "none";
+}
+
+const char* sssv_diag_status_reason(void) {
+    if (g_failed) {
+        return sssv_diag_failure_reason();
+    }
+    return g_initialized ? "ok" : "diag-uninitialized";
+}
+
+void sssv_diag_set_failure_hook(void (*hook)(const char* reason)) {
+    g_failure_hook = hook;
 }
 
 void sssv_diag_record(SssvDiagCheckpoint point, int64_t value, int64_t extra) {
@@ -441,6 +460,10 @@ void sssv_diag_note_int(const char* key, int64_t value) {
     }
 }
 
+int sssv_diag_run_id_valid(const char* run_id) {
+    return valid_run_id(run_id);
+}
+
 int sssv_diag_parse_run_id(int argc, char** argv, char* out, size_t capacity) {
     if (argc <= 0 || argv == NULL || out == NULL || capacity == 0u) {
         return 0;
@@ -460,7 +483,7 @@ int sssv_diag_parse_run_id(int argc, char** argv, char* out, size_t capacity) {
             continue;
         }
         const char* value = arg + j;
-        if (!valid_run_id(value)) {
+        if (!sssv_diag_run_id_valid(value)) {
             out[0] = '\0';
             return 0;
         }

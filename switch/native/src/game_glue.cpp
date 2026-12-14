@@ -25,6 +25,7 @@
 #include "platform.h"
 #include "run_state.h"
 #include "sssvnx_rom.h"
+#include "startup_diag.h"
 
 extern "C" {
 /* main_1050.c */
@@ -58,16 +59,24 @@ extern "C" int sssv_native_game_boot(void) {
     sssvnx_gfx_register_be_range(gfxanim, sizeof(gfxanim));
     sssvnx_gfx_register_be_range(gfxspecific, sizeof(gfxspecific));
 
-    if (sssv_native_rom_load() != 0) {
+    sssv_diag_record(SSSV_DIAG_GAME_ROM_ENTER, 0, 0);
+    const int rom_rc = sssv_native_rom_load();
+    sssv_diag_record(SSSV_DIAG_GAME_ROM_RETURN, rom_rc,
+                     (int64_t)sssv_native_rom_failures());
+    if (rom_rc != 0) {
         /* Without the verified cartridge image no segment can be read; fail
            closed with the exact reason instead of booting on zero bytes. */
+        sssv_diag_note("ROM_PROBLEM", sssv_native_rom_problem());
         sssv_native_platform_log("SSSV_NATIVE_GAME boot=rom-rejected", sssv_native_rom_problem());
         sssv_run_state_fail("game-boot-rom-rejected");
         return 1;
     }
+    sssv_diag_note("ROM_PROBLEM", "ok");
     sssv_native_platform_log("SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native",
                             sssv_native_rom_path());
+    sssv_diag_record(SSSV_DIAG_GAME_ENTRY_ENTER, 0, 0);
     func_80125950(0);
+    sssv_diag_record(SSSV_DIAG_GAME_ENTRY_RETURN, 0, 0);
     return 0;
 }
 
@@ -76,7 +85,15 @@ extern "C" int sssv_native_game_boot(void) {
    worker publishes. A short timeout keeps the loop responsive without busy
    waiting. */
 extern "C" int sssv_native_game_run_frame(void) {
-    (void)sssv_native_gfx_pump(2000000ULL); /* 2 ms */
+    static int s_first_pump = 1;
+    if (s_first_pump) {
+        s_first_pump = 0;
+        sssv_diag_record(SSSV_DIAG_FIRST_GFX_PUMP_ENTER, 0, 0);
+        const int pump_rc = sssv_native_gfx_pump(2000000ULL); /* 2 ms */
+        sssv_diag_record(SSSV_DIAG_FIRST_GFX_PUMP_RETURN, pump_rc, 0);
+    } else {
+        (void)sssv_native_gfx_pump(2000000ULL); /* 2 ms */
+    }
     if (sssv_native_gfx_failed()) {
         printf("SSSV_NATIVE_GAME failure reason=%s\n", sssv_native_gfx_failure_reason());
         fflush(stdout);

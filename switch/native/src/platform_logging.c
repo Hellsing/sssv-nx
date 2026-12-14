@@ -23,13 +23,13 @@ int sssv_platform_log_init(SssvPlatformLog* log, const SssvPlatformLogOps* ops, 
     if (log == NULL) {
         return -1;
     }
-    if (ops == NULL || ops->set_auto_sleep == NULL || ops->socket_init == NULL ||
-        ops->nxlink_connect == NULL || ops->close_fd == NULL || ops->socket_exit == NULL) {
-        clear_state(log);
-        return -1;
-    }
+    /* A live state must never be wiped by a malformed repeat call. */
     if (log->initialized) {
         return 0;
+    }
+    if (ops == NULL || ops->set_auto_sleep == NULL || ops->socket_init == NULL ||
+        ops->nxlink_connect == NULL || ops->close_fd == NULL || ops->socket_exit == NULL) {
+        return -1;
     }
 
     clear_state(log);
@@ -54,10 +54,13 @@ int sssv_platform_log_init(SssvPlatformLog* log, const SssvPlatformLogOps* ops, 
         int32_t err = 0;
         sssv_diag_record(SSSV_DIAG_NXLINK_CONNECT_ENTER, 0, 0);
         const int32_t fd = ops->nxlink_connect(user, &err);
+        /* libnx's nonblocking connect normally leaves EINPROGRESS in errno on
+           success; only a negative return carries a meaningful error value. */
+        const int32_t recorded_err = fd >= 0 ? 0 : err;
         log->nxlink_attempted = 1;
         log->nxlink_rc = fd;
-        log->nxlink_errno = err;
-        sssv_diag_record(SSSV_DIAG_NXLINK_CONNECT_RETURN, (int64_t)fd, (int64_t)err);
+        log->nxlink_errno = recorded_err;
+        sssv_diag_record(SSSV_DIAG_NXLINK_CONNECT_RETURN, (int64_t)fd, (int64_t)recorded_err);
         if (fd >= 0) {
             log->nxlink_owned = 1;
             log->nxlink_fd = fd;
@@ -83,17 +86,17 @@ void sssv_platform_log_shutdown(SssvPlatformLog* log) {
         return;
     }
     const SssvPlatformLogOps* ops = log->ops;
-    const int32_t fd = log->nxlink_fd;
-    while (log->nxlink_owned) {
+    if (log->nxlink_owned) {
+        const int32_t fd = log->nxlink_fd;
         log->nxlink_owned = 0;
         log->nxlink_fd = -1;
         ops->close_fd(log->user, fd);
     }
-    while (log->socket_owned) {
+    if (log->socket_owned) {
         log->socket_owned = 0;
         ops->socket_exit(log->user);
     }
-    while (log->auto_sleep_owned) {
+    if (log->auto_sleep_owned) {
         log->auto_sleep_owned = 0;
         (void)ops->set_auto_sleep(log->user, 0);
     }
@@ -105,7 +108,7 @@ const char* sssv_platform_log_status(const SssvPlatformLog* log) {
         return "uninitialized";
     }
     if (!log->nxlink_attempted) {
-        return log->socket_rc == 0u ? "uninitialized" : "socket-init-failed";
+        return "socket-init-failed";
     }
     if (log->nxlink_owned || log->nxlink_rc >= 0) {
         return "connected";

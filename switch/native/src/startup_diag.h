@@ -68,7 +68,7 @@ typedef enum SssvDiagCheckpoint {
     SSSV_DIAG_FIRST_GFX_PUMP_RETURN,
     SSSV_DIAG_FIRST_GAME_FRAME_RETURN,
     SSSV_DIAG_FIRST_GFX_JOB_DEQUEUED,
-    SSSV_DIAG_FIRST_GRAPHICS_SUBMISSION,
+    SSSV_DIAG_FIRST_GRAPHICS_DRAW_ENTER,
     SSSV_DIAG_FIRST_GRAPHICS_REJECT,
     SSSV_DIAG_FIRST_GRAPHICS_DRAW_FAILED,
     SSSV_DIAG_FIRST_GRAPHICS_PRESENT,
@@ -77,8 +77,6 @@ typedef enum SssvDiagCheckpoint {
     SSSV_DIAG_LUS_SHUTDOWN_ENTER,
     SSSV_DIAG_LUS_SHUTDOWN_RETURN,
     SSSV_DIAG_VERDICT,
-    SSSV_DIAG_PLATFORM_SHUTDOWN_ENTER,
-    SSSV_DIAG_PLATFORM_SHUTDOWN_RETURN,
     SSSV_DIAG_SHUTDOWN_RETURN,
     SSSV_DIAG_COUNT
 } SssvDiagCheckpoint;
@@ -120,7 +118,15 @@ void sssv_diag_shutdown(void);
 
 int sssv_diag_initialized(void);
 int sssv_diag_failed(void);
+/* 1 when the diagnostic channel is unusable: failed OR never initialized. */
+int sssv_diag_unavailable(void);
+/* "ok", "uninitialized", or the sticky failure reason. */
+const char* sssv_diag_status_reason(void);
 const char* sssv_diag_failure_reason(void);
+
+/* Optional callback invoked once when the diagnostic channel first fails.
+   Used by the Switch platform to record chronological failure ordering. */
+void sssv_diag_set_failure_hook(void (*hook)(const char* reason));
 
 /* Records a checkpoint with a primary signed 64-bit value and an extra value
    (e.g. errno for nxlink, or a second counter). No-op after failure/shutdown. */
@@ -134,6 +140,7 @@ void sssv_diag_note_int(const char* key, int64_t value);
    Returns 1 and copies the id on success, 0 otherwise. Accepts the same
    alphabet as the HIL runner: [A-Za-z0-9_-][A-Za-z0-9._-]{0,63}. */
 int sssv_diag_parse_run_id(int argc, char** argv, char* out, size_t capacity);
+int sssv_diag_run_id_valid(const char* run_id);
 
 const char* sssv_diag_checkpoint_name(SssvDiagCheckpoint point);
 int sssv_diag_checkpoint_is_valid(SssvDiagCheckpoint point);

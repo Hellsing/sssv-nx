@@ -96,6 +96,9 @@ READ_FILES = (
     # copy and save data are deliberately not (they are write-only).
     "/switch/sssvnx-game/boot.log",
     "/switch/sssvnx-game/sssvnx-game.nro",
+    # M04A N08: durable native startup diagnostic log (exact file only; the
+    # game folder remains non-listable, and ROM/save paths remain denied).
+    "/switch/sssvnx-game/native-diag.log",
 )
 
 # Never readable even under an approved prefix: ROM images and save data.
@@ -203,19 +206,28 @@ def check_remote_write(path: str) -> str:
     if norm.endswith("/"):
         raise HilError("write target must be a file path")
     # The production save is owner data. Only an isolated save identity
-    # (saves/m04-* or saves/save-diag-*) may be written through HIL.
-    production_save = "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin"
-    if norm == production_save or norm.startswith(production_save + "."):
+    # (saves/m04-* or saves/save-diag-*) may be written through HIL. Compare
+    # case-insensitively (the console SD card is FAT/exFAT) and ignore trailing
+    # dots/spaces, which FAT resolves to the same file.
+    protected_save = "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin"
+    protected_diag = "/switch/sssvnx-game/native-diag.log"
+    candidate = norm.casefold().rstrip(". ")
+    if candidate == protected_save or candidate.startswith(protected_save + "."):
         raise HilError(
             "the production save path is read-only through HIL; use an isolated m04-* or save-diag-* folder"
         )
+    # The native startup diagnostic log is console-written evidence; HIL only
+    # reads it (and cannot pre-seed or tamper with it).
+    if candidate == protected_diag:
+        raise HilError("the native startup diagnostic log is read-only through HIL")
     return norm
 
 
 def check_remote_read(path: str) -> str:
     norm = _normalize_remote(path)
-    if norm.endswith(DENY_READ_SUFFIXES) or any(
-        norm.startswith(prefix) for prefix in DENY_READ_PREFIXES
+    folded = norm.casefold()
+    if folded.endswith(DENY_READ_SUFFIXES) or any(
+        folded.startswith(prefix.casefold()) for prefix in DENY_READ_PREFIXES
     ):
         raise HilError(f"path is write-only (ROM or save data): {norm}")
     if norm in READ_FILES:

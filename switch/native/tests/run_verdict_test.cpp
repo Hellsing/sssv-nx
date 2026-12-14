@@ -149,6 +149,32 @@ int main() {
     Check(std::strcmp(reason, "diagnostic-failure") == 0,
           "missing diagnostic reason has a stable fallback");
 
+    // Chronology: a diagnostic failure that occurred before any runtime
+    // failure is the first failure and keeps its reason even if the game fails.
+    facts = CleanFacts();
+    facts.failure_active = 1;
+    facts.failure_reason = "game-boot";
+    facts.diag_failed = 1;
+    facts.diag_first = 1;
+    facts.diag_reason = "diag-open-failed";
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "earlier diagnostic failure dominates a later game failure");
+    Check(std::strcmp(reason, "diag-open-failed") == 0,
+          "earlier diagnostic failure reason is reported");
+    Check(sssv_run_state_diag_first() == 0, "initial ordering flag is clear");
+
+    // run_state chronological ordering marker follows first failure order.
+    sssv_run_state_reset();
+    sssv_run_state_mark_diag_failure();
+    Check(sssv_run_state_diag_first() == 1, "diagnostic failure marks first before game");
+    Check(sssv_run_state_failed() == 0, "diagnostic marker does not block boot/frame");
+    Check(sssv_run_state_fail("game-boot") == 1, "later game failure still records");
+    Check(sssv_run_state_diag_first() == 1, "earlier diagnostic ordering is preserved");
+    sssv_run_state_reset();
+    Check(sssv_run_state_fail("game-boot") == 1, "game failure recorded before diagnostic");
+    sssv_run_state_mark_diag_failure();
+    Check(sssv_run_state_diag_first() == 0, "later diagnostic failure is not marked first");
+
     std::printf("RESULT: %s checks=%d failures=%d\n", g_failures == 0 ? "PASS" : "FAIL",
                 g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -8,9 +8,14 @@
  * controller layout, archive paths and audio settings are added as the game
  * pieces land; defaults are used where no binding exists yet.
  *
- * STATUS: compiled and linked on this host (N03 completed; switch-sdl2 and the
- * other portlibs are installed). Console boot has NOT been performed. This
- * file remains the single, reviewable engine boot site.
+ * Logging ownership (M04A N08): platform_switch.c is the single owner of
+ * socketInitializeDefault() and nxlinkStdio(). Do not call
+ * Ship::Switch::Init(PreInitPhase) here; its StartNetLog() would create a
+ * second logging owner. PostInitPhase is still invoked internally by
+ * GfxWindowBackendSDL2::Init during InitWindow().
+ *
+ * Each Init* call has its own durable enter/return checkpoint so a hardware
+ * hang localizes to a specific libultraship step without nxlink.
  */
 
 #include <cstdio>
@@ -29,68 +34,110 @@
 
 extern "C" {
 #include "platform.h"
+#include "startup_diag.h"
 }
 
 namespace {
 std::shared_ptr<Ship::Context> g_context;
+
+template <typename Fn>
+bool Step(SssvDiagCheckpoint enter, SssvDiagCheckpoint leave, Fn&& fn) {
+    sssv_diag_record(enter, 0, 0);
+    const bool ok = fn();
+    sssv_diag_record(leave, ok ? 1 : 0, 0);
+    return ok;
 }
 
+int FailInit(void) {
+    sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, 1, 0);
+    return 1;
+}
+}  // namespace
+
 extern "C" int sssv_native_lus_init(void) {
+    sssv_diag_record(SSSV_DIAG_LUS_INIT_ENTER, 0, 0);
     if (g_context != nullptr) {
+        sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, 0, 0);
         return 0;
     }
 
     Ship::Context* raw = Ship::Context::CreateUninitializedInstance(
         "SSSV native", "sssv", "sssv-native.json");
+    sssv_diag_record(SSSV_DIAG_LUS_CONTEXT_RETURN, raw != nullptr ? 1 : 0, 0);
     if (raw == nullptr) {
-        return 1;
+        return FailInit();
+    }
+    /* Own the context from the first allocation so a partial Init* failure
+       destroys the staged subsystems during the normal shutdown path. */
+    g_context = std::shared_ptr<Ship::Context>(raw, [](Ship::Context*) { Ship::Context::DestroyInstance(); });
+
+    if (!Step(SSSV_DIAG_LUS_LOG_ENTER, SSSV_DIAG_LUS_LOG_RETURN,
+              [raw] { return raw->InitLogging(); })) {
+        return FailInit();
     }
 
-    if (!raw->InitLogging() || !raw->InitConfiguration() || !raw->InitConsoleVariables()) {
-        return 1;
+    if (!Step(SSSV_DIAG_LUS_CONFIG_ENTER, SSSV_DIAG_LUS_CONFIG_RETURN,
+              [raw] { return raw->InitConfiguration(); })) {
+        return FailInit();
+    }
+
+    if (!Step(SSSV_DIAG_LUS_CVARS_ENTER, SSSV_DIAG_LUS_CVARS_RETURN,
+              [raw] { return raw->InitConsoleVariables(); })) {
+        return FailInit();
     }
 
     /* No Controller Pak; ports 1-3 stay unassigned. The button vector is empty
        until the SSSV ControlDeck binding (Plus = N64 Start, Minus+ZR exit) is
        ported from the Legacy input contract in D-53. */
-    auto controlDeck = std::make_shared<LUS::ControlDeck>(std::vector<CONTROLLERBUTTONS_T>{});
-    if (!raw->InitControlDeck(controlDeck)) {
-        return 1;
+    if (!Step(SSSV_DIAG_LUS_CONTROLDECK_ENTER, SSSV_DIAG_LUS_CONTROLDECK_RETURN, [raw] {
+            auto controlDeck = std::make_shared<LUS::ControlDeck>(
+                std::vector<CONTROLLERBUTTONS_T>{});
+            return raw->InitControlDeck(controlDeck);
+        })) {
+        return FailInit();
     }
 
     /* Archives are produced from the user's own US 1.0 ROM by the N04 asset
-       pipeline; none are loaded at this checkpoint. */
-    if (!raw->InitResourceManager({}, {}, 2, true)) {
-        return 1;
+       pipeline; none are loaded at this checkpoint. Note the pinned Context
+       expands an empty list to "."/"./mods" FolderArchives, which is why this
+       step has its own durable checkpoint. */
+    if (!Step(SSSV_DIAG_LUS_RESOURCE_ENTER, SSSV_DIAG_LUS_RESOURCE_RETURN,
+              [raw] { return raw->InitResourceManager({}, {}, 2, true); })) {
+        return FailInit();
     }
 
-    if (!raw->InitConsole()) {
-        return 1;
+    if (!Step(SSSV_DIAG_LUS_CONSOLE_ENTER, SSSV_DIAG_LUS_CONSOLE_RETURN,
+              [raw] { return raw->InitConsole(); })) {
+        return FailInit();
     }
 
-    auto window = std::make_shared<Fast::Fast3dWindow>();
-    if (!raw->InitWindow(window)) {
-        return 1;
+    if (!Step(SSSV_DIAG_LUS_WINDOW_ENTER, SSSV_DIAG_LUS_WINDOW_RETURN, [raw] {
+            auto window = std::make_shared<Fast::Fast3dWindow>();
+            return raw->InitWindow(window);
+        })) {
+        return FailInit();
     }
 
-    if (!raw->InitAudio({})) {
-        return 1;
+    if (!Step(SSSV_DIAG_LUS_AUDIO_ENTER, SSSV_DIAG_LUS_AUDIO_RETURN,
+              [raw] { return raw->InitAudio({}); })) {
+        return FailInit();
     }
 
-    if (!raw->InitEventSystem()) {
-        return 1;
+    if (!Step(SSSV_DIAG_LUS_EVENTS_ENTER, SSSV_DIAG_LUS_EVENTS_RETURN,
+              [raw] { return raw->InitEventSystem(); })) {
+        return FailInit();
     }
-
-    g_context = std::shared_ptr<Ship::Context>(raw, [](Ship::Context*) { Ship::Context::DestroyInstance(); });
 
     printf("SSSV_NATIVE_ENGINE context=ready backend=deko3d\n");
     fflush(stdout);
+    sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, 0, 0);
     return 0;
 }
 
 extern "C" void sssv_native_lus_shutdown(void) {
+    sssv_diag_record(SSSV_DIAG_LUS_SHUTDOWN_ENTER, 0, 0);
     if (g_context != nullptr) {
         g_context.reset();
-        Ship::Context::DestroyInstance();
     }
+    sssv_diag_record(SSSV_DIAG_LUS_SHUTDOWN_RETURN, 0, 0);
 }

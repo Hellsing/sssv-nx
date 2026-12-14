@@ -38,6 +38,33 @@ set(SSSVNX_STAGE_GAME_SOURCES ON CACHE BOOL
     "Stage the pinned game source (tokens, address-model fixes) into a build-owned tree")
 set(SSSVNX_GAME_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/staged/sssv"
     CACHE PATH "Build-owned staged game source tree")
+option(SSSVNX_NATIVE_DIAGNOSTIC
+    "Build the separately identified N08 startup-diagnostic artifact" OFF)
+set(SSSVNX_NATIVE_BUILD_ID "" CACHE STRING
+    "Explicit native build ID override; empty selects the diagnostic-aware default")
+if(SSSVNX_NATIVE_DIAGNOSTIC)
+    set(_sssvnx_default_build_id "m04a-diag-20261214")
+else()
+    set(_sssvnx_default_build_id "m04a-native-bringup")
+endif()
+if(SSSVNX_NATIVE_BUILD_ID STREQUAL "")
+    set(SSSVNX_NATIVE_EFFECTIVE_BUILD_ID "${_sssvnx_default_build_id}")
+else()
+    set(SSSVNX_NATIVE_EFFECTIVE_BUILD_ID "${SSSVNX_NATIVE_BUILD_ID}")
+endif()
+string(LENGTH "${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID}" _sssvnx_build_id_len)
+if(NOT "${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID}" MATCHES "^[A-Za-z0-9._-]+$"
+   OR _sssvnx_build_id_len GREATER 64)
+    message(FATAL_ERROR
+        "SSSVNX_NATIVE_BUILD_ID must match [A-Za-z0-9._-]{1,64}; got '${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID}'")
+endif()
+foreach(_sssvnx_pin_var IN ITEMS SSSVNX_SSSV_PIN SSSVNX_LUS_PIN)
+    string(LENGTH "${${_sssvnx_pin_var}}" _sssvnx_pin_len)
+    if(NOT "${${_sssvnx_pin_var}}" MATCHES "^[0-9a-fA-F]+$" OR NOT _sssvnx_pin_len EQUAL 40)
+        message(FATAL_ERROR "${_sssvnx_pin_var} must be a 40-hex git revision; got '${${_sssvnx_pin_var}}'")
+    endif()
+endforeach()
+message(STATUS "SSSV native: build_id=${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID} diagnostic=${SSSVNX_NATIVE_DIAGNOSTIC}")
 
 sssvnx_verify_git_pin("SSSVNX_SSSV" "${SSSVNX_SSSV_SRC}" "${SSSVNX_SSSV_PIN}")
 if(SSSVNX_NATIVE_LUS)
@@ -470,6 +497,8 @@ endif()
 add_executable(sssvnx-native
     src/native_main.cpp
     src/platform_switch.c
+    src/startup_diag.c
+    src/platform_logging.c
     src/gfx_translate.cpp
     src/gfx_token.c
     src/sched_core.c
@@ -493,7 +522,12 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     target_include_directories(sssvnx-native PRIVATE "${SSSVNX_ROM_STAGE_DIR}")
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_HAVE_ROM_EXPECTED=1)
 endif()
-target_compile_definitions(sssvnx-native PRIVATE __SWITCH__)
+target_compile_definitions(sssvnx-native PRIVATE
+    __SWITCH__
+    SSSVNX_BUILD_ID="${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID}"
+    SSSVNX_SSSV_PIN="${SSSVNX_SSSV_PIN}"
+    SSSVNX_LUS_PIN="${SSSVNX_LUS_PIN}"
+)
 target_compile_options(sssvnx-native PRIVATE -O2 -g -Wall)
 target_link_directories(sssvnx-native PRIVATE
     "${DEVKITPRO}/libnx/lib"
@@ -722,17 +756,31 @@ endif()
 
 set(SSSVNX_NATIVE_NACP "${CMAKE_BINARY_DIR}/sssvnx-native.nacp")
 if(SSSVNX_NATIVE_LINK_GAME)
-    set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native game)")
-    set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX game")
+    if(SSSVNX_NATIVE_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native diag)")
+        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX diag")
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
+    else()
+        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native game)")
+        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX game")
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
+    endif()
 else()
-    set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform checkpoint)")
-    set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX platform")
+    if(SSSVNX_NATIVE_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform diag)")
+        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX pdiag")
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
+    else()
+        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform checkpoint)")
+        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX platform")
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
+    endif()
 endif()
 add_custom_command(TARGET sssvnx-native POST_BUILD
     COMMAND "${NX_NACPTOOL_EXE}" --create
             "${SSSVNX_NATIVE_NACP_TITLE}"
             "${SSSVNX_NATIVE_NACP_SHORT}"
-            "0.1.0-m04a"
+            "${SSSVNX_NATIVE_NACP_VERSION}"
             "${SSSVNX_NATIVE_NACP}"
     COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:sssvnx-native>"
             "${CMAKE_BINARY_DIR}/sssvnx-native.nro"

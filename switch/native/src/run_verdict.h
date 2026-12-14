@@ -32,6 +32,7 @@ typedef struct {
     int failure_active;   /* the shared first-failure record is set */
     const char* failure_reason;
     int diag_failed;      /* durable startup diagnostic write/open failed */
+    int diag_first;       /* diagnostic failure occurred before any runtime failure */
     const char* diag_reason;
 } SssvRunFacts;
 

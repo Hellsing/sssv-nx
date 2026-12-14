@@ -17,6 +17,35 @@ import recovery as rec
 import switch_hil as cli
 
 
+class NativeDiagReadPolicyTest(unittest.TestCase):
+    def test_native_diag_log_readable_and_rom_save_remain_denied(self):
+        path = "/switch/sssvnx-game/native-diag.log"
+        self.assertEqual(hil.check_remote_read(path), path)
+        with self.assertRaises(hil.HilError):
+            hil.check_remote_write(path)
+        for denied in (
+            "/switch/sssvnx-game/rom.z64",
+            "/switch/sssvnx-game/ROM.Z64",
+            "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin",
+            "/switch/sssvnx-game/SAVES/SSSV.N64.US.1.0.BIN",
+            "/switch/sssvnx-game",
+        ):
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_read(denied)
+        for denied_dir in ("/switch/sssvnx-game", "/switch/sssvnx-game/"):
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_dir(denied_dir)
+        for variant in (
+            "/switch/sssvnx-game/NATIVE-DIAG.LOG",
+            "/switch/sssvnx-game/Native-Diag.log",
+            "/switch/sssvnx-game/native-diag.log.",
+            "/switch/sssvnx-game/native-diag.log ",
+            "/switch/sssvnx-game/saves/SSSV.N64.US.1.0.BIN",
+        ):
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_write(variant)
+
+
 class Clock:
     now = 0.0
 

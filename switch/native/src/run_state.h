@@ -26,6 +26,12 @@ int sssv_run_state_fail(const char* reason);
 int sssv_run_state_failed(void);
 uint32_t sssv_run_state_count(void);
 
+/* Chronological ordering for a diagnostic-channel failure that happened
+   before any runtime failure was recorded. It does not set the blocking
+   failure flag and does not change the first-failure reason. */
+void sssv_run_state_mark_diag_failure(void);
+int sssv_run_state_diag_first(void);
+
 /* Copies the first failure reason (never NULL) into out. */
 void sssv_run_state_reason(char* out, size_t capacity);
 

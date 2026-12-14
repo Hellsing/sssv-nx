@@ -32,6 +32,7 @@
 #include "gfx_translate.h"
 #include "run_state.h"
 #include "sssv_native_gfx_task.h"
+#include "startup_diag.h"
 
 extern "C" {
 #include "sssvnx_gfx_token.h"
@@ -82,6 +83,16 @@ int IsBigEndian(void* /*user*/, const void* target) {
     return sssvnx_gfx_is_big_endian(target);
 }
 
+/* RenderJob runs only on the renderer-owner (main) thread, matching the
+   single-writer invariant of the startup diagnostic log. */
+void DiagRenderReject(int code) {
+    static bool recorded = false;
+    if (!recorded) {
+        recorded = true;
+        sssv_diag_record(SSSV_DIAG_FIRST_GRAPHICS_REJECT, code, 0);
+    }
+}
+
 /*
  * The translator asks this for every emitted command, including nested lists.
  * This table mirrors the pinned `f3dexHandlers` + `rdpHandlers` sets, but it is
@@ -98,10 +109,12 @@ int AcceptOpcode(void* /*user*/, uint32_t opcode, sssv_native::Microcode microco
 int RenderJob(const SssvNativeGfxJob& job) {
     Ship::Context* context = Ship::Context::GetRawInstance();
     if (context == nullptr) {
+        DiagRenderReject(1);
         return Reject("renderer", "no-context", 0);
     }
     auto window = std::dynamic_pointer_cast<Fast::Fast3dWindow>(context->GetWindow());
     if (window == nullptr) {
+        DiagRenderReject(2);
         return Reject("renderer", "no-window", 0);
     }
 
@@ -120,21 +133,50 @@ int RenderJob(const SssvNativeGfxJob& job) {
         }
     }
     if (!window->IsFrameReady()) {
+        DiagRenderReject(3);
         return Reject("frame-not-ready", "window", 0);
     }
 
     window->HandleEvents();
     sssv_native_input_pump();
+    {
+        static bool first_draw_enter = true;
+        if (first_draw_enter) {
+            first_draw_enter = false;
+            /* Enter marker for DrawAndRunGraphicsCommands(); the actual
+               dkQueueSubmitCommands/dkQueuePresentImage occur inside it and
+               are marked by FIRST_GRAPHICS_PRESENT on success. */
+            sssv_diag_record(SSSV_DIAG_FIRST_GRAPHICS_DRAW_ENTER,
+                             (int64_t)job.sequence, (int64_t)job.word_count);
+        }
+    }
     const bool frame_ready = window->DrawAndRunGraphicsCommands(
         reinterpret_cast<Gfx*>(job.words), std::unordered_map<Mtx*, MtxF>{});
     if (!frame_ready) {
         /* The list was not executed (or the frame was dropped by the backend).
            Do not report the task as consumed. */
+        static bool first_draw_failed = true;
+        if (first_draw_failed) {
+            first_draw_failed = false;
+            sssv_diag_record(SSSV_DIAG_FIRST_GRAPHICS_DRAW_FAILED,
+                             (int64_t)job.sequence, 0);
+        }
         return Reject("frame-dropped", "draw", 0);
     }
     ++g_executed;
     ++g_presented;
     ++g_game_frames;
+    {
+        /* DrawAndRunGraphicsCommands() returns true only after
+           Interpreter::EndFrame() -> GfxRenderingAPIDeko3d::EndFrame() executed
+           dkQueueSubmitCommands + dkQueuePresentImage + dkQueueFlush. */
+        static bool first_presented = true;
+        if (first_presented) {
+            first_presented = false;
+            sssv_diag_record(SSSV_DIAG_FIRST_GRAPHICS_PRESENT,
+                             (int64_t)g_game_frames, (int64_t)job.sequence);
+        }
+    }
     if (job.sprite_draws != 0) {
         ++g_sprite_frames;
         g_sprite_draws += job.sprite_draws;
@@ -294,6 +336,14 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
             }
         }
         return 0;
+    }
+    {
+        static bool first_job_dequeued = true;
+        if (first_job_dequeued) {
+            first_job_dequeued = false;
+            sssv_diag_record(SSSV_DIAG_FIRST_GFX_JOB_DEQUEUED,
+                             (int64_t)job.sequence, (int64_t)job.word_count);
+        }
     }
     const int status = RenderJob(job);
     sssv_native_gfx_job_finish(status);

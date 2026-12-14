@@ -49,6 +49,16 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   switch/native/tests/sprite2d_path_test.cpp ^
   /Fe:$out\sprite2d_path_test.exe /Fo:$out\\"
 
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/startup_diag.c switch/native/src/run_state.c ^
+  switch/native/src/run_verdict.c switch/native/tests/startup_diag_test.cpp ^
+  /Fe:$out\startup_diag_test.exe /Fo:$out\\"
+
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/startup_diag.c switch/native/src/platform_logging.c ^
+  switch/native/src/run_state.c switch/native/tests/platform_logging_test.cpp ^
+  /Fe:$out\platform_logging_test.exe /Fo:$out\\"
+
 .\out\native\tests\gfx_translate_test.exe
 .\out\native\tests\sprite2d_path_test.exe
 .\out\native\tests\sched_core_test.exe
@@ -56,6 +66,8 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
 .\out\native\tests\dma_contract_test.exe
 .\out\native\tests\overlay_dispatch_test.exe
 .\out\native\tests\f3dex_accept_test.exe
+.\out\native\tests\startup_diag_test.exe
+.\out\native\tests\platform_logging_test.exe
 ```
 
 `out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
@@ -65,16 +77,18 @@ host MSVC layout of `Gpopmtx`'s mixed bitfields differs from the target ABI, so
 the fixture compacts each macro slot's `w0/w1`; `abi_game_contract.c` asserts the
 target layout (`sizeof(Gfx) == 8`, `sizeof(uSprite) == 32`, field offsets).
 
-Expected results (2026-12-13 Sprite2D pass):
+Expected results (2026-12-14 N08 diagnostic pass):
 
 ```
 RESULT: PASS checks=68  failures=0     # gfx_translate_test
 RESULT: PASS checks=200 failures=0     # sprite2d_path_test
 RESULT: PASS checks=38  failures=0     # sched_core_test
-RESULT: PASS checks=19  failures=0     # run_verdict_test
+RESULT: PASS checks=35  failures=0     # run_verdict_test
 RESULT: PASS checks=32  failures=0     # dma_contract_test
 RESULT: PASS checks=4   failures=0     # overlay_dispatch_test
 RESULT: PASS checks=22  failures=0     # f3dex_accept_test
+RESULT: PASS checks=91  failures=0     # startup_diag_test
+RESULT: PASS checks=61  failures=0     # platform_logging_test
 ```
 
 The ABI contract is not an MSVC test. `switch/native/src/abi_game_contract.c` is
@@ -156,6 +170,41 @@ against the staged 2.0I macros; the translator is the production
 | 2 | The first failure reason is sticky and survives later reports |
 | 3 | Zero run frames, a stall after one frame, and an early exit all FAIL with distinct reasons |
 | 4 | `--platform-checkpoint` produces `PLATFORM_ONLY`, never a game PASS |
+| 5 | A diagnostic-log failure rejects PASS and PLATFORM_ONLY and propagates its reason |
+| 6 | An earlier diagnostic failure dominates a later game failure; the ordering marker never blocks boot/frame |
+
+`startup_diag_test` (portable diagnostic core with a fake durable sink):
+
+| # | Guarantee |
+|---|---|
+| 1 | Header records schema, exact build ID, run ID and path; fresh runs truncate stale content |
+| 2 | All 58 checkpoints have the exact expected ordered names; out-of-range is rejected |
+| 3 | Sequence numbers are monotonic with exact signed/unsigned values (including `INT64_MIN`) and tick |
+| 4 | Notes sanitize newlines, spaces and `=`; no line injection or extra-line forging |
+| 5 | Run-ID parser/validator accepts only the HIL-compatible alphabet and bounds |
+| 6 | Repeated init is a byte-identical no-op; shutdown is idempotent and closes once |
+| 7 | Unavailable filesystem, failed open and failed write are sticky, stop writes and never report ok |
+| 8 | Invalid configuration is fail-closed (`diag-invalid-config`) and never touches the sink |
+| 9 | Record limit fails closed without wrapping sequence or emitting a partial line |
+| 10 | Late write failure (final `VERDICT`) makes diagnostics unavailable and cannot yield PASS |
+| 11 | A never-initialized channel is unavailable and cannot yield PASS |
+| 12 | The failure hook fires exactly once with the sticky reason |
+
+`platform_logging_test` (logging lifecycle with fake libnx ops and fake diag sink):
+
+| # | Guarantee |
+|---|---|
+| 1 | Success records exact socket/nxlink values and closes the nxlink fd before `socketExit`, then restores auto-sleep |
+| 2 | Socket-init failure skips nxlink entirely and never calls `socketExit` |
+| 3 | nxlink failure after socket success releases the socket once, closes no unowned fd, and preserves fd/errno |
+| 4 | Auto-sleep failure is recorded and not falsely restored |
+| 5 | fd 0 is tracked and closed as a valid nxlink fd |
+| 6 | Repeated init does not repeat callbacks; a malformed repeat call preserves live ownership; re-init after shutdown works |
+| 7 | Invalid arguments on a fresh state fail closed without callbacks |
+| 8 | A successful nxlink connection normalizes a stale `EINPROGRESS` errno to 0 |
+| 9 | First-failure preservation remains unchanged |
+
+The Switch-specific direct `FsFileSystem` sink and `userAppInit()` hook are compiled and verified in the ELF (symbol/order/string checks) but are not executable on the host; the fake-sink proof is the portable core/contract proof. Hardware observation of the actual SD file remains the N08 hardware gate.
 
 `dma_contract_test`:
 

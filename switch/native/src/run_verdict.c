@@ -14,9 +14,14 @@ SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t 
        first failure before clearing the output, so the reason cannot erase
        itself. */
     char first_failure[192];
+    char diag_failure[192];
     first_failure[0] = '\0';
+    diag_failure[0] = '\0';
     if (facts != NULL && facts->failure_reason != NULL) {
         snprintf(first_failure, sizeof(first_failure), "%s", facts->failure_reason);
+    }
+    if (facts != NULL && facts->diag_reason != NULL) {
+        snprintf(diag_failure, sizeof(diag_failure), "%s", facts->diag_reason);
     }
     if (reason != NULL && capacity != 0) {
         reason[0] = '\0';
@@ -24,16 +29,17 @@ SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t 
     if (facts == NULL) {
         return fail(reason, capacity, "no-facts");
     }
+    if (facts->diag_failed && facts->diag_first) {
+        return fail(reason, capacity,
+                    diag_failure[0] != '\0' ? diag_failure : "diagnostic-failure");
+    }
     if (facts->failure_active) {
         return fail(reason, capacity,
                     first_failure[0] != '\0' ? first_failure : "unspecified-failure");
     }
     if (facts->diag_failed) {
-        const char* diag_reason = facts->diag_reason;
-        if (diag_reason == NULL || diag_reason[0] == '\0') {
-            diag_reason = "diagnostic-failure";
-        }
-        return fail(reason, capacity, diag_reason);
+        return fail(reason, capacity,
+                    diag_failure[0] != '\0' ? diag_failure : "diagnostic-failure");
     }
     if (!facts->boot_ok) {
         return fail(reason, capacity, "game-boot");

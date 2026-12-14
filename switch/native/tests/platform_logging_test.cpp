@@ -143,11 +143,14 @@ int main() {
     std::memset(&log, 0, sizeof(log));
 
     // 1. Success path: exact order, values recorded durably, cleanup order.
+    //    libnx's nonblocking connect leaves EINPROGRESS in errno on success;
+    //    that stale value must be normalized to 0.
     ResetAll();
     g_ops.nxlink_fd = 7;
-    g_ops.nxlink_errno = 0;
+    g_ops.nxlink_errno = 11;
     Check(sssv_platform_log_init(&log, &kOps, &g_ops) == 0, "successful init returns 0");
     Check(log.initialized == 1, "state initialized");
+    Check(log.nxlink_errno == 0, "successful nxlink errno normalized to 0");
     Check(sssv_platform_log_status(&log) != nullptr &&
               std::strcmp(sssv_platform_log_status(&log), "connected") == 0,
           "status connected");
@@ -161,7 +164,7 @@ int main() {
     Check(Contains(g_diag.content, "SOCKET_INIT_RETURN value=0 extra=0"),
           "socket init return rc 0");
     Check(Contains(g_diag.content, "NXLINK_CONNECT_RETURN value=7 extra=0"),
-          "nxlink fd recorded");
+          "nxlink fd recorded and stale success errno normalized");
     Check(!Contains(g_diag.content, "NXLINK_CONNECT_SKIPPED"), "not skipped on success");
     sssv_platform_log_shutdown(&log);
     Check(CountCall("close_fd_7") == 1, "nxlink fd closed once");
@@ -239,12 +242,24 @@ int main() {
     const size_t calls_after_first = g_ops.calls.size();
     Check(sssv_platform_log_init(&log, &kOps, &g_ops) == 0, "repeated init returns success");
     Check(g_ops.calls.size() == calls_after_first, "repeated init makes no callbacks");
+    // A malformed repeat call on a live state is ignored (no callbacks, no
+    // state wipe, ownership preserved).
+    Check(sssv_platform_log_init(&log, nullptr, &g_ops) == 0,
+          "malformed repeat init on live state returns success");
+    Check(g_ops.calls.size() == calls_after_first, "malformed repeat init makes no callbacks");
+    Check(log.nxlink_owned == 1 && log.socket_owned == 1 && log.auto_sleep_owned == 1,
+          "malformed repeat init preserves ownership");
     sssv_platform_log_shutdown(&log);
+    Check(CountCall("close_fd_3") == 1, "live fd still closed after malformed repeat init");
+    Check(CountCall("socket_exit") == 1, "live socket still exited after malformed repeat init");
+    Check(CountCall("auto_sleep_off") == 1,
+          "live auto-sleep still restored after malformed repeat init");
     sssv_platform_log_shutdown(&log);
+    const size_t calls_after_shutdown = g_ops.calls.size();
     Check(sssv_platform_log_init(&log, &kOps, &g_ops) == 0, "re-init after shutdown succeeds");
-    Check(g_ops.calls.size() > calls_after_first, "re-init after shutdown invokes callbacks");
+    Check(g_ops.calls.size() > calls_after_shutdown, "re-init after shutdown invokes callbacks");
 
-    // 7. Invalid arguments fail closed without callbacks.
+    // 7. Invalid arguments on a fresh log fail closed without callbacks.
     ResetAll();
     std::memset(&log, 0, sizeof(log));
     Check(sssv_platform_log_init(nullptr, &kOps, &g_ops) < 0, "null log rejected");

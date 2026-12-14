@@ -35,6 +35,8 @@ param(
     [string]$Seed = '',
     [string]$Target = '',
     [switch]$LinkGame,
+    [switch]$Diagnostic,
+    [string]$BuildId = '',
     [string]$RomPath = '',
     [string]$ImagePython = '',
     [int]$Jobs = 0
@@ -121,6 +123,20 @@ if ($Seed) { $configureArgs += "-DSSSVNX_IMGUI_SEED=$Seed" }
 # Always state the mode: relying on a cached value makes the same command line
 # mean different things in different build directories.
 $configureArgs += "-DSSSVNX_NATIVE_LINK_GAME=$($(if ($LinkGame) { 'ON' } else { 'OFF' }))"
+$configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else { 'OFF' }))"
+if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {
+    throw "BuildId must match [A-Za-z0-9._-]{1,64} (got '$BuildId')"
+}
+# Always pass the effective ID so a cached custom/diagnostic ID can never leak
+# into a later normal configure of the same build directory.
+$effectiveBuildId = if ($BuildId) {
+    $BuildId
+} elseif ($Diagnostic) {
+    'm04a-diag-20261214'
+} else {
+    'm04a-native-bringup'
+}
+$configureArgs += "-DSSSVNX_NATIVE_BUILD_ID=$effectiveBuildId"
 if ($RomPath) { $configureArgs += "-DSSSVNX_ROM_PATH=$RomPath" }
 if ($ImagePython) { $configureArgs += "-DSSSVNX_IMAGE_PYTHON=$ImagePython" }
 

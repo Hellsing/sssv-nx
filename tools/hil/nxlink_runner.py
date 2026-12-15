@@ -375,10 +375,10 @@ def cleanup_input(client, attempts: int = 3, delay: float = 0.25,
     try:
         reset_used = False
         for attempt in range(max(1, attempts)):
+            cleared = False
             try:
                 response = client.clear_input()
-                if isinstance(response, dict) and response.get("ok") is True:
-                    return release_controller()
+                cleared = isinstance(response, dict) and response.get("ok") is True
             except hil.TransportError as exc:
                 if not reset_used and hil.is_hdls_invalid_error(exc):
                     reset_used = True
@@ -386,6 +386,8 @@ def cleanup_input(client, attempts: int = 3, delay: float = 0.25,
                         return True
             except Exception:  # noqa: BLE001 - never mask the run result
                 return False
+            if cleared and release_controller():
+                return True
             if attempt + 1 < max(1, attempts):
                 time.sleep(delay)
         return False

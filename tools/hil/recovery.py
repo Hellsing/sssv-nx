@@ -55,6 +55,7 @@ class Recovery:
         self.dirty = False
         self.boot_settling = False
         self.owner_authorized = False
+        self.input_warm = False
 
     def _remaining(self) -> float:
         remaining = self.deadline - time.monotonic()
@@ -84,11 +85,47 @@ class Recovery:
             return False
         if isinstance(response, dict) and response.get("ok") is True:
             self._event(inputReset="detached")
+            self.input_warm = False
             return True
         self._event(inputResetRejected=True)
         return False
 
+    def _warm_input(self) -> None:
+        """Attach the HDLS virtual pad and let HID register it before a tap.
+
+        Every cleanup now detaches the virtual pad so sys-autopilot 1.6.0
+        cannot keep a stale cached handle. A button report sent immediately
+        after that cold attach can be lost (observed with the sess-29 HOME
+        escape), so attach with a neutral zero-duration stick state and settle
+        before the first tap in this recovery operation.
+        """
+        if self.input_warm:
+            return
+        self.input_warm = True
+        stick = getattr(self.client, "stick", None)
+        if not callable(stick):
+            return
+        reset_used = False
+        while True:
+            self._limit(2)
+            try:
+                response = stick("left", 0.0, 0.0, 0)
+                break
+            except hil.TransportError as exc:
+                if not reset_used and hil.is_hdls_invalid_error(exc):
+                    reset_used = True
+                    self.input_warm = False
+                    if self._reset_input_device():
+                        self.input_warm = True
+                        continue
+                return
+        if isinstance(response, dict) and response.get("ok") is True:
+            self.dirty = True
+            self._event(inputWarm="neutral-stick")
+            self._pause(1.0)
+
     def _tap(self, button: str) -> bool:
+        self._warm_input()
         reset_used = False
         while True:
             self._limit(2)

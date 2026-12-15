@@ -224,6 +224,7 @@ class Console:
         self.clear_hdls_failures = 0
         self.controller_detach_calls = 0
         self.controller_detach_failures = 0
+        self.sticks = []
 
     def status(self):
         value = self.uptimes.pop(0) if len(self.uptimes) > 1 else self.uptimes[0]
@@ -238,6 +239,10 @@ class Console:
 
     def restart(self):
         self.restarts += 1
+        return {"ok": True}
+
+    def stick(self, side, x, y, duration_ms):
+        self.sticks.append((side, x, y, duration_ms, self.clock.now))
         return {"ok": True}
 
     def tap(self, buttons, duration_ms):
@@ -311,8 +316,9 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertEqual(self.client.buttons, ["ZR", "A"])  # unlock cannot confirm a dialog
         self.assertEqual([r[0] for r in self.client.reads], [500, 501, None, 6])
         self.assertLessEqual(max(r[2] for r in self.client.reads[1:]), 1.0)
-        self.assertLessEqual(self.client.keys[0][1] - self.client.reads[-1][1], 0.25)
-        self.assertLessEqual(self.client.keys[0][1], 0.75)
+        # First tap follows the bounded 1.0 s cold-attach neutral warm-up.
+        self.assertLessEqual(self.client.keys[0][1] - self.client.reads[-1][1], 1.25)
+        self.assertLessEqual(self.client.keys[0][1], 1.75)
         self.assertEqual(self.client.timeout, 15)
         self.assertEqual(self.client.restarts, 1)
         self.assertEqual(self.client.cleared, 1)
@@ -386,6 +392,20 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertTrue(result["ready"])
         self.assertEqual(self.client.buttons, ["X", "A", "A"])
         self.assertEqual(self.client.captures, 4)
+
+    def test_first_tap_pre_attaches_controller_with_neutral_stick_and_settles(self):
+        # After cleanup detach, a cold HDLS attach can drop the first button
+        # report (observed with the 80 ms HOME escape in session 29). Attach
+        # with a neutral stick state and settle before the first tap.
+        self.client.screens = ["active", "dialog", "home"]
+        result = rec.close_foreground_app(self.client)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.client.buttons, ["X", "A"])
+        self.assertEqual(len(self.client.sticks), 1)
+        side, x, y, duration, at = self.client.sticks[0]
+        self.assertEqual((side, x, y, duration), ("left", 0.0, 0.0, 0))
+        self.assertGreaterEqual(self.client.keys[0][1] - at, 1.0)
 
     def test_unknown_screen_is_not_home_or_consent_to_restart(self):
         self.client.screens = ["unknown"]
@@ -516,9 +536,16 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertFalse(result["inputCleared"])
 
-    def test_release_failure_cannot_report_cleanup_success(self):
+    def test_transient_release_failure_is_retried(self):
         self.client.controller_detach_failures = 1
+        self.assertTrue(nxr.cleanup_input(self.client, timeout_s=2.0))
+        self.assertEqual(self.client.controller_detach_calls, 2)
+        self.assertEqual(self.client.cleared, 2)
+
+    def test_release_failure_cannot_report_cleanup_success(self):
+        self.client.controller_detach_failures = 10
         self.assertFalse(nxr.cleanup_input(self.client, timeout_s=2.0))
+        self.assertEqual(self.client.controller_detach_calls, 3)
 
     def test_mcp_and_cli_both_offer_the_same_one_call_ready_flow(self):
         self.probe.return_value = self.ready

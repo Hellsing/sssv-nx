@@ -684,51 +684,65 @@ if(SSSVNX_NATIVE_LUS)
     endif()
 
     # -------------------------------------------------------------------------
-    # libultraship diagnostic shader-trace staging (see tools/stage_lus.py).
+    # libultraship staging (see tools/stage_lus.py).
     #
-    # Diagnostic builds need narrow one-shot markers inside pinned deko3d
-    # shader creation/caching/worker paths (libultraship-nx src/fast/backends/
-    # gfx_deko3d.cpp). The pinned checkout is never modified: stage_lus.py
-    # makes a local disposable clone at the exact pin with LF line endings,
-    # applies the checked-in patch and verifies the patched tree. The patch is
-    # compiled out unless libultraship gets SSSVNX_NATIVE_SHADER_TRACE=1, which
-    # only diagnostic builds define. Production builds keep the pinned source.
+    # Two checked-in LF patches are applied to a disposable local clone at the
+    # exact pin; the pinned checkout is never modified:
+    #   * lus-native-uam-isolation.patch is mandatory in every build: it fixes
+    #     UAM's private symbol and COMDAT group-signature rename list so UAM
+    #     definitions cannot collide with linked libEGL members.
+    #   * lus-native-shader-trace.patch is diagnostic-only: it adds bounded
+    #     compile-time-gated shader/prism/cache/UAM/DKSH/GPU stderr markers.
+    # Production and diagnostic builds use separate default staging directories
+    # so the isolation-only and diagnostic-trace trees never share state.
     # -------------------------------------------------------------------------
-    option(SSSVNX_STAGE_LUS
-        "Stage pinned libultraship-nx with the checked-in diagnostic shader trace patch" OFF)
     if(SSSVNX_NATIVE_DIAGNOSTIC)
-        set(SSSVNX_STAGE_LUS ON)
+        set(_sssvnx_lus_stage_default
+            "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/lus-staged-diag")
+    else()
+        set(_sssvnx_lus_stage_default
+            "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/lus-staged-prod")
     endif()
-    set(SSSVNX_LUS_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/lus-staged"
+    set(SSSVNX_LUS_STAGE_DIR "${_sssvnx_lus_stage_default}"
         CACHE PATH "Build-owned directory holding the staged libultraship source")
+    set(SSSVNX_LUS_ISOLATION_PATCH
+        "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-uam-isolation.patch")
+    set(SSSVNX_LUS_ISOLATION_PATCH_SHA256
+        "8C4952E9B5EF19E56F84270690FFA7DDBEA65FCBCDD7059BF3790A95D0D997E7")
     set(SSSVNX_LUS_TRACE_PATCH
         "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-shader-trace.patch")
     set(SSSVNX_LUS_TRACE_PATCH_SHA256
-        "C563EC38C0FB196B9CD968E788978A5DF513758529053F142D5F803E8C9E547D")
+        "4E533BDF10913E579C11BEDE1C47C5AE58AC4E7CFE4E30E539E9C7D34BE05240")
     set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LIBULTRASHIP_SRC}")
-    if(SSSVNX_STAGE_LUS)
-        execute_process(
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
-                    --git "${GIT_EXECUTABLE}"
-                    --lus "${SSSVNX_LIBULTRASHIP_SRC}"
-                    --stage "${SSSVNX_LUS_STAGE_DIR}"
-                    --lus-pin "${SSSVNX_LUS_PIN}"
-                    --patch "${SSSVNX_LUS_TRACE_PATCH}"
-                    --expected-patch-sha256 "${SSSVNX_LUS_TRACE_PATCH_SHA256}"
-            RESULT_VARIABLE _sssvnx_lus_stage_rc
-            OUTPUT_VARIABLE _sssvnx_lus_stage_out
-            ERROR_VARIABLE _sssvnx_lus_stage_err
-        )
-        if(NOT _sssvnx_lus_stage_rc EQUAL 0)
-            message(FATAL_ERROR "libultraship staging failed (rc=${_sssvnx_lus_stage_rc}):\n"
-                "${_sssvnx_lus_stage_out}\n${_sssvnx_lus_stage_err}")
-        endif()
-        string(STRIP "${_sssvnx_lus_stage_out}" _sssvnx_lus_stage_out)
-        message(STATUS "${_sssvnx_lus_stage_out}")
-        set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LUS_STAGE_DIR}/libultraship-src")
+    set(_sssvnx_lus_stage_args
+        --git "${GIT_EXECUTABLE}"
+        --lus "${SSSVNX_LIBULTRASHIP_SRC}"
+        --stage "${SSSVNX_LUS_STAGE_DIR}"
+        --lus-pin "${SSSVNX_LUS_PIN}"
+        --isolation-patch "${SSSVNX_LUS_ISOLATION_PATCH}"
+        --expected-isolation-sha256 "${SSSVNX_LUS_ISOLATION_PATCH_SHA256}")
+    if(SSSVNX_NATIVE_DIAGNOSTIC)
+        list(APPEND _sssvnx_lus_stage_args
+            --trace-patch "${SSSVNX_LUS_TRACE_PATCH}"
+            --expected-trace-sha256 "${SSSVNX_LUS_TRACE_PATCH_SHA256}")
     endif()
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
+                ${_sssvnx_lus_stage_args}
+        RESULT_VARIABLE _sssvnx_lus_stage_rc
+        OUTPUT_VARIABLE _sssvnx_lus_stage_out
+        ERROR_VARIABLE _sssvnx_lus_stage_err
+    )
+    if(NOT _sssvnx_lus_stage_rc EQUAL 0)
+        message(FATAL_ERROR "libultraship staging failed (rc=${_sssvnx_lus_stage_rc}):\n"
+            "${_sssvnx_lus_stage_out}\n${_sssvnx_lus_stage_err}")
+    endif()
+    string(STRIP "${_sssvnx_lus_stage_out}" _sssvnx_lus_stage_out)
+    message(STATUS "${_sssvnx_lus_stage_out}")
+    set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LUS_STAGE_DIR}/libultraship-src")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
+        "${SSSVNX_LUS_ISOLATION_PATCH}"
         "${SSSVNX_LUS_TRACE_PATCH}")
 
     # Fast3D backend selection, ControlDeck, config/CVars, audio, ImGui and the
@@ -836,6 +850,22 @@ add_custom_command(TARGET sssvnx-native POST_BUILD
     COMMENT "Auditing native link map (${SSSVNX_AUDIT_PHASE})"
     VERBATIM
 )
+if(SSSVNX_NATIVE_LUS)
+    if(SSSVNX_NATIVE_DIAGNOSTIC)
+        set(_sssvnx_expect_trace on)
+    else()
+        set(_sssvnx_expect_trace off)
+    endif()
+    add_custom_command(TARGET sssvnx-native POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E env "PYTHONIOENCODING=utf-8"
+                "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/audit_uam_isolation.py"
+                --build-dir "${CMAKE_BINARY_DIR}"
+                --bin-dir "${DEVKITPRO}/devkitA64/bin"
+                --expect-trace "${_sssvnx_expect_trace}"
+        COMMENT "Auditing UAM symbol/COMDAT isolation"
+        VERBATIM
+    )
+endif()
 
 # NRO packaging (devkitPro tools, same scheme as the legacy target).
 if(NOT NX_NACPTOOL_EXE)

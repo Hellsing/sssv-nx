@@ -1,16 +1,3 @@
-diff --git a/cmake/dependencies/switch.cmake b/cmake/dependencies/switch.cmake
-index 272ea743..e5e2c7c9 100644
---- a/cmake/dependencies/switch.cmake
-+++ b/cmake/dependencies/switch.cmake
-@@ -28,7 +28,7 @@ set(UAM_LOCAL_OBJ ${CMAKE_BINARY_DIR}/uam/uam_local.o)
- add_custom_command(
-     OUTPUT ${UAM_LOCAL_OBJ}
-     COMMAND ${DKP_BIN}/aarch64-none-elf-ld -r --whole-archive $<TARGET_FILE:uamlib> -o ${CMAKE_BINARY_DIR}/uam/uam_all.o
--    COMMAND sh -c "${DKP_BIN}/aarch64-none-elf-nm --defined-only -g ${CMAKE_BINARY_DIR}/uam/uam_all.o | awk '{print $3}' | grep -v '^_ZN3uam' | awk '{print $1 \" uamp_\" $1}' > ${CMAKE_BINARY_DIR}/uam/uam_rename.txt"
-+    COMMAND sh -c "${DKP_BIN}/aarch64-none-elf-nm --defined-only ${CMAKE_BINARY_DIR}/uam/uam_all.o | awk '$2 ~ /^[A-Z]$/ || $2 == \"n\" {print $3}' | grep -v '^_ZN3uam' | awk '{print $1 \" uamp_\" $1}' > ${CMAKE_BINARY_DIR}/uam/uam_rename.txt"
-     COMMAND ${DKP_BIN}/aarch64-none-elf-objcopy --redefine-syms=${CMAKE_BINARY_DIR}/uam/uam_rename.txt
-             ${CMAKE_BINARY_DIR}/uam/uam_all.o ${UAM_LOCAL_OBJ}
-     DEPENDS uamlib
 diff --git a/src/fast/backends/gfx_deko3d.cpp b/src/fast/backends/gfx_deko3d.cpp
 index c973b140..00b46729 100644
 --- a/src/fast/backends/gfx_deko3d.cpp

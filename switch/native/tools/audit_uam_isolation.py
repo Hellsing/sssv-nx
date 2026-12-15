@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Audit real UAM build objects for symbol and COMDAT isolation.
+
+Inspects the actual build products of one native build directory:
+
+  * uam/uam_all.o      - pinned uam private link object before renaming
+  * uam/uam_local.o    - uam_all.o after objcopy --redefine-syms
+  * native/sssvnx-native.elf and sssvnx-native.map
+
+Checks:
+  * all private defined external symbols and all private COMDAT .group
+    signatures from uam_all.o were renamed with the uamp_ prefix in
+    uam_local.o;
+  * GNU unique symbols (nm type lowercase u) are covered if present;
+  * the public uam:: init/compile/shutdown APIs stay unprefixed;
+  * no private group signature collides with linked libEGL.a members;
+  * the UAM DominatorTree vtable slots +0x10/+0x18 are nonzero and resolve to
+    the intended uamp_ DominatorTree D1/D2 and D0 destructors, and the UAM
+    Function destructor is present in the linked ELF;
+  * optional --expect-trace on|off checks diagnostic marker presence/absence.
+
+Prints ``AUDIT isolation result=PASS|FAIL checks=<n> failures=<m>`` and exits
+0 only when every check passes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+
+PUBLIC_PREFIX = "_ZN3uam"
+PUBLIC_API = {
+    "_ZN3uam4initEb",
+    "_ZN3uam7compileENS_5StageEPKc",
+    "_ZN3uam8shutdownEv",
+}
+DOMTREE_VTABLE = "uamp__ZTVN7nv50_ir13DominatorTreeE"
+DOMTREE_D1 = "uamp__ZN7nv50_ir13DominatorTreeD1Ev"
+DOMTREE_D2 = "uamp__ZN7nv50_ir13DominatorTreeD2Ev"
+DOMTREE_D0 = "uamp__ZN7nv50_ir13DominatorTreeD0Ev"
+FUNCTION_DTOR = "uamp__ZN7nv50_ir8FunctionD1Ev"
+ELF_MAGIC = b"\x7fELF"
+
+
+def default_devkitpro() -> pathlib.Path:
+    candidates = [
+        os.environ.get("DEVKITPRO", "").replace("\\", "/"),
+        "C:/devkitPro",
+        "/opt/devkitpro",
+    ]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        root = pathlib.Path(candidate)
+        if (root / "devkitA64" / "bin").is_dir():
+            return root
+    return pathlib.Path(candidates[1] if len(candidates) > 1 else ".")
+
+
+def find_tool(bin_dir: pathlib.Path, name: str) -> str:
+    for candidate in (bin_dir / f"{name}.exe", bin_dir / name):
+        if candidate.is_file():
+            return str(candidate)
+    raise FileNotFoundError(f"tool not found under {bin_dir}: {name}")
+
+
+def run(argv: list[str]) -> str:
+    proc = subprocess.run(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"command failed ({proc.returncode}): {' '.join(argv)}\n"
+            f"{proc.stderr[-1000:]}"
+        )
+    return proc.stdout
+
+
+def parse_nm_defined(text: str) -> list[tuple[str, str, str]]:
+    symbols: list[tuple[str, str, str]] = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) >= 3:
+            symbols.append((fields[0], fields[1], fields[2]))
+        elif len(fields) == 2:
+            symbols.append(("", fields[0], fields[1]))
+    return symbols
+
+
+def is_external_type(symbol_type: str) -> bool:
+    if not symbol_type:
+        return False
+    t = symbol_type[0]
+    # GNU nm uses uppercase letters for global definitions and lowercase
+    # u/v/w for special global symbols (unique/weak); local signature symbols
+    # are handled separately via readelf section groups.
+    return t.isupper() or t in ("u", "v", "w")
+
+
+def parse_group_signatures(text: str) -> list[str]:
+    signatures: list[str] = []
+    for line in text.splitlines():
+        if not line.startswith("COMDAT group section"):
+            continue
+        m = re.search(r"\.group' \[([^\]]+)\]", line)
+        if m is None:
+            m = re.search(r"\[([^\]]+)\] contains ", line)
+        if m is not None:
+            signatures.append(m.group(1))
+    return signatures
+
+
+def parse_elf_addresses(text: str) -> dict[str, int]:
+    addresses: dict[str, int] = {}
+    for addr, _typ, name in parse_nm_defined(text):
+        if addr:
+            try:
+                addresses[name] = int(addr, 16)
+            except ValueError:
+                pass
+    return addresses
+
+
+def linked_libegl_members(map_text: str) -> set[str]:
+    head = map_text.split("Linker script and memory map", 1)[0]
+    return set(re.findall(r"libEGL\.a\(([^)]+)\)", head))
+
+
+def parse_archive_symbols(text: str, marker: str = "libEGL.a:") -> dict[str, set[str]]:
+    members: dict[str, set[str]] = {}
+    for line in text.splitlines():
+        if marker not in line:
+            continue
+        _prefix, rest = line.split(marker, 1)
+        if ":" not in rest:
+            continue
+        member, tail = rest.split(":", 1)
+        fields = tail.split()
+        if len(fields) >= 2:
+            members.setdefault(member, set()).add(fields[-1])
+    return members
+
+
+def read_elf_vaddr(data: bytes, vaddr: int, size: int) -> bytes:
+    if not data.startswith(ELF_MAGIC) or len(data) < 64:
+        raise ValueError("not a 64-bit little-endian ELF")
+    if data[4] != 2 or data[5] != 1:
+        raise ValueError("only ELF64 little-endian is supported")
+    e_shoff = struct.unpack_from("<Q", data, 0x28)[0]
+    e_shentsize = struct.unpack_from("<H", data, 0x3A)[0]
+    e_shnum = struct.unpack_from("<H", data, 0x3C)[0]
+    for index in range(e_shnum):
+        off = e_shoff + index * e_shentsize
+        (_name, sh_type, _flags, sh_addr, sh_offset, sh_size) = struct.unpack_from(
+            "<IIQQQQ", data, off
+        )
+        if sh_type == 8:  # SHT_NOBITS
+            continue
+        if sh_addr <= vaddr and vaddr + size <= sh_addr + sh_size:
+            file_off = sh_offset + (vaddr - sh_addr)
+            return data[file_off:file_off + size]
+    raise ValueError(f"virtual address 0x{vaddr:x} is not in a file-backed section")
+
+
+def sample(items: list[str], limit: int = 4) -> str:
+    if not items:
+        return "[]"
+    shown = ",".join(items[:limit])
+    suffix = f",...(+{len(items) - limit})" if len(items) > limit else ""
+    return f"[{shown}{suffix}]"
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--build-dir", required=True,
+                    help="native build directory containing uam/ and native/")
+    ap.add_argument("--bin-dir", default="",
+                    help="directory holding aarch64-none-elf-{nm,readelf} (default: DEVKITPRO/devkitA64/bin)")
+    ap.add_argument("--libegl", default="",
+                    help="libEGL.a path (default: DEVKITPRO/portlibs/switch/lib/libEGL.a)")
+    ap.add_argument("--expect-trace", choices=("on", "off", "any"), default="any",
+                    help="require diagnostic marker strings present (on) or absent (off)")
+    args = ap.parse_args(argv)
+
+    build = pathlib.Path(args.build_dir)
+    uam_all = build / "uam" / "uam_all.o"
+    uam_local = build / "uam" / "uam_local.o"
+    elf = build / "native" / "sssvnx-native.elf"
+    map_file = build / "sssvnx-native.map"
+    devkitpro = default_devkitpro()
+    bin_dir = pathlib.Path(args.bin_dir) if args.bin_dir else devkitpro / "devkitA64" / "bin"
+    libegl = pathlib.Path(args.libegl) if args.libegl else (
+        devkitpro / "portlibs" / "switch" / "lib" / "libEGL.a"
+    )
+
+    checks: list[tuple[str, bool, str]] = []
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        checks.append((name, bool(ok), detail))
+
+    try:
+        missing = [str(p) for p in (uam_all, uam_local, elf, map_file) if not p.is_file()]
+        check("build_products_exist", not missing, f"missing={missing}")
+        if missing:
+            raise RuntimeError(f"required build products missing: {missing}")
+
+        nm = find_tool(bin_dir, "aarch64-none-elf-nm")
+        readelf = find_tool(bin_dir, "aarch64-none-elf-readelf")
+
+        all_symbols = parse_nm_defined(run([nm, "--defined-only", str(uam_all)]))
+        all_external = [(t, n) for _a, t, n in all_symbols if is_external_type(t)]
+        public_all = sorted({n for _t, n in all_external if n.startswith(PUBLIC_PREFIX)})
+        all_groups = parse_group_signatures(
+            run([readelf, "-W", "--section-groups", str(uam_all)])
+        )
+        private_external = {n for _t, n in all_external
+                            if not n.startswith(PUBLIC_PREFIX)}
+        private_groups_all = {s for s in all_groups
+                              if not s.startswith(PUBLIC_PREFIX)}
+        expected_private = private_external | private_groups_all
+        unique_symbols = sorted({n for _a, t, n in all_symbols if t == "u"})
+
+        check("public_api_set", set(public_all) == PUBLIC_API,
+              f"public={public_all}")
+        check("gnu_unique_scan", True,
+              f"defined_lowercase_u={len(unique_symbols)} {sample(unique_symbols)}")
+
+        local_symbols = parse_nm_defined(run([nm, "--defined-only", str(uam_local)]))
+        local_names = {n for _a, _t, n in local_symbols}
+        local_external = [(t, n) for _a, t, n in local_symbols
+                          if is_external_type(t)]
+        local_groups = parse_group_signatures(
+            run([readelf, "-W", "--section-groups", str(uam_local)])
+        )
+
+        missing_public = sorted(n for n in public_all if n not in local_names)
+        renamed_public = sorted(n for n in local_names
+                                if n.startswith("uamp_") and n[len("uamp_"):] in public_all)
+        check("public_uam_api_preserved", not missing_public and not renamed_public,
+              f"missing={missing_public} renamed={renamed_public}")
+
+        unprefixed_external = sorted({
+            n for _t, n in local_external
+            if not n.startswith("uamp_") and not n.startswith(PUBLIC_PREFIX)
+        })
+        check("defined_external_isolated", not unprefixed_external,
+              f"count={len(unprefixed_external)} {sample(unprefixed_external)}")
+
+        non_uamp_groups = sorted(
+            s for s in local_groups
+            if not s.startswith("uamp_") and not s.startswith(PUBLIC_PREFIX)
+        )
+        check("comdat_group_signatures_isolated", not non_uamp_groups,
+              f"count={len(non_uamp_groups)} total={len(local_groups)} "
+              f"{sample(non_uamp_groups)}")
+
+        missing_renamed = sorted(
+            n for n in expected_private if f"uamp_{n}" not in local_names
+        )
+        check("expected_private_symbols_renamed", not missing_renamed,
+              f"expected={len(expected_private)} missing={len(missing_renamed)} "
+              f"{sample(missing_renamed)}")
+
+        missing_unique = sorted(
+            n for n in unique_symbols if f"uamp_{n}" not in local_names
+        )
+        check("gnu_unique_symbols_isolated", not missing_unique,
+              f"count={len(unique_symbols)} missing={len(missing_unique)} "
+              f"{sample(missing_unique)}")
+
+        linked_members = linked_libegl_members(
+            map_file.read_text(encoding="utf-8", errors="replace")
+        )
+        check("libegl_archive_present", libegl.is_file(), str(libegl))
+        if not libegl.is_file():
+            raise RuntimeError(f"libEGL archive missing: {libegl}")
+        by_member = parse_archive_symbols(
+            run([nm, "-A", "--defined-only", str(libegl)])
+        )
+        linked_libegl_names: set[str] = set()
+        for member in linked_members:
+            linked_libegl_names |= by_member.get(member, set())
+        collisions = sorted(
+            s for s in local_groups
+            if not s.startswith("uamp_") and not s.startswith(PUBLIC_PREFIX)
+            and s in linked_libegl_names
+        )
+        check("no_linked_libegl_group_collisions", not collisions,
+              f"linked_members={len(linked_members)} collisions={len(collisions)} "
+              f"{sample(collisions)}")
+
+        elf_data = elf.read_bytes()
+        elf_addrs = parse_elf_addresses(run([nm, "--defined-only", str(elf)]))
+        vtable = elf_addrs.get(DOMTREE_VTABLE)
+        d1_targets = {elf_addrs[n] for n in (DOMTREE_D1, DOMTREE_D2)
+                      if n in elf_addrs}
+        d0_target = elf_addrs.get(DOMTREE_D0)
+        if vtable is None:
+            check("domtree_vtable_dtor_slots", False,
+                  f"{DOMTREE_VTABLE} missing from ELF")
+        else:
+            raw = read_elf_vaddr(elf_data, vtable, 32)
+            slot_d1, slot_d0 = struct.unpack_from("<QQ", raw, 16)
+            ok = (slot_d1 != 0 and slot_d1 in d1_targets
+                  and slot_d0 != 0 and d0_target is not None
+                  and slot_d0 == d0_target)
+            check("domtree_vtable_dtor_slots", ok,
+                  f"vtable=0x{vtable:x} slot+0x10=0x{slot_d1:x} "
+                  f"expected_d1/d2={[hex(x) for x in sorted(d1_targets)]} "
+                  f"slot+0x18=0x{slot_d0:x} "
+                  f"expected_d0={hex(d0_target) if d0_target is not None else None}")
+        check("uam_function_dtor_present", FUNCTION_DTOR in elf_addrs,
+              f"{FUNCTION_DTOR}={hex(elf_addrs[FUNCTION_DTOR]) if FUNCTION_DTOR in elf_addrs else None}")
+
+        if args.expect_trace != "any":
+            has_trace = b"SSSV_NATIVE_SHADER_TRACE" in elf_data
+            has_stage = b"SSSV_NATIVE_GFX_STAGE" in elf_data
+            if args.expect_trace == "on":
+                check("diagnostic_trace_markers_present", has_trace and has_stage,
+                      f"shader_trace={int(has_trace)} gfx_stage={int(has_stage)}")
+            else:
+                check("diagnostic_trace_markers_absent", not has_trace and not has_stage,
+                      f"shader_trace={int(has_trace)} gfx_stage={int(has_stage)}")
+    except Exception as exc:  # keep a machine-readable FAIL result on any error
+        check("audit_execution", False, str(exc).replace("\n", " ")[:500])
+
+    failures = sum(1 for _n, ok, _d in checks if not ok)
+    print(f"AUDIT isolation result={'PASS' if failures == 0 else 'FAIL'} "
+          f"checks={len(checks)} failures={failures}")
+    for name, ok, detail in checks:
+        print(f"{'PASS' if ok else 'FAIL'} {name} {detail}".rstrip())
+    return 0 if failures == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

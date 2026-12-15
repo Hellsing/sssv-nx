@@ -1,27 +1,36 @@
 #!/usr/bin/env python3
-"""Stage the pinned libultraship-nx checkout with one checked-in LF patch.
+"""Stage the pinned libultraship-nx checkout with checked-in LF patches.
 
 The pinned checkout is never modified. A local disposable clone is created
 under the build-owned staging directory, checked out at the exact pinned
 commit with core.autocrlf=false (the source blobs are LF), and the checked-in
-patch is applied and verified. CMake points its libultraship subdirectory at
+patches are applied and verified. CMake points its libultraship subdirectory at
 the staged copy.
 
-The patch has two parts: (1) it corrects libultraship's UAM rename pipeline
-to include local COMDAT group signature symbols so UAM's private Mesa/nv50
-definitions cannot collide with libEGL's COMDAT groups; (2) it adds
-compile-time gated one-shot shader/prism/cache/UAM/DKSH/GPU trace markers
-under SSSVNX_NATIVE_SHADER_TRACE, which only diagnostic builds define. The
-trace portion is observation-only (no timeouts, SD writes or replacements);
-production builds compile the markers out and use the pinned clean source.
+Two patches are kept separate:
+
+* lus-native-uam-isolation.patch (always applied, production and diagnostic):
+  fixes libultraship's UAM rename pipeline so the rename list covers the union
+  of defined external symbols (including GNU unique symbols reported as
+  lowercase ``u``) and all private COMDAT group signatures extracted from
+  ``readelf --section-groups``, excluding the public ``uam::`` API. This keeps
+  UAM's private Mesa/nv50 definitions and group signatures from merging with
+  linked ``libEGL`` members.
+* lus-native-shader-trace.patch (diagnostic only): adds compile-time-gated
+  one-shot shader/prism/cache/UAM/DKSH/GPU stderr trace markers under
+  ``SSSVNX_NATIVE_SHADER_TRACE``. The trace portion is observation-only (no
+  timeouts, SD writes or replacements); production builds do not apply it and
+  do not define the trace macro.
 
 Fail-closed rules:
   * the pinned checkout must be at the expected commit and tracked-clean;
-  * the patch must be exactly the expected LF bytes and hash;
+  * each patch must be exactly the expected LF bytes and hash;
   * the staged tree must be at the exact pinned commit;
-  * a clean staged tree is patched; an already-patched tree must pass the
-    reverse check; any other dirty state is an error (no reset/checkout -f);
-  * exactly the expected files must differ and all forward markers must exist.
+  * a clean staged tree receives all requested patches; an already-patched
+    tree must pass reverse checks, exact changed-file checks, marker checks
+    and exact patched-file hashes; any other dirty state is an error (no
+    reset/checkout -f);
+  * isolation and trace patch targets must not overlap.
 """
 
 from __future__ import annotations
@@ -35,26 +44,37 @@ import subprocess
 import sys
 from pathlib import Path
 
-PATCH_TARGETS = (
-    "cmake/dependencies/switch.cmake",
-    "src/fast/backends/gfx_deko3d.cpp",
-)
+ISOLATION_PATCH_TARGETS = ("cmake/dependencies/switch.cmake",)
+TRACE_PATCH_TARGETS = ("src/fast/backends/gfx_deko3d.cpp",)
+PATCH_TARGETS = ISOLATION_PATCH_TARGETS + TRACE_PATCH_TARGETS
+
 EXPECTED_PATCHED_SHA256 = {
     "cmake/dependencies/switch.cmake":
-        "675acbee7e283aaa67129498e869c844bfb24f11b030a2fdeac66675fa79897c",
+        "fe344bc169216758e78c05cd9ddcbe95748f45eaab3ec6a31a94c32abb8488d7",
     "src/fast/backends/gfx_deko3d.cpp":
         "69dc8c31ab9cb398fe26ebdaaae19deb4d79d4b4da5cfb652dbfa9ed33cead5e",
 }
-FWD_MARKERS = {
+
+ISOLATION_MARKERS = {
     "cmake/dependencies/switch.cmake": (
         "nm --defined-only ${CMAKE_BINARY_DIR}/uam/uam_all.o",
+        r'$2 == \"u\"',
         r'$2 == \"n\"',
+        "/^COMDAT group section/",
+        "--section-groups",
         "grep -v '^_ZN3uam'",
+        "sort -u",
         "--redefine-syms=${CMAKE_BINARY_DIR}/uam/uam_rename.txt",
     ),
+}
+
+TRACE_MARKERS = {
     "src/fast/backends/gfx_deko3d.cpp": (
         "SSSV_NATIVE_SHADER_TRACE",
         "worker_create_result",
+        "worker_start_result",
+        "worker_entry",
+        "uam_init_return",
         "program_create_enter",
         "prism_process_enter",
         "shader_cache_lookup_enter",
@@ -171,51 +191,42 @@ def verify_pin(git_exe: str, repo: str, expected: str, label: str,
             )
 
 
-def patch_state(git_exe: str, repo: str, patch_path: str) -> str:
-    fwd = git(git_exe, "apply", "--check", patch_path, cwd=repo, check=False)
-    rev = git(git_exe, "apply", "--reverse", "--check", patch_path, cwd=repo,
-              check=False)
-    status = tracked_status(git_exe, repo)
-    if rev.returncode == 0 and fwd.returncode != 0:
-        return "applied"
-    if fwd.returncode == 0 and rev.returncode != 0 and not status:
-        return "clean"
-    if not status and rev.returncode != 0 and fwd.returncode != 0:
-        err = (fwd.stderr or b"").decode("utf-8", "replace").strip()
-        raise StageError(
-            f"patch applies in neither direction to a clean tree at {repo}:\n{err}"
-        )
-    return "dirty"
-
-
-def verify_tree(git_exe: str, repo: str, patch_path: str) -> dict[str, str]:
-    rev = git(git_exe, "apply", "--reverse", "--check", patch_path, cwd=repo,
-              check=False)
-    if rev.returncode != 0:
-        raise StageError(
-            "staged libultraship tree is not in the patched state (reverse check "
-            "failed):\n" + (rev.stderr or b"").decode("utf-8", "replace")
-        )
+def verify_tree(git_exe: str, repo: str, patches: list[dict]) -> dict[str, str]:
+    for patch in patches:
+        rev = git(git_exe, "apply", "--reverse", "--check", patch["staged_path"],
+                  cwd=repo, check=False)
+        if rev.returncode != 0:
+            raise StageError(
+                f"staged libultraship tree is not in the expected {patch['kind']} "
+                "patch state (reverse check failed):\n"
+                + (rev.stderr or b"").decode("utf-8", "replace")
+            )
     status = tracked_status(git_exe, repo)
     changed = sorted(line[3:] for line in status.splitlines() if line.strip())
-    if changed != sorted(PATCH_TARGETS):
+    expected = sorted(t for patch in patches for t in patch["targets"])
+    if len(set(expected)) != len(expected):
+        raise StageError(f"patch targets overlap: {expected}")
+    if changed != expected:
         raise StageError(
             "staged libultraship tree does not modify exactly the expected files\n"
-            f"  expected: {sorted(PATCH_TARGETS)}\n  actual:   {changed}"
+            f"  expected: {expected}\n  actual:   {changed}"
         )
-    for rel, markers in FWD_MARKERS.items():
-        text = Path(repo, rel).read_text(encoding="utf-8", errors="replace")
-        if "\r" in text:
-            raise StageError(f"staged file has CR line endings: {rel}")
-        for marker in markers:
-            if marker not in text:
-                raise StageError(f"marker missing after patch: {rel}: {marker!r}")
-    files = {rel: sha256_file(Path(repo, rel)) for rel in PATCH_TARGETS}
-    for rel, expected in EXPECTED_PATCHED_SHA256.items():
-        if files.get(rel) != expected:
+    files: dict[str, str] = {}
+    for patch in patches:
+        for rel, markers in patch["markers"].items():
+            text = Path(repo, rel).read_text(encoding="utf-8", errors="replace")
+            if "\r" in text:
+                raise StageError(f"staged file has CR line endings: {rel}")
+            for marker in markers:
+                if marker not in text:
+                    raise StageError(f"marker missing after patch: {rel}: {marker!r}")
+        for rel in patch["targets"]:
+            files[rel] = sha256_file(Path(repo, rel))
+    for rel, expected_hash in EXPECTED_PATCHED_SHA256.items():
+        if rel in files and files[rel] != expected_hash:
             raise StageError(
-                f"patched file hash mismatch for {rel}: expected {expected}, "
-                f"actual {files.get(rel)}"
+                f"patched file hash mismatch for {rel}: expected {expected_hash}, "
+                f"actual {files[rel]}"
             )
     return files
 
@@ -232,6 +243,28 @@ def clone_lus(git_exe: str, src: str, dst: str, pin: str) -> None:
     git(git_exe, "checkout", "--detach", pin, cwd=dst)
 
 
+def load_patch(kind: str, source: str, expected_sha256: str,
+               expected_targets: tuple[str, ...],
+               markers: dict[str, tuple[str, ...]]) -> dict:
+    data = Path(source).read_bytes()
+    digest = verify_patch_bytes(data, expected_sha256)
+    targets = parse_patch_targets(data.decode("utf-8"))
+    if targets != expected_targets:
+        raise StageError(
+            f"unexpected {kind} patch targets: expected {expected_targets}, actual {targets}"
+        )
+    if set(targets) - set(markers):
+        raise StageError(f"missing marker table for {kind} patch targets")
+    return {
+        "kind": kind,
+        "source": os.path.abspath(source),
+        "data": data,
+        "digest": digest,
+        "targets": targets,
+        "markers": markers,
+    }
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -239,8 +272,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--lus", required=True, help="pinned libultraship-nx checkout")
     ap.add_argument("--stage", required=True, help="build-owned staging directory")
     ap.add_argument("--lus-pin", required=True, help="expected libultraship commit")
-    ap.add_argument("--patch", required=True, help="checked-in LF patch file")
-    ap.add_argument("--expected-patch-sha256", required=True)
+    ap.add_argument("--isolation-patch", required=True,
+                    help="checked-in LF UAM-isolation patch (always applied)")
+    ap.add_argument("--expected-isolation-sha256", required=True)
+    ap.add_argument("--trace-patch", default="",
+                    help="checked-in LF shader-trace patch (diagnostic only)")
+    ap.add_argument("--expected-trace-sha256", default="")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
 
@@ -248,24 +285,40 @@ def main(argv: list[str]) -> int:
         git_exe = os.path.abspath(args.git)
         lus_src = os.path.abspath(args.lus)
         stage = validate_stage_dir(args.stage)
+        if bool(args.trace_patch) != bool(args.expected_trace_sha256):
+            raise StageError(
+                "--trace-patch and --expected-trace-sha256 must be provided together"
+            )
         src = os.path.join(stage, "libultraship-src")
-        patch_copy = os.path.join(stage, "patch", "lus-native-shader-trace.patch")
+        patch_dir = os.path.join(stage, "patch")
         manifest_path = os.path.join(stage, "manifest.json")
 
         os.makedirs(stage, exist_ok=True)
         verify_pin(git_exe, lus_src, args.lus_pin, "libultraship-nx")
 
-        patch_data = Path(args.patch).read_bytes()
-        digest = verify_patch_bytes(patch_data, args.expected_patch_sha256)
-        targets = parse_patch_targets(patch_data.decode("utf-8"))
-        if targets != PATCH_TARGETS:
-            raise StageError(
-                f"unexpected patch targets: expected {PATCH_TARGETS}, actual {targets}"
+        patches = [
+            load_patch("isolation", args.isolation_patch,
+                       args.expected_isolation_sha256,
+                       ISOLATION_PATCH_TARGETS, ISOLATION_MARKERS)
+        ]
+        if args.trace_patch:
+            patches.append(
+                load_patch("trace", args.trace_patch, args.expected_trace_sha256,
+                           TRACE_PATCH_TARGETS, TRACE_MARKERS)
             )
-        os.makedirs(os.path.dirname(patch_copy), exist_ok=True)
-        Path(patch_copy).write_bytes(patch_data)
-        if sha256_file(patch_copy) != digest:
-            raise StageError("patch bytes changed while writing staged copy")
+        all_targets = sorted(t for p in patches for t in p["targets"])
+        if len(set(all_targets)) != len(all_targets):
+            raise StageError(f"isolation and trace patch targets overlap: {all_targets}")
+
+        os.makedirs(patch_dir, exist_ok=True)
+        for patch in patches:
+            copy_path = os.path.join(patch_dir, os.path.basename(patch["source"]))
+            Path(copy_path).write_bytes(patch["data"])
+            if sha256_file(copy_path) != patch["digest"]:
+                raise StageError(
+                    f"patch bytes changed while writing staged copy: {copy_path}"
+                )
+            patch["staged_path"] = copy_path
 
         if not os.path.isdir(os.path.join(src, ".git")):
             if os.path.isdir(src):
@@ -274,34 +327,49 @@ def main(argv: list[str]) -> int:
 
         verify_pin(git_exe, src, args.lus_pin, "staged libultraship-nx",
                    require_clean=False)
-        state = patch_state(git_exe, src, patch_copy)
-        if state == "clean":
-            git(git_exe, "apply", patch_copy, cwd=src)
-            state = patch_state(git_exe, src, patch_copy)
-            if state != "applied":
-                raise StageError(f"patch did not reach applied state (got {state})")
+        profile = "diagnostic-trace" if len(patches) > 1 else "isolation"
+        status = tracked_status(git_exe, src)
+        if not status:
+            for patch in patches:
+                fwd = git(git_exe, "apply", "--check", patch["staged_path"],
+                          cwd=src, check=False)
+                if fwd.returncode != 0:
+                    raise StageError(
+                        f"{patch['kind']} patch does not apply to the clean staged "
+                        "tree:\n" + (fwd.stderr or b"").decode("utf-8", "replace")
+                    )
+            for patch in patches:
+                git(git_exe, "apply", patch["staged_path"], cwd=src)
+            files = verify_tree(git_exe, src, patches)
             if not args.quiet:
-                print(f"stage_lus: applied shader trace patch {digest}")
-        elif state == "applied":
-            if not args.quiet:
-                print("stage_lus: staged tree already carries the shader trace patch")
+                hashes = ", ".join(f"{p['kind']}={p['digest']}" for p in patches)
+                print(f"stage_lus: applied {profile} patches {hashes}")
         else:
-            raise StageError(
-                "staged libultraship tree is dirty and not in the expected patched "
-                "state; delete the staging directory to rebuild it (never resetting "
-                "a dirty tree)"
-            )
+            try:
+                files = verify_tree(git_exe, src, patches)
+            except StageError as exc:
+                raise StageError(
+                    "staged libultraship tree is dirty and not in the expected "
+                    "patched state; delete the staging directory to rebuild it "
+                    f"(never resetting a dirty tree): {exc}"
+                )
+            if not args.quiet:
+                print(f"stage_lus: staged tree already carries the {profile} patches")
 
-        files = verify_tree(git_exe, src, patch_copy)
         manifest = {
             "libultraship_nx": {"path": lus_src, "head": args.lus_pin},
-            "patch": {
-                "source": os.path.abspath(args.patch),
-                "path": patch_copy,
-                "sha256": digest,
-                "bytes": len(patch_data),
-                "targets": list(PATCH_TARGETS),
-            },
+            "profile": profile,
+            "patches": [
+                {
+                    "kind": p["kind"],
+                    "source": p["source"],
+                    "path": p["staged_path"],
+                    "sha256": p["digest"],
+                    "bytes": len(p["data"]),
+                    "targets": list(p["targets"]),
+                }
+                for p in patches
+            ],
             "patched_files": files,
             "git": git_out(git_exe, "--version"),
         }

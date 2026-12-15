@@ -33,6 +33,27 @@ SSSVNX_ABI_ASSERT(offsetof(Position, xPos) == 0, "Position.xPos offset");
 SSSVNX_ABI_ASSERT(offsetof(Position, zPos) == 4, "Position.zPos offset");
 SSSVNX_ABI_ASSERT(offsetof(Position, yPos) == 8, "Position.yPos offset");
 
+/* Fixed-point FracIntHelper layout. The pinned big-endian union { s32 w; u16
+   h.unk0/2/4/6; } aliases h.unk0/unk4 with the high halves of w.unk0/unk4 and
+   h.unk2/unk6 with the low halves. The staged little-endian target physically
+   orders those halves unk2, unk0, unk6, unk4 while keeping the signed words at
+   offsets 0 and 4. See transform_fracint_little_endian. */
+SSSVNX_ABI_ASSERT(sizeof(FracIntHelper) == 8, "FracIntHelper must be 8 bytes");
+SSSVNX_ABI_ASSERT(_Alignof(FracIntHelper) == 4,
+                  "FracIntHelper must have 4-byte alignment");
+SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, w.unk0) == 0,
+                  "FracIntHelper.w.unk0 offset");
+SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, w.unk4) == 4,
+                  "FracIntHelper.w.unk4 offset");
+SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk0) == 2,
+                  "FracIntHelper.h.unk0 high half of w.unk0");
+SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk2) == 0,
+                  "FracIntHelper.h.unk2 low half of w.unk0");
+SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk4) == 6,
+                  "FracIntHelper.h.unk4 high half of w.unk4");
+SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk6) == 4,
+                  "FracIntHelper.h.unk6 low half of w.unk4");
+
 /* OSScTask is written by the game into FrameContext.tasks[taskIdx]. The slot
    must be at least one full OSScTask and the stride must equal the slot. */
 SSSVNX_ABI_ASSERT(sizeof(OSScTask) == 0xA0,

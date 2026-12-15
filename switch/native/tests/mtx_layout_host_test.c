@@ -96,6 +96,30 @@ int mtx_layout_mismatches(void) {
     return bad;
 }
 
+int mtx_layout_write_mismatches(void) {
+    int bad = 0;
+    u32 i;
+    for (i = 0; i < 65536u; ++i) {
+        FracIntHelper t;
+        const u16 hi0 = (u16)i;
+        const u16 lo0 = (u16)(i ^ 0x5a5au);
+        const u16 hi4 = (u16)(i ^ 0xffffu);
+        const u16 lo4 = (u16)((i ^ 0xa5a5u) + 1u);
+        u32 a = 0;
+        u32 b = 0;
+        memset(&t, 0, sizeof(t));
+        t.h.unk0 = hi0;
+        t.h.unk2 = lo0;
+        t.h.unk4 = hi4;
+        t.h.unk6 = lo4;
+        memcpy(&a, &t.w.unk0, 4);
+        memcpy(&b, &t.w.unk4, 4);
+        bad += a != (((u32)hi0 << 16) | lo0) ||
+               b != (((u32)hi4 << 16) | lo4);
+    }
+    return bad;
+}
+
 void mtx_layout_offsets(int *offsets, int *sizes) {
     offsets[0] = (int)offsetof(FracIntHelper, h.unk0);
     offsets[1] = (int)offsetof(FracIntHelper, h.unk2);

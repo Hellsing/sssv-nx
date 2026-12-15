@@ -78,6 +78,7 @@ static void DecodeFixedPoint(const int32_t *addr, float matrix[4][4]) {
 
 extern "C" int mtx_produce(int which, uint32_t *out, float *decoded);
 extern "C" int mtx_layout_mismatches(void);
+extern "C" int mtx_layout_write_mismatches(void);
 extern "C" void mtx_layout_offsets(int *offsets, int *sizes);
 
 int main() {
@@ -131,8 +132,11 @@ int main() {
     Check(offsets[3] == 4, "FracIntHelper.h.unk6 offset is 4");
 
     int layout_bad = mtx_layout_mismatches();
-    std::printf("layout_alias mismatches=%d/65536\n", layout_bad);
-    Check(layout_bad == 0, "all 65536 FracIntHelper aliasing words match big-endian halves");
+    int layout_write_bad = mtx_layout_write_mismatches();
+    std::printf("layout_alias read_mismatches=%d/65536 write_mismatches=%d/65536\n",
+                layout_bad, layout_write_bad);
+    Check(layout_bad == 0, "all 65536 FracIntHelper read aliases match big-endian halves");
+    Check(layout_write_bad == 0, "all 65536 FracIntHelper write aliases match big-endian halves");
 
     for (int sample = 0; sample < 5; ++sample) {
         const float *ref = references[sample];

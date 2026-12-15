@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -288,7 +289,17 @@ def main(argv=None) -> int:
     if (not root.is_relative_to(tests_root)) or root == tests_root:
         raise SystemExit("root must be a strict child of out/native/tests/")
     if root.exists():
-        shutil.rmtree(root)
+        last_error = None
+        for _ in range(20):
+            try:
+                shutil.rmtree(root)
+                last_error = None
+                break
+            except PermissionError as exc:
+                last_error = exc
+                time.sleep(0.25)
+        if last_error is not None:
+            raise last_error
     root.mkdir(parents=True)
     stage = root / "stage"
     proc = subprocess.run(

@@ -53,7 +53,7 @@ NEW_MTX = (
 )
 FIXTURE_HEADER = (
     OLD_MTX
-    + "\n\ntypedef struct {\n    s16 h;\n    s32 w;\n} Pos;\n"
+    + "\n\ntypedef union {\n    s16 h;\n    s32 w;\n} Pos;\n"
 )
 
 

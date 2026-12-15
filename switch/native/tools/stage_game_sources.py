@@ -10,7 +10,9 @@ What it does
    applies the explicit native address-model changes to copies:
      * structs.h          Sound.object becomes uintptr_t; Pos overlays w with a
                           little-endian { u16 fraction; s16 h; } anonymous struct
-                          so h aliases the high 16 bits
+                          so h aliases the high 16 bits; FracIntHelper reorders
+                          the physical h fields to unk2,unk0,unk6,unk4 so the
+                          named halves alias the same bits of the two s32 words
      * functions.us.h     submit_graphics_task data_ptr becomes uintptr_t;
                           get_sound_by_object_and_id takes uintptr_t
      * PR/os.h            OS_K0_TO_PHYSICAL no longer narrows a host pointer
@@ -377,6 +379,57 @@ def transform_pos_little_endian(text):
     count = text.count(old)
     ensure(count == 1,
            "expected exactly one Pos definition, found %d" % count)
+    return text.replace(old, new, 1)
+
+
+def transform_fracint_little_endian(text):
+    """Make the staged fixed-point FracIntHelper match N64 halfword aliasing.
+
+    The pinned mkst/sssv header puts u16 h.unk0/unk4 in the high halves of the
+    two s32 words w.unk0/unk4 and h.unk2/unk6 in their low halves, which works
+    only on a big-endian target. On the little-endian native target the low
+    half is at byte 0, so reorder the physical halfword fields to unk2, unk0,
+    unk6, unk4. The two signed 32-bit words, size 8, alignment 4 and word
+    offsets 0/4 stay unchanged. Require exactly one pinned definition so source
+    drift fails closed.
+    """
+    old = (
+        "typedef struct {\n"
+        "    union {\n"
+        "        struct {\n"
+        "            s32 unk0;\n"
+        "            s32 unk4;\n"
+        "        } w;\n"
+        "        struct {\n"
+        "            u16 unk0;\n"
+        "            u16 unk2;\n"
+        "            u16 unk4;\n"
+        "            u16 unk6;\n"
+        "        } h;\n"
+        "    }; // unnamed\n"
+        "} FracIntHelper;"
+    )
+    new = (
+        "typedef struct {\n"
+        "    union {\n"
+        "        struct {\n"
+        "            s32 unk0;\n"
+        "            s32 unk4;\n"
+        "        } w;\n"
+        "        struct {\n"
+        "            u16 unk2;\n"
+        "            u16 unk0;\n"
+        "            u16 unk6;\n"
+        "            u16 unk4;\n"
+        "        } h;\n"
+        "    }; // unnamed\n"
+        "} FracIntHelper;"
+    )
+    ensure(new not in text,
+           "FracIntHelper is already transformed or contains the native layout")
+    count = text.count(old)
+    ensure(count == 1,
+           "expected exactly one FracIntHelper definition, found %d" % count)
     return text.replace(old, new, 1)
 
 
@@ -2180,6 +2233,7 @@ def main():
     with open(os.path.join(stage, "include", "structs.h"), encoding="utf-8") as handle:
         structs = handle.read()
     structs = transform_pos_little_endian(structs)
+    structs = transform_fracint_little_endian(structs)
     structs = replace_once(
         structs,
         "/* 0x28 */ s32 object; // ptr?",

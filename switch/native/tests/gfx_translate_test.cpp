@@ -107,6 +107,58 @@ uint32_t VtxPacket(uint32_t count) {
     return Op(kGbiVtx) | (count << 10) | (16u * count - 1u);
 }
 
+void WriteBeHalf(uint8_t* at, uint16_t value) {
+    at[0] = static_cast<uint8_t>(value >> 8);
+    at[1] = static_cast<uint8_t>(value);
+}
+
+void WriteHostHalf(uint8_t* at, uint16_t value) {
+    std::memcpy(at, &value, 2);
+}
+
+void WriteBeWord(uint8_t* at, uint32_t value) {
+    at[0] = static_cast<uint8_t>(value >> 24);
+    at[1] = static_cast<uint8_t>(value >> 16);
+    at[2] = static_cast<uint8_t>(value >> 8);
+    at[3] = static_cast<uint8_t>(value);
+}
+
+void WriteBeVertex(uint8_t* at, uint16_t x, uint16_t y, uint16_t z,
+                   uint16_t flag, uint16_t s, uint16_t t,
+                   const uint8_t tail[4]) {
+    WriteBeHalf(at + 0, x);
+    WriteBeHalf(at + 2, y);
+    WriteBeHalf(at + 4, z);
+    WriteBeHalf(at + 6, flag);
+    WriteBeHalf(at + 8, s);
+    WriteBeHalf(at + 10, t);
+    std::memcpy(at + 12, tail, 4);
+}
+
+void WriteHostVertex(uint8_t* at, uint16_t x, uint16_t y, uint16_t z,
+                     uint16_t flag, uint16_t s, uint16_t t,
+                     const uint8_t tail[4]) {
+    WriteHostHalf(at + 0, x);
+    WriteHostHalf(at + 2, y);
+    WriteHostHalf(at + 4, z);
+    WriteHostHalf(at + 6, flag);
+    WriteHostHalf(at + 8, s);
+    WriteHostHalf(at + 10, t);
+    std::memcpy(at + 12, tail, 4);
+}
+
+int16_t ReadHostS16(const uint8_t* at) {
+    int16_t value;
+    std::memcpy(&value, at, 2);
+    return value;
+}
+
+uint16_t ReadHostU16(const uint8_t* at) {
+    uint16_t value;
+    std::memcpy(&value, at, 2);
+    return value;
+}
+
 }  // namespace
 
 int main() {
@@ -523,6 +575,354 @@ int main() {
     Check(diag.source_offset == 0, "nested failure carries the child offset");
     Check(std::strstr(diag.message, "not supported") != nullptr,
           "nested failure reason is explicit");
+
+    // --- 18. big-endian G_VTX preserves bytewise RGBA/normal tail -----------
+    // A vertex is six 16-bit fields followed by four independent 8-bit
+    // fields. Only the six 16-bit fields may be byte-swapped.
+    uint8_t* richBase = bankC + 0x180;
+    const uint8_t tailV0[4] = {0x11, 0x22, 0x33, 0x44};
+    const uint8_t tailV1[4] = {0x80, 0x7F, 0x01, 0xFE};
+    const uint8_t tailV2[4] = {0x00, 0xFF, 0x7F, 0x80};
+    WriteBeVertex(richBase + 0x00, 0x8001u, 0xFFFEu, 0x7FFFu, 0x1234u,
+                  0x8000u, 0x002Au, tailV0);
+    WriteBeVertex(richBase + 0x10, 0x1234u, 0xF830u, 0xFFFFu, 0xABCDu,
+                  0x0100u, 0xFE00u, tailV1);
+    WriteBeVertex(richBase + 0x20, 0x8000u, 0xFFFFu, 0x8001u, 0xFFFFu,
+                  0x7FFFu, 0x8000u, tailV2);
+    uint8_t richExpected[48];
+    WriteHostVertex(richExpected + 0x00, 0x8001u, 0xFFFEu, 0x7FFFu, 0x1234u,
+                    0x8000u, 0x002Au, tailV0);
+    WriteHostVertex(richExpected + 0x10, 0x1234u, 0xF830u, 0xFFFFu, 0xABCDu,
+                    0x0100u, 0xFE00u, tailV1);
+    WriteHostVertex(richExpected + 0x20, 0x8000u, 0xFFFFu, 0x8001u, 0xFFFFu,
+                    0x7FFFu, 0x8000u, tailV2);
+    uint8_t richBackup[48];
+    std::memcpy(richBackup, richBase, sizeof(richBackup));
+    const uint32_t richToken = 0x1000D000u;
+    fixture.tokens[richToken] = richBase;
+    WritePacketBigEndian(bankC + 0x1C0, VtxPacket(3), richToken);
+    WritePacketBigEndian(bankC + 0x1C8, Op(kGbiEndDl), 0);
+    uint8_t richListBackup[16];
+    std::memcpy(richListBackup, bankC + 0x1C0, sizeof(richListBackup));
+    arena_used = 0;
+    std::memset(&diag, 0, sizeof(diag));
+    std::memset(&translated, 0, sizeof(translated));
+    arena[10] = 0xA5A5A5A55A5A5A5AULL;
+    ok = TranslateList(bankC + 0x1C0, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian G_VTX multi-vertex list translates");
+    if (ok) {
+        Check(translated.word_count == 4, "big-endian G_VTX multi-vertex command count");
+        const auto* copy = reinterpret_cast<const uint8_t*>(translated.words[1]);
+        Check(copy != richBase, "big-endian multi-vertex operand is copied");
+        Check(arena_used == 10, "big-endian multi-vertex arena usage is 6 copy + 4 list");
+        const uintptr_t arena_addr = reinterpret_cast<uintptr_t>(arena);
+        const uintptr_t copy_addr = reinterpret_cast<uintptr_t>(copy);
+        Check(copy_addr >= arena_addr &&
+                  copy_addr + sizeof(richExpected) <= arena_addr + arena_used * 8,
+              "vertex copy stays inside the used arena");
+        Check((copy_addr & 7u) == 0u, "vertex copy is 8-byte aligned");
+        Check(arena[10] == 0xA5A5A5A55A5A5A5AULL,
+              "vertex copy does not clobber the arena guard word");
+        Check(std::memcmp(richBase, richBackup, sizeof(richBackup)) == 0,
+              "big-endian vertex source is unchanged");
+        Check(std::memcmp(bankC + 0x1C0, richListBackup, sizeof(richListBackup)) == 0,
+              "big-endian vertex list source is unchanged");
+        Check(std::memcmp(copy + 0x00, richExpected + 0x00, 16) == 0,
+              "vertex 0 all 16 bytes match host expectation");
+        Check(std::memcmp(copy + 0x10, richExpected + 0x10, 16) == 0,
+              "vertex 1 all 16 bytes match host expectation");
+        Check(std::memcmp(copy + 0x20, richExpected + 0x20, 16) == 0,
+              "vertex 2 all 16 bytes match host expectation");
+        Check(ReadHostS16(copy + 0) == -32767 && ReadHostS16(copy + 2) == -2 &&
+                  ReadHostS16(copy + 4) == 32767 &&
+                  ReadHostS16(copy + 8) == -32768 && ReadHostS16(copy + 10) == 42,
+              "vertex 0 signed coordinates and texture coordinates");
+        Check(ReadHostS16(copy + 16) == 4660 && ReadHostS16(copy + 18) == -2000 &&
+                  ReadHostS16(copy + 20) == -1 &&
+                  ReadHostS16(copy + 24) == 256 && ReadHostS16(copy + 26) == -512,
+              "vertex 1 signed coordinates and texture coordinates");
+        Check(ReadHostS16(copy + 32) == -32768 && ReadHostS16(copy + 34) == -1 &&
+                  ReadHostS16(copy + 36) == -32767 &&
+                  ReadHostS16(copy + 40) == 32767 && ReadHostS16(copy + 42) == -32768,
+              "vertex 2 signed coordinates and texture coordinates");
+        Check(ReadHostU16(copy + 6) == 0x1234u && ReadHostU16(copy + 22) == 0xABCDu &&
+                  ReadHostU16(copy + 38) == 0xFFFFu,
+              "vertex flags are host order and unsigned");
+        Check(std::memcmp(copy + 12, tailV0, 4) == 0,
+              "vertex 0 RGBA bytes are preserved");
+        Check(std::memcmp(copy + 28, tailV1, 4) == 0,
+              "vertex 1 normal/alpha bytes are preserved");
+        Check(std::memcmp(copy + 44, tailV2, 4) == 0,
+              "vertex 2 RGBA bytes are preserved");
+    }
+
+    // --- 19. host-order list referencing a big-endian vertex ----------------
+    WritePacket(bankA + 0x600, VtxPacket(1), richToken);
+    WritePacket(bankA + 0x608, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    std::memset(&diag, 0, sizeof(diag));
+    std::memset(&translated, 0, sizeof(translated));
+    ok = TranslateList(bankA + 0x600, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "host list referencing big-endian vertex translates");
+    if (ok) {
+        const auto* copy = reinterpret_cast<const uint8_t*>(translated.words[1]);
+        Check(copy != richBase, "host-list big-endian vertex is copied");
+        Check(arena_used == 6, "host-list single-vertex arena usage is 2 copy + 4 list");
+        Check(std::memcmp(copy, richExpected, 16) == 0,
+              "host-list big-endian vertex all 16 bytes match");
+        Check(std::memcmp(copy + 12, tailV0, 4) == 0,
+              "host-list big-endian RGBA bytes are preserved");
+        Check(std::memcmp(richBase, richBackup, sizeof(richBackup)) == 0,
+              "host-list translation leaves big-endian source unchanged");
+    }
+
+    // --- 20. native host-order operands remain unchanged --------------------
+    alignas(16) uint8_t nativeVtx[16];
+    const uint8_t tailHost[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    WriteHostVertex(nativeVtx, 0x0123u, 0x0456u, 0x0789u, 0x0ABCu,
+                    0x0DEFu, 0x0FEDu, tailHost);
+    uint8_t nativeBackup[16];
+    std::memcpy(nativeBackup, nativeVtx, sizeof(nativeBackup));
+    const uint32_t hostToken = 0x1000C000u;
+    fixture.tokens[hostToken] = nativeVtx;
+    WritePacketBigEndian(bankC + 0x1D0, VtxPacket(1), hostToken);
+    WritePacketBigEndian(bankC + 0x1D8, Op(kGbiEndDl), 0);
+    WritePacket(bankA + 0x620, VtxPacket(1), hostToken);
+    WritePacket(bankA + 0x628, Op(kGbiEndDl), 0);
+    for (int hostCase = 0; hostCase < 2; ++hostCase) {
+        const uint8_t* hostList = hostCase == 0 ? bankC + 0x1D0 : bankA + 0x620;
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(hostList, 0x10, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                           Microcode::F3DEX, &diag);
+        Check(ok, hostCase == 0 ? "big-endian list with native vertex translates"
+                                : "host list with native vertex translates");
+        if (ok) {
+            Check(translated.words[1] ==
+                      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(nativeVtx)),
+                  "native vertex operand is passed through unchanged");
+            Check(arena_used == 4, "native vertex does not allocate a copy");
+            Check(std::memcmp(nativeVtx, nativeBackup, sizeof(nativeBackup)) == 0,
+                  "native vertex source is unchanged");
+        }
+    }
+
+    // --- 21. full matrix and viewport conversions remain unchanged ----------
+    uint8_t* richVp = bankC + 0x120;
+    const uint16_t vpFields[8] = {
+        0x0280u, 0x01E0u, 0xFFF0u, 0xFFE0u, 0x0001u, 0x0002u, 0x0003u, 0x0004u,
+    };
+    uint8_t vpExpected[16];
+    for (int i = 0; i < 8; ++i) {
+        WriteBeHalf(richVp + 2 * i, vpFields[i]);
+        WriteHostHalf(vpExpected + 2 * i, vpFields[i]);
+    }
+    uint8_t vpBackup[16];
+    std::memcpy(vpBackup, richVp, sizeof(vpBackup));
+    const uint32_t vpToken = 0x1000E000u;
+    fixture.tokens[vpToken] = richVp;
+    WritePacket(bankA + 0x640, Op(kGbiMovemem) | (0x80u << 16) | 16u, vpToken);
+    WritePacket(bankA + 0x648, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    std::memset(&diag, 0, sizeof(diag));
+    std::memset(&translated, 0, sizeof(translated));
+    ok = TranslateList(bankA + 0x640, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian viewport still translates");
+    if (ok) {
+        const auto* copy = reinterpret_cast<const uint8_t*>(translated.words[1]);
+        Check(copy != richVp, "big-endian viewport is copied");
+        Check(arena_used == 6, "viewport arena usage is 2 copy + 4 list");
+        Check(std::memcmp(copy, vpExpected, sizeof(vpExpected)) == 0,
+              "all eight viewport 16-bit fields are swapped");
+        Check(std::memcmp(richVp, vpBackup, sizeof(vpBackup)) == 0,
+              "big-endian viewport source is unchanged");
+    }
+
+    uint8_t* richMtx = bankC + 0x130;
+    uint32_t mtxWords[16];
+    uint8_t mtxExpected[64];
+    uint8_t mtxBackup[64];
+    for (int i = 0; i < 16; ++i) {
+        mtxWords[i] = 0x11223344u + static_cast<uint32_t>(i) * 0x01010101u;
+        WriteBeWord(richMtx + 4 * i, mtxWords[i]);
+        std::memcpy(mtxExpected + 4 * i, &mtxWords[i], 4);
+    }
+    std::memcpy(mtxBackup, richMtx, sizeof(mtxBackup));
+    const uint32_t richMtxToken = 0x1000E100u;
+    fixture.tokens[richMtxToken] = richMtx;
+    WritePacket(bankA + 0x660, Op(kGbiMtx) | 64u, richMtxToken);
+    WritePacket(bankA + 0x668, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    std::memset(&diag, 0, sizeof(diag));
+    std::memset(&translated, 0, sizeof(translated));
+    ok = TranslateList(bankA + 0x660, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "big-endian matrix still translates");
+    if (ok) {
+        const auto* copy = reinterpret_cast<const uint8_t*>(translated.words[1]);
+        Check(copy != richMtx, "big-endian matrix is copied");
+        Check(arena_used == 12, "matrix arena usage is 8 copy + 4 list");
+        Check(std::memcmp(copy, mtxExpected, sizeof(mtxExpected)) == 0,
+              "all sixteen matrix words are swapped once");
+        Check(std::memcmp(richMtx, mtxBackup, sizeof(mtxBackup)) == 0,
+              "big-endian matrix source is unchanged");
+    }
+
+    // --- 22. invalid vertex counts fail closed ------------------------------
+    auto checkInvalidCount = [&](const char* label, uint32_t w0, uint32_t token,
+                                 const uint8_t* source, const uint8_t* backup,
+                                 size_t backup_bytes) {
+        uint8_t* list = bankA + 0x680;
+        WritePacket(list, w0, token);
+        WritePacket(list + 8, Op(kGbiEndDl), 0);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        const bool result = TranslateList(
+            list, 0x10, fixture.Resolver(), arena,
+            sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+            Microcode::F3DEX, &diag);
+        char message[160];
+        std::snprintf(message, sizeof(message), "%s fails closed", label);
+        Check(!result, message);
+        std::snprintf(message, sizeof(message), "%s sets diag.failed", label);
+        Check(diag.failed, message);
+        std::snprintf(message, sizeof(message), "%s carries opcode/offset", label);
+        Check(diag.opcode == kGbiVtx && diag.source_offset == 0, message);
+        std::snprintf(message, sizeof(message), "%s names count out of range", label);
+        Check(std::strstr(diag.message, "vertex count") != nullptr &&
+                  std::strstr(diag.message, "out of range") != nullptr, message);
+        std::snprintf(message, sizeof(message), "%s restores arena_used", label);
+        Check(arena_used == 0, message);
+        std::snprintf(message, sizeof(message), "%s leaves no partial output", label);
+        Check(translated.words == nullptr && translated.word_count == 0, message);
+        std::snprintf(message, sizeof(message), "%s leaves source unchanged", label);
+        Check(std::memcmp(source, backup, backup_bytes) == 0, message);
+    };
+    const uint32_t count33 = Op(kGbiVtx) | (33u << 10) | (16u * 33u - 1u);
+    const uint32_t count63 = Op(kGbiVtx) | (63u << 10) | (16u * 63u - 1u);
+    checkInvalidCount("G_VTX BE count 0", Op(kGbiVtx), richToken,
+                      richBase, richBackup, 48);
+    checkInvalidCount("G_VTX BE count 33", count33, richToken,
+                      richBase, richBackup, 48);
+    checkInvalidCount("G_VTX BE count 63", count63, richToken,
+                      richBase, richBackup, 48);
+    checkInvalidCount("G_VTX host count 0", Op(kGbiVtx), hostToken,
+                      nativeVtx, nativeBackup, 16);
+    checkInvalidCount("G_VTX host count 33", count33, hostToken,
+                      nativeVtx, nativeBackup, 16);
+
+    // --- 23. vertex copy capacity failures and exact fit --------------------
+    WritePacket(bankA + 0x700, VtxPacket(1), richToken);
+    WritePacket(bankA + 0x708, Op(kGbiEndDl), 0);
+    struct CapacityCase {
+        size_t words;
+        bool shouldSucceed;
+    };
+    const CapacityCase capacity_cases[] = {{1, false}, {5, false}, {6, true}};
+    for (const auto& capacity : capacity_cases) {
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        const bool result = TranslateList(
+            bankA + 0x700, 0x10, fixture.Resolver(), arena, capacity.words,
+            &arena_used, &translated, Microcode::F3DEX, &diag);
+        if (capacity.shouldSucceed) {
+            Check(result, "single vertex fits exact six-word arena");
+            Check(arena_used == 6, "exact-fit vertex arena usage is six words");
+            if (result) {
+                const auto* copy =
+                    reinterpret_cast<const uint8_t*>(translated.words[1]);
+                Check(std::memcmp(copy, richExpected, 16) == 0,
+                      "exact-fit vertex copy matches host expectation");
+                Check(std::memcmp(richBase, richBackup, sizeof(richBackup)) == 0,
+                      "exact-fit translation leaves source unchanged");
+            }
+        } else {
+            Check(!result, "undersized vertex arena fails closed");
+            Check(diag.failed, "undersized vertex arena sets diag.failed");
+            Check(std::strstr(diag.message, "arena exhausted") != nullptr,
+                  "undersized vertex arena names exhaustion");
+            Check(arena_used == 0, "undersized vertex arena restores arena_used");
+            Check(translated.words == nullptr && translated.word_count == 0,
+                  "undersized vertex arena leaves no partial output");
+            Check(std::memcmp(richBase, richBackup, sizeof(richBackup)) == 0,
+                  "undersized vertex arena leaves source unchanged");
+        }
+    }
+
+    // --- 24. 32-vertex maximum and nonzero arena alignment ------------------
+    uint8_t* maxBase = bankC + 0x200;
+    uint8_t maxExpected[512];
+    uint8_t maxBackup[512];
+    for (int i = 0; i < 32; ++i) {
+        const uint16_t x = static_cast<uint16_t>(0x8000u + i * 37u);
+        const uint16_t y = static_cast<uint16_t>(0xF000u + i * 11u);
+        const uint16_t z = static_cast<uint16_t>(i * 0x0101u + 1u);
+        const uint16_t flag = static_cast<uint16_t>(0xA000u + i);
+        const uint16_t s = static_cast<uint16_t>(0x7000u - i * 3u);
+        const uint16_t t = static_cast<uint16_t>(0x8000u + i * 5u);
+        const uint8_t tail[4] = {
+            static_cast<uint8_t>(i), static_cast<uint8_t>(0x80u ^ i),
+            static_cast<uint8_t>(0xFFu - i), static_cast<uint8_t>(0x01u + i),
+        };
+        WriteBeVertex(maxBase + i * 16, x, y, z, flag, s, t, tail);
+        WriteHostVertex(maxExpected + i * 16, x, y, z, flag, s, t, tail);
+    }
+    std::memcpy(maxBackup, maxBase, sizeof(maxBackup));
+    const uint32_t maxToken = 0x1000D100u;
+    fixture.tokens[maxToken] = maxBase;
+    WritePacket(bankA + 0x720, VtxPacket(32), maxToken);
+    WritePacket(bankA + 0x728, Op(kGbiEndDl), 0);
+    arena_used = 0;
+    std::memset(&diag, 0, sizeof(diag));
+    std::memset(&translated, 0, sizeof(translated));
+    arena[68] = 0xDEADBEEFCAFEBABEULL;
+    ok = TranslateList(bankA + 0x720, 0x10, fixture.Resolver(), arena, 68,
+                       &arena_used, &translated, Microcode::F3DEX, &diag);
+    Check(ok, "G_VTX 32-vertex maximum translates in exact 68-word arena");
+    if (ok) {
+        const auto* copy = reinterpret_cast<const uint8_t*>(translated.words[1]);
+        Check(copy != maxBase, "32-vertex operand is copied");
+        Check(arena_used == 68, "32-vertex arena usage is 64 copy + 4 list");
+        Check(std::memcmp(copy, maxExpected, sizeof(maxExpected)) == 0,
+              "all 32 vertices match host expectation");
+        Check(std::memcmp(maxBase, maxBackup, sizeof(maxBackup)) == 0,
+              "32-vertex source is unchanged");
+        Check(arena[68] == 0xDEADBEEFCAFEBABEULL,
+              "32-vertex translation preserves arena guard word");
+        Check(ReadHostS16(copy + 0) == static_cast<int16_t>(0x8000u) &&
+                  ReadHostS16(copy + 496) == static_cast<int16_t>(0x8000u + 31u * 37u),
+              "32-vertex first and last signed x match");
+    }
+
+    WritePacket(bankA + 0x740, VtxPacket(1), richToken);
+    WritePacket(bankA + 0x748, Op(kGbiEndDl), 0);
+    arena_used = 3;
+    std::memset(&diag, 0, sizeof(diag));
+    std::memset(&translated, 0, sizeof(translated));
+    ok = TranslateList(bankA + 0x740, 0x10, fixture.Resolver(), arena,
+                       sizeof(arena) / sizeof(arena[0]), &arena_used, &translated,
+                       Microcode::F3DEX, &diag);
+    Check(ok, "single vertex with nonzero incoming arena_used translates");
+    if (ok) {
+        Check(arena_used == 10, "nonzero arena_used aligns to even word then grows");
+        Check(reinterpret_cast<uint8_t*>(translated.words[1]) ==
+                  reinterpret_cast<uint8_t*>(arena) + 4 * 8,
+              "vertex copy starts at aligned arena word 4");
+        Check(std::memcmp(reinterpret_cast<const void*>(translated.words[1]),
+                          richExpected, 16) == 0,
+              "non-aligned incoming arena copy matches host expectation");
+    }
 
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

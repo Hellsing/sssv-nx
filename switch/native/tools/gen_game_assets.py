@@ -82,13 +82,32 @@ def main():
     raw_count = 0
     rnc_count = 0
     palette_count = 0
+    bin_count = 0
     for asset in table["assets"]:
         symbol = asset["image_symbol"]
         start = asset["start"]
         end = asset["end"]
         fmt = asset["type"]
         extra = asset.get("extra") or []
-        if fmt == "palette":
+        if fmt == "bin":
+            # Only the verified ON-only overlay-2 mipmap interval is allowed;
+            # never blanket-include arbitrary binary ranges or duplicates.
+            ensure(bin_count == 0, "%s: duplicate binary asset entry refused" % symbol)
+            ensure(symbol == "D_010084A0_41D70_bin" and
+                   asset.get("path") == "D_010084A0_41D70",
+                   "%s: non-whitelisted binary asset refused" % symbol)
+            ensure(start == 0x41D70 and end == 0x43DA0,
+                   "%s: binary interval [0x%X,0x%X) drifted from [0x41D70,0x43DA0)" %
+                   (symbol, start, end))
+            length = end - start
+            ensure(length == 0x2030,
+                   "%s: unexpected binary length 0x%X" % (symbol, length))
+            data = rom[start:end]
+            ensure(len(data) == length, "%s: ROM slice is truncated" % symbol)
+            kind = "bin"
+            bin_count += 1
+            detail = {"bytes": length}
+        elif fmt == "palette":
             length = end - start
             ensure(length > 0 and length % 2 == 0 and length <= 2048,
                    "%s: implausible TLUT length %d" % (symbol, length))
@@ -186,7 +205,7 @@ def main():
     for record in records:
         if record["vma"] is None:
             continue
-        c_lines.append("    sssvnx_gfx_register_symbol_host((uintptr_t)%s, 0x%08Xu);" %
+        c_lines.append("    sssvnx_gfx_register_symbol_host((uintptr_t)%s, 0x%08XU);" %
                        (record["symbol"], record["vma"]))
     c_lines.append("}")
     c_lines.append("")
@@ -199,6 +218,7 @@ def main():
         "raw_count": raw_count,
         "rnc_count": rnc_count,
         "palette_count": palette_count,
+        "bin_count": bin_count,
         "total_bytes": sum(r["bytes"] for r in records),
     }
     manifest_path = args.manifest or os.path.join(out_dir, "assets.json")
@@ -206,8 +226,12 @@ def main():
         json.dump(manifest, handle, indent=2, sort_keys=True)
         handle.write("\n")
 
-    print("SSSV_NATIVE_ASSETS raw=%d rnc=%d palette=%d bytes=%d" %
-          (raw_count, rnc_count, palette_count, manifest["total_bytes"]))
+    if bin_count:
+        print("SSSV_NATIVE_ASSETS raw=%d rnc=%d palette=%d bytes=%d bin=%d" %
+              (raw_count, rnc_count, palette_count, manifest["total_bytes"], bin_count))
+    else:
+        print("SSSV_NATIVE_ASSETS raw=%d rnc=%d palette=%d bytes=%d" %
+              (raw_count, rnc_count, palette_count, manifest["total_bytes"]))
     return 0
 
 

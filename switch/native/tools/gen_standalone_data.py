@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Generate typed writable C definitions for the standalone 0x7C79C0 data group.
+"""Generate typed writable C definitions for pinned bare-asm data intervals.
 
-The pinned mkst/sssv tree carries the 16-byte data interval
-``[0x7C79C0, 0x7C79D0)`` only as raw Splat assembly
-(``asm/data/7C79C0.data.s``), referenced by ``sssv.us.ld``. The native build
-does not assemble pinned ``asm/data`` files, so once the overlay-2 entry is
-referenced these four symbols are genuinely undefined.
+Two intervals are handled:
 
-This tool parses the verified pinned assembly source (never the ROM), checks
-its labels/offsets/widths/padding against the layout pinned by the C
-consumers, and emits typed writable C definitions into the build-owned stage.
-It is deliberately generic over the schema so synthetic nonzero, signed and
-padded fixtures exercise the same decoder/emitter without ROM-derived bytes.
+* ``7C79C0`` - the 16-byte terminal state interval carried only as pinned
+  ``asm/data/7C79C0.data.s`` (four independent scalar objects plus explicit
+  alignment padding).
+* ``7C6F90`` - the ``struct107[68]`` animal-stats table carried only as pinned
+  ``asm/data/7C6F90.data.s``. The real symbol extent is 0x440 bytes: 68 rows of
+  seven signed s16 fields (stride 0x0E, 0x3B8 bytes) followed by 0x88 verified
+  trailing bytes. The remainder is emitted verbatim, never inked into invented
+  rows or a 16-byte row stride.
+
+The tools parse the verified pinned assembly source (never the ROM), check
+labels/offsets/widths/bytes against the pinned layout, and emit typed writable
+C definitions into the build-owned stage. Synthetic nonzero, signed, shared
+and padded fixtures exercise the same decoders without ROM-derived data.
 """
 
 from __future__ import annotations
@@ -44,8 +48,35 @@ SCHEMA_7C79C0 = {
     "padding_spans": [(2, 4), (6, 8), (9, 12), (13, 16)],
 }
 
+ROW_FIELDS_7C6F90 = (
+    {"name": "unk0", "offset": 0, "kind": "s16", "ctype": "int16_t", "size": 2},
+    {"name": "unk2", "offset": 2, "kind": "s16", "ctype": "int16_t", "size": 2},
+    {"name": "unk4", "offset": 4, "kind": "s16", "ctype": "int16_t", "size": 2},
+    {"name": "unk6", "offset": 6, "kind": "s16", "ctype": "int16_t", "size": 2},
+    {"name": "unk8", "offset": 8, "kind": "s16", "ctype": "int16_t", "size": 2},
+    {"name": "unkA", "offset": 0xA, "kind": "s16", "ctype": "int16_t", "size": 2},
+    {"name": "unkC", "offset": 0xC, "kind": "s16", "ctype": "int16_t", "size": 2},
+)
+
+SCHEMA_7C6F90 = {
+    "name": "standalone_array_7C6F90",
+    "kind": "array",
+    "rom_start": 0x7C6F90,
+    "rom_end": 0x7C73D0,
+    "vram_start": 0x803B58E0,
+    "label": "D_803B58E0_7C6F90",
+    "array_ctype": "struct107",
+    "rows": 68,
+    "stride": 14,
+    "total_size": 0x440,
+    "array_bytes": 0x3B8,
+    "remainder_bytes": 0x88,
+    "row_fields": list(ROW_FIELDS_7C6F90),
+}
+
 WIDTHS = {"u8": 1, "s16": 2, "u16": 2}
 ASM_WIDTHS = {"byte": 1, "short": 2, "word": 4}
+_ARRAY_KIND_WIDTHS = {"u8": 1, "s8": 1, "u16": 2, "s16": 2, "u32": 4, "s32": 4}
 
 
 def _validate_schema(schema):
@@ -80,6 +111,49 @@ def _validate_schema(schema):
     if "padding_spans" in schema and [tuple(x) for x in schema["padding_spans"]] != spans:
         raise ValueError("schema padding_spans disagree with field layout")
     return spans
+
+
+def _validate_array_schema(schema):
+    if schema.get("kind") != "array":
+        raise ValueError("not an array schema")
+    rows = schema.get("rows")
+    stride = schema.get("stride")
+    array_bytes = schema.get("array_bytes")
+    remainder_bytes = schema.get("remainder_bytes")
+    total_size = schema.get("total_size")
+    for label, value in (("rows", rows), ("stride", stride), ("array_bytes", array_bytes),
+                         ("remainder_bytes", remainder_bytes), ("total_size", total_size)):
+        if not isinstance(value, int) or value < 0:
+            raise ValueError(f"array schema needs a non-negative integer {label}")
+    if rows <= 0 or stride <= 0 or remainder_bytes <= 0:
+        raise ValueError("array schema has invalid dimensions (remainder must be > 0)")
+    if array_bytes != rows * stride:
+        raise ValueError("array schema array_bytes != rows * stride")
+    if total_size != array_bytes + remainder_bytes:
+        raise ValueError("array schema total_size != array_bytes + remainder_bytes")
+    if schema.get("rom_end") - schema.get("rom_start") != total_size:
+        raise ValueError("array schema ROM range disagrees with total_size")
+    fields = schema.get("row_fields")
+    if not isinstance(fields, list) or not fields:
+        raise ValueError("array schema needs row_fields")
+    covered = [False] * stride
+    for field in fields:
+        kind = field.get("kind")
+        if kind not in _ARRAY_KIND_WIDTHS:
+            raise ValueError(f"unknown array row field kind: {kind!r}")
+        size = field.get("size", _ARRAY_KIND_WIDTHS[kind])
+        if size != _ARRAY_KIND_WIDTHS[kind]:
+            raise ValueError(f"{field.get('name')}: type/size mismatch")
+        offset = field.get("offset")
+        if not isinstance(offset, int) or offset < 0 or offset + size > stride:
+            raise ValueError(f"{field.get('name')}: out of row stride")
+        for i in range(offset, offset + size):
+            if covered[i]:
+                raise ValueError(f"overlapping array row field at offset {i}")
+            covered[i] = True
+    if not all(covered):
+        raise ValueError("array row_fields do not cover the full stride")
+    return fields
 
 
 def decode_region(raw: bytes, schema=SCHEMA_7C79C0):
@@ -185,6 +259,166 @@ def parse_asm(text: str, schema=SCHEMA_7C79C0):
     return {"labels": labels, "raw": bytes(raw), "directives": directives}
 
 
+def parse_asm_array(text: str, schema=SCHEMA_7C6F90):
+    """Parse a single-label pinned Splat array interval of ``.short`` values."""
+    _validate_array_schema(schema)
+    label_name = schema["label"]
+    labels = []
+    raw = bytearray()
+    directives = []
+    current = None
+    for original in text.splitlines():
+        line = original.rstrip("\r")
+        m = _DLABEL_RE.match(line)
+        if m:
+            if current is not None:
+                raise ValueError("nested dlabel: " + m.group(1))
+            if m.group(1) != label_name:
+                raise ValueError(f"unexpected dlabel {m.group(1)} != {label_name}")
+            existing = len(raw) + len(current["bytes"]) if current is not None else len(raw)
+            current = {"name": m.group(1), "start": existing, "bytes": bytearray()}
+            continue
+        m = _ENDLABEL_RE.match(line)
+        if m:
+            if current is None or m.group(1) != current["name"] or m.group(1) != label_name:
+                raise ValueError("mismatched enddlabel: " + m.group(1))
+            labels.append((current["name"], current["start"], len(current["bytes"])))
+            raw.extend(current["bytes"])
+            current = None
+            continue
+        m = _DIRECTIVE_RE.match(line)
+        if m:
+            if current is None:
+                raise ValueError("directive outside dlabel: " + line.strip())
+            rom_off = int(m.group(1), 16)
+            vram = int(m.group(2), 16)
+            kind = m.group(3)
+            width = ASM_WIDTHS[kind]
+            value = int(m.group(4), 16)
+            if kind != "short":
+                raise ValueError(f"array directive must be .short: {line.strip()}")
+            cursor = len(raw) + len(current["bytes"])
+            expected_off = schema["rom_start"] + cursor
+            if expected_off + width > schema["rom_end"]:
+                raise ValueError(f"array directive exceeds interval extent: {line.strip()}")
+            if rom_off != expected_off:
+                raise ValueError(
+                    f"asm ROM offset mismatch: {rom_off:#x} != {expected_off:#x}")
+            expected_vram = schema["vram_start"] + cursor
+            if vram != expected_vram:
+                raise ValueError(f"asm VRAM offset mismatch: {vram:#x} != {expected_vram:#x}")
+            if value >= (1 << (8 * width)):
+                raise ValueError(f"directive value 0x{value:x} does not fit width {width}")
+            current["bytes"].extend(value.to_bytes(width, "big"))
+            directives.append((current["name"], rom_off, width, value))
+            continue
+    if current is not None:
+        raise ValueError("unterminated dlabel: " + current["name"])
+    if len(labels) != 1:
+        raise ValueError(f"array expects one dlabel, found {len(labels)}")
+    name, start, length = labels[0]
+    if name != label_name:
+        raise ValueError(f"label mismatch: {name} != {label_name}")
+    if start != 0 or length != schema["total_size"]:
+        raise ValueError(
+            f"array label extent {start}+{length} != {schema['total_size']}")
+    if len(raw) != schema["total_size"]:
+        raise ValueError(f"asm array length {len(raw)} != {schema['total_size']}")
+    decoded = decode_array(bytes(raw), schema)
+    return {
+        "label": name,
+        "labels": labels,
+        "raw": bytes(raw),
+        "rows": decoded["rows"],
+        "remainder": decoded["remainder"],
+        "directives": directives,
+    }
+
+
+def verify_7C6F90_boundaries(sssv_root, schema=SCHEMA_7C6F90):
+    """Verify the pinned YAML metadata and ld boundaries for the 7C6F90 data."""
+    _validate_array_schema(schema)
+    root = Path(sssv_root)
+    yaml_path = root / "sssv.us.yaml"
+    ld_path = root / "sssv.us.ld"
+    if not yaml_path.is_file() or not ld_path.is_file():
+        raise ValueError("missing pinned sssv.us.yaml or sssv.us.ld")
+    entries = []
+    for line_no, raw_line in enumerate(
+            yaml_path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        stripped = raw_line.strip()
+        if not stripped.startswith("- ["):
+            continue
+        end = stripped.find("]")
+        if end < 0:
+            continue
+        parts = [part.strip() for part in stripped[3:end].split(",")]
+        if len(parts) < 2:
+            continue
+        try:
+            offset = int(parts[0], 0)
+        except ValueError:
+            continue
+        entries.append((line_no, offset, parts[1]))
+    matches = [(index, entry) for index, entry in enumerate(entries)
+               if entry[1] == schema["rom_start"]]
+    if len(matches) != 1:
+        raise ValueError(
+            f"expected exactly one YAML list entry at 0x{schema['rom_start']:X}, "
+            f"got {len(matches)}")
+    index, (line_no, _offset, kind) = matches[0]
+    if kind != "data":
+        raise ValueError(
+            f"YAML entry at 0x{schema['rom_start']:X} line {line_no} has type {kind!r}, "
+            "expected 'data'")
+    if index + 1 >= len(entries):
+        raise ValueError("YAML entry for 7C6F90 has no following boundary entry")
+    next_line, next_offset, _next_kind = entries[index + 1]
+    if next_offset != schema["rom_end"]:
+        raise ValueError(
+            f"next YAML boundary at line {next_line} is 0x{next_offset:X}, "
+            f"expected 0x{schema['rom_end']:X}")
+    ld_text = ld_path.read_text(encoding="utf-8", errors="replace")
+    label_match = re.search(r"(?m)^\s*_7C6F90_data__s\s*=\s*\.\s*;\s*$", ld_text)
+    object_match = re.search(
+        r"(?m)^\s*build/asm/data/7C6F90\.data\.s\.o\(\.data\*\)\s*;\s*$", ld_text)
+    if label_match is None or object_match is None:
+        raise ValueError("ld script missing 7C6F90 asm label/object reference")
+    if label_match.start() > object_match.start():
+        raise ValueError("ld script 7C6F90 label follows its object reference")
+    return {"rom_start": schema["rom_start"], "rom_end": schema["rom_end"],
+            "vram_start": schema["vram_start"], "label": schema["label"]}
+
+
+def decode_array(raw, schema=SCHEMA_7C6F90):
+    """Decode a raw big-endian array interval with an explicit row stride."""
+    fields = _validate_array_schema(schema)
+    total = schema["total_size"]
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) != total:
+        raise ValueError(
+            f"raw array must be exactly {total} bytes "
+            f"(got {len(raw) if raw is not None else 'none'})")
+    raw = bytes(raw)
+    rows = []
+    stride = schema["stride"]
+    for row_index in range(schema["rows"]):
+        start = row_index * stride
+        row = []
+        for field in fields:
+            offset = start + field["offset"]
+            size = field.get("size", _ARRAY_KIND_WIDTHS[field["kind"]])
+            chunk = raw[offset:offset + size]
+            signed = field["kind"].startswith("s")
+            row.append(int.from_bytes(chunk, "big", signed=signed))
+        rows.append(row)
+    array_bytes = schema["array_bytes"]
+    return {
+        "raw": raw,
+        "rows": rows,
+        "remainder": raw[array_bytes:],
+    }
+
+
 def _hex_bytes(data):
     return ", ".join(f"0x{b:02X}U" for b in data)
 
@@ -264,16 +498,91 @@ def emit_c(raw: bytes, schema=SCHEMA_7C79C0, source_name: str = "source") -> str
     return "\n".join(lines)
 
 
+def emit_array_c(raw_or_decoded, schema=SCHEMA_7C6F90, source_name: str = "source") -> str:
+    """Emit the typed struct array plus its explicit verified remainder bytes."""
+    _validate_array_schema(schema)
+    if isinstance(raw_or_decoded, (bytes, bytearray)):
+        decoded = decode_array(raw_or_decoded, schema)
+    elif isinstance(raw_or_decoded, dict):
+        if "raw" not in raw_or_decoded:
+            raise ValueError("decoded array is missing raw bytes")
+        decoded = decode_array(raw_or_decoded["raw"], schema)
+    else:
+        raise ValueError("emit_array_c needs raw bytes or a decoded array")
+    raw = decoded["raw"]
+    rows = decoded["rows"]
+    remainder = decoded["remainder"]
+    total = schema["total_size"]
+    digest = hashlib.sha256(raw).hexdigest().upper()
+    ctype = schema["array_ctype"]
+    label = schema["label"]
+    lines = [
+        "/* Generated by gen_standalone_data.py. Do not edit. */",
+        f"/* Source: {source_name} */",
+        f"/* Region: 0x{schema['rom_start']:X}-0x{schema['rom_end']:X} "
+        f"({total} bytes, SHA-256 {digest}) */",
+        f"/* Typed array: {ctype}[{schema['rows']}] stride=0x{schema['stride']:X} "
+        f"({schema['array_bytes']} bytes); remainder={schema['remainder_bytes']} bytes */",
+        "#include <stdint.h>",
+        "#include <ultra64.h>",
+        '#include "common.h"',
+        "",
+        f'_Static_assert(sizeof({ctype}) == {schema["stride"]}, '
+        f'"{ctype} stride must be {schema["stride"]} bytes");',
+        "",
+        "#if defined(__GNUC__)",
+        "#define SSSVNX_DATA_SECTION_ALIGNED(name, align) "
+        "__attribute__((used, section(name), aligned(align)))",
+        "#else",
+        "#define SSSVNX_DATA_SECTION_ALIGNED(name, align)",
+        "#endif",
+        "",
+        f'#define SSSVNX_STANDALONE_SECTION ".data.sssvnx_{schema["name"]}"',
+        "",
+        "SSSVNX_DATA_SECTION_ALIGNED(SSSVNX_STANDALONE_SECTION, 2)",
+        f"{ctype} {label}[{schema['rows']}] = {{",
+    ]
+    for row in rows:
+        lines.append("    { " + ", ".join(str(value) for value in row) + " },")
+    lines.append("};")
+    lines.append("")
+    lines.append("/* Verified remainder bytes after the typed rows (preserved verbatim). */")
+    lines.append("SSSVNX_DATA_SECTION_ALIGNED(SSSVNX_STANDALONE_SECTION, 1)")
+    lines.append(f"uint8_t sssvnx_standalone_{schema['rom_start']:X}_remainder"
+                 f"[0x{schema['remainder_bytes']:X}] = {{")
+    for offset in range(0, len(remainder), 12):
+        chunk = remainder[offset:offset + 12]
+        lines.append("    " + _hex_bytes(chunk) + ",")
+    lines.append("};")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--asm", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--group", choices=("7C79C0", "7C6F90"), default="7C79C0")
+    parser.add_argument("--sssv", default="")
     args = parser.parse_args(argv)
     asm_path = Path(args.asm)
-    parsed = parse_asm(asm_path.read_text(encoding="utf-8"), SCHEMA_7C79C0)
-    source = emit_c(parsed["raw"], SCHEMA_7C79C0, str(asm_path))
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if args.group == "7C6F90":
+        if not args.sssv:
+            raise SystemExit("gen_standalone_data: --group 7C6F90 requires --sssv <pin>")
+        verify_7C6F90_boundaries(args.sssv, SCHEMA_7C6F90)
+        parsed = parse_asm_array(asm_path.read_text(encoding="utf-8"), SCHEMA_7C6F90)
+        source = emit_array_c(parsed["raw"], SCHEMA_7C6F90, str(asm_path))
+        out_path.write_text(source, encoding="utf-8", newline="\n")
+        print(f"SSSV_NATIVE_STANDALONE_DATA group=7C6F90 region=0x{SCHEMA_7C6F90['rom_start']:X}-"
+              f"0x{SCHEMA_7C6F90['rom_end']:X} rows={SCHEMA_7C6F90['rows']} "
+              f"stride=0x{SCHEMA_7C6F90['stride']:X} bytes={len(parsed['raw'])} "
+              f"remainder={SCHEMA_7C6F90['remainder_bytes']} "
+              f"sha256={hashlib.sha256(parsed['raw']).hexdigest().upper()}")
+        return 0
+    parsed = parse_asm(asm_path.read_text(encoding="utf-8"), SCHEMA_7C79C0)
+    source = emit_c(parsed["raw"], SCHEMA_7C79C0, str(asm_path))
     out_path.write_text(source, encoding="utf-8", newline="\n")
     print(f"SSSV_NATIVE_STANDALONE_DATA region=0x{SCHEMA_7C79C0['rom_start']:X}-"
           f"0x{SCHEMA_7C79C0['rom_end']:X} symbols={len(SCHEMA_7C79C0['fields'])} "

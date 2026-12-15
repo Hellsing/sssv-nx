@@ -335,6 +335,8 @@ def main():
     parser.add_argument("--link-log", default="")
     parser.add_argument("--all-images", action="store_true",
                         help="generate every non-palette, non-mipmap image the linker script names")
+    parser.add_argument("--overlay2-linked", action="store_true",
+                        help="include the single whitelisted ON-only overlay-2 binary mipmap asset")
     args = parser.parse_args()
 
     yaml_path = os.path.join(args.sssv, "sssv.us.yaml")
@@ -464,7 +466,48 @@ def main():
     ensure(not missing_yaml,
            "referenced images missing from the yaml: %s" % missing_yaml[:8])
 
+    binary_asset = None
+    if args.overlay2_linked:
+        # One explicitly verified ON-only binary mipmap interval: the YAML
+        # entry [0x41D70, bin, D_010084A0_41D70] up to the next boundary.
+        bin_entries = [
+            a for a in assets
+            if isinstance(a.get("start"), int) and a["start"] == 0x41D70
+            and str(a.get("type")) == "bin"
+            and a.get("path") == "D_010084A0_41D70"
+        ]
+        ensure(len(bin_entries) == 1,
+               "overlay-2 bin asset [0x41D70, bin, D_010084A0_41D70] not found uniquely")
+        binary_asset = bin_entries[0]
+        ensure(binary_asset["end"] == 0x43DA0,
+               "overlay-2 bin asset end 0x%X != 0x43DA0" % binary_asset["end"])
+        parent = binary_asset["parent"]
+        ensure(parent.get("vram") == 0x01000000 and parent.get("start") == 0x398D0,
+               "overlay-2 bin parent segment metadata drifted")
+        vma = parent["vram"] + (binary_asset["start"] - parent["start"])
+        ensure(vma == 0x010084A0,
+               "overlay-2 bin computed VMA 0x%X != 0x010084A0" % vma)
+        binary_symbol = "D_010084A0_41D70_bin"
+        ensure(binary_symbol in published,
+               "overlay-2 bin symbol %s missing from symbol_addrs" % binary_symbol)
+        ensure(published[binary_symbol] == vma,
+               "overlay-2 bin symbol %s value 0x%X != computed VMA 0x%X" %
+               (binary_symbol, published[binary_symbol], vma))
+        with open(ld_path, encoding="utf-8", errors="replace") as handle:
+            ld_text = handle.read()
+        ensure(re.search(r"(?m)^\s*%s\s*=\s*\.\s*;\s*$" % re.escape(binary_symbol), ld_text) is not None,
+               "overlay-2 bin symbol missing from linker script")
+        ensure(re.search(r"(?m)^\s*build/assets/D_010084A0_41D70\.bin\.o\(\.data\*\)\s*;\s*$",
+                         ld_text) is not None,
+               "overlay-2 bin object missing from linker script")
+        binary_asset["image_symbol"] = binary_symbol
+        binary_asset["declared_size"] = binary_asset["end"] - binary_asset["start"]
+        image_assets.append(binary_asset)
+
     for asset in image_assets:
+        if str(asset.get("type")) == "bin":
+            ensure(asset is binary_asset, "unexpected non-whitelisted binary asset")
+            continue
         if str(asset.get("type")) == "palette":
             # A TLUT is stored as raw big-endian RGBA16 entries. The linker
             # object covers the whole padded gap; that is the exact byte count

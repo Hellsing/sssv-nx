@@ -162,14 +162,19 @@ if(SSSVNX_NATIVE_LINK_GAME)
     set(SSSVNX_ROM_STAGE_DIR "${SSSVNX_GAME_STAGE_DIR}/rom")
     set(SSSVNX_ASSET_STAGE_DIR "${SSSVNX_GAME_STAGE_DIR}/assets")
 
+    set(_sssvnx_segment_args
+        --sssv "${SSSVNX_SSSV_SRC}"
+        --rom "${SSSVNX_ROM_PATH}"
+        --out-dir "${SSSVNX_ROM_STAGE_DIR}"
+        --expected-xxh3 "${SSSVNX_EXPECTED_ROM_XXH3}"
+        --expected-sha256 "${SSSVNX_EXPECTED_ROM_SHA256}"
+        --all-images)
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        list(APPEND _sssvnx_segment_args --overlay2-linked)
+    endif()
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/gen_rom_segments.py"
-                --sssv "${SSSVNX_SSSV_SRC}"
-                --rom "${SSSVNX_ROM_PATH}"
-                --out-dir "${SSSVNX_ROM_STAGE_DIR}"
-                --expected-xxh3 "${SSSVNX_EXPECTED_ROM_XXH3}"
-                --expected-sha256 "${SSSVNX_EXPECTED_ROM_SHA256}"
-                --all-images
+                ${_sssvnx_segment_args}
         RESULT_VARIABLE _sssvnx_segments_rc
         OUTPUT_VARIABLE _sssvnx_segments_out
         ERROR_VARIABLE _sssvnx_segments_err
@@ -180,6 +185,30 @@ if(SSSVNX_NATIVE_LINK_GAME)
     endif()
     string(STRIP "${_sssvnx_segments_out}" _sssvnx_segments_out)
     message(STATUS "${_sssvnx_segments_out}")
+
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        # Consume the current build's freshly generated rom_assets.json after
+        # gen_rom_segments succeeded; never rely on a prior stage.
+        set(_sssvnx_dan_c "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_data.c")
+        set(_sssvnx_dan_s "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_ram.s")
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/gen_dan_data.py"
+                    --sssv "${SSSVNX_SSSV_SRC}"
+                    --rom "${SSSVNX_ROM_PATH}"
+                    --table "${SSSVNX_ROM_STAGE_DIR}/rom_assets.json"
+                    --out-c "${_sssvnx_dan_c}"
+                    --out-s "${_sssvnx_dan_s}"
+            RESULT_VARIABLE _sssvnx_dan_rc
+            OUTPUT_VARIABLE _sssvnx_dan_out
+            ERROR_VARIABLE _sssvnx_dan_err
+        )
+        if(NOT _sssvnx_dan_rc EQUAL 0)
+            message(FATAL_ERROR "Dan data generation failed (rc=${_sssvnx_dan_rc}):\n"
+                "${_sssvnx_dan_out}\n${_sssvnx_dan_err}")
+        endif()
+        string(STRIP "${_sssvnx_dan_out}" _sssvnx_dan_out)
+        message(STATUS "${_sssvnx_dan_out}")
+    endif()
 
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/gen_game_assets.py"
@@ -207,10 +236,16 @@ if(SSSVNX_NATIVE_LINK_GAME)
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_game_assets.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_standalone_data.py"
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_dan_data.py"
         "${SSSVNX_SSSV_SRC}/sssv.us.yaml"
         "${SSSVNX_SSSV_SRC}/sssv.us.ld"
         "${SSSVNX_SSSV_SRC}/symbol_addrs.us.txt"
         "${SSSVNX_SSSV_SRC}/asm/data/7C79C0.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/7C6F90.data.s"
+        "${SSSVNX_SSSV_SRC}/src.us/sssv/dan.h"
+        "${SSSVNX_SSSV_SRC}/src.us/sssv/dan.c"
+        "${SSSVNX_SSSV_SRC}/src.us/data/7D1AD0.c"
+        "${SSSVNX_SSSV_SRC}/src.us/data/7D2F50.c"
         "${SSSVNX_ROM_PATH}"
     )
 endif()
@@ -228,13 +263,18 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             overlay1_63C660.c overlay2_7A0DA0.c sssv/ui_main_menu.c
             core/audiomgr.c main_7770.c core/string.c sssv/init.c
             sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
-            core/thread6.c sssv/objects.c)
+            core/thread6.c sssv/objects.c sssv/dan.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "
                 "The build would silently compile the unpatched pinned file.")
         endif()
     endforeach()
+    if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/dan.h")
+        message(FATAL_ERROR
+            "staged declaration-compatible dan.h missing: "
+            "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/dan.h")
+    endif()
 endif()
 
 # -----------------------------------------------------------------------------
@@ -454,20 +494,30 @@ if(SSSVNX_NATIVE_LINK_GAME)
     message(STATUS "SSSV native: game link adds ${_link_count} sources "
                    "(data, audio, address model)")
     if(SSSVNX_NATIVE_OVERLAY2_LINKED)
-        # First verified overlay-2 link obstacle: the standalone 16-byte data
-        # interval [0x7C79C0,0x7C79D0) generated from pinned asm/data source.
-        set(_sssvnx_terminal_data
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_terminal_data_7C79C0.c")
-        if(NOT EXISTS "${_sssvnx_terminal_data}")
+        # ON-only generated typed data: standalone [0x7C79C0,0x7C79D0),
+        # animal-stats [0x7C6F90,0x7C73D0), and the 31 raw Dan rigs.
+        set(_sssvnx_overlay2_data_sources
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_terminal_data_7C79C0.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_standalone_data_7C6F90.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_data.c")
+        foreach(_sssvnx_data IN LISTS _sssvnx_overlay2_data_sources)
+            if(NOT EXISTS "${_sssvnx_data}")
+                message(FATAL_ERROR
+                    "SSSVNX_NATIVE_OVERLAY2_LINKED=ON needs generated typed data "
+                    "${_sssvnx_data}; restage with the pinned source.")
+            endif()
+            target_sources(sssvnx_game PRIVATE "${_sssvnx_data}")
+            set_source_files_properties("${_sssvnx_data}" PROPERTIES
+                COMPILE_OPTIONS "-fno-toplevel-reorder")
+        endforeach()
+        set(_sssvnx_dan_ram "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_ram.s")
+        if(NOT EXISTS "${_sssvnx_dan_ram}")
             message(FATAL_ERROR
-                "SSSVNX_NATIVE_OVERLAY2_LINKED=ON needs generated typed data "
-                "${_sssvnx_terminal_data}; restage with the pinned asm source.")
+                "SSSVNX_NATIVE_OVERLAY2_LINKED=ON needs generated RAM aliases "
+                "${_sssvnx_dan_ram}; restage with the pinned source.")
         endif()
-        target_sources(sssvnx_game PRIVATE "${_sssvnx_terminal_data}")
-        set_source_files_properties("${_sssvnx_terminal_data}" PROPERTIES
-            COMPILE_OPTIONS "-fno-toplevel-reorder")
-        message(STATUS "SSSV native: overlay2 linked; standalone data definitions "
-                       "${_sssvnx_terminal_data}")
+        message(STATUS "SSSV native: overlay2 linked; standalone/Dan data definitions "
+                       "${_sssvnx_overlay2_data_sources} ${_sssvnx_dan_ram}")
     endif()
 endif()
 
@@ -583,6 +633,10 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
         "${SSSVNX_ASSET_STAGE_DIR}/sssvnx_game_assets.s"
         "${SSSVNX_ASSET_STAGE_DIR}/sssvnx_asset_symbols.c"
         src/gfx_submit.cpp)
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        target_sources(sssvnx-native PRIVATE
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_ram.s")
+    endif()
     target_include_directories(sssvnx-native PRIVATE "${SSSVNX_ROM_STAGE_DIR}")
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_HAVE_ROM_EXPECTED=1)
 endif()

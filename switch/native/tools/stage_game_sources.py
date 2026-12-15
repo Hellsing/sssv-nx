@@ -528,6 +528,42 @@ def transform_overlay2_base(relative, text):
     return text
 
 
+def transform_dan_header(text):
+    """Make dan.h's rig extern declarations scalar like the real definitions."""
+    pattern = re.compile(
+        r"^extern RigAnimation (D_[0-9A-Fa-f]{8}_[0-9A-Fa-f]{6})\[\];$", re.M)
+    names = pattern.findall(text)
+    if len(names) != 33:
+        raise ValueError("dan.h RigAnimation array extern count %d != 33" % len(names))
+    if len(set(names)) != 33:
+        raise ValueError("dan.h duplicate RigAnimation extern names")
+    transformed = pattern.sub(r"extern RigAnimation \1;", text)
+    if re.search(r"^extern RigAnimation [A-Za-z0-9_]+\[\];$", transformed, re.M):
+        raise ValueError("dan.h still has an array RigAnimation extern")
+    # Scalar objects do not decay to pointers; the ClipData table must take
+    # their address now that declarations match the scalar definitions.
+    marker = "ClipData D_803B7000_7C86B0[33] = {"
+    if marker not in transformed:
+        raise ValueError("dan.h ClipData table missing")
+    head, tail = transformed.split(marker, 1)
+    if "};" not in tail:
+        raise ValueError("dan.h ClipData table is unterminated")
+    block, rest = tail.split("};", 1)
+    replaced = 0
+    for name in names:
+        block, count = re.subn(
+            r"(?<![A-Za-z0-9_&])" + re.escape(name) + r"(?![A-Za-z0-9_])",
+            "&" + name, block)
+        if count != 1:
+            raise ValueError(
+                "dan.h ClipData reference count for %s is %d, expected 1" %
+                (name, count))
+        replaced += count
+    if replaced != 33:
+        raise ValueError("dan.h ClipData table replaced %d rig refs, expected 33" % replaced)
+    return head + marker + block + "};" + rest
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sssv", required=True)
@@ -1271,6 +1307,19 @@ def main():
                 symbols[match.group(1)] = int(match.group(2), 16)
     assets = asset_symbols_from_yaml(os.path.join(args.sssv, "sssv.us.yaml"))
 
+    # The pinned dan.h declares the 33 rigs as arrays while the two C data
+    # controls define scalar flexible-array RigAnimation objects. Stage both
+    # dan.c and a declaration-compatible dan.h so quoted includes see the fix.
+    stage_code("sssv/dan.c", [])
+    dan_header_src = os.path.join(args.sssv, "src.us", "sssv", "dan.h")
+    ensure(os.path.exists(dan_header_src), "missing source " + dan_header_src)
+    with open(dan_header_src, encoding="utf-8", errors="replace") as handle:
+        dan_header = transform_dan_header(handle.read())
+    dan_header_dst = os.path.join(code_dir, "sssv", "dan.h")
+    os.makedirs(os.path.dirname(dan_header_dst), exist_ok=True)
+    with open(dan_header_dst, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(dan_header)
+
     data_src = os.path.join(args.sssv, "src.us", "data")
     data_dst = os.path.join(code_dir, "data")
     os.makedirs(data_dst, exist_ok=True)
@@ -1358,22 +1407,32 @@ def main():
 
     standalone_files = []
     if args.overlay2_linked:
-        # The first verified overlay-2 link obstacle is the standalone 16-byte
-        # data interval [0x7C79C0,0x7C79D0), carried only as pinned asm source.
-        # Generate typed writable definitions into the stage (never the pin).
-        asm_path = os.path.join(args.sssv, "asm", "data", "7C79C0.data.s")
-        ensure(os.path.isfile(asm_path),
-               "missing pinned overlay-2 standalone data source: " + asm_path)
+        # Overlay-2 standalone data intervals carried only as pinned asm
+        # source. Generate typed writable definitions into the stage (never
+        # the pin), verifying linker/YAML boundaries for the array table.
         gen_script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                   "gen_standalone_data.py")
-        out_path = os.path.join(static_dir, "sssvnx_terminal_data_7C79C0.c")
-        proc = subprocess.run(
-            [sys.executable, gen_script, "--asm", asm_path, "--out", out_path],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        ensure(proc.returncode == 0,
-               "standalone data generation failed: " + proc.stderr.strip())
-        print(proc.stdout.strip())
-        standalone_files.append("src/sssvnx_terminal_data_7C79C0.c")
+        specs = (
+            ("7C79C0", "7C79C0.data.s", "sssvnx_terminal_data_7C79C0.c"),
+            ("7C6F90", "7C6F90.data.s", "sssvnx_standalone_data_7C6F90.c"),
+        )
+        for group, asm_name, out_name in specs:
+            asm_path = os.path.join(args.sssv, "asm", "data", asm_name)
+            ensure(os.path.isfile(asm_path),
+                   "missing pinned overlay-2 standalone data source: " + asm_path)
+            out_path = os.path.join(static_dir, out_name)
+            command = [sys.executable, gen_script, "--asm", asm_path, "--out", out_path]
+            if group == "7C6F90":
+                command = [sys.executable, gen_script, "--group", group,
+                           "--sssv", args.sssv, "--asm", asm_path, "--out", out_path]
+            proc = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            ensure(proc.returncode == 0,
+                   "standalone data generation failed (%s): %s" %
+                   (group, proc.stderr.strip()))
+            if proc.stdout.strip():
+                print(proc.stdout.strip())
+            standalone_files.append("src/" + out_name)
 
     manifest = {
         "pin": head,
@@ -1402,7 +1461,9 @@ def main():
             "src.us/core/dma.c",
             "src.us/core/thread6.c",
             "src.us/sssv/objects.c",
+            "src.us/sssv/dan.c",
         ],
+        "dan_header": "src.us/sssv/dan.h",
     }
     with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2, sort_keys=True)

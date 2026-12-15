@@ -46,3 +46,12 @@ SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SourceImageOffsetS) == 24, "uSprite offset
 SSSVNX_ABI_ASSERT(offsetof(uSprite_t, SourceImageOffsetT) == 26, "uSprite offset T");
 SSSVNX_ABI_ASSERT(sizeof(((Gfx*)0)->words.w0) == 4, "one GBI1 packet word is 32 bits");
 SSSVNX_ABI_ASSERT(sizeof(TexRect) == 16, "TexRect must be two 8-byte packets");
+
+/* Dan rig native layout (N64 source layout is 0x54 bytes with 4-byte N64
+   pointers; raw ROM bytes can never be cast to this native type). */
+SSSVNX_ABI_ASSERT(sizeof(RigKeyframe) == 0xE, "RigKeyframe must be 14 bytes");
+SSSVNX_ABI_ASSERT(sizeof(BoneTrack) == 16, "BoneTrack must be 16 bytes on LP64");
+SSSVNX_ABI_ASSERT(offsetof(RigAnimation, boneTrack) == 8,
+                  "RigAnimation must have an 8-byte alignment gap");
+SSSVNX_ABI_ASSERT(offsetof(RigAnimation, boneTrack) + 10 * sizeof(BoneTrack) == 0xA8,
+                  "ten native BoneTrack entries require 0xA8 bytes");

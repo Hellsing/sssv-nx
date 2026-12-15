@@ -526,3 +526,29 @@ Expected (session 16): `data_files=637 replacements=2181 include_files=76`
 The AArch64 syntax check for all 637 staged data files and the patched code is
 recorded in `docs/m04a/native-source-route.md` §12. It is not a committed
 script because it needs the devkitAArch64 toolchain and the out-of-tree pin.
+
+## Session 22 overlay-2 data closure
+
+```powershell
+python -m unittest switch\native\tests\test_overlay2_data.py
+```
+
+34 tests cover the 7C6F90 `struct107[68]` array schema/14-byte stride/0x88
+remainder, synthetic and pinned Dan rig decoding, malformed/truncated pointer
+rejection with clip/offset diagnostics, both pinned C controls, all 33 real
+clips against pinned asm/ROM, the ON-only binary mipmap asset, the scalar
+`dan.h` declaration/address-of transform and CMake wiring. Combined with the
+existing Python suites: 79 tests OK.
+
+```powershell
+python switch\native\tests\build_dan_host_test.py
+```
+
+Test-only utility; builds a fresh local stage under `out/native/tests/dan_host`,
+generates the real Dan typed data and guarded host-bank shim, compiles the real
+staged `dan.c` plus both pinned C data controls with host doubles (never
+production), and runs the focused selection/playback harness. Expected:
+`RESULT: PASS checks=4697 failures=0`. It covers `func_80397734_7A8DE4(10, 0)`,
+slot offsets 0/23/10, both banks, clips 13 and 21, repeated loads, long then
+short transfers with guard canaries, signed extremes, null count-0 tracks and
+the fixed 10-track loop independent of the leading field.

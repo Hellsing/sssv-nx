@@ -3022,3 +3022,148 @@ relr 804/30,893, `nm -u` 0). Final code-reviewer review of code diff
 `stage_imgui.py` now require strict children of repo `out/`; observer record
 writes catch OSError and STOP_PREFIXES is shared); re-review APPROVE (both
 HIGH findings resolved, no new blocker).
+
+## Session 22 - Overlay-2 link closure: Dan clips, animal table, binary mipmap (2026-12-15)
+
+Starting HEAD `eadaa384dab2449e51cea2846e940acdcba21d23` clean; compared equal to
+the requested baseline (no newer work). Pins re-verified clean: `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, Shipwright
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`, pcport
+`7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`. Frozen artifacts re-hashed unchanged
+(`m04a-sprite-prod` NRO `3EEC125E...603C4`, ELF `660992...C593`, map `69C392...EA9`;
+shadertrace NRO `7A500461...0C9D`; sprite-diag `B4507FF4...C4DE`;
+uamiso-prod `2BB30D...8955`; uamiso-diag `8D8EB5...7D88`). ECC: `search-first`
+loaded and applied locally plus primary GitHub raw checks (Shipwright
+`AnimationFactory.cpp` at `ac8b23a`, `mkst/sssv` `dan.c` at `1ed404c`);
+architect ownership/lifetime trace; tdd-guide wrote the RED suite (`f9f9138`,
+refined `bea1d4e`); cpp-reviewer ABI/bounds/relocation review; code-reviewer
+final diff review; verification-loop applied manually for ON/OFF comparison.
+cpp-reviewer confirmed no CRITICAL/HIGH defects and identified LOW fail-open
+validation gaps, fixed and re-checked: mandatory dan.h slot-table match,
+ROM-qualified rig symbol VRAM/ROM prefix check, exactly 33 ClipData `&`
+references, required valid bank index in alias emission, nonzero standalone
+remainder, duplicate bin asset refusal, and host harness ROM SHA-256 gate plus
+VCVARS override; affected Python (79 OK) and Dan host harness (4,697/0) rerun.
+code-reviewer final diff review found no blocking code defects; one required
+docs-accuracy correction (RED evidence is 34 tests, `failures=39, skipped=3`)
+was applied to the session records.
+
+**Baseline ON reproduction.** Fresh isolated ON build command:
+`build_native.ps1 -Fresh -LinkGame -Overlay2Linked -BuildId
+m04a-ov2-link-20261215-s22a -BuildDir out/native/build-m04a-ov2-s22a
+-GameStageDir out/native/staged/sssv-ov2-s22a -LusStageDir
+out/native/deps/lus-staged-ov2-s22a -ImGuiStageDir
+out/native/deps/imgui-staged-ov2-s22a -Seed
+out/native/deps/imgui-staged/imgui-src`. Link failed exit 1: **211 unique / 589
+reported references**, log `58AE1155...929C` (191 MB), exact set + per-symbol
+counts equal session-21 after log `3E98CFF1...0BB1`; session-21 recorded hashes
+re-verified (before log `2410208944...5BBC`, before map `E7C57C50...BE257`, cref
+map `72F38763...9B51EB9B`; no post-fix map exists because link fails). Effective
+`SSSVNX_NATIVE_OVERLAY2_LINKED=1` confirmed in `compile_commands.json`; object
+`libultra_compat.c.obj` has `bl func_80294E50_6A6500` at
+`sssv_native_overlay_frame+0x40` (overlay1 path +0x28). Local sorted inventory
+`out/native/evidence/session22/inventory_on_baseline.tsv` distinguishes final
+link unresolved names (211/589) from archive per-object `nm -A -u` names
+(2,951 unique/6,492 lines; 2,740 resolved before final link); remaining 112
+grouped by owning pinned asm file in `inventory_remaining_groups.txt` (15
+groups: gorilla 20, kangaroo 16, polar_bear 15, overlay2_707310 12, evo 11,
+scorpion 9, overlay2_6DCA10/vulture/walrus 5 each, 7B7C80/overlay2_716900 4
+each, overlay2_725D10/rabbit 2 each, 2CB20/overlay2_716900_data 1 each).
+
+**Dan clip group (verified before implementing).** Joined `dan.h:91-134`
+(33 `ExtraRomData` rows) and `:273-308` (33 `ClipData` rows) with
+`sssv.us.yaml` (`_7D1AD0` onward), `symbol_addrs.us.txt:1248-1281`, generated
+`sssv.us.ld` and current-build `rom_assets.json`: all 33 published
+ROM-qualified identities/offsets match and `rig_rom - segment_rom_start ==
+rig_vram - segment_vram` for all 33. Clips 13 and 21 share `0x803FE52C` but are
+distinct ROM-qualified symbols `D_803FE52C_7D6DDC` and `D_803FE52C_7D9ECC`
+(segments `_7D6770`/`_7D9860`; keyframe data differ). First two rigs are defined
+by C objects `7D1AD0.c.obj`/`7D2F50.c.obj`; other 31 YAML entries are raw data.
+Intersection: the baseline's 66 missing `__7D...SegmentStart/DataEnd` names and
+31 missing raw `RigAnimation` names (all 97) were targeted. `gen_dan_data.py`
+validates the N64 in-segment layout (signed s16 leading at +0, padding +2..4,
+10 descriptors at +4 of u32 pointer/s16 count/u16 pad = 0x54 bytes; clip 1 rig
+at +0x3BC in 0x410 segment leaves exactly 0x54), translates each pointer
+relative to its own segment with checked bounds/alignment/count/null/rig-header
+overlap/sharing rules, rejects unexplained layouts with clip index and offending
+offset, verifies every track/keyframe of C controls 7D1AD0.c/7D2F50.c, and
+enforces leading == sum(counts) across all 33 (clip1 leading 0x44=68, fixed
+playback loop stays 10). Emits 31 scalar native `RigAnimation` + private static
+keyframe arrays (typed values; stable owned storage) and one assembly unit with
+two 16-byte BSS anchors (`0x1480`/`0x840`) plus 66 section-relative aliases
+(no absolute N64 RAM addresses). `dan.h` staged declaration fix changes the 33
+`extern RigAnimation X[]` declarations to compatible scalar `extern RigAnimation
+X` and adds `&` to the 33 ClipData table references (scalar no longer decays to
+a pointer); clip/sfx tables and selection logic otherwise unchanged. devkitA64
+probe rc=0: `offsetof(RigAnimation,boneTrack)=8`, `sizeof(BoneTrack)=16`,
+`sizeof(RigKeyframe)=14`, ten tracks=0xA8; ABI asserts added to
+`abi_game_contract.c`. Effective compile paths show staged `dan.c` with game
+include order; target objects verified (`VERIFY_DAN_TARGET checks=742
+failures=0`: 31 rigs size 0xA8; 66 aliases in `.bss.sssvnx_dan_banks` size
+0x1cc0 align 16; `dan.c.obj` 165 `R_AARCH64_ABS64` table relocations exact
+33x5 fields). Host harness (`build_dan_host_test.py`, test-only doubles) passes
+**4697 checks/0 failures**: exact `func_80397734_7A8DE4(10,0)`, slot offsets
+0/23/10, both banks, clips 13/21, repeated loads, long-then-short transfers with
+guard canaries, signed extremes, null count-0 tracks, fixed 10-track loop; this
+is host code exercise, not a hardware menu call. The separate attract-state 10
+branch `load_intro` at overlay2_7A0DA0.c:438 remains untested on hardware.
+
+**Independent data cases.** `D_803B58E0_7C6F90`: pinned asm single label extent
+0x440, 68 `struct107` rows (7 signed s16, stride 0x0E) = 0x3B8 bytes + 0x88
+verified zero remainder; boundaries verified against YAML `[0x7C6F90,data]` ->
+`[0x7C73D0, .data, ...]` and ld `build/asm/data/7C6F90.data.s.o`; emitted typed
+`struct107[68]` + explicit remainder array (never a 16-byte stride/invented
+padding); all 68 rows match pinned `behaviours.c` table, first/last IDs tested,
+synthetic signed/remainder/drift tests; target object symbol size 0x3B8 +
+remainder 0x88 in 0x440 section align 2. `D_010084A0_41D70_bin`: YAML entry
+`[0x41D70, bin, D_010084A0_41D70]` to next boundary 0x43DA0 = 0x2030 bytes;
+symbol_addrs VMA 0x010084A0 = segment1 vram 0x01000000 + (0x41D70-0x398D0);
+referring object `overlay2_6AE5A0.c:1175` addresses
+`base + ((frame*1372)<<1)` = `+frame*0xAB8`, frames 0..2 (3x0xAB8=0x2028 plus
+8 zero tail bytes confirmed); ON-only whitelisted `gen_rom_segments`/`gen_game_assets`
+path emits 16-byte aligned blob, manifest and VMA registration with no PNG
+conversion/blanket binary inclusion; target object symbol at 0xa700 size 0x2030
+equals ROM slice and blob (SHA `A09D068D...B550`).
+
+**Generation and link stages.** CMake invokes `gen_dan_data.py` after
+`gen_rom_segments.py` succeeds using the current build's `rom_assets.json`
+(never prior stage), passes `--overlay2-linked` only ON, wires all new inputs
+into `CMAKE_CONFIGURE_DEPENDS`/mandatory staged files, and adds ON-only
+generated C (`-fno-toplevel-reorder`) and ram asm. Deterministic final stage
+hashes: dan data `0CBDB53D...523B` (113,151 B), dan ram `3BBB9F2D...17BA`
+(11,264 B), standalone 7C6F90 `9AEA1E9F...741B` (4,774 B), terminal 7C79C0
+`2840A378...B17A` unchanged. Incremental ON relinks exact: **211/589 -> 114/459**
+(removed exactly 66 RAM + 31 rig = 97; added 0; refcounts unchanged; log
+`5A8BEE95...E3D`), **-> 113/457** (removed exactly `D_803B58E0_7C6F90`; added 0;
+log `60A57E72...DFD`), **-> 112/453** (removed exactly
+`D_010084A0_41D70_bin`; added 0; log `4BFF3EB7...22B`). Final remaining 112 =
+baseline 112 OTHER_DATA exactly. Map object diff baseline->final: three new
+objects (`sssvnx_dan_data.c.obj`, `sssvnx_dan_ram.s.obj`,
+`sssvnx_standalone_data_7C6F90.c.obj`), zero discarded objects. ON link still
+fails; no ON ELF/NRO produced, so ON link/artifact audits NOT RUN.
+
+**Tests and OFF regression.** TDD RED `f9f9138` (34 tests, failures=39,
+skipped=3) -> GREEN 34 new tests; combined Python **79 tests OK** (45 existing + 34 new);
+nineteen existing native host suites **1,559/0** plus Dan focused host harness
+**4,697/0**; offline HIL **80 OK**; self-check **31/31**. Fresh isolated OFF
+regression `build-m04a-ov2-off-reg-s22` (`m04a-off-reg-20261215-s22`, LinkGame
+ON, Overlay2 OFF, fresh stages `sssv-ov2-off-reg-s22`/`lus-staged-ov2-off-reg-s22`/
+`imgui-staged-ov2-off-reg-s22`) exit 0: NRO `9E667A0A...BC54` 12,341,304 B;
+ELF `6FF98AB2...D995` 26,961,256 B; map `3A6579CE...3FDD` 14,742,881 B; NACP
+`2E7FD5E0...C950`; audit_link PASS bytes 14,578,148; UAM isolation PASS 13/0
+(slots 0x6b6860/0x6b6880); audit_artifact full-native PASS errors=0
+`mapped=0xf79000 rela=74 relr=804/30,893`; `nm -u` 0; OFF stage has no Dan
+generated C/ram, no 7C6F90 file, no bin blob/table entry, no overlay2 define.
+N08, human acceptance, R47-R50 remain open; no console access/deployment/
+restart/renderer change/dependency update/push/release. Local raw evidence:
+`out/native/evidence/session22/` (`inventory_on_baseline.tsv`,
+`inventory_remaining_groups.txt`, `baseline-summary.txt`, `final-evidence.txt`,
+logs/audits above).
+
+**Next action (one).** Implement the next whole residual raw-data owner group
+`asm/data/sssv/animals/gorilla.data.s` (20 symbols) through the same fail-closed
+typed writable generation plus fresh ON restage/relink; prediction: unresolved
+unique 112 -> 92 and references 453 -> 307, removing exactly those 20 names with
+no added names; falsified if the removed set differs, any new name appears, or
+ownership/provider evidence disagrees.

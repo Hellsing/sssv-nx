@@ -123,7 +123,7 @@ def main(argv=None) -> int:
                     emit(client.tap(args.buttons, args.ms))
                 finally:
                     with __import__("contextlib").suppress(Exception):
-                        client.clear_input()
+                        nxr.cleanup_input(client, timeout_s=2.0)
         elif args.cmd == "sequence":
             hil.require_recent_capture()
             taps = json.loads(args.json)
@@ -132,7 +132,7 @@ def main(argv=None) -> int:
                     emit(client.sequence(taps))
                 finally:
                     with __import__("contextlib").suppress(Exception):
-                        client.clear_input()
+                        nxr.cleanup_input(client, timeout_s=2.0)
         elif args.cmd == "stick":
             hil.require_recent_capture()
             with hil.device_lock("stick"):
@@ -140,10 +140,12 @@ def main(argv=None) -> int:
                     emit(client.stick(args.side, args.x, args.y, args.ms))
                 finally:
                     with __import__("contextlib").suppress(Exception):
-                        client.clear_input()
+                        nxr.cleanup_input(client, timeout_s=2.0)
         elif args.cmd == "clear":
             with hil.device_lock("clear"):
-                emit(client.clear_input())
+                if not nxr.cleanup_input(client, timeout_s=2.0):
+                    raise hil.HilError("input clear failed")
+                emit({"ok": True})
         elif args.cmd == "deploy":
             local = Path(args.local).resolve()
             if not local.is_relative_to(hil.REPO_ROOT.resolve()):
@@ -185,7 +187,7 @@ def main(argv=None) -> int:
                         time.sleep(0.5)
                 finally:
                     with __import__("contextlib").suppress(Exception):
-                        client.clear_input()
+                        nxr.cleanup_input(client, timeout_s=2.0)
             emit({"launched": spec.get("app", args.spec), "log": log_path, "verified": changed})
             return 0 if changed else 1
         elif args.cmd == "log":
@@ -333,10 +335,9 @@ def main(argv=None) -> int:
             })
         elif args.cmd == "stop":
             out = {}
-            try:
-                out["clear"] = client.clear_input()
-            except hil.HilError as exc:
-                out["clearError"] = str(exc)
+            out["clear"] = nxr.cleanup_input(client, timeout_s=2.0)
+            if not out["clear"]:
+                out["clearError"] = "input clear failed"
             try:
                 holder = json.loads(hil.LOCK_PATH.read_text(encoding="utf-8"))
                 if holder.get("pid") == __import__("os").getpid() or not hil._pid_alive(holder.get("pid")):

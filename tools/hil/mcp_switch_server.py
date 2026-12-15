@@ -412,7 +412,7 @@ def tool_stick(args):
 
 def _quiet_clear(client) -> None:
     try:
-        client.clear_input()
+        nxr.cleanup_input(client, timeout_s=2.0)
     except Exception:  # noqa: BLE001 - cleanup must never mask the real result
         pass
 
@@ -420,7 +420,9 @@ def _quiet_clear(client) -> None:
 def tool_clear(args):
     client = _client()
     with hil.device_lock("clear", wait_seconds=5):
-        return ok_text(client.clear_input())
+        if not nxr.cleanup_input(client, timeout_s=2.0):
+            return err_text("input clear failed")
+        return ok_text({"ok": True})
 
 
 def tool_deploy(args):
@@ -708,10 +710,9 @@ def tool_gdb(args):
 
 def tool_stop(_args):
     out = {}
-    try:
-        out["clear"] = _client().clear_input()
-    except hil.HilError as exc:
-        out["clearError"] = str(exc)
+    out["clear"] = nxr.cleanup_input(_client(), timeout_s=2.0)
+    if not out["clear"]:
+        out["clearError"] = "input clear failed"
     # Never steal a live lock from another owner.
     try:
         holder = json.loads(hil.LOCK_PATH.read_text(encoding="utf-8"))
@@ -845,12 +846,7 @@ def tool_run_test(args):
                           str(stats["distinctColors"]))
                 result["finalScreenshot"] = shot
             finally:
-                cleared = False
-                try:
-                    client.clear_input()
-                    cleared = True
-                except Exception:  # noqa: BLE001
-                    pass
+                cleared = nxr.cleanup_input(client, timeout_s=2.0)
                 check("cleanup_clear_input", cleared, "input released and sticks recentred")
     except Exception as exc:  # noqa: BLE001
         result["error"] = str(exc)

@@ -71,20 +71,46 @@ class Recovery:
     def _event(self, **data) -> None:
         self.actions.append({"ms": round((time.monotonic() - self.started) * 1000), **data})
 
-    def _tap(self, button: str) -> bool:
-        self._limit(2)
-        self.dirty = True
-        self._event(tap=button)
-        try:
-            response = self.client.tap([button], 80)
-        except hil.TransportError as exc:
-            # The POST may already have reached the console. Never replay it
-            # blindly; let the next observation decide what the screen shows.
-            self._event(tapTransportError=type(exc).__name__)
+    def _reset_input_device(self) -> bool:
+        """Bounded recovery for a dropped/stale HDLS virtual pad (rc 0x1c24ca)."""
+        detach = getattr(self.client, "detach_controller", None)
+        if not callable(detach):
             return False
-        if response.get("ok") is not True:
-            raise hil.HilError("input not acknowledged")
-        return True
+        self._limit(2)
+        try:
+            response = detach()
+        except hil.TransportError as exc:
+            self._event(inputResetTransportError=type(exc).__name__)
+            return False
+        if isinstance(response, dict) and response.get("ok") is True:
+            self._event(inputReset="detached")
+            return True
+        self._event(inputResetRejected=True)
+        return False
+
+    def _tap(self, button: str) -> bool:
+        reset_used = False
+        while True:
+            self._limit(2)
+            self.dirty = True
+            self._event(tap=button)
+            try:
+                response = self.client.tap([button], 80)
+            except hil.TransportError as exc:
+                self._event(tapTransportError=type(exc).__name__)
+                # rc 0x1c24ca is returned by hid when the HDLS virtual pad is
+                # stale/dropped; the failed state update never delivered the
+                # button, so one detach + lazy re-attach is safe. Generic
+                # transport errors may already have delivered the POST and are
+                # never blindly replayed.
+                if not reset_used and hil.is_hdls_invalid_error(exc):
+                    reset_used = True
+                    if self._reset_input_device():
+                        continue
+                return False
+            if response.get("ok") is not True:
+                raise hil.HilError("input not acknowledged")
+            return True
 
     def _status(self, status: dict) -> None:
         self.result.update({key: status.get(key) for key in (
@@ -356,6 +382,20 @@ class Recovery:
                     raise hil.HilError(
                         "cannot establish foreground from unreadable frames (restart prohibited)")
         screen = self._close(self._unlock(screen))
+        if mode != "restart" and screen in NO_FRAME:
+            # Waking to the Entrance Screen and confirming it can resume a
+            # still-hung black foreground NRO. One bounded foreground escape
+            # is allowed; unreadable frames never authorize a restart.
+            self._tap("HOME")
+            screen = self._observe("after-unlock-home", leaving=screen, attempts=5,
+                                   timeout_s=5)
+            if screen in NO_FRAME:
+                self.result.update(
+                    state="screen-unverified", ok=False, ready=False,
+                    canTransfer=False, physicalActionRequired=False)
+                raise hil.HilError(
+                    "cannot establish foreground from unreadable frames (restart prohibited)")
+            screen = self._close(screen)
         if mode == "close":
             self.result.update(state="closed" if screen == "home" else screen, ok=screen == "home")
             return

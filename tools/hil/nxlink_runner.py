@@ -356,14 +356,34 @@ def cleanup_input(client, attempts: int = 3, delay: float = 0.25,
             client.timeout = min(current, max(0.1, float(timeout_s)))
         except (AttributeError, TypeError, ValueError):
             pass
+    def release_controller() -> bool:
+        """Detach the HDLS virtual pad so it is never left armed between HIL operations.
+
+        sys-autopilot 1.6.0 caches the pad as attached and cannot recover if HID
+        drops it (rc 0x1c24ca); leaving it detached between operations prevents
+        foreground/controller transitions from stranding that cached handle.
+        """
+        detach = getattr(client, "detach_controller", None)
+        if not callable(detach):
+            return True
+        try:
+            response = detach()
+        except hil.HilError:
+            return False
+        return isinstance(response, dict) and response.get("ok") is True
+
     try:
+        reset_used = False
         for attempt in range(max(1, attempts)):
             try:
                 response = client.clear_input()
                 if isinstance(response, dict) and response.get("ok") is True:
-                    return True
-            except hil.TransportError:
-                pass
+                    return release_controller()
+            except hil.TransportError as exc:
+                if not reset_used and hil.is_hdls_invalid_error(exc):
+                    reset_used = True
+                    if release_controller():
+                        return True
             except Exception:  # noqa: BLE001 - never mask the run result
                 return False
             if attempt + 1 < max(1, attempts):

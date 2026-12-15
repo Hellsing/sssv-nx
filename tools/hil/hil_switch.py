@@ -141,6 +141,14 @@ class NotConfigured(HilError):
     """The console endpoint has not been configured yet."""
 
 
+HDLS_INVALID_RC = "0x1c24ca"
+
+
+def is_hdls_invalid_error(exc) -> bool:
+    """True when hid rejected an HDLS virtual-pad update (stale/dropped pad)."""
+    return HDLS_INVALID_RC in str(exc).lower()
+
+
 # --------------------------------------------------------------------------- helpers
 
 def utc_now() -> str:
@@ -666,6 +674,14 @@ class SwitchClient:
 
     def clear_input(self) -> dict:
         return self._request("POST", "/input/clear", b"{}")
+
+    def detach_controller(self) -> dict:
+        """Drop the sys-autopilot HDLS virtual pad so the next input lazily re-attaches it.
+
+        Recovery-only: an HDLS handle rejected with rc 0x1c24ca stays marked attached in
+        sys-autopilot 1.6.0, blocking every later /input/* call until detach/reattach.
+        """
+        return self._request("POST", "/controller/detach", b"{}")
 
     def restart(self) -> dict:
         """Authenticated sys-autopilot power restart (owner-authorized recovery)."""

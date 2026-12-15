@@ -220,6 +220,10 @@ class Console:
         self.checked = 0
         self.tap_transport_failures = 0
         self.clear_transport_failures = 0
+        self.tap_hdls_failures = 0
+        self.clear_hdls_failures = 0
+        self.controller_detach_calls = 0
+        self.controller_detach_failures = 0
 
     def status(self):
         value = self.uptimes.pop(0) if len(self.uptimes) > 1 else self.uptimes[0]
@@ -237,6 +241,10 @@ class Console:
         return {"ok": True}
 
     def tap(self, buttons, duration_ms):
+        if self.tap_hdls_failures:
+            self.tap_hdls_failures -= 1
+            raise hil.TransientError(
+                'HTTP 500 from /input/tap: {"error":"input failed","rc":"0x1c24ca"}')
         self.keys.append((buttons[0], self.clock.now))
         if self.tap_transport_failures:
             self.tap_transport_failures -= 1
@@ -245,9 +253,21 @@ class Console:
 
     def clear_input(self):
         self.cleared += 1
+        if self.clear_hdls_failures:
+            self.clear_hdls_failures -= 1
+            raise hil.TransientError(
+                'HTTP 500 from /input/clear: {"error":"input failed","rc":"0x1c24ca"}')
         if self.clear_transport_failures:
             self.clear_transport_failures -= 1
             raise hil.TransportError("console connection failed: RemoteDisconnected")
+        return {"ok": True}
+
+    def detach_controller(self):
+        self.controller_detach_calls += 1
+        if self.controller_detach_failures:
+            self.controller_detach_failures -= 1
+            raise hil.TransientError(
+                'HTTP 500 from /controller/detach: {"error":"input failed","rc":"0x1c24ca"}')
         return {"ok": True}
 
     def save_screenshot(self, *args, **kwargs):
@@ -401,6 +421,22 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertEqual(self.client.restarts, 0)
         self.assertNotIn("A", self.client.buttons)
 
+    def test_black_foreground_after_entrance_unlock_gets_one_home_escape(self):
+        self.client.screens = ["start"] + ["black"] * 28 + ["home"]
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        result = rec.recover(self.client, self.host, allow_reboot=False)
+        self.assertTrue(result["ready"])
+        self.assertEqual(self.client.restarts, 0)
+        self.assertEqual(self.client.buttons, ["A", "HOME", "A"])
+
+    def test_black_after_unlock_fails_closed_after_one_escape(self):
+        self.client.screens = ["start"] + ["black"] * 200
+        result = rec.recover(self.client, self.host, allow_reboot=False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.restarts, 0)
+        self.assertEqual(self.client.buttons.count("HOME"), 1)
+        self.assertEqual(self.client.buttons.count("A"), 1)
+
     def test_keepalive_never_injects_into_an_unknown_app(self):
         self.client.screens = ["home", "unknown"]
         self.client.screenshot_bytes = Mock(return_value=b"capturable")
@@ -479,6 +515,10 @@ class RecoveryScenarios(unittest.TestCase):
         result = rec.recover(self.client, self.host)
         self.assertFalse(result["ok"])
         self.assertFalse(result["inputCleared"])
+
+    def test_release_failure_cannot_report_cleanup_success(self):
+        self.client.controller_detach_failures = 1
+        self.assertFalse(nxr.cleanup_input(self.client, timeout_s=2.0))
 
     def test_mcp_and_cli_both_offer_the_same_one_call_ready_flow(self):
         self.probe.return_value = self.ready
@@ -690,6 +730,47 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(result["inputCleared"])
         self.assertEqual(self.client.cleared, 2)
+
+    def test_hdls_invalid_tap_resets_virtual_controller_and_retries_once(self):
+        self.client.screens = ["black", "black", "home"]
+        self.client.tap_hdls_failures = 1
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        result = rec.recover(self.client, self.host)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["ready"])
+        # One detach for the stale-handle reset; one release after cleanup.
+        self.assertEqual(self.client.controller_detach_calls, 2)
+        self.assertEqual(self.client.buttons, ["HOME", "A"])
+        self.assertTrue(any(s.get("inputReset") == "detached" for s in result["steps"]))
+
+    def test_hdls_invalid_tap_with_failed_reset_fails_closed(self):
+        self.client.screens = ["black"]
+        self.client.tap_hdls_failures = 1
+        self.client.controller_detach_failures = 1
+        result = rec.recover(self.client, self.host)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.controller_detach_calls, 2)
+        self.assertEqual(self.client.buttons, [])
+
+    def test_hdls_invalid_cleanup_resets_then_clears(self):
+        self.client.clear_hdls_failures = 1
+        self.assertTrue(nxr.cleanup_input(self.client, timeout_s=2.0))
+        self.assertEqual(self.client.controller_detach_calls, 1)
+        self.assertEqual(self.client.cleared, 1)
+
+    def test_healthy_cleanup_releases_virtual_controller(self):
+        self.assertTrue(nxr.cleanup_input(self.client, timeout_s=2.0))
+        self.assertEqual(self.client.cleared, 1)
+        self.assertEqual(self.client.controller_detach_calls, 1)
+
+    def test_generic_transport_tap_failure_is_not_replayed_after_reset(self):
+        self.client.screens = ["black", "black", "home"]
+        self.client.tap_transport_failures = 1
+        result = rec.recover(self.client, self.host)
+        self.assertFalse(result["ok"])
+        # Only the final cleanup release calls detach; the failed tap is not replayed.
+        self.assertEqual(self.client.controller_detach_calls, 1)
+        self.assertFalse(any(s.get("inputReset") for s in result["steps"]))
 
     def test_longer_marker_does_not_enable_input_or_success(self):
         result = self.run_probe("Sending probe, 9 bytes\nRUN_ID=probe-2\nRESULT: PASS\nAPP_EXIT=clean\n",
@@ -1002,6 +1083,15 @@ class ClientErrorScenarios(unittest.TestCase):
         finally:
             err503.close()
             err403.close()
+
+    def test_detach_controller_posts_controller_detach(self):
+        client = self._client()
+        with patch.object(client, "_request", return_value={"ok": True}) as request:
+            self.assertEqual(client.detach_controller(), {"ok": True})
+        request.assert_called_once_with("POST", "/controller/detach", b"{}")
+        self.assertTrue(hil.is_hdls_invalid_error(
+            hil.TransientError("HTTP 500 from /input/clear: rc 0x1C24CA")))
+        self.assertFalse(hil.is_hdls_invalid_error(hil.TransportError("RemoteDisconnected")))
 
     def test_malformed_status_json_is_retryable_transport_error(self):
         class Response:

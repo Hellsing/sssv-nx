@@ -476,6 +476,9 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
                         "overlay2_6DCA10.c",
                         "sssv/animals/rabbit.c", "sssv/animals/scorpion.c"):
                 self.assertTrue((stage / "src.us" / rel).is_file(), rel)
+            for rel in ("sssv/hilites.c", "sssv/teleporters.c",
+                        "sssv/animals/tortoise.c", "sssv/animals/tortoise.h"):
+                self.assertTrue((stage / "src.us" / rel).is_file(), rel)
 
             proc, stage = invoke("subset", ["--overlay2-linked",
                                             "--overlay2-groups",

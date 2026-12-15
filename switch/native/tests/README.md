@@ -493,8 +493,9 @@ append permission with 0x307202):
 | # | Guarantee |
 |---|---|
 | 1 | Every request posts exactly one completion, including a rejection |
-| 2 | A rejected read zeroes the destination and increments an observable failure counter |
+| 2 | A rejected read performs no destination write and increments an observable failure counter |
 | 3 | Offset+length overflow, a null destination and a missing ROM are rejected |
+| 4 | A rejected 4096-byte request over a 16-byte destination leaves the destination/guards untouched (canary + ASan regression) |
 
 `overlay_dispatch_test`:
 
@@ -520,8 +521,8 @@ python switch/native/tools/stage_game_sources.py `
   --repo .
 ```
 
-Expected (session 16): `data_files=637 replacements=2181 include_files=76`
-(75 plus `sssvnx_text.h`).
+Expected (session 25): `data_files=637 replacements=2181 include_files=77`
+(75 plus `sssvnx_text.h` and `sssvnx_level.h`).
 
 The AArch64 syntax check for all 637 staged data files and the patched code is
 recorded in `docs/m04a/native-source-route.md` §12. It is not a committed
@@ -584,3 +585,43 @@ python switch\native\tests\build_first_load_host_test.py
 
 REM Session 24 overlay-2 dispatch/logging gap regression (sequence 1,1,0,0; production vs diagnostic).
 python switch\native\tests\test_dispatch_logging_gap.py
+
+REM Session 25 serialized level boundary + bounded RNC regression.
+python switch\native\tests\build_level_compat_test.py
+python switch\native\tests\build_level_loader_host_test.py --mode canary
+python switch\native\tests\build_level_loader_host_test.py --mode asan
+python switch\native\tests\build_level_rnc_all_test.py --mode both
+python switch\native\tests\build_dma_reject_host_test.py
+
+REM Session 25 full-ROM offline level contract + staging drift checks (Python).
+python -m unittest switch\native\tests\test_level_all.py switch\native\tests\test_level_staging.py -v
+
+`build_level_compat_test.py` compiles the portable
+`switch/native/src/level_compat.c` with `level_compat_test.cpp` (canary and
+ASan) and checks chunk framing, `.dat` defined-field/opaque preservation,
+command endianness across all union types, counted sections, `.paf` padding,
+`.geo` cells/tail, `.cam`, type 14/15, texture bank/level remaps, and span
+checks; expected `RESULT PASS checks=1251 failures=0` in both variants.
+
+`build_level_loader_host_test.py` compiles the real staged
+`overlay2_72C680.c`, staged bounded `core/rnc.c`, `level_compat.c`, string and
+terrain sources with narrow boundary doubles and runs the verified ROM INTRO
+stream plus malformed raw-stream cases. Expected canary `127/0` and ASan
+`125/0`; observed INTRO values are `segment=0 textureBank=6 sourceFovY=75
+fovY=75.0 nearClip=5 farClip=7000 animalId=61 primDepth=43`, exact 8 DMA calls,
+425 commands, 122 geometry faces, texture hash `0x41F3D46A6CA3B62F`,
+grid hash `0x3420907746402BC4`, and `gfxspecific` span 28,848 inside 40,000.
+
+`build_level_rnc_all_test.py` generates an uncommitted corpus under `out/`
+from all 36 verified level outer streams, 504 inner section RNC chunks, 98
+texture RNC streams and model collision (508 unique blobs, 2,644,315 B) with
+independent Python `rncu` hashes and runs the real staged bounded decoder in
+canary and ASan; expected `RNC_CORPUS cases=508 bytes=2644315` and
+`RESULT PASS checks=2045 failures=0` in both.
+
+`test_level_all.py` validates all 36 levels offline (section order/lengths,
+counts/capacities, PAF pads, geometry cell ends/tails, 92 command types,
+texture/object spans and worst `levelObjects` span `0x9990 <= 0x9C40`).
+`test_level_staging.py` checks the stage transforms, drift failures, CMake
+mandatory staged list, function signatures and staged manifest. Session 25
+Python discovery total: **105 tests OK**.

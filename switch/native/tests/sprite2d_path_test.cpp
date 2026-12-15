@@ -24,10 +24,51 @@
 
 using namespace sssv_native;
 
+/* Real production pieces linked into this host proof: the actual staged
+   main_10DC0.c sprite callers (production compat header), the real token
+   registry (gfx_token.c), and the real snapshot helper (gu_compat.c, linked as
+   sssvnx_sprite_stage_impl so the guarded spy below can check pointer identity
+   before the helper dereferences it). */
+extern "C" {
+void sssvnx_gfx_token_init(void);
+void* sssvnx_gfx_resolve(uint32_t token);
+void* sssvnx_sprite_stage_impl(const void* descriptor);
+void* sssvnx_sprite_stage(const void* descriptor);
+void sssvnx_test_display_list_reset(void);
+int sssvnx_test_display_list_used_sprites(void);
+uSprite* sssvnx_test_display_list_sprite(int index);
+void draw_sprite(Gfx** dl, uSprite* sprite, u16 width, u16 height, u16 scale_x, u16 scale_y,
+                 u8 flip_x, u8 flip_y, u16 p_screen_x, u16 p_screen_y, u8 depth);
+void draw_sprite_with_prim_depth(Gfx** dl, uSprite* arg1, u16 width, u16 height,
+                                 u16 scale_x, u16 scale_y, u8 flip_x, u8 flip_y,
+                                 u16 p_screen_x, u16 p_screen_y, u16 z);
+
+/* Unreferenced functions in main_10DC0.c still carry relocations; the host
+   link supplies inert definitions for their external symbols. */
+unsigned int osVirtualToPhysical(void* ptr) {
+    (void)ptr;
+    return 0;
+}
+void osSyncPrintf(const char*, ...) {}
+void load_segments(void*, void*) {}
+unsigned char gspSprite2D_fifoTextStart[64];
+unsigned char gspSprite2D_fifoDataStart[64];
+unsigned char gMainViewport[64];
+unsigned char D_801584A0[64];
+int gScreenWidth;
+int gScreenHeight;
+void* gFrameContextPtr;
+}
+
 namespace {
 
 int g_checks = 0;
 int g_failures = 0;
+
+const void* g_stage_expected = nullptr;
+unsigned int g_stage_calls = 0;
+unsigned int g_stage_mismatches = 0;
+void* g_stage_last_result = nullptr;
 
 void Check(bool condition, const char* what) {
     ++g_checks;
@@ -186,6 +227,16 @@ TokenResolver MakeResolver() {
     return resolver;
 }
 
+void* ResolveRealToken(void* /*user*/, uint32_t token) {
+    return sssvnx_gfx_resolve(token);
+}
+
+TokenResolver MakeRealResolver() {
+    TokenResolver resolver = MakeResolver();
+    resolver.resolve = &ResolveRealToken;
+    return resolver;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Translation driver.                                                        */
 /* ------------------------------------------------------------------------- */
@@ -208,6 +259,16 @@ Result Translate(const List& list, Microcode initial = Microcode::F3DEX,
     result.ok = TranslateList(list.Data(), list.Bytes(), MakeResolver(), g_arena, arena_words,
                               &result.arena_used, &result.translated, initial, &result.diag,
                               header);
+    return result;
+}
+
+Result TranslateReal(const List& list, Microcode initial = Microcode::SPRITE2D) {
+    Result result;
+    std::memset(&result.diag, 0, sizeof(result.diag));
+    std::memset(&result.translated, 0, sizeof(result.translated));
+    result.ok = TranslateList(list.Data(), list.Bytes(), MakeRealResolver(), g_arena,
+                              sizeof(g_arena) / sizeof(g_arena[0]), &result.arena_used,
+                              &result.translated, initial, &result.diag, false);
     return result;
 }
 
@@ -517,6 +578,20 @@ extern "C" uint32_t sssvnx_test_token(const void* ptr) {
     g_ptr_tokens[ptr] = token;
     g_token_ptrs[token] = const_cast<void*>(ptr);
     return token;
+}
+
+/* Guarded spy: verify the exact live descriptor pointer before forwarding to
+   the real snapshot helper. A 32-bit token (0x2000xxxx) fails the identity
+   check and is never dereferenced. */
+extern "C" void* sssvnx_sprite_stage(const void* descriptor) {
+    ++g_stage_calls;
+    if (descriptor == nullptr || descriptor != g_stage_expected) {
+        ++g_stage_mismatches;
+        g_stage_last_result = nullptr;
+        return nullptr;
+    }
+    g_stage_last_result = sssvnx_sprite_stage_impl(descriptor);
+    return g_stage_last_result;
 }
 
 int main() {
@@ -1560,6 +1635,111 @@ int main() {
                 }
             }
             Check(filter_seen, "othermode state (depth source/render mode/filter) is preserved");
+        }
+    }
+
+    /* --- 26. actual staged draw_sprite callers, real registry + snapshot -- */
+    {
+        sssvnx_gfx_token_init();
+        sssvnx_test_display_list_reset();
+        const uSprite* live = sssvnx_test_display_list_sprite(0);
+        Check(live != nullptr && reinterpret_cast<uintptr_t>(live) > 0xFFFFFFFFu,
+              "the live descriptor pointer is a 64-bit host pointer");
+        g_stage_expected = live;
+        g_stage_calls = 0;
+        g_stage_mismatches = 0;
+        g_stage_last_result = nullptr;
+        Gfx host_packets[16];
+        std::memset(host_packets, 0, sizeof(host_packets));
+        Gfx* dl = host_packets;
+        /* The game passes the image buffer cast to uSprite*, exactly as
+           overlay1_6384F0.c:903 does for the 320x240 trademark sprite. */
+        draw_sprite(&dl, reinterpret_cast<uSprite*>(g_image_large), 0x140, 0xF0, 0x140, 0xF0,
+                    0, 0, 0, 0, 0x10);
+        const unsigned int packet_slots = (unsigned int)(dl - host_packets);
+        Check(g_stage_calls == 1 && g_stage_mismatches == 0,
+              "draw_sprite passes the live descriptor, not a token, to the snapshot helper");
+        Check(packet_slots == 4,
+              "draw_sprite advances one packet per PIPE/BASE/SCALEFLIP/DRAW");
+        Check(sssvnx_test_display_list_used_sprites() == 1,
+              "draw_sprite increments usedSprites once");
+        if (g_stage_mismatches == 0) {
+            const uSprite live_snapshot = *live;
+            const uint32_t base_w0 = (uint32_t)host_packets[1].words.w0;
+            const uint32_t base_w1 = (uint32_t)host_packets[1].words.w1;
+            Check((base_w0 >> 24) == 0x09u && (base_w0 & 0xFFFFu) == sizeof(uSprite),
+                  "the draw_sprite BASE packet keeps opcode 0x09 and the 32-byte length");
+            Check(base_w1 >= 0x20000000u && base_w1 < 0x30000000u,
+                  "draw_sprite w1 carries a registry token, not a truncated pointer");
+            void* resolved = sssvnx_gfx_resolve(base_w1);
+            Check(resolved != nullptr && resolved == g_stage_last_result,
+                  "draw_sprite w1 resolves to the staged snapshot");
+            Check(resolved != (const void*)live,
+                  "the staged snapshot is distinct from the live descriptor");
+            if (resolved != nullptr) {
+                const uSprite* staged = (const uSprite*)resolved;
+                Check(std::memcmp(staged, &live_snapshot, sizeof(uSprite)) == 0,
+                      "the staged snapshot preserves every descriptor field");
+                Check(staged->s.SourceImagePointer == g_image_large &&
+                          staged->s.Stride == 320 && staged->s.SubImageWidth == 320 &&
+                          staged->s.SubImageHeight == 240 &&
+                          staged->s.SourceImageType == G_IM_FMT_RGBA &&
+                          staged->s.SourceImageBitSize == G_IM_SIZ_16b,
+                      "the staged snapshot preserves the image pointer and sprite fields");
+                std::memset(const_cast<uSprite*>(live), 0xA5, sizeof(uSprite));
+                Check(std::memcmp(sssvnx_gfx_resolve(base_w1), &live_snapshot, sizeof(uSprite)) ==
+                          0,
+                      "overwriting the live descriptor leaves the resolved snapshot intact");
+                List list;
+                AppendScissor(&list, 8, 8, 312, 232);
+                list.GfxPackets(host_packets, packet_slots);
+                AppendEnd(&list);
+                const Result r = TranslateReal(list, Microcode::SPRITE2D);
+                Check(r.ok, "the staged-snapshot 320x240 sprite list translates");
+                PrintDiag(r, "caller-snapshot");
+                if (r.ok) {
+                    const std::vector<Piece> pieces = ParsePieces(PacketsOf(r.translated));
+                    Check(pieces.size() == 38,
+                          "isolated 320x240 RGBA16 sprite yields 38 visible bands");
+                    Check(RectsTileExactly(pieces, 32, 32, 1248, 928),
+                          "the isolated 320x240 bands tile the scissored destination exactly");
+                    Check(!pieces.empty() &&
+                              pieces[0].setimg.raw_w1 ==
+                                  reinterpret_cast<uintptr_t>(g_image_large),
+                          "translation uses the snapshot image after the source overwrite");
+                }
+            }
+        }
+    }
+    {
+        sssvnx_gfx_token_init();
+        sssvnx_test_display_list_reset();
+        const uSprite* live = sssvnx_test_display_list_sprite(0);
+        g_stage_expected = live;
+        g_stage_calls = 0;
+        g_stage_mismatches = 0;
+        g_stage_last_result = nullptr;
+        Gfx host_packets[16];
+        std::memset(host_packets, 0, sizeof(host_packets));
+        Gfx* dl = host_packets;
+        draw_sprite_with_prim_depth(&dl, reinterpret_cast<uSprite*>(g_image_large), 0x140, 0xF0,
+                                    0x140, 0xF0, 0, 0, 0, 0, 0xFDE8);
+        const unsigned int packet_slots = (unsigned int)(dl - host_packets);
+        Check(g_stage_calls == 1 && g_stage_mismatches == 0,
+              "draw_sprite_with_prim_depth passes the live descriptor to the snapshot helper");
+        Check(packet_slots == 6,
+              "draw_sprite_with_prim_depth advances one packet per PIPE/DEPTH/BASE/SCALEFLIP/DRAW/PIPE");
+        Check(sssvnx_test_display_list_used_sprites() == 1,
+              "draw_sprite_with_prim_depth increments usedSprites once");
+        if (g_stage_mismatches == 0) {
+            const uint32_t base_w0 = (uint32_t)host_packets[2].words.w0;
+            const uint32_t base_w1 = (uint32_t)host_packets[2].words.w1;
+            Check((base_w0 >> 24) == 0x09u && (base_w0 & 0xFFFFu) == sizeof(uSprite),
+                  "the primitive-depth BASE packet keeps opcode 0x09 and the 32-byte length");
+            void* resolved = sssvnx_gfx_resolve(base_w1);
+            Check(resolved != nullptr && resolved == g_stage_last_result &&
+                      resolved != (const void*)live,
+                  "the primitive-depth BASE w1 resolves to a distinct staged snapshot");
         }
     }
 

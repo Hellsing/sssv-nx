@@ -191,7 +191,7 @@ int main() {
     // --- 1. static nested list, segment 1 binds bank A -----------------------
     uint8_t* list = bankA;
     WritePacket(list + 0x00, MoveWordSegment(1), tokenA);
-    WritePacket(list + 0x08, Op(kGbiVtx), 0x01000010u);
+    WritePacket(list + 0x08, VtxPacket(1), 0x01000010u);
     WritePacket(list + 0x10, Op(kGbiDl), 0x01000020u);
     WritePacket(list + 0x18, Op(kGbiEndDl), 0);
     WritePacket(bankA + 0x20, Op(kGbiMtx), 0x01000040u);
@@ -223,7 +223,7 @@ int main() {
 
     // --- 2. same token, different bank --------------------------------------
     WritePacket(bankB + 0x00, MoveWordSegment(1), tokenB);
-    WritePacket(bankB + 0x08, Op(kGbiVtx), 0x01000010u);
+    WritePacket(bankB + 0x08, VtxPacket(1), 0x01000010u);
     WritePacket(bankB + 0x10, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankB, 0x18, fixture.Resolver(), arena,
@@ -239,9 +239,9 @@ int main() {
 
     // --- 3. rebind inside one list ------------------------------------------
     WritePacket(bankA + 0x40, MoveWordSegment(1), tokenA);
-    WritePacket(bankA + 0x48, Op(kGbiVtx), 0x01000010u);
+    WritePacket(bankA + 0x48, VtxPacket(1), 0x01000010u);
     WritePacket(bankA + 0x50, MoveWordSegment(1), tokenB);
-    WritePacket(bankA + 0x58, Op(kGbiVtx), 0x01000010u);
+    WritePacket(bankA + 0x58, VtxPacket(1), 0x01000010u);
     WritePacket(bankA + 0x60, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankA + 0x40, 0x28, fixture.Resolver(), arena,
@@ -256,8 +256,8 @@ int main() {
     }
 
     // --- 4. absolute 0x80 token ---------------------------------------------
-    WritePacket(bankA + 0x80, Op(kGbiVtx), absoluteVram);
-    WritePacket(bankA + 0x88, Op(kGbiVtx), absoluteVram2);
+    WritePacket(bankA + 0x80, VtxPacket(1), absoluteVram);
+    WritePacket(bankA + 0x88, VtxPacket(1), absoluteVram2);
     WritePacket(bankA + 0x90, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankA + 0x80, 0x18, fixture.Resolver(), arena,
@@ -288,7 +288,7 @@ int main() {
     }
 
     // --- 6. full-width native reference -------------------------------------
-    WritePacket(bankA + 0xC0, Op(kGbiVtx), fullWidthToken);
+    WritePacket(bankA + 0xC0, VtxPacket(1), fullWidthToken);
     WritePacket(bankA + 0xC8, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankA + 0xC0, 0x10, fixture.Resolver(), arena,
@@ -301,7 +301,7 @@ int main() {
     }
 
     // --- 7. unresolved segment fails visibly --------------------------------
-    WritePacket(bankA + 0xD0, Op(kGbiVtx), 0x02000010u);
+    WritePacket(bankA + 0xD0, VtxPacket(1), 0x02000010u);
     WritePacket(bankA + 0xD8, Op(kGbiEndDl), 0);
     arena_used = 0;
     ok = TranslateList(bankA + 0xD0, 0x10, fixture.Resolver(), arena,
@@ -405,7 +405,7 @@ int main() {
     // --- 11. nested rebind persists into the caller (RSP state semantics) ---
     WritePacket(bankA + 0x180, MoveWordSegment(1), tokenA);
     WritePacket(bankA + 0x188, Op(kGbiDl), 0x010001A0u);
-    WritePacket(bankA + 0x190, Op(kGbiVtx), 0x01000010u);
+    WritePacket(bankA + 0x190, VtxPacket(1), 0x01000010u);
     WritePacket(bankA + 0x198, Op(kGbiEndDl), 0);
     WritePacket(bankA + 0x1A0, MoveWordSegment(1), tokenB);
     WritePacket(bankA + 0x1A8, Op(kGbiEndDl), 0);
@@ -816,6 +816,10 @@ int main() {
                       richBase, richBackup, 48);
     checkInvalidCount("G_VTX BE count 63", count63, richToken,
                       richBase, richBackup, 48);
+    checkInvalidCount("G_VTX host count 0", Op(kGbiVtx), hostToken,
+                      nativeVtx, nativeBackup, 16);
+    checkInvalidCount("G_VTX host count 33", count33, hostToken,
+                      nativeVtx, nativeBackup, 16);
 
     // --- 23. vertex copy capacity failures and exact fit --------------------
     WritePacket(bankA + 0x700, VtxPacket(1), richToken);

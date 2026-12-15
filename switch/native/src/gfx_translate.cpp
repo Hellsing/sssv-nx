@@ -12,6 +12,9 @@ namespace {
 constexpr size_t kGfxPacketBytes = 8;
 constexpr size_t kF3DGfxPacketBytes = 16;
 constexpr size_t kN64VtxBytes = 16;
+/* GBI1 gSPVertex encodes n in six bits, but the F3DEX vertex buffer holds
+   32 vertices; counts 0 and 33..63 are invalid and fail closed. */
+constexpr uint32_t kMaxVtx = 32;
 constexpr size_t kN64MtxBytes = 64;
 constexpr size_t kN64VpBytes = 16;
 /* GBI1 (F3DEX_GBI) move indices; 0x80 is G_MV_VIEWPORT in the pinned SDK. */
@@ -350,7 +353,7 @@ void* CopyBigEndian(Context& ctx, const void* source, size_t bytes, size_t unit,
    The destination is in arena storage; the source is never modified. */
 void* CopyBigEndianVertices(Context& ctx, const void* source, size_t count,
                             const char** error) {
-    if (source == nullptr || count == 0 || count > 32) {
+    if (source == nullptr || count == 0 || count > kMaxVtx) {
         *error = "invalid big-endian vertex count";
         return nullptr;
     }
@@ -1202,18 +1205,24 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
                             MicrocodeName(ctx.microcode));
             }
 
+            uint32_t vtx_count = 0;
+            if (opcode == kGbiVtx) {
+                /* GBI1 gSPVertex: n in bits 10..15, length in 0..9. Validate
+                   the count for host-order operands too, not only big-endian. */
+                vtx_count = (w0 >> 10) & 0x3Fu;
+                if (vtx_count == 0 || vtx_count > kMaxVtx) {
+                    ctx.big_endian = saved_big_endian;
+                    return Fail(ctx, list_id, offset, opcode, w1,
+                                "G_VTX vertex count %u is out of range", vtx_count);
+                }
+            }
+
             void* operand = resolved;
             if (IsBigEndian(ctx, resolved)) {
                 const char* copy_error = nullptr;
                 if (opcode == kGbiVtx) {
-                    /* GBI1 gSPVertex: n in bits 10..15, length in 0..9. */
-                    const uint32_t count = (w0 >> 10) & 0x3Fu;
-                    if (count == 0 || count > 32) {
-                        ctx.big_endian = saved_big_endian;
-                        return Fail(ctx, list_id, offset, opcode, w1,
-                                    "G_VTX vertex count %u is out of range", count);
-                    }
-                    operand = CopyBigEndianVertices(ctx, resolved, count, &copy_error);
+                    operand = CopyBigEndianVertices(ctx, resolved, vtx_count,
+                                                    &copy_error);
                 } else if (opcode == kGbiMtx) {
                     /* GBI1 gSPMatrix: the byte length is the 16-bit low field. */
                     const size_t bytes = w0 & 0xFFFFu;

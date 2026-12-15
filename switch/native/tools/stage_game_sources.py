@@ -8,7 +8,9 @@ What it does
 1. Verifies the pinned revision and that the checkout has no tracked changes.
 2. Copies the include tree (about 1 MB) into the build-owned stage directory and
    applies the explicit native address-model changes to copies:
-     * structs.h          Sound.object becomes uintptr_t
+     * structs.h          Sound.object becomes uintptr_t; Pos overlays w with a
+                          little-endian { u16 fraction; s16 h; } anonymous struct
+                          so h aliases the high 16 bits
      * functions.us.h     submit_graphics_task data_ptr becomes uintptr_t;
                           get_sound_by_object_and_id takes uintptr_t
      * PR/os.h            OS_K0_TO_PHYSICAL no longer narrows a host pointer
@@ -370,6 +372,8 @@ def transform_pos_little_endian(text):
         "    s32 w;\n"
         "} Pos;"
     )
+    ensure(new not in text,
+           "Pos is already transformed or contains the native layout")
     count = text.count(old)
     ensure(count == 1,
            "expected exactly one Pos definition, found %d" % count)

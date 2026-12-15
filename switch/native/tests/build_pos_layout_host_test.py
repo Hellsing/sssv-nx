@@ -276,8 +276,9 @@ def main(argv=None) -> int:
     if not (sssv / "src.us").is_dir():
         raise SystemExit("pinned sssv checkout missing: %s" % sssv)
     root = Path(args.root).resolve()
-    if not root.is_relative_to((REPO / "out").resolve()):
-        raise SystemExit("root must stay under out/")
+    tests_root = (REPO / "out" / "native" / "tests").resolve()
+    if (not root.is_relative_to(tests_root)) or root == tests_root:
+        raise SystemExit("root must be a strict child of out/native/tests/")
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)

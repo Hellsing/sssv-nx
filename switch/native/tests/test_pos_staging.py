@@ -60,11 +60,6 @@ class PosStagingTransform(unittest.TestCase):
         cls.pinned_structs = (structs.read_text(encoding="utf-8")
                               if structs.is_file() else None)
 
-    def _pinned_text(self):
-        if self.pinned_structs is None:
-            self.skipTest("pinned checkout not present")
-        return self.pinned_structs
-
     def test_transform_exact_layout_and_lvalues(self):
         text = FIXTURE_HEADER
         if self.pinned_structs is not None:
@@ -84,6 +79,8 @@ class PosStagingTransform(unittest.TestCase):
                 FIXTURE_HEADER.replace(OLD_POS, "/* Pos removed */", 1))
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_pos_little_endian(NEW_POS + "\n")
+        with self.assertRaises((SystemExit, ValueError)):
+            self.stager.transform_pos_little_endian(FIXTURE_HEADER + "\n" + NEW_POS + "\n")
 
     def test_duplicate_definition_fails_closed(self):
         duplicated = FIXTURE_HEADER + "\n" + OLD_POS + "\n"
@@ -112,7 +109,9 @@ class PosStagingTransform(unittest.TestCase):
                 "_Alignof(Pos) == 4",
                 "offsetof(Pos, w) == 0",
                 "offsetof(Pos, h) == 2",
-                "sizeof(Position) == 12"):
+                "sizeof(Position) == 12",
+                "__ORDER_LITTLE_ENDIAN__",
+                "staged Pos layout requires a little-endian target"):
             self.assertIn(needle, abi)
         cmake = CMAKE.read_text(encoding="utf-8")
         game = cmake.index("add_library(sssvnx_game STATIC")

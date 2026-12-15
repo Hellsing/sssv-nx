@@ -124,6 +124,41 @@ bool AllZeroOffsets(const uint16_t* offsets, size_t count) {
     return true;
 }
 
+/* Build `count` EOM-only messages; fits the 12000-byte scratch for count <= 500. */
+void BuildCountFixture(uint8_t* blob, uint16_t count) {
+    BuildFixture(blob);
+    uint8_t* seg = blob + kOffsetEnglish;
+    WriteBe16(seg, count);
+    int pos = 2;
+    for (uint16_t i = 0; i < count; ++i) {
+        WriteBe16(seg + pos, 2);
+        pos += 2;
+        WriteWord(seg + pos, 30000);
+        pos += 2;
+    }
+}
+
+/* Two EOM-terminated messages: 6000 bytes and `second_bytes` (32 or 34). */
+void BuildTwoLongMessages(uint8_t* blob, uint16_t second_bytes) {
+    BuildFixture(blob);
+    uint8_t* seg = blob + kOffsetEnglish;
+    WriteBe16(seg, 2);
+    int pos = 2;
+    const uint16_t first_bytes = 6000;
+    WriteBe16(seg + pos, first_bytes);
+    pos += 2;
+    for (int off = 0; off < first_bytes; off += 2) {
+        WriteWord(seg + pos + off, off == first_bytes - 2 ? 30000 : 0x1111);
+    }
+    pos += first_bytes;
+    WriteBe16(seg + pos, second_bytes);
+    pos += 2;
+    for (int off = 0; off < second_bytes; off += 2) {
+        WriteWord(seg + pos + off,
+                  off == second_bytes - 2 ? 30000 : 0x2222);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -146,7 +181,8 @@ int main() {
     Check(reason[0] == '\0', "successful decode leaves the reason empty");
     Check(offsets[0] == 0 && offsets[1] == 6 && offsets[2] == 10,
           "message offsets keep the original byte counts");
-    Check(offsets[3] == 0xFFFF, "decode does not write past the message count");
+    Check(offsets[3] == 0 && offsets[349] == 0,
+          "successful decode clears trailing message offsets (R49 stale-offset guard)");
     Check(HostWord(scratch) == 3, "scratch[0] is host-endian message count 3");
     Check(HostWord(scratch + 2) == 6, "first message length is host-endian 6");
     Check(scratch[4] == 0x5E && scratch[5] == 0x01,
@@ -179,7 +215,10 @@ int main() {
                                            reason, sizeof(reason));
     Check(messages == 0, "zero-message segment succeeds with 0");
     Check(reason[0] == '\0', "zero-message segment has no error reason");
-    Check(data[0] == 0x7F7F, "zero-message segment leaves data untouched");
+    Check(AllZeroOffsets(offsets, 350),
+          "zero-message success clears the entire offsets table (R49)");
+    Check(data[0] == 30000 && data[1] == 0x7F7F,
+          "zero-message success installs EOM at data[0] without touching data[1]");
 
     /* Language index outside the 9-entry header fails closed. */
     ResetOutputs(offsets, 350, data, 7000, scratch, sizeof(scratch), reason,
@@ -379,6 +418,117 @@ int main() {
           "one-byte reason output is accepted on failure");
     Check(guarded[0] == '\0' && guarded[1] == 0x77,
           "reason is truncated with NUL and never overruns");
+
+    /* R47 destination-capacity cases: 200 offsets / 0x1780 (6016) words
+       with canaries immediately outside both destinations. */
+    {
+        static uint16_t off_storage[202];
+        static int16_t data_storage[6018];
+        uint16_t* off = &off_storage[1];
+        int16_t* data = &data_storage[1];
+        /* 200 messages succeed exactly at capacity. */
+        BuildCountFixture(blob, 200);
+        std::memset(off_storage, 0x33, sizeof(off_storage));
+        for (int i = 0; i < 6018; ++i) data_storage[i] = 0x5A5A;
+        off[-1] = 0xA1A1; off[200] = 0xB2B2;
+        data[-1] = 0xC3C3; data[6016] = 0xD4D4;
+        int n = sssv_native_decode_language(blob, sizeof(blob), kLanguageEnglish,
+                                            scratch, sizeof(scratch), off, 200,
+                                            data, 6016, reason, sizeof(reason));
+        Check(n == 200, "200 messages decode at 200-offset capacity");
+        Check(off[0] == 0 && off[199] == 398,
+              "200-message offsets preserve byte-counted stride");
+        Check(off[-1] == 0xA1A1 && off[200] == 0xB2B2,
+              "200-message success leaves offset canaries untouched");
+        Check(data[-1] == (int16_t)0xC3C3 && data[6016] == (int16_t)0xD4D4,
+              "200-message success leaves data canaries untouched");
+        Check(data[0] == 30000 && data[398] == 30000,
+              "200 messages write their EOM words inside capacity");
+
+        /* 201 messages fail closed at 200-offset capacity with canaries. */
+        BuildCountFixture(blob, 201);
+        std::memset(off_storage, 0x33, sizeof(off_storage));
+        for (int i = 0; i < 6018; ++i) data_storage[i] = 0x5A5A;
+        off[-1] = 0xA1A1; off[200] = 0xB2B2;
+        data[-1] = 0xC3C3; data[6016] = 0xD4D4;
+        n = sssv_native_decode_language(blob, sizeof(blob), kLanguageEnglish,
+                                        scratch, sizeof(scratch), off, 200,
+                                        data, 6016, reason, sizeof(reason));
+        Check(n == -1 && std::strcmp(reason, "message-count") == 0,
+              "201 messages fail closed at 200-offset capacity");
+        Check(AllZeroOffsets(off, 200) && off[-1] == 0xA1A1 && off[200] == 0xB2B2,
+              "201-message failure clears only the 200-offset capacity and preserves canaries");
+        Check(data[0] == 30000 && data[1] == 0x5A5A &&
+                  data[-1] == (int16_t)0xC3C3 && data[6016] == (int16_t)0xD4D4,
+              "capacity failure installs only EOM at data[0] with canaries intact");
+
+        /* Malformed input on the same 200/6016 destination. */
+        BuildCountFixture(blob, 1);
+        WriteBe16(blob + kOffsetEnglish + 2, 0);
+        std::memset(off_storage, 0x33, sizeof(off_storage));
+        for (int i = 0; i < 6018; ++i) data_storage[i] = 0x5A5A;
+        off[-1] = 0xA1A1; off[200] = 0xB2B2;
+        data[-1] = 0xC3C3; data[6016] = 0xD4D4;
+        n = sssv_native_decode_language(blob, sizeof(blob), kLanguageEnglish,
+                                        scratch, sizeof(scratch), off, 200,
+                                        data, 6016, reason, sizeof(reason));
+        Check(n == -1 && std::strcmp(reason, "message-length") == 0,
+              "malformed message on 200/6016 destination fails closed");
+        Check(AllZeroOffsets(off, 200) && off[-1] == 0xA1A1 && off[200] == 0xB2B2 &&
+                  data[0] == 30000 && data[1] == 0x5A5A &&
+                  data[6016] == (int16_t)0xD4D4,
+              "malformed input clears only capacities and preserves canaries");
+
+        /* 6000+32 bytes ends at word 6016 (fits exactly). */
+        BuildTwoLongMessages(blob, 32);
+        std::memset(off_storage, 0x33, sizeof(off_storage));
+        for (int i = 0; i < 6018; ++i) data_storage[i] = 0x5A5A;
+        off[-1] = 0xA1A1; off[200] = 0xB2B2;
+        data[-1] = 0xC3C3; data[6016] = 0xD4D4;
+        n = sssv_native_decode_language(blob, sizeof(blob), kLanguageEnglish,
+                                        scratch, sizeof(scratch), off, 200,
+                                        data, 6016, reason, sizeof(reason));
+        Check(n == 2, "6000+32-byte messages decode at 6016-word capacity");
+        Check(off[0] == 0 && off[1] == 6000,
+              "long-message offsets keep the byte-counted stride");
+        Check(data[0] == 0x1111 && data[2999] == 30000 &&
+                  data[6000] == 0x2222 && data[6015] == 30000,
+              "6000+32 ends at word 6016 with both EOM words in place");
+        Check(data[6016] == (int16_t)0xD4D4 && off[200] == 0xB2B2,
+              "exact 6016-word decode leaves canaries untouched");
+
+        /* 6000+34 bytes would end at word 6017 and must fail at 6016. */
+        BuildTwoLongMessages(blob, 34);
+        std::memset(off_storage, 0x33, sizeof(off_storage));
+        for (int i = 0; i < 6018; ++i) data_storage[i] = 0x5A5A;
+        off[-1] = 0xA1A1; off[200] = 0xB2B2;
+        data[-1] = 0xC3C3; data[6016] = 0xD4D4;
+        n = sssv_native_decode_language(blob, sizeof(blob), kLanguageEnglish,
+                                        scratch, sizeof(scratch), off, 200,
+                                        data, 6016, reason, sizeof(reason));
+        Check(n == -1 && std::strcmp(reason, "data-range") == 0,
+              "6000+34 bytes ending at word 6017 fails at 6016-word capacity");
+        Check(AllZeroOffsets(off, 200) && off[-1] == 0xA1A1 && off[200] == 0xB2B2 &&
+                  data[0] == 30000 && data[1] == 0x1111 &&
+                  data[6016] == (int16_t)0xD4D4,
+              "6017-word failure installs EOM fallback within 6016 capacity and keeps canaries");
+
+        /* The same 6000+34 fixture fits the 7000-word overlay-1 destination. */
+        static int16_t big_data_storage[7002];
+        int16_t* big_data = &big_data_storage[1];
+        std::memset(off_storage, 0x33, sizeof(off_storage));
+        for (int i = 0; i < 7002; ++i) big_data_storage[i] = 0x5A5A;
+        off[-1] = 0xA1A1; off[350] = 0xB2B2;
+        big_data[-1] = 0xC3C3; big_data[7000] = 0xD4D4;
+        n = sssv_native_decode_language(blob, sizeof(blob), kLanguageEnglish,
+                                        scratch, sizeof(scratch), off, 350,
+                                        big_data, 7000, reason, sizeof(reason));
+        Check(n == 2 && big_data[0] == 0x1111 && big_data[2999] == 30000 &&
+                  big_data[6000] == 0x2222 && big_data[6016] == 30000,
+              "6000+34 ends at word 6017 and succeeds at 7000-word capacity");
+        Check(big_data[7000] == (int16_t)0xD4D4 && off[350] == 0xB2B2,
+              "7000-word decode leaves canaries untouched");
+    }
 
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

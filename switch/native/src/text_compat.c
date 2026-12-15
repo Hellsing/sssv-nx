@@ -96,6 +96,12 @@ int sssv_native_decode_language(const uint8_t* decompressed, size_t decompressed
                     reason_size, "message-count");
     }
 
+    /* R49: every successful decode (including zero messages) clears the
+       caller's entire offsets table so stale entries from an earlier load or
+       from the font scratch overlap can never be followed. */
+    for (size_t i = 0; i < msg_offsets_count; ++i) {
+        msg_offsets[i] = 0;
+    }
     size_t src_off = 2u;
     size_t copied = 0u;
     for (int i = 0; i < (int)num_msgs; ++i) {
@@ -137,5 +143,9 @@ int sssv_native_decode_language(const uint8_t* decompressed, size_t decompressed
         src_off += length;
     }
 
+    if (num_msgs == 0) {
+        /* Zero-message success is a valid fail-closed empty text state. */
+        data[0] = (int16_t)SSSV_LANG_EOM;
+    }
     return (int)num_msgs;
 }

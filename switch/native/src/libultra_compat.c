@@ -75,6 +75,17 @@ static int g_overlayFrameLoggedReturn = 0;
    0 only when the frame was consumed by the renderer. */
 extern int sssv_native_gfx_submit_task(void* task) __attribute__((weak));
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+/* The diagnostic hook lives in gfx_submit.cpp, which is linked only in game
+   builds; the weak declaration from gfx_bridge.h keeps platform-only
+   diagnostic builds linkable. */
+static void diag_overlay2_scheduler_done(int posted) {
+    if (sssv_native_gfx_diag_overlay2_scheduler_done != NULL) {
+        sssv_native_gfx_diag_overlay2_scheduler_done(posted);
+    }
+}
+#endif
+
 /* Overlay entry points are linked from overlay1_6384F0.c / overlay2_6A6500.c.
    Declared here instead of including functions.us.h: that header declares
    libc names with the IDO signatures, which conflict with newlib in this TU.
@@ -402,19 +413,30 @@ static void scheduler_worker_thread(void* arg) {
                     fflush(stdout);
                     sssv_run_state_fail("gfx-completion-missing");
                 }
-            } else if (osSendMesg(completion_queue, completion_message, OS_MESG_NOBLOCK) != 0) {
-                /* A full completion queue would strand thread6 forever. Record
-                   it and stop the run instead of silently losing the done. */
-                if (!g_schedulerFatal) {
-                    g_schedulerFatal = 1;
-                    printf("SSSV_NATIVE_FATAL gfx_completion_queue_full type=%d\n", task_type);
-                    fflush(stdout);
-                    sssv_run_state_fail("gfx-completion-queue-full");
-                }
-            } else {
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-                sssv_native_gfx_diag_overlay2_scheduler_done();
+                diag_overlay2_scheduler_done(0);
 #endif
+            } else {
+                const s32 sent = osSendMesg(completion_queue, completion_message,
+                                            OS_MESG_NOBLOCK);
+                if (sent != 0) {
+                    /* A full completion queue would strand thread6 forever. Record
+                       it and stop the run instead of silently losing the done. */
+                    if (!g_schedulerFatal) {
+                        g_schedulerFatal = 1;
+                        printf("SSSV_NATIVE_FATAL gfx_completion_queue_full type=%d\n",
+                               task_type);
+                        fflush(stdout);
+                        sssv_run_state_fail("gfx-completion-queue-full");
+                    }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    diag_overlay2_scheduler_done(0);
+#endif
+                } else {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    diag_overlay2_scheduler_done(1);
+#endif
+                }
             }
         } else if (!g_schedulerFatal) {
             g_schedulerFatal = 1;

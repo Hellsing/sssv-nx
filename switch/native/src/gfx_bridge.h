@@ -18,6 +18,9 @@ typedef struct {
     uint32_t sprite_draws;  /* Sprite2D draws expanded in this task */
     uint32_t sprite_rectangles; /* textured rectangles they produced */
     uint32_t arena_peak_words;  /* peak translator arena use for this task */
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    int32_t diag_overlay2_tracked; /* diagnostic-only tracked overlay-2 task */
+#endif
 } SssvNativeGfxJob;
 
 void sssv_native_gfx_job_init(void);
@@ -50,9 +53,10 @@ int sssv_native_gfx_job_wait(SssvNativeGfxJob* out, uint64_t timeout_ns);
 void sssv_native_gfx_job_finish(int status);
 
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-/* Diagnostic-only: scheduler worker reports that the tracked overlay-2 task's
-   completion message was posted. No-op when no tracked completion is pending. */
-void sssv_native_gfx_diag_overlay2_scheduler_done(void);
+/* Diagnostic-only weak hook: scheduler worker reports whether the tracked
+   overlay-2 task's completion message was posted (1) or failed (0). Weak so
+   diagnostic platform-only builds without gfx_submit.cpp still link. */
+void sssv_native_gfx_diag_overlay2_scheduler_done(int posted) __attribute__((weak));
 #endif
 
 void sssv_native_gfx_mark_failure(const char* reason);

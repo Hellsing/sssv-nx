@@ -1910,8 +1910,10 @@ def transform_overlay2_frame_diag(text):
         "    if ((gCameraUiState == 3) || (gCameraUiState == 4)){\n"
         "        render_terminal_background_frame();\n"
         "#if %s\n"
-        "        osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=terminal\\n\",\n"
-        "                     sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
+        "        if (sssvDiagOverlay2Reloaded != 0 || sssvDiagOverlay2Frame <= 4u) {\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=terminal\\n\",\n"
+        "                         sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
+        "        }\n"
         "#endif\n"
         "        return;\n"
         "    }\n" % guard,

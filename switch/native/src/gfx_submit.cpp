@@ -68,12 +68,18 @@ int g_fb_notice;
 
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 extern "C" uint32_t sssv_native_gfx_diag_next_sequence(void);
-std::atomic<int> g_diagOverlay2Armed{0};
-std::atomic<int> g_diagOverlay2SubmitSeq{-1};
-std::atomic<int> g_diagOverlay2DequeuedSeq{-1};
-std::atomic<int> g_diagOverlay2DrawSeq{-1};
-std::atomic<int> g_diagOverlay2PresentSeq{-1};
+constexpr int kDiagOverlay2MaxTrackedTasks = 8;
+std::atomic<int> g_diagOverlay2RemainingTasks{0};
 std::atomic<int> g_diagOverlay2DoneSeq{-1};
+
+/* Reserve one bounded tracking slot for the next submitted task. */
+bool DiagOverlay2BeginTask() {
+    int remaining = g_diagOverlay2RemainingTasks.load();
+    while (remaining > 0 &&
+           !g_diagOverlay2RemainingTasks.compare_exchange_weak(remaining, remaining - 1)) {
+    }
+    return remaining > 0;
+}
 #endif
 
 void* ResolveToken(void* /*user*/, uint32_t token) {
@@ -171,8 +177,7 @@ bool DrawFirstFrameInstrumented(Fast::Fast3dWindow* window, const SssvNativeGfxJ
 
 int RenderJob(const SssvNativeGfxJob& job) {
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-    const bool diag_overlay2_job =
-        g_diagOverlay2SubmitSeq.load() == (int)job.sequence;
+    const bool diag_overlay2_job = job.diag_overlay2_tracked != 0;
     if (diag_overlay2_job) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER seq=%u words=%u\n",
                     (unsigned)job.sequence, (unsigned)job.word_count);
@@ -212,8 +217,7 @@ int RenderJob(const SssvNativeGfxJob& job) {
     window->HandleEvents();
     sssv_native_input_pump();
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-    if (diag_overlay2_job &&
-        g_diagOverlay2DrawSeq.exchange((int)job.sequence) != (int)job.sequence) {
+    if (diag_overlay2_job) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\n",
                     (unsigned)job.sequence, (unsigned)job.word_count);
         std::fflush(stdout);
@@ -272,8 +276,7 @@ int RenderJob(const SssvNativeGfxJob& job) {
         }
     }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-    if (diag_overlay2_job &&
-        g_diagOverlay2PresentSeq.exchange((int)job.sequence) != (int)job.sequence) {
+    if (diag_overlay2_job) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\n",
                     (unsigned)job.sequence, (unsigned)g_game_frames);
         std::fflush(stdout);
@@ -318,12 +321,12 @@ int RenderJob(const SssvNativeGfxJob& job) {
  */
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 extern "C" void sssv_native_gfx_diag_overlay2_arm(void) {
-    g_diagOverlay2Armed.store(1);
+    g_diagOverlay2RemainingTasks.store(kDiagOverlay2MaxTrackedTasks);
 }
 
-extern "C" void sssv_native_gfx_diag_overlay2_scheduler_done(void) {
+extern "C" void sssv_native_gfx_diag_overlay2_scheduler_done(int posted) {
     const int seq = g_diagOverlay2DoneSeq.exchange(-1);
-    if (seq >= 0) {
+    if (posted && seq >= 0) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_SCHED_DONE seq=%u\n", (unsigned)seq);
         std::fflush(stdout);
     }
@@ -366,7 +369,7 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
        the next task while the renderer still owns a list from the previous
        frame: wait until the bridge is idle before touching the arena. */
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-    const bool diag_overlay2_task = g_diagOverlay2Armed.exchange(0) != 0;
+    const bool diag_overlay2_task = DiagOverlay2BeginTask();
     uint32_t diag_overlay2_seq = 0;
     if (diag_overlay2_task) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_TASK_ENTER accepted=%u microcode=%s bytes=%u\n",
@@ -474,9 +477,9 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     job.sprite_rectangles = translated.sprite_rectangles;
     job.arena_peak_words = (uint32_t)translated.arena_peak_words;
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    job.diag_overlay2_tracked = diag_overlay2_task ? 1 : 0;
     if (diag_overlay2_task) {
         diag_overlay2_seq = sssv_native_gfx_diag_next_sequence();
-        g_diagOverlay2SubmitSeq.store((int)diag_overlay2_seq);
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_SUBMIT seq=%u accepted=%u microcode=%s bytes=%u\n",
                     (unsigned)diag_overlay2_seq, (unsigned)g_accepted,
                     sssv_native_gfx_microcode_name(task.microcode),
@@ -543,8 +546,7 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
         }
     }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-    if (g_diagOverlay2SubmitSeq.load() == (int)job.sequence &&
-        g_diagOverlay2DequeuedSeq.exchange((int)job.sequence) != (int)job.sequence) {
+    if (job.diag_overlay2_tracked != 0) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED seq=%u words=%u\n",
                     (unsigned)job.sequence, (unsigned)job.word_count);
         std::fflush(stdout);

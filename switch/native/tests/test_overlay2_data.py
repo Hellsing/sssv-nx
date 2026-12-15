@@ -1682,14 +1682,16 @@ class DanHeaderTransformTest(unittest.TestCase):
     @staticmethod
     def synthetic_dan_header():
         lines = ["#ifndef DAN_H", "#define DAN_H", ""]
+        names = []
         for index in range(33):
-            lines.append(
-                f"extern RigAnimation D_803F{0x8000 + index:04X}_"
-                f"7D{0x1000 + index:04X}[];")
+            name = f"D_803F{0x8000 + index:04X}_7D{0x1000 + index:04X}"
+            names.append(name)
+            lines.append(f"extern RigAnimation {name}[];")
+        entries = ", ".join(f"{{ {name}, NULL }}" for name in names)
         lines.extend([
             "",
             "ExtraRomData D_803B6890_7C7F40[33] = { { __7D1AD0SegmentRomStart } };",
-            "ClipData D_803B7000_7C86B0[33] = { { D_803FF2E8_7D2EF8, NULL } };",
+            f"ClipData D_803B7000_7C86B0[33] = {{ {entries} }};",
             "#endif",
             "",
         ])
@@ -1705,14 +1707,19 @@ class DanHeaderTransformTest(unittest.TestCase):
         )
         self.assertEqual(len(pattern.findall(text)), 33)
         expected = pattern.sub(r"extern RigAnimation \1;", text)
+        marker = "ClipData D_803B7000_7C86B0[33] = {"
+        head, tail = expected.split(marker, 1)
+        block, rest = tail.split("};", 1)
+        for name in pattern.findall(text):
+            block = block.replace(name, "&" + name)
+        expected = head + marker + block + "};" + rest
         result = transform(text)
         self.assertEqual(result, expected)
         self.assertEqual(result.count("extern RigAnimation D_"), 33)
         self.assertNotRegex(result, r"extern RigAnimation [^\n]*\[\];")
         self.assertIn("ExtraRomData D_803B6890_7C7F40[33] = { { __7D1AD0SegmentRomStart } };",
                       result)
-        self.assertIn("ClipData D_803B7000_7C86B0[33] = { { D_803FF2E8_7D2EF8, NULL } };",
-                      result)
+        self.assertIn("{ &D_803F8000_7D1000, NULL }", result)
 
         lines = text.splitlines()
         extern_indices = [i for i, line in enumerate(lines)
@@ -1746,6 +1753,12 @@ class DanHeaderTransformTest(unittest.TestCase):
         )
         self.assertEqual(len(pattern.findall(text)), 33)
         expected = pattern.sub(r"extern RigAnimation \1;", text)
+        marker = "ClipData D_803B7000_7C86B0[33] = {"
+        head, tail = expected.split(marker, 1)
+        block, rest = tail.split("};", 1)
+        for name in pattern.findall(text):
+            block = block.replace(name, "&" + name)
+        expected = head + marker + block + "};" + rest
         result = transform(text)
         self.assertEqual(result, expected)
         self.assertEqual(len(re.findall(r"^extern RigAnimation D_\w+;$", result, re.M)),
@@ -1753,6 +1766,7 @@ class DanHeaderTransformTest(unittest.TestCase):
         self.assertNotRegex(result, r"extern RigAnimation [^\n]*\[\];")
         self.assertIn("ExtraRomData D_803B6890_7C7F40[33] = {", result)
         self.assertIn("ClipData D_803B7000_7C86B0[33] = {", result)
+        self.assertIn("{ &D_803FF2E8_7D2EF8, D_803B6B2C_7C81DC, }", result)
 
 
 class Overlay2WiringTest(unittest.TestCase):

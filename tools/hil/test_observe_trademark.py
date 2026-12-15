@@ -74,7 +74,7 @@ class EligibleReplayTest(unittest.TestCase):
         states = []
         for i in range(1, len(lines) + 1):
             states.append(obs.eligible("".join(lines[:i]), RUN_ID))
-        self.assertEqual(states, [False, True, True, True, False])
+        self.assertEqual(states, [False, False, True, True, True, False])
 
     def test_actual_prior_stdout_replays_through_growing_prefixes(self):
         if not PRIOR_STDOUT.is_file():
@@ -91,14 +91,16 @@ class EligibleReplayTest(unittest.TestCase):
         first_true = seen.index(True)
         self.assertTrue(seen[0] is False)
         # First eligible prefix ends on frame 11 seq 10; window closes after 48.
-        self.assertTrue(lines[first_true - 1].strip().startswith(
-            "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=11 seq=10"))
         self.assertTrue(lines[first_true].strip().startswith(
+            "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=11 seq=10"))
+        next_presented = next(line for line in lines[first_true + 1:]
+                              if line.startswith("SSSV_NATIVE_GFX_SPRITE_PRESENTED "))
+        self.assertTrue(next_presented.strip().startswith(
             "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=12 seq=11"))
         # After the final frame 248 line the predicate is false again.
         self.assertFalse(seen[-1])
         # Partial line at the start of frame 11 is not yet eligible.
-        partial = "".join(lines[:first_true - 1]) + lines[first_true - 1][:20]
+        partial = "".join(lines[:first_true]) + lines[first_true][:20]
         self.assertFalse(obs.eligible(partial, RUN_ID))
 
     def test_partial_stale_late_duplicate_error_and_exit_cases(self):

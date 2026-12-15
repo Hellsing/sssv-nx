@@ -308,7 +308,9 @@ endif()
 # snapshot helper; overlay1_63C660.c/overlay2_7A0DA0.c/ui_main_menu.c and
 # main_78F0.c carry destination-specific text capacities. core/string.c carries
 # the devkitA64 GCC 16.1.0 strcpy codegen workaround. buffers/images.c sizes
-# gWaterTextureBuffer for the 0x2200-byte img_water DMA.
+# gWaterTextureBuffer for the 0x2200-byte img_water DMA. sssv/hilites.c,
+# sssv/teleporters.c and sssv/animals/tortoise.c drop N64 KSEG pointer masks
+# so the compat token macros see full-width host pointers.
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     foreach(_sssvnx_rel IN ITEMS
             main_C770.c main_10DC0.c overlay2_78E970.c overlay1_6384F0.c
@@ -316,7 +318,8 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             core/audiomgr.c main_7770.c core/string.c sssv/init.c
             sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
             core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c
-            buffers/gfxspecific.c core/rnc.c overlay2_72C680.c)
+            buffers/gfxspecific.c core/rnc.c overlay2_72C680.c
+            sssv/hilites.c sssv/teleporters.c sssv/animals/tortoise.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "

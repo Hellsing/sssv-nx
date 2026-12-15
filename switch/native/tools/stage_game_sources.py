@@ -1769,6 +1769,66 @@ def transform_variables_header(text):
     )
 
 
+def transform_hilites_kseg_pointers(text):
+    """Replace N64 KSEG masks on the hilite LookAt host pointers.
+
+    The pinned source masks ``&gDisplayListContext->lookAts[usedHilites]``
+    with ``0x1FFFFFFF`` (KSEG0/KSEG1 to N64 physical RDRAM). On the 64-bit
+    native target that strips the high host bits and leaves an unmapped low
+    address that the token registry later resolves as if it were a real
+    pointer. Pass the live LookAt Light elements so the compat macros intern
+    the full host pointer as a 32-bit token. Require both exact statements and
+    no surviving mask so source drift fails staging.
+    """
+    old_x = (
+        "        gSPLookAtX(gOpaqueDL++, (s32)&gDisplayListContext->lookAts"
+        "[gDisplayListContext->usedHilites] & 0x1FFFFFFF);"
+    )
+    new_x = (
+        "        gSPLookAtX(gOpaqueDL++, &gDisplayListContext->lookAts"
+        "[gDisplayListContext->usedHilites].l[0]);"
+    )
+    old_y = (
+        "        gSPLookAtY(gOpaqueDL++, ((s32)&gDisplayListContext->lookAts"
+        "[gDisplayListContext->usedHilites] & 0x1FFFFFFF) + 16);"
+    )
+    new_y = (
+        "        gSPLookAtY(gOpaqueDL++, &gDisplayListContext->lookAts"
+        "[gDisplayListContext->usedHilites].l[1]);"
+    )
+    text = _replace_count(text, old_x, new_x, 1, "hilites LookAtX pointer")
+    text = _replace_count(text, old_y, new_y, 1, "hilites LookAtY pointer")
+    ensure("0x1FFFFFFF" not in text,
+           "hilites.c still contains a KSEG pointer mask after staging")
+    return text
+
+
+def transform_teleporters_kseg_pointers(text):
+    """Remove the KSEG mask on the teleporter vertex host pointer."""
+    old = (
+        "        gSPVertex((*dl)++, (s32)&gDisplayListContext->unk303F0"
+        "[(i * 30) - (i * 6)] & 0x1FFFFFFF, 30, 0);"
+    )
+    new = (
+        "        gSPVertex((*dl)++, &gDisplayListContext->unk303F0"
+        "[(i * 30) - (i * 6)], 30, 0);"
+    )
+    text = _replace_count(text, old, new, 1, "teleporters vertex pointer")
+    ensure("0x1FFFFFFF" not in text,
+           "teleporters.c still contains a KSEG pointer mask after staging")
+    return text
+
+
+def transform_tortoise_kseg_pointers(text):
+    """Remove the KSEG mask on the tortoise CI texture host pointer."""
+    old = "(u32)img_D_01036C90_70560_ci8__png & 0x1FFFFFFF"
+    new = "img_D_01036C90_70560_ci8__png"
+    text = _replace_count(text, old, new, 1, "tortoise texture pointer")
+    ensure("0x1FFFFFFF" not in text,
+           "animals/tortoise.c still contains a KSEG pointer mask after staging")
+    return text
+
+
 def transform_overlay2_frame_diag(text):
     """Inject diagnostics-only frame/reload markers into the Overlay 2 callee.
 
@@ -3070,6 +3130,15 @@ def main():
         ),
     ])
 
+    # N64 KSEG physical-address masks (`& 0x1FFFFFFF`) strip the high bits
+    # of a native host pointer. Session 29 localized the overlay-2 stall to
+    # the masked LookAt operand emitted by sssv/hilites.c; stage that fix and
+    # the two other same-class masked pointer sites so every generated-list
+    # operand passes the full host pointer to the compat token macros.
+    stage_transformed("sssv/hilites.c", transform_hilites_kseg_pointers)
+    stage_transformed("sssv/teleporters.c", transform_teleporters_kseg_pointers)
+    stage_transformed("sssv/animals/tortoise.c", transform_tortoise_kseg_pointers)
+
     # --- generated data -----------------------------------------------------
     symbols = {}
     with open(os.path.join(args.sssv, "symbol_addrs.us.txt"), encoding="utf-8", errors="replace") as handle:
@@ -3268,6 +3337,9 @@ def main():
             "src.us/buffers/gfxspecific.c",
             "src.us/core/rnc.c",
             "src.us/overlay2_72C680.c",
+            "src.us/sssv/hilites.c",
+            "src.us/sssv/teleporters.c",
+            "src.us/sssv/animals/tortoise.c",
         ] + overlay2_code_files,
         "dan_header": "src.us/sssv/dan.h",
     }

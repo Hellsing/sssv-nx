@@ -100,7 +100,14 @@ class KsegPointerStagingTest(unittest.TestCase):
             "img_D_01036C90_70560_ci8__png);",
             out,
         )
-        self.assertEqual(out.count("img_D_01036C90_70560_ci8__png"), 1)
+        # The second site already routes through K0_TO_PHYS (staged R4300.h
+        # interns the full host pointer as a token) and must stay unchanged.
+        self.assertIn(
+            "gDPSetTextureImage(gAuxDL++, G_IM_FMT_CI, G_IM_SIZ_16b, 1, "
+            "K0_TO_PHYS((img_D_01036C90_70560_ci8__png + 0x100)));",
+            out,
+        )
+        self.assertEqual(out.count("img_D_01036C90_70560_ci8__png"), 2)
         drifted = src.replace(
             "(u32)img_D_01036C90_70560_ci8__png & 0x1FFFFFFF",
             "(u32)img_D_01036C90_70560_ci8__png",

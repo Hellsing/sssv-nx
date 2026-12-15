@@ -237,7 +237,6 @@ class StagingGuardTest(unittest.TestCase):
             "SSSV_NATIVE_OVERLAY2 reload_tv_widescreen_enter frame=%u\\n",
             "SSSV_NATIVE_OVERLAY2 reload_tv_widescreen_return frame=%u\\n",
             "SSSV_NATIVE_OVERLAY2 reload_complete frame=%u\\n",
-            "SSSV_NATIVE_OVERLAY2 frame_exit frame=%u reload=%d reason=terminal\\n",
             "SSSV_NATIVE_OVERLAY2 frame_exit frame=%u reload=%d reason=end\\n",
         ]
         previous = -1
@@ -247,6 +246,10 @@ class StagingGuardTest(unittest.TestCase):
             index = out.index(needle)
             self.assertGreater(index, previous, marker)
             previous = index
+        terminal = '"SSSV_NATIVE_OVERLAY2 frame_exit frame=%u reload=%d reason=terminal\\n"'
+        self.assertIn(terminal, out)
+        self.assertLess(out.index(terminal), out.index(
+            '"SSSV_NATIVE_OVERLAY2 reload_begin'), "terminal return precedes reload block")
         self.assertIn("sssvDiagOverlay2Reloaded = 1;", out)
         self.assertIn("static unsigned int sssvDiagOverlay2FrameCounter = 0;", out)
         self.assertIn("sssvDiagOverlay2Frame = ++sssvDiagOverlay2FrameCounter;", out)
@@ -260,7 +263,9 @@ class StagingGuardTest(unittest.TestCase):
             "gOverlayMenuState.unk2D = 0;",
             "set_tv_mode_widescreen();",
         ]
-        positions = [out.index(token) for token in call_order]
+        region = out[out.index('"SSSV_NATIVE_OVERLAY2 reload_begin'):
+                     out.index('"SSSV_NATIVE_OVERLAY2 reload_complete')]
+        positions = [region.index(token) for token in call_order]
         self.assertEqual(positions, sorted(positions))
 
         drifted = src.replace("void func_80294E50_6A6500(void) {", "", 1)

@@ -49,6 +49,12 @@ int sssv_native_gfx_job_wait(SssvNativeGfxJob* out, uint64_t timeout_ns);
 /* Owner: retire the current job; 0 means the consumer contract was met. */
 void sssv_native_gfx_job_finish(int status);
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+/* Diagnostic-only: scheduler worker reports that the tracked overlay-2 task's
+   completion message was posted. No-op when no tracked completion is pending. */
+void sssv_native_gfx_diag_overlay2_scheduler_done(void);
+#endif
+
 void sssv_native_gfx_mark_failure(const char* reason);
 int sssv_native_gfx_failed(void);
 const char* sssv_native_gfx_failure_reason(void);

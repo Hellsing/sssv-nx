@@ -411,6 +411,10 @@ static void scheduler_worker_thread(void* arg) {
                     fflush(stdout);
                     sssv_run_state_fail("gfx-completion-queue-full");
                 }
+            } else {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_native_gfx_diag_overlay2_scheduler_done();
+#endif
             }
         } else if (!g_schedulerFatal) {
             g_schedulerFatal = 1;

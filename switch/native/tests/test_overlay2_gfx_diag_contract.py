@@ -53,29 +53,29 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
         self.compat = (SRC / "libultra_compat.c").read_text(encoding="utf-8")
 
     def test_required_markers_are_diagnostic_only(self):
-        markers = [
-            "SSSV_NATIVE_OVERLAY2_GFX_TASK_ENTER",
-            "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_ENTER",
-            "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_RETURN",
-            "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_ENTER",
-            "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_RETURN",
-            "SSSV_NATIVE_OVERLAY2_GFX_SUBMIT",
-            "SSSV_NATIVE_OVERLAY2_GFX_WORKER_RETURN",
-            "SSSV_NATIVE_OVERLAY2_GFX_SCHED_DONE",
-            "SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED",
-            "SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER",
-            "SSSV_NATIVE_OVERLAY2_GFX_DRAW",
-            "SSSV_NATIVE_OVERLAY2_GFX_STAGE",
-            "SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN",
-            "SSSV_NATIVE_OVERLAY2_GFX_PRESENT",
+        formats = [
+            "SSSV_NATIVE_OVERLAY2_GFX_TASK_ENTER accepted=%u microcode=%s bytes=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_ENTER accepted=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_RETURN accepted=%u rc=%d\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_ENTER accepted=%u bytes=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_RETURN accepted=%u ok=%d packets=%zu used_words=%zu\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_SUBMIT seq=%u accepted=%u microcode=%s bytes=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_WORKER_RETURN seq=%u status=%d\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_SCHED_DONE seq=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED seq=%u words=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER seq=%u words=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_STAGE %s seq=%u\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN seq=%u ok=%d\\n",
+            "SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\\n",
         ]
         lines = self.submit.splitlines()
         guards = diagnostic_guard_map(self.submit)
-        for marker in markers:
-            hits = [i for i, line in enumerate(lines) if marker in line]
-            self.assertTrue(hits, "missing marker " + marker)
-            self.assertEqual(len(hits), 1, "duplicate marker " + marker)
-            self.assertTrue(guards[hits[0]], "marker outside diagnostic guard: " + marker)
+        for fmt in formats:
+            needle = '"' + fmt + '"'
+            hits = [i for i, line in enumerate(lines) if needle in line]
+            self.assertEqual(len(hits), 1, "marker literal count: " + fmt)
+            self.assertTrue(guards[hits[0]], "marker outside diagnostic guard: " + fmt)
 
     def test_submit_stage_order_and_exact_formats(self):
         expected = [

@@ -1770,14 +1770,24 @@ def transform_variables_header(text):
 
 
 def transform_overlay2_frame_diag(text):
-    """Inject diagnostics-only one-shot markers into the Overlay 2 callee."""
+    """Inject diagnostics-only frame/reload markers into the Overlay 2 callee.
+
+    Session 24 bracketed only the first callee entry/init return. Session 28
+    additionally brackets the exact reload branch (pinned lines 295-304:
+    load_data_section -> load_level_texture_data -> load_water_texture ->
+    state clear -> optional set_tv_mode_widescreen), re-arms the overlay-2 GFX
+    job tracker at reload entry, and adds a frame ordinal/exit marker. Every
+    marker is guarded by SSSVNX_NATIVE_DIAGNOSTIC; production staging does not
+    call this transform at all. Exact anchors fail closed on pinned drift.
+    """
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
     text = _replace_count(
         text,
         '#include "common.h"\n',
         '#include "common.h"\n\n'
-        '#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC\n'
+        '#if %s\n'
         'extern void sssv_native_gfx_diag_overlay2_arm(void);\n'
-        '#endif\n',
+        '#endif\n' % guard,
         1,
         "overlay2 diagnostic arm declaration",
     )
@@ -1785,7 +1795,11 @@ def transform_overlay2_frame_diag(text):
         text,
         "void func_80294E50_6A6500(void) {\n    s16 width;\n",
         "void func_80294E50_6A6500(void) {\n    s16 width;\n\n"
-        "#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC\n"
+        "#if %s\n"
+        "    static unsigned int sssvDiagOverlay2FrameCounter = 0;\n"
+        "    unsigned int sssvDiagOverlay2Frame = 0;\n"
+        "    int sssvDiagOverlay2Reloaded = 0;\n"
+        "    sssvDiagOverlay2Frame = ++sssvDiagOverlay2FrameCounter;\n"
         "    {\n"
         "        static int sssvDiagOverlay2EnterLogged = 0;\n"
         "        if (!sssvDiagOverlay2EnterLogged) {\n"
@@ -1794,7 +1808,7 @@ def transform_overlay2_frame_diag(text):
         "            sssv_native_gfx_diag_overlay2_arm();\n"
         "        }\n"
         "    }\n"
-        "#endif\n",
+        "#endif\n" % guard,
         1,
         "overlay2 callee enter diagnostic",
     )
@@ -1807,7 +1821,7 @@ def transform_overlay2_frame_diag(text):
         "    if (D_80152E98 == 1) {\n"
         "        func_8038FD74_7A1424();\n"
         "        D_80152E98 = 0;\n"
-        "#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC\n"
+        "#if %s\n"
         "        {\n"
         "            static int sssvDiagOverlay2InitLogged = 0;\n"
         "            if (!sssvDiagOverlay2InitLogged) {\n"
@@ -1816,9 +1830,110 @@ def transform_overlay2_frame_diag(text):
         "            }\n"
         "        }\n"
         "#endif\n"
-        "    }\n",
+        "    }\n" % guard,
         1,
         "overlay2 init diagnostic",
+    )
+    rel_old = (
+        "        if (gOverlayMenuState.unk27 != 0) {\n"
+        "            load_data_section(D_803F2D50.segment);\n"
+        "            load_level_texture_data(D_803F2D50.segment, D_803F2D50.textureBank);\n"
+        "            load_water_texture();\n"
+        "            gOverlayMenuState.unk27 = 0;\n"
+        "            gOverlayMenuState.unk2D = 0;\n"
+        "            if (D_803F6704 != 0) { // if widescreen?\n"
+        "                set_tv_mode_widescreen();\n"
+        "            }\n"
+        "        }\n"
+    )
+    rel_new = (
+        "        if (gOverlayMenuState.unk27 != 0) {\n"
+        "#if %s\n"
+        "            sssvDiagOverlay2Reloaded = 1;\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_begin frame=%%u segment=%%d texture_bank=%%d\\n\",\n"
+        "                         sssvDiagOverlay2Frame, (int)D_803F2D50.segment,\n"
+        "                         (int)D_803F2D50.textureBank);\n"
+        "            sssv_native_gfx_diag_overlay2_arm();\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_load_data_section_enter frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "            load_data_section(D_803F2D50.segment);\n"
+        "#if %s\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_load_data_section_return frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_load_level_texture_data_enter frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "            load_level_texture_data(D_803F2D50.segment, D_803F2D50.textureBank);\n"
+        "#if %s\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_load_level_texture_data_return frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_load_water_texture_enter frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "            load_water_texture();\n"
+        "#if %s\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_load_water_texture_return frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "            gOverlayMenuState.unk27 = 0;\n"
+        "            gOverlayMenuState.unk2D = 0;\n"
+        "#if %s\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_state_clear frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "            if (D_803F6704 != 0) { // if widescreen?\n"
+        "#if %s\n"
+        "                osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_tv_widescreen_enter frame=%%u\\n\",\n"
+        "                             sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "                set_tv_mode_widescreen();\n"
+        "#if %s\n"
+        "                osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_tv_widescreen_return frame=%%u\\n\",\n"
+        "                             sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "            }\n"
+        "#if %s\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 reload_complete frame=%%u\\n\",\n"
+        "                         sssvDiagOverlay2Frame);\n"
+        "#endif\n"
+        "        }\n"
+    ) % ((guard,) * 8)
+    text = _replace_count(text, rel_old, rel_new, 1,
+                          "overlay2 reload branch diagnostic")
+    text = _replace_count(
+        text,
+        "    if ((gCameraUiState == 3) || (gCameraUiState == 4)){\n"
+        "        render_terminal_background_frame();\n"
+        "        return;\n"
+        "    }\n",
+        "    if ((gCameraUiState == 3) || (gCameraUiState == 4)){\n"
+        "        render_terminal_background_frame();\n"
+        "#if %s\n"
+        "        osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=terminal\\n\",\n"
+        "                     sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
+        "#endif\n"
+        "        return;\n"
+        "    }\n" % guard,
+        1,
+        "overlay2 terminal-return diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "    gMusicChannels3PlusNoteOn = 0;\n"
+        "    gMusicChannel1NoteOn = 0;\n"
+        "}\n",
+        "    gMusicChannels3PlusNoteOn = 0;\n"
+        "    gMusicChannel1NoteOn = 0;\n"
+        "#if %s\n"
+        "    if (sssvDiagOverlay2Reloaded != 0 || sssvDiagOverlay2Frame <= 4u) {\n"
+        "        osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=end\\n\",\n"
+        "                     sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
+        "    }\n"
+        "#endif\n"
+        "}\n" % guard,
+        1,
+        "overlay2 frame-exit diagnostic",
     )
     return text
 

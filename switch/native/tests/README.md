@@ -242,9 +242,9 @@ Python: `test_lus_stage.py` + `test_uam_isolation.py` -> Ran 15 tests ... OK
 (session 19). `test_pos_staging.py` (6 tests, session 26) +
 `test_mtx_staging.py` (6 tests, session 27) -> 12 tests OK. Full
 `python -m unittest discover -s switch\native\tests -p "test_*.py"`:
-**124 tests OK** (session 28; adds 7 `test_overlay2_gfx_diag_contract.py`
-tests and expanded overlay-2 reload staging guards). HIL offline:
-**80 tests OK**; `switch_hil.py self-check`: **31/31**. Nineteen native host
+**129 tests OK** (session 29 adds 4 `test_kseg_pointer_staging.py` tests on
+top of session 28's 124). HIL offline:
+**91 tests OK**; `switch_hil.py self-check`: **31/31**. Nineteen native host
 suites total **1,664 checks, 0 failures** (session 26 was 1,559; session 27
 replaced `gfx_translate_test`'s 68 with 173 checks).
 
@@ -738,3 +738,27 @@ New diagnostic candidate (NOT DEPLOYED): `out/native/build-m04a-ov2-diags28`
 (`m04a-ov2-diag-20261215-s28`, `LINK_GAME=ON`, `OVERLAY2_LINKED=ON`,
 `DIAGNOSTIC=ON`, `EARLY_BOOT_DIAGNOSTIC=OFF`); see
 `out/native/evidence/session28/final-evidence.txt`.
+
+## Session 29 KSEG pointer-mask staging
+
+```powershell
+python -m unittest switch\native\tests\test_kseg_pointer_staging.py
+python -m unittest discover -s switch\native\tests -p "test_*.py"
+```
+
+Session 29 localized the overlay-2 graphics stall to pinned
+`src.us/sssv/hilites.c:24-25`, which masked `&gDisplayListContext->lookAts[
+usedHilites]` with `0x1FFFFFFF` (N64 KSEG-to-physical) before passing it to
+`gSPLookAtX/Y`. On the 64-bit native target that strips the high host bits
+and makes the interpreter read from an unmapped low address. The three
+same-class sites are now staged with exact-one-match drift guards:
+`sssv/hilites.c` passes live `.l[0]`/`.l[1]` host pointers,
+`sssv/teleporters.c` passes the `unk303F0` vertex pointer directly, and
+`sssv/animals/tortoise.c` passes the `ci8` image pointer directly (its second
+site already uses staged `K0_TO_PHYS`). CMake's mandatory staged-source list
+includes all three files and `manifest.code_files` records them.
+`test_kseg_pointer_staging.py` (4 tests) covers each transform, rejects masked
+or drifted inputs, and pins the CMake mandatory entries. The staging CLI test
+also asserts the staged `hilites.c`, `teleporters.c`, `tortoise.c` and the
+quoted sibling `tortoise.h` copy (follow-up TDD `7be8de3` -> `70d01c9`). Full native Python
+discovery: **129 tests OK**; HIL offline **91 tests OK**.

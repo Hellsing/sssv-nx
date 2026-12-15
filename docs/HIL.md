@@ -778,6 +778,29 @@ machine; the later manual surface also requires `--owner-authorized`):
   `state: sphaira-visible`, `canTransfer: true`, `ok: true` in 862 ms with no
   input and no redundant capture beyond one verified screen.
 
+**Session 29 autonomous no-restart recovery fix (2026-12-15).** Every input
+cleanup now detaches the HDLS virtual pad (`5e2afc4`); because the first button
+report after a cold re-attach can be lost, `Recovery._warm_input` sends a
+neutral zero-duration left-stick report and waits 1.0 s before the first
+recovery tap (`c4aef50`), resetting `input_warm` on detach. Cleanup retries
+transient transport failures without treating them as success. The offline HIL
+suite is now **91 tests OK** (new regressions in `test_recovery.py`). Hardware
+verification used fresh CLI processes: after a black foreground and the
+failed pre-fix `close-app` (`recovery-20261215-215224-yvxc`), CLI `close-app`
+`recovery-20261215-220202-99jm` succeeded (`ok=true`, `state=closed`,
+`screen=home`, `inputCleared=true`, 3.66 s; active -> neutral warm -> X ->
+dialog -> A -> home), and `ready` `recovery-20261215-220254-n41l` returned
+`ok=true`, `canTransfer=true`, `state=netloader-ready`, `screen=home`,
+`restartAuthorized=false`, uptime 113,012 s. After the session-29 trace run,
+CLI `close-app` `recovery-20261215-221026-0gxt` again closed the hung
+foreground NRO autonomously (`ok=true`, `state=closed`, `screen=home`,
+`inputCleared=true`, 4.71 s; black -> warm neutral HOME -> active -> X ->
+dialog -> A -> home). No restart occurred (uptime continuous). The running
+MCP adapter process predates these commits and still loads the old recovery
+code; use `python tools/hil/switch_hil.py ...` for state-changing HIL calls
+until its operator restarts the MCP process. `docs/HIL.md` §11.14 records the
+two bounded Session-29 runs.
+
 Offline regression (session 12): `python -m unittest discover -s tools/hil -p
 "test_*.py"` runs **71** console-free scenarios. The 56-scenario pre-session-12
 set is augmented by 15 D-79 policy cases: automatic offline recovery cannot
@@ -1382,3 +1405,105 @@ No 10 s PROGRESS (exit before cadence); no crash/fatal. Final status uptime 76,8
 lock absent, port 28771 free, nxlink gone; final non-forced screenshot attempt returned `0xe0ce`
 (foreground unverified; not restart authorization), no close-app performed because app exited
 cleanly. Console left untouched; isolated cwd preserved saves (R48 open).
+
+### 11.14 Session 28/29 overlay-2 diagnostics, two bounded runs, and KSEG pointer-mask root cause (2026-12-15)
+
+Session 29 spent both authorized hardware runs (no restart, no ROM/save
+transfer, no sysmodule/firmware/clock/config change) and used the fresh CLI
+recovery path described in §11.2 because the running MCP adapter still held
+the pre-fix modules.
+
+1. **Primary run of frozen Session-28 candidate.** Ready
+   `recovery-20261215-213926-eh73` (`ok=true`, `canTransfer=true`,
+   `state=netloader-ready`, `screen=home`, uptime 111,604 s, battery 98%,
+   `restartAuthorized=false`) followed by unchanged
+   `out/native/build-m04a-ov2-diags28/sssvnx-native.nro`
+   (`7C12FF8B5847F6D1C22DB0464290E13F101EF5EDAB4CF16537A54D5835CA8C4C`,
+   13,545,528 B) as `nxlink-20261215-213936-a9fu` (remote
+   `/switch/sssvnx-hil/sssvnx-native-s28diag.nro`, args
+   `--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`, no
+   input/ROM/save; on-card SHA matched). Elapsed 90,183.23 ms, nxlink exit 1,
+   `timedOut=true`, `processLeaked=false`, `inputCleared=true`, verdict FAIL
+   `timeout`; stdout 61,032 B (805 lines, SHA
+   `54AA5AB3F30EF85B417416398EB174405736A092822D4A2013E68269248D9176`),
+   stderr 0 B; no RESULT/APP_EXIT/PROGRESS/FATAL. It reproduced the same
+   overlay-2 boundary: `SSSV_NATIVE_LEVEL enter/return level=36`, reload
+   markers, two masked-pointer warnings `token_low_pointer host=0x11529e0
+   token=0x20180000` and `host=0x11160b0 token=0x20220000` (difference
+   `0x3c930` = native `sizeof(FrameContext)`), 12 overlay-2 stage markers
+   through `interp_run_enter`, shader programs valid (last line 805
+   `shader_program_valid ... id0=0000000080000801
+   id1=ffffffffffff0020`), then no further output. Immediate and delayed
+   `native-diag.log` HTTP 404; `native-boot.log` stale session-19
+   `688A9D78...4828`; crash/fatal listings old only. The pre-fix close-app
+   `recovery-20261215-215224-yvxc` failed closed `screen-unverified` on black
+   frames; after the warm-pad fix (§11.2), CLI `close-app`
+   `recovery-20261215-220202-99jm` succeeded (`state=closed`, `screen=home`,
+   `inputCleared=true`), `ready` `recovery-20261215-220254-n41l` returned
+   `netloader-ready`, and the run remained non-restarting (uptime continuous).
+
+2. **Step-trace diagnostic run.** Fresh diagnostics-only candidate
+   `out/native/build-m04a-ov2-step29/sssvnx-native.nro` (build
+   `m04a-ov2-step29-20261215`, NRO
+   `33B6162ED01482384950E1B0CBB7E378599DAC43E744BCE4A936C94F92D8BBEF`,
+   13,566,008 B) ran unchanged as `nxlink-20261215-220303-sdz9` (remote
+   `/switch/sssvnx-hil/sssvnx-native-s29trace.nro`, on-card SHA matched,
+   args `--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`, no
+   input/ROM/save). Elapsed 90,184.19 ms, nxlink exit 1, `timedOut=true`,
+   `processLeaked=false`, `inputCleared=true`, verdict FAIL `timeout`; stdout
+   96,794 B (1,349 lines, SHA
+   `7A006F6D2C4E794C1F1796C3FF61CFD4D306DD87431786623E589F74C3DC180E`),
+   stderr 0 B; no RESULT/APP_EXIT/PROGRESS/FATAL. Logs: `native-diag.log`
+   HTTP 404, `native-boot.log` stale `688A9D78...4828`; no new crash/fatal.
+   Trace: `run_enter` -> `run_startframe_enter` -> deko3d fence wait/acquire
+   returned (`frame=261 slot=1`) -> start-draw/clear returned ->
+   `run_loop_enter`; two shader programs valid; VBO flush/draw `ok=1`; I8
+   32x32 texture upload `ok=1`; 8 triangle entries; 524
+   `SSSV_NATIVE_INTERP_TRACE` + 20 `SSSV_NATIVE_DK_TRACE` lines; 153 step
+   records, 153 `run_step_call`, 152 `run_step_done`. The final line 1349 is
+   `SSSV_NATIVE_INTERP_TRACE step n=76488 ptr=0x7f5ba6f00 op=0x03 depth=2
+   w0=03840010 w1=15faba00` with no `run_step_done`. Opcode `0x03` decodes to
+   F3DEX `G_MOVEMEM`, index `0x84` (`G_MV_LOOKATX`), length `0x10`; the
+   parameter `0x15faba00` is exactly the token host registered in warning
+   715 (`token_low_pointer host=0x15faba00 token=0x20180000`). The second
+   warning `host=0x15f6f0d0 token=0x20220000` differs by exactly `0x3c930`,
+   the native `FrameContext` size: both are masked `&lookAts[0]` pointers of
+   the two frame contexts.
+
+3. **Root cause and fix.** Pinned `src.us/sssv/hilites.c:24-25` passes
+   `(s32)&gDisplayListContext->lookAts[gDisplayListContext->usedHilites] &
+   0x1FFFFFFF` to `gSPLookAtX/Y`, an N64 KSEG-to-physical mask. On the 64-bit
+   native target, `&...lookAts[0]` for the active frame context is
+   `0x7f5faba00` (low 32 bits `0xf5faba00`); masking with `0x1FFFFFFF` yields
+   the unmapped low value `0x15faba00`, which the compat macro interns as a
+   host pointer. The interpreter's `GfxSpMovememF3d` then reads 12 bytes from
+   that value inside `gfx_step`; execution stops synchronously before the
+   handler returns (`run_step_done` absent), matching the hung foreground and
+   absence of a new fatal/crash report. (The same fixed value appears in the
+   primary run with the S28 layout at `0x11529e0`, paired with `0x11160b0`.)
+   Fix committed as TDD `347ff2a` (4 failing staging/CMake tests) -> `7a6d5ab`:
+   `stage_game_sources.py` now stages exact-match transforms for
+   `sssv/hilites.c` (passes `.l[0]`/`.l[1]` live host pointers),
+   `sssv/teleporters.c` (vertex pointer mask) and
+   `sssv/animals/tortoise.c` (CI texture pointer mask); CMake requires all
+   three staged files; `test_kseg_pointer_staging.py` covers transforms and
+   drift rejection. Full native Python discovery is **129 tests OK**;
+   `tools/hil` discovery **91 tests OK**. A fresh candidate
+   `out/native/build-m04a-ov2-ksegfix` (`m04a-ov2-ksegfix-20261215`, NRO
+   `897393E5DC5BC1DEC1E7BB3A1C1C3A66B01DDBED2D5F26552A80274454ECD2C7`
+   13,566,008 B; ELF
+   `A3630A4B560A1B10A372ED76761E83E2843571E1F2235F4418C914C21DFE6257`;
+   map `C5B0DD3B6E164BD2BF3103282FF5EFF27F29DA196B89064657F6BC18A30493FE`;
+   link PASS bytes=16295525; UAM isolation 13/0 trace on; artifact full-native
+   PASS errors=0 mapped=0x1176000 rela=638 relr=984/32737; nm -u 0) was built
+   and audited, NOT DEPLOYED; the first build exposed the quoted sibling
+   `tortoise.h` include and follow-up TDD `7be8de3` -> `70d01c9` stages the
+   unchanged header next to `tortoise.c` before the resumed build completed.
+   See the Session-29 handoff and candidate evidence under
+   `out/native/evidence/session29/`. No hardware run remains in this
+   session; the next bounded run is required to verify the hang is removed
+   and no later overlay-2 blocker remains. No restart occurred; final status
+   uptime 113,117 s continuous, battery 100%, `controllerAttached=false`;
+   post-run CLI close-app `recovery-20261215-221026-0gxt` succeeded
+   autonomously; fatal listing held only old
+   `01796973393_0100000000000023.log`.

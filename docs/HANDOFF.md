@@ -18,207 +18,163 @@ DONE on the host 2026-12-15 (session 23)**. Session 24 fixed the proven
 `gWaterTextureBuffer` img_water overflow; session 25 closed the serialized
 level-data/DMA rejection defects; session 26 fixed the little-endian `Pos`
 layout; session 27 fixed the confirmed little-endian `FracIntHelper` and
-big-endian `G_VTX` tail-byte defects and built the production candidate
-`out/native/build-m04a-ov2-gfxfix-s27` (NOT DEPLOYED before session 28).
-**Session 28 ran that unchanged Session-27 production candidate once on
-hardware: it reproduced the Session-25 boundary exactly (overlay 0/level 36
-enter+return, two six-DMA texture sequences, final line 594
-`SSSV_NATIVE_WARN token_low_pointer host=0xeec30a0 token=0x20220000`, 90.91 s
-timeout, no RESULT/APP_EXIT/PROGRESS/fatal, no restart). Session 28 built and
-audited a diagnostics-only candidate `out/native/build-m04a-ov2-diags28`
-(NOT DEPLOYED) that adds guarded reload-branch/frame and bounded
-sequence-correlated task/draw-stage/GPU-pipeline markers to localize the
-post-reload main-thread block.** N08 visible/pixel evidence for the trademark
-was captured in-window in session 21, but named human panel evidence is NOT
-OBSERVED and the level-frame stall remains unlocalized. Open risks: R47, R48,
-R49, R50, R51, R52, R53; signed left-shift UB in pinned `mtx.c` remains
+big-endian `G_VTX` tail-byte defects; session 28 reproduced the overlay-2
+boundary and built the diags28 reload/pipeline diagnostic candidate.
+**Session 29 used both authorized hardware runs (no restart): fixed the
+autonomous non-restarting HIL recovery path, localized the overlay-2 stall
+exactly with the step trace, proved the cause is an N64 KSEG pointer mask in
+`sssv/hilites.c`, fixed it and two same-class sites in staging
+(`347ff2a` -> `7a6d5ab`), and built/audited the fresh diagnostics candidate
+`out/native/build-m04a-ov2-ksegfix` (NOT DEPLOYED).** N08 remains open; the
+overlay-2 level-frame stall cause is now confirmed and fixed on the host but
+not yet hardware-validated on the new candidate. Open risks: R47, R48, R49,
+R50, R51, R52, R53, R54; signed left-shift UB in pinned `mtx.c` remains
 reported but unfixed (out of scope).
 
-## Session 28 (2026-12-15, hardware baseline validation + diagnostics-only candidate; no restart/deployment)
+## Session 29 (2026-12-15, hardware-first debugging; two bounded runs, no restart)
 
-Starting HEAD `6486493e9d8ef6478d45ecf940d9005f031a0442` clean. Code commits:
-`f8957a5` (session-28 diagnostic RED tests), `817eb24` (assertion literal fix),
-`b5c7ef6` (guarded reload/pipeline diagnostic markers), `9fc6498`/`2467b17`/
-`0aeacc3` (review-hardening RED/contract tests), `253a71e` (hardening), plus
-the docs/README commit. Pins verified clean: `mkst/sssv`
-`1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
-`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, Shipwright
-`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`, pcport
-`7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`, upstream
-`a4dbfe40e205bd804c76db62227e94f6d5858a9b`. Frozen S25 NRO
-`BB1D4B23...BD28`, S26 NRO `C72D801D...5708`, S27 NRO `88761137...0292`/
-ELF `63D8F350...3958`/map `34A2B4FC...C176`/NACP `2E7FD5E0...C950` re-hashed
-unchanged.
+Starting HEAD `12fd6d654d595661acbd7cdb5446aad7eb9c4a3f` clean. Pins verified
+clean: `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`,
+`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`. Frozen Session-28
+candidate `out/native/build-m04a-ov2-diags28/sssvnx-native.nro`
+(`7C12FF8B5847F6D1C22DB0464290E13F101EF5EDAB4CF16537A54D5835CA8C4C`,
+13,545,528 B) re-hashed unchanged. Both authorized hardware runs were used;
+no further console runs were made after them; no restart, no reboot/power
+cycle, no ROM/save transfer, no sysmodule/firmware/clock/config change.
 
-**Hardware (one bounded run; no restart; no input/ROM/save transfer).**
-Effective HIL config came from `%LOCALAPPDATA%\sssvnx-hil\hil-config.json` and
-its token file; legacy secrets absent; `HIL_SWITCH_HOST`/`HIL_SWITCH_TOKEN`/
-`CONFIG_PATH` unset. Read-only status: uptime 106,962 s, battery 77% charging,
-firmware 22.5.0/Atmosphere 1.12.2/version 1.6.0; auth-check enforced 401/200.
-`ready --no-reboot --timeout 180` (`recovery-20261215-202205-oxxh` at
-2026-12-15T20:22:05Z) returned `ok=true`, `canTransfer=true`,
-`alreadyReady=true`, `state=netloader-ready`, `elapsedMs=112`, UDP reply
-`626f6f746e78`, `restartAuthorized=false`.
+**HIL recovery defect and fix (no restart).** Every cleanup detached the HDLS
+virtual pad, and the first button report after a cold re-attach could be lost;
+early `close-app` attempts failed closed on unreadable/black frames. Fixed
+with TDD regression tests in `tools/hil/recovery.py`/`test_recovery.py`:
+neutral zero-duration left-stick warm report + 1.0 s settle before the first
+recovery tap, `input_warm` reset on detach, and transient cleanup retries
+(`5e2afc4`, `c4aef50`; full HIL offline suite **91 tests OK**). Fresh CLI
+processes (not the stale running MCP server) verified autonomous recovery:
+`close-app` `recovery-20261215-220202-99jm` (`ok=true`, `state=closed`,
+`screen=home`, `inputCleared=true`, 3.66 s; active -> warm neutral-stick ->
+X -> dialog -> A -> home), `ready` `recovery-20261215-220254-n41l` (`ok=true`,
+`canTransfer=true`, `state=netloader-ready`, `screen=home`, uptime 113,012 s),
+and post-run `close-app` `recovery-20261215-221026-0gxt` (`ok=true`,
+`state=closed`, `screen=home`, `inputCleared=true`, 4.71 s; black -> warm HOME
+-> active -> X -> dialog -> A -> home). All non-restarting; uptime continuous.
+State-changing HIL calls in this session used `python tools/hil/switch_hil.py`;
+the running MCP adapter still holds pre-fix modules until its operator
+restarts it.
 
-The unchanged Session-27 production NRO
-`out/native/build-m04a-ov2-gfxfix-s27/sssvnx-native.nro`
-(`8876113763D6AA0CAB7439F1717E0AE52A2C70A38374F1A7358DCDC793990292`, 13,533,240
-B) was launched once as `nxlink-20261215-202219-3iut` (remote
-`/switch/sssvnx-hil/sssvnx-native-s27.nro`, args
-`--seconds=60 --stall-seconds=30`, log-path
-`/switch/sssvnx-game/native-diag.log`, timeout 90 s, `--no-restore`, no input
-plan). On-card SHA matched. Result: `verdict=FAIL failureCategory=timeout`,
-`elapsedMs=90911.38`, `nxlink exit=1`, `timedOut=true`, `processLeaked=false`,
-`run_marker_seen=true`, `inputCleared=false` (`/input/clear` HTTP 500 rc
-`0x1c24ca`). Live stdout 44,701 B SHA
-`214A29C020320425B45114E0C955CCDEA2E2102E2940B2CE65C6BE45BC4D9C38` (594 lines)
-reproduced the Session-25 timeline (only build/timestamps/run-id/heap pointers
-and concurrent main/guest line interleaving differed): overlay-1 238 sprite
-frames frame=11..248, overlay load=0, `TEXT language=2 messages=215`,
-`LEVEL enter/return level=36`, first six DMA tokens, `Path thingies: 22
-(1100).`, token_low_pointer `host=0xeeff9d0 token=0x20180000`, second
-Bank/six-DMA sequence, final line 594 token_low_pointer `host=0xeec30a0
-token=0x20220000`. No PROGRESS/PRECHECK/RESULT/APP_EXIT/FATAL/LEVEL fail/DMA
-reject and no level frame. Outcome **C. BASELINE_REPRODUCED**.
+**Hardware run 1 (primary, frozen Session-28 candidate).** Readiness
+`recovery-20261215-213926-eh73` (`ok=true`, `canTransfer=true`,
+`state=netloader-ready`, `screen=home`, uptime 111,604 s, battery 98%,
+`restartAuthorized=false`). Unchanged diags28 NRO (local/on-card SHA
+`7C12FF8B...8C4C` matched) as `nxlink-20261215-213936-a9fu` from isolated
+`/switch/sssvnx-hil/` (`/switch/sssvnx-hil/sssvnx-native-s28diag.nro`), args
+`--seconds=60 --stall-seconds=30`, log `/switch/sssvnx-game/native-diag.log`,
+timeout 90 s, `--no-restore`, no input/ROM/save. Result: timeout 90,183.23 ms,
+nxlink exit 1, `timedOut=true`, `processLeaked=false`, `inputCleared=true`,
+verdict FAIL `timeout`; stdout 61,032 B (805 lines, SHA
+`54AA5AB3F30EF85B417416398EB174405736A092822D4A2013E68269248D9176`), stderr
+0 B; no RESULT/APP_EXIT/PROGRESS/FATAL. It reproduced the post-reload
+overlay-2 boundary through `interp_run_enter` and shader programs valid (last
+line 805 `shader_program_valid ... id0=0000000080000801
+id1=ffffffffffff0020`), with masked-pointer warnings
+`token_low_pointer host=0x11529e0 token=0x20180000` and
+`host=0x11160b0 token=0x20220000` differing by `0x3c930` (native
+`sizeof(FrameContext)`). Immediate and delayed `native-diag.log` HTTP 404;
+`native-boot.log` stale session-19 `688A9D78...4828`; crash/fatal listings
+old only. Pre-fix non-restarting `close-app`
+`recovery-20261215-215224-yvxc` failed closed `screen-unverified` on black
+frames; the recovery fix above then closed it non-restartingly.
 
-Immediate `native-diag.log` HTTP 404; `native-boot.log` stale session-19
-2,669 B `688A9D78...4828`. Non-restarting `close-app`
-(`recovery-20261215-202400-xoq2`) failed closed `screen-unverified` after
-black frames and one HOME (screenshot 22,161 B `711B4760...2529`), input clear
-failed. Delayed locked read: diag HTTP 404, boot stale same hash; crash/fatal
-listings succeeded and hold only old entries (newest mtime 1796973392); status
-uptime continuous 106,963 -> 107,074 -> 107,085 -> 107,098 s; battery 78%;
-device lock absent, nxlink gone, port 28771 free; no restart.
+**Hardware run 2 (step-trace candidate, final run).** Fresh diagnostics-only
+build `out/native/build-m04a-ov2-step29` (`m04a-ov2-step29-20261215`; NRO
+`33B6162ED01482384950E1B0CBB7E378599DAC43E744BCE4A936C94F92D8BBEF`,
+13,566,008 B) ran unchanged as `nxlink-20261215-220303-sdz9`
+(`/switch/sssvnx-hil/sssvnx-native-s29trace.nro`, on-card SHA matched) with
+the same args/timeout/`--no-restore`. Result: timeout 90,184.19 ms, nxlink
+exit 1, `timedOut=true`, `processLeaked=false`, `inputCleared=true`, verdict
+FAIL `timeout`; stdout 96,794 B (1,349 lines, SHA
+`7A006F6D2C4E794C1F1796C3FF61CFD4D306DD87431786623E589F74C3DC180E`), stderr
+0 B; no RESULT/APP_EXIT/PROGRESS/FATAL. Trace: `run_enter` ->
+`run_startframe_enter` -> deko3d fence wait/acquire returned
+(`frame=261 slot=1`) -> startdraw/clear returned -> `run_loop_enter`; two
+shader programs valid; VBO draw `ok=1`; I8 32x32 texture upload `ok=1`; 8
+triangle entries; 524 `SSSV_NATIVE_INTERP_TRACE` + 20
+`SSSV_NATIVE_DK_TRACE`; 153 `step`, 153 `run_step_call`, 152
+`run_step_done`. Final line 1349:
+`SSSV_NATIVE_INTERP_TRACE step n=76488 ptr=0x7f5ba6f00 op=0x03 depth=2
+w0=03840010 w1=15faba00`, with no `run_step_done`. Opcode `0x03` is F3DEX
+`G_MOVEMEM`, index `0x84` (`G_MV_LOOKATX`), length `0x10`; `0x15faba00` is
+exactly the host registered by warning 715 (`host=0x15faba00
+token=0x20180000`), and warning 741 `host=0x15f6f0d0 token=0x20220000`
+differs by `0x3c930`. Both are masked `&lookAts[0]` pointers of the two
+frame contexts (`0x7f5faba00` and `0x7f5f6f0d0`, masked with N64
+`0x1FFFFFFF`). `native-diag.log` HTTP 404; `native-boot.log` stale
+`688A9D...4828`; no new fatal/crash; post-run status uptime 113,117 s
+continuous, battery 100%, `controllerAttached=false`; fatal listing count 1
+(old only), crashes count 44 with only old report
+`01796973393_0100000000000023.log`. The hung foreground was closed
+non-restartingly by `recovery-20261215-221026-0gxt`; no restart.
 
-**Source findings.** Pinned `overlay2_6A6500.c:295-304` is the reload branch:
-`load_data_section(D_803F2D50.segment)`,
-`load_level_texture_data(D_803F2D50.segment, D_803F2D50.textureBank)`,
-`load_water_texture()`, clear `unk27`/`unk2D`, optional
-`set_tv_mode_widescreen()` (not taken here: `D_803F6704=0`). The first
-Bank/6-DMA sequence is inside `load_level_data` -> `.dat` section
-(staged `overlay2_72C680.c:938`); the second is the `:297` call to
-`load_level_texture_data` (`Bank - 0 Texture - 0` at staged :373, six
-`SSSV_NATIVE_DMA` logs in `sssv_level_copy_rom_span` :291 emitted **before**
-`dma_read`; `load_water_texture` at staged `sssv/init.c:45-51` emits no log).
-`token_low_pointer` is warning-only (`gfx_token.c:158-163`) and returns a
-registered token; the 0x3c930 host-pointer spacing matches half the
-`gFrameContext` size (0x79260), consistent with two successive FrameContexts
-(exact field unproven). Production `SSSV_NATIVE_GFX_TASK` is capped at 8
-tasks (consumed by title), `OVERLAY_FRAME` enter/return one-shots consumed by
-id=1, `GFX_SPRITE_LIST/PRESENTED` only print when `sprite_draws != 0`, and
-`GFX_STAGE` is one-shot consumed by the first title draw. Absence of
-PROGRESS/PRECHECK/RESULT plus the 60 s deadline/30 s stall checks running only
-after `sssv_native_game_run_frame()` returns means the main thread is blocked
-inside a single pump call (most plausibly `RenderJob` ->
-`DrawAndRunGraphicsCommands`: Fast3D interpreter/texture/deko3d/GPU/shader
-path; watchdog blind spot), not an idle guest-side loop.
+**Confirmed root cause and fix.** Pinned `src.us/sssv/hilites.c:24-25` passes
+`(s32)&gDisplayListContext->lookAts[gDisplayListContext->usedHilites] &
+0x1FFFFFFF` to `gSPLookAtX/Y` (an N64 KSEG-to-physical mask). On LP64
+AArch64 the mask strips the high host bits, yielding the unmapped low value
+`0x15faba00`; the compat macro interns it as a host pointer and the
+interpreter's `GfxSpMovememF3d` reads 12 bytes from it inside `gfx_step`.
+Execution stops synchronously before `run_step_done`, matching the hung
+foreground with no new fatal/crash report. The same masked-pointer pattern
+was found in `src.us/sssv/teleporters.c:452` (`gSPVertex` mask) and
+`src.us/sssv/animals/tortoise.c:379` (`gDPSetTextureImage` mask). Fixed via
+TDD RED `347ff2a` -> GREEN `7a6d5ab`: `stage_game_sources.py` stages exact
+one-match transforms for all three files (full live host pointers,
+fail-closed drift guards), `CMakeLists.txt` makes all three staged files
+mandatory, `manifest.code_files` records them, and
+`switch/native/tests/test_kseg_pointer_staging.py` adds 4 tests. The first
+candidate build then failed because staged `sssv/animals/tortoise.c` uses the
+quoted sibling `tortoise.h`; follow-up TDD `7be8de3` -> `70d01c9` copies the
+unchanged header next to the staged source and asserts it in the staging CLI
+test, after which the candidate build completed. Final native
+Python discovery **129 tests OK**; HIL offline **91 tests OK**.
 
-**Diagnostic implementation (diagnostics-only; production path unchanged).**
-`transform_overlay2_frame_diag` now adds guarded, frame-ordinaled markers
-around the exact reload branch (`reload_begin`,
-`reload_load_data_section_enter/return`,
-`reload_load_level_texture_data_enter/return`,
-`reload_load_water_texture_enter/return`, `reload_state_clear`,
-`reload_tv_widescreen_enter/return`, `reload_complete`) and bounded
-`frame_exit` (reason terminal/end, only `reload != 0` or `frame <= 4`; also
-terminal early return). Reload begin re-arms the GFX tracker. `gfx_submit.cpp`
-tracks a bounded budget `kDiagOverlay2MaxTrackedTasks=8` per arm via
-`DiagOverlay2BeginTask()` and carries a diagnostic-only
-`SssvNativeGfxJob.diag_overlay2_tracked` field through the bridge; worker
-markers `TASK_ENTER`, `IDLE_WAIT_ENTER/RETURN`, `TRANSLATE_ENTER/RETURN`,
-`SUBMIT`, `WORKER_RETURN`; main markers `DEQUEUED`, `RENDER_ENTER`, `DRAW`,
-all 12 `STAGE` markers through `DrawFirstFrameInstrumented`/
-`RunInstrumentedDrawStages`, `DRAW_RETURN`, `PRESENT`, and `SCHED_DONE`
-(weak `sssv_native_gfx_diag_overlay2_scheduler_done(int posted)` declared in
-`gfx_bridge.h`, null-checked wrapper in `libultra_compat.c`, pending seq
-consumed/cleared on send success/failure; stored only when `job_rc == 0`).
-Worker markers use stdout only; durable diag writers remain main-thread only.
-Production still calls `Fast3dWindow::DrawAndRunGraphicsCommands` directly;
-new markers are present in diag28 ELF and absent from production S27 ELF
-(`out/native/evidence/session28/marker-presence.txt`).
-
-**TDD/verification.** RED `f8957a5` 6 failures/22 tests; GREEN `b5c7ef6`
-22/22; review hardening RED/align `9fc6498`/`2467b17`/`0aeacc3` -> GREEN
-`253a71e` 24/24 targeted tests; dispatch `1,1,0,0` production+diagnostic
-PASS. Final verification: full Python discovery **124 tests OK**; 19 native
-host suites **1,664 checks / 0 failures**; host ASan suites pass (level_compat
-1254/0 canary+ASan; level_loader 163/0 + 161/0; RNC all 508 blobs 2045/0
-canary+ASan; first_load 7/0 + 6/0; dma_reject 4/0 + 19/0; Pos 71/0 both;
-MtX 295/0 both); `rom_identity_test` 11/0; Dan host 4697/0; overlay2 consumer
-473/0; HIL offline **80 OK**; self-check **31/31**; target prod+diag
-`-fsyntax-only` rc=0. UBSan not rerun (no production change). A separate
-diagnostic `LINK_GAME=OFF` platform link-check build
-`out/native/build-m04a-diag-offcheck-s28` (`m04a-diag-offcheck-20261215-s28`,
-fresh stages `sssv-diag-offcheck-s28`/`lus-staged-offcheck-s28`/
-`imgui-staged-offcheck-s28`, seed ImGui) linked successfully to
-`native/sssvnx-native.elf` (SHA
-`A32DE47BAB50E8E2935FB22625F11DB525EF5D37DBB4421AEC0AD2950559DDB4` 24,403,160 B;
-map `695A4EEA...71DB` 14,307,272 B; weak `scheduler_done` symbol absent as
-expected): `audit_link --phase platform --with-lus 1` PASS bytes=14,148,146;
-`audit_uam_isolation --expect-trace any` PASS 12/0 (shader_trace=1,
-gfx_stage=0 because gfx_submit.cpp is not linked in platform builds). Its
-existing post-build `--expect-trace on` gate then failed only on the missing
-game-only `gfx_stage` marker, so no offcheck NRO/NACP was produced and this
-is a non-candidate link check (no artifact profile audit possible without
-NRO).
-
-**ECC and reviews.** search-first, deep-research (pinned local sources +
-fetch not needed beyond primary GitHub docs; Firecrawl/Exa unavailable),
-architect, code-explorer (three parallel source agents: overlay reload map,
-token/GFX marker audit, libultraship GPU boundary), tdd-guide/tdd-workflow,
-general runtime/HIL investigation, cpp-reviewer, code-reviewer, and
-verification-loop applied; global config unchanged. cpp-reviewer and
-code-reviewer both found High: diagnostic `LINK_GAME=OFF` had a strong
-undefined symbol to `sssv_native_gfx_diag_overlay2_scheduler_done` (fixed with
-weak declaration + null-check wrapper; verified by the offcheck link build
-above); Medium: unbounded terminal frame_exit
-(fixed bound), stale SCHED_DONE after failed completion send (fixed posted
-status/consume-clear), test gaps (fixed guard/gating/budget/header tests),
-docs missing (fixed); Low: peeked/reused sequence correlation and test
-text-only gaps (fixed by job field + tests). All substantiated findings
-resolved.
-
-**Fresh diagnostics-only candidate (NOT DEPLOYED).**
-`out/native/build-m04a-ov2-diags28` (`m04a-ov2-diag-20261215-s28`, stages
-`out/native/staged/sssv-ov2-diags28`,
-`out/native/deps/lus-staged-diags28`,
-`out/native/deps/imgui-staged-diags28`; `LINK_GAME=ON`,
-`OVERLAY2_LINKED=ON`, `DIAGNOSTIC=ON`, `EARLY_BOOT_DIAGNOSTIC=OFF`):
-NRO `7C12FF8B5847F6D1C22DB0464290E13F101EF5EDAB4CF16537A54D5835CA8C4C`
-13,545,528 B; ELF
-`A492F426C3461F1623AC72A12908083F8AAE41CAFEDED23BA98B231226C0A25A` 34,444,592
-B; map `A1640824EA9C5FA0435DE16E6A5313CFFC8208EF8387389A49A6636474E7D193`
-16,482,859 B; NACP `A35F1E2435A538BF62F6A003DBAAC9B4247366FC615E2BFB98B6081744940242`.
-`audit_link` PASS bytes=16,292,894; UAM isolation PASS 13/0 trace present
-(UAM vtable slots 0xc787e8 +0x10/+0x18 = 0x781a20/0x781a40; FunctionD1Ev
-0x707f50; 3630 renames; 696 group signatures); `audit_artifact` full-native
-PASS errors=0 `nro_bytes=13545528 mapped=0x1171000 rela=638 relr_entries=984
-relr_targets=32736`; `aarch64-none-elf-nm -u` 0; incremental build no work.
-First configure failed only because the offline ImGui seed was omitted (log
-`diags28-build-failed-seed.log` preserved; generated failed stage removed);
-seeded fresh build exit 0 (`diags28-build.log`) and final reconfigure/rebuild
-exit 0 (`diags28-build-final.log`). Evidence/logs under
-`out/native/evidence/session28/`. No deployment, push, release or milestone
-closure.
+**Fresh fix candidate (NOT DEPLOYED).**
+`out/native/build-m04a-ov2-ksegfix` (build
+`m04a-ov2-ksegfix-20261215`, fresh stage
+`out/native/staged/sssv-ov2-ksegfix`, LUS
+`out/native/deps/lus-staged-diags29`, ImGui
+`out/native/deps/imgui-staged-step29`; `LINK_GAME=ON`, `OVERLAY2_LINKED=ON`,
+`DIAGNOSTIC=ON`, `EARLY_BOOT_DIAGNOSTIC=OFF`): NRO
+`897393E5DC5BC1DEC1E7BB3A1C1C3A66B01DDBED2D5F26552A80274454ECD2C7` (`13566008` B); ELF
+`A3630A4B560A1B10A372ED76761E83E2843571E1F2235F4418C914C21DFE6257` (`34466632` B); map
+`C5B0DD3B6E164BD2BF3103282FF5EFF27F29DA196B89064657F6BC18A30493FE` (`16485528` B); NACP
+`A35F1E2435A538BF62F6A003DBAAC9B4247366FC615E2BFB98B6081744940242` (16,384 B). Build/audit results: `audit_link PASS
+bytes=16295525`; UAM isolation PASS 13/0 trace present
+(`UAM vtable slots 0xc7d7e8 +0x10/+0x18 = 0x785080/0x7850a0; FunctionD1Ev 0x70b5b0; 3630 renames; 696 group signatures`); `audit_artifact --profile full-native
+--expect-build-id m04a-ov2-ksegfix-20261215` PASS errors=0
+`nro_bytes=13566008 mapped=0x1176000
+rela=638 relr_entries=984
+relr_targets=32737`; `aarch64-none-elf-nm -u` 0; staged
+sources contain no `0x1FFFFFFF`; new `add_hilite` disassembly calls
+`sssvnx_gfx_token_from_ptr` without the `and #0x1fffffff` mask
+(`out/native/evidence/session29/ksegfix-disasm-add_hilite.txt`). Session-29
+candidate `build-m04a-ov2-step29` and frozen Session-28 candidate unchanged.
+No deployment, push, release, or milestone closure.
 
 ## Next action (one)
 
-After non-restarting foreground/readiness recovery on the console (do not
-restart under D-79; current foreground is black/screen-unverified after
-session-28 close-app failed), run exactly one bounded hardware run of the
-Session-28 diagnostics-only candidate
-`out/native/build-m04a-ov2-diags28/sssvnx-native.nro`
-(`7C12FF8B5847F6D1C22DB0464290E13F101EF5EDAB4CF16537A54D5835CA8C4C`, build
-`m04a-ov2-diag-20261215-s28`) from isolated save cwd `/switch/sssvnx-hil/`
-with `--seconds=60 --stall-seconds=30`, timeout 90 s, `--no-restore`, no
-input/ROM/save; collect the reload-branch/frame/task/stage markers to
-localize whether the main thread blocks in `load_data_section`,
-`load_level_texture_data`, `load_water_texture`, overlay-2 frame completion,
-translation, dequeue, renderer draw stages (interpreter/texture/shader/UAM/GPU)
-or presentation. Falsified by crash/fatal, invalid DMA, readiness/transfer
-failure, or markers showing the stall precedes overlay-2 frame completion; do
-not deploy production changes or attribute hang causality without runtime
-evidence.
+After non-restarting readiness/foreground recovery on the console (D-79: never
+restart; current foreground was closed to HOME by the post-run CLI close-app;
+the running MCP adapter is stale, so use `python tools/hil/switch_hil.py`),
+run exactly one bounded hardware run of the unchanged Session-29 fix candidate
+`out/native/build-m04a-ov2-ksegfix/sssvnx-native.nro`
+(`897393E5DC5BC1DEC1E7BB3A1C1C3A66B01DDBED2D5F26552A80274454ECD2C7`, build `m04a-ov2-ksegfix-20261215`) from isolated save
+cwd `/switch/sssvnx-hil/` with `--seconds=60 --stall-seconds=30`, log path
+`/switch/sssvnx-game/native-diag.log`, timeout 90 s, `--no-restore`, no
+input/ROM/save; expect execution past the `hilites.c` G_MOVEMEM LOOKATX
+(`interp_run_enter` continues beyond step 76488 with no masked
+`token_low_pointer` from `lookAts` and no stop at that command), reaching the
+next overlay-2 frame/stage or next exact blocker. Falsified by crash/fatal/
+invalid DMA/timeout before or at the former LookAt command, or a clean failure
+claim without hardware markers; do not rebuild/retry in the same run and do
+not claim a visible level frame until evidence shows it.
 
 ## Owner no-restart directive (binding)
 
@@ -227,12 +183,11 @@ explicit owner instruction for that restart (D-79). Unreadable/unknown
 screens are not authorization. Automatic readiness/recovery/restore paths
 fail closed; manual restart requires BOTH confirmation and explicit
 `owner_authorized`. The owner follow-up permits closing a hung foreground NRO
-via the verified non-restarting `close-app` path. Session 28 performed one
-bounded non-restarting readiness probe, one unchanged Session-27 production
-run, and one close-app attempt (failed closed `screen-unverified`); no restart
-occurred. The owner confirmed hardware was powered on and reachable and
-directed closing a blocking foreground app first; close-app was attempted
-non-restartingly.
+via the verified non-restarting `close-app` path. Session 29 used only
+non-restarting HIL readiness, two bounded runs, and non-restarting close-app;
+no restart occurred (uptime continuous through both runs, 111,604 -> 113,117
+s). The owner also explicitly required autonomous recovery after the earlier
+sleep/wake; the warm-HDLS fix restored that without restarting.
 
 ## Control-plane rules (binding)
 
@@ -254,5 +209,7 @@ non-restartingly.
   exact `APP_EXIT=clean` is PASS-only.
 - `0xe0ce` / transport errors on screenshot are not foreground/sleep proof and
   never authorize restart.
+- The running MCP adapter process may lag behind source commits; use fresh CLI
+  processes for state-changing recovery until its operator restarts it.
 - No push, no release. Public source only (D-14). Raw logs, captures, binaries,
   ROMs, assets and saves stay local.

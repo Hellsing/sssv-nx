@@ -232,7 +232,8 @@ def main(argv: list[str]) -> int:
 
         check("public_api_set", set(public_all) == PUBLIC_API,
               f"public={public_all}")
-        check("gnu_unique_scan", True,
+        check("nm_defined_symbols_parsed", len(all_symbols) > 0,
+              f"defined_symbols={len(all_symbols)} "
               f"defined_lowercase_u={len(unique_symbols)} {sample(unique_symbols)}")
 
         local_symbols = parse_nm_defined(run([nm, "--defined-only", str(uam_local)]))
@@ -243,11 +244,15 @@ def main(argv: list[str]) -> int:
             run([readelf, "-W", "--section-groups", str(uam_local)])
         )
 
+        local_external_names = {n for _t, n in local_external}
         missing_public = sorted(n for n in public_all if n not in local_names)
+        localized_public = sorted(n for n in public_all if n not in local_external_names)
         renamed_public = sorted(n for n in local_names
                                 if n.startswith("uamp_") and n[len("uamp_"):] in public_all)
-        check("public_uam_api_preserved", not missing_public and not renamed_public,
-              f"missing={missing_public} renamed={renamed_public}")
+        check("public_uam_api_preserved",
+              not missing_public and not localized_public and not renamed_public,
+              f"missing={missing_public} localized={localized_public} "
+              f"renamed={renamed_public}")
 
         unprefixed_external = sorted({
             n for _t, n in local_external
@@ -260,14 +265,16 @@ def main(argv: list[str]) -> int:
             s for s in local_groups
             if not s.startswith("uamp_") and not s.startswith(PUBLIC_PREFIX)
         )
-        check("comdat_group_signatures_isolated", not non_uamp_groups,
+        check("comdat_group_signatures_isolated",
+              len(local_groups) > 0 and not non_uamp_groups,
               f"count={len(non_uamp_groups)} total={len(local_groups)} "
               f"{sample(non_uamp_groups)}")
 
         missing_renamed = sorted(
             n for n in expected_private if f"uamp_{n}" not in local_names
         )
-        check("expected_private_symbols_renamed", not missing_renamed,
+        check("expected_private_symbols_renamed",
+              len(expected_private) > 0 and not missing_renamed,
               f"expected={len(expected_private)} missing={len(missing_renamed)} "
               f"{sample(missing_renamed)}")
 
@@ -295,9 +302,11 @@ def main(argv: list[str]) -> int:
             if not s.startswith("uamp_") and not s.startswith(PUBLIC_PREFIX)
             and s in linked_libegl_names
         )
-        check("no_linked_libegl_group_collisions", not collisions,
-              f"linked_members={len(linked_members)} collisions={len(collisions)} "
-              f"{sample(collisions)}")
+        check("no_linked_libegl_group_collisions",
+              len(linked_members) > 0 and bool(linked_libegl_names) and not collisions,
+              f"linked_members={len(linked_members)} "
+              f"linked_libegl_symbols={len(linked_libegl_names)} "
+              f"collisions={len(collisions)} {sample(collisions)}")
 
         elf_data = elf.read_bytes()
         elf_addrs = parse_elf_addresses(run([nm, "--defined-only", str(elf)]))

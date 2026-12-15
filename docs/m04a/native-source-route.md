@@ -2692,3 +2692,139 @@ isolated `/switch/sssvnx-hil/` with args `--seconds=60 --stall-seconds=30`,
 `--no-restore`; use the last `SSSV_NATIVE_SHADER_TRACE` line to identify the
 exact inner blocker before any shader-compiler correction. R47/R48/R49/R50
 remain open.
+
+---
+
+## 26. Session 19 - first F3DEX task completes compile/draw/present; residual timeout after `PUMP idle=3`; UAM isolation split from tracing and production staging fixed (2026-12-15)
+
+**Baseline.** Starting HEAD
+`c85311a4c67661d819495f1ab32b4294d048bac9` clean; pins clean
+(`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, Shipwright reference
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; Shipwright pins the same
+libultraship submodule commit and therefore the same pinned rename rule; its
+local submodule checkout is uninitialized so no Shipwright link map was built).
+Frozen `out/native/build-m04a-shadertrace` NRO/ELF/map/manifest re-hashed
+unchanged (`7A500461...0C9D`, `254A9A45...A152`, `A239B44B...5210`,
+`1B8D9223...6A18`). Host baseline 19 native C++ suites 1,520/0,
+`rom_identity_test` 11/0, validator/audit tests 21 OK, HIL offline 71 OK,
+self-check 31/31.
+
+**Binary comparison and COMDAT audit.** Using devkitA64
+`aarch64-none-elf-{readelf,nm,objdump}`:
+- `build-m04a-drawtrace` / `build-m04a-drawtrace-prodcheck`:
+  `uam_rename.txt` 3,578 lines; `uam_local.o` 696 COMDAT groups, 644 `uamp_`
+  and 52 unprefixed local `_ZN...D5Ev` signatures; 39 of the 52 collide with
+  the 485 linked `libEGL.a` members (20 members; full archive 42/52 in 22
+  members; the three non-linked signatures are in unlinked
+  `codegen_nv50_ir_emit_nv50.cpp.o` / `...gk110.cpp.o`). Linker map discards
+  UAM's duplicate groups. Old ELF has `uamp__ZTVN7nv50_ir13DominatorTreeE`
+  slots +0x10/+0x18 both zero and no `uamp__...DominatorTreeD0/D1/D2`;
+  `uamp__ZN7nv50_ir8FunctionD1Ev` performs `delete domTree` through the
+  virtual deleting-destructor slot (`ldr x1,[x0]; ldr x1,[x1,#8]; blr x1`)
+  with x1 = 0, i.e. a branch to address 0 (not a libEGL call). Source path:
+  `nv50_ir_generate_code` (`extern/uam/mesa-imported/codegen/nv50_ir.cpp`)
+  -> `delete prog` -> `Program::~Program` -> `Function::~Function`
+  (`nv50_ir_bb.cpp:51-56`) -> virtual `delete domTree` (`Graph*` with virtual
+  `~Graph`; `DominatorTree` inline empty destructor in `nv50_ir_ssa.cpp`).
+- `build-m04a-shadertrace`: `uam_rename.txt` 3,630 lines (52 `D5Ev`);
+  `uam_local.o` 696/696 groups prefixed; linked ELF
+  `uamp__ZTVN7nv50_ir13DominatorTreeE` at `0xb9a968` has +0x10 =
+  `0x6b9c60` (UAM D1/D2) and +0x18 = `0x6b9c80` (UAM D0);
+  `uamp__ZN7nv50_ir8FunctionD1Ev` at `0x640190`.
+- Old `switch.cmake` rename filter `nm --defined-only -g` omitted all local
+  `n` signatures; new filter covers defined external symbols (including GNU
+  unique lowercase `u`/`v`/`w`) union `readelf --section-groups` private
+  signatures, excluding public `^_ZN3uam`.
+- Production defect confirmed: `switch/native/CMakeLists.txt` had
+  `SSSVNX_STAGE_LUS` default OFF and forced ON only for
+  `SSSVNX_NATIVE_DIAGNOSTIC`; `uam_local.o` from the diagnostic-OFF
+  `prodcheck` build matched the old 52-signature/zero-slot state. New
+  `stage_lus.py` separates mandatory isolation from diagnostic-only trace and
+  defaults to separate `lus-staged-prod` / `lus-staged-diag` directories;
+  `audit_uam_isolation.py` runs as a POST_BUILD real-object gate.
+
+**Single hardware run.** `ready --no-reboot --timeout 180` at 10:11:28Z
+returned `ok=true`, `canTransfer=true`, `state=netloader-ready`, reply
+`626f6f746e78`, `restartAuthorized=false`, uptime 70,327 s, battery 95 %.
+Unchanged `out/native/build-m04a-shadertrace/sssvnx-native.nro` ran once as
+`nxlink-20261215-101135-6sda`, remote
+`/switch/sssvnx-hil/sssvnx-native-shadertrace.nro`, on-card SHA matched,
+args `--seconds=60 --stall-seconds=30` + generated run ID,
+`--log-path /switch/sssvnx-game/native-diag.log`, timeout 90 s,
+`--no-restore`, no input/ROM/save. It timed out after 90,294.55 ms (nxlink
+exit 1, `processLeaked=false`, `inputCleared=true`, no RESULT/APP_EXIT, no
+new crash/fatal). Live trace ordered: `worker_create_result rc=0x0`,
+`worker_start_result rc=0x0`/`worker_entry`, `uam_init_return`,
+`deko3d: renderer initialized`/`uam ready`, swapchain 1280x720;
+`GFX_TASK seq=1 microcode=f3dex bytes=208 packets=28 used_words=98
+sprite_draws=0 sprite_rects=0 arena_peak=98`; `PUMP call=2 enter`; stages
+through `interp_run_enter`; `program_create_enter id0=0000000010000108
+id1=fffffffffffe0320`; Prism vertex/fragment template 11,099 B, GLSL
+1,319/2,704 B; cache miss `./cache/dksh/09951b75d302c1fc.dksh` and
+`ebd7882902d57461.dksh`; worker received; `uam_compile_return stage=vertex
+ok=1 ms=55.3 dksh_bytes=768` and `stage=fragment ok=1 ms=133.6
+dksh_bytes=1536`; result publish/receive/cache write; DKSH loads 768/1536
+ok; `shader_program_valid ... valid=1 vs_bin=768 fs_bin=1536`;
+`first_game_draw_enter recording=1 have_prog=1 valid=1 tris=2` /
+`first_game_draw_return tris=2`; `interp_run_return`; ImGui 401/228 B
+shaders compiled 54.6/53.8 ms; `gpu_submit_enter/return`,
+`gpu_present_enter slot=0`/`return`, `gpu_endframe_return`; `PUMP call=2
+rc=1`; `#66 FIRST_GRAPHICS_PRESENT value=1 extra=0`. The first program is a
+valid draw and returned present; no `SSSV_NATIVE_GFX_SPRITE_PRESENTED`
+(all logged tasks `sprite_draws=0`), and pre-close screenshots were uniform
+black (22,161 B SHA `711B4760...12529`, mean RGB 0/0/0, distinctColors 1): no
+visible content/title claim. After first present, `GFX_TASK seq=2..8` logged
+(cap 8), 10 `ImportTexture` warnings, `PUMP idle=2`/`idle=3`, last stdout
+`SSSV_NATIVE_PUMP idle=3 return`; no 10 s PROGRESS/RESULT/APP_EXIT; residual
+stall after first presented frames not localized.
+
+**Cleanup.** Immediate runner capture HTTP 404 both logs; verified
+non-restarting `close-app` (`recovery-20261215-101317-n64z`) succeeded
+(verified HOME frame 156,268 B `61CF1626...44981`, state=closed,
+inputCleared=true, uptime 70,436 s). Locked post-close read recovered
+`native-diag.log` 3,991 B `E219EE23...D4E3` (67 records, ends
+`FIRST_GRAPHICS_PRESENT`) and `native-boot.log` 2,669 B
+`688A9D78...4828` (42 records, ends `MAIN_ENTER`). Live stdout 17,367 B
+`F259A6A0...A2C8`, stderr 0 B. Non-restarting `netloader --restore`
+(`recovery-20261215-101347-qbsa`) verified HOME, tapped A,
+`state=netloader-ready`, canTransfer=true, restartAuthorized=false,
+inputCleared=true, uptime 70,466 s. Final status uptime 70,475 s, battery
+95 %, lock absent/port 28771 free/nxlink gone; uptime continuous
+70,327->70,475 s; no restart; isolated cwd preserved existing saves
+(R48 open).
+
+**Fix and verification.** Split checked-in patches into mandatory
+`lus-native-uam-isolation.patch` (SHA `8C4952E9...97E7`, switch.cmake
+`fe344bc1...8488d7`) and diagnostic-only `lus-native-shader-trace.patch`
+(SHA `4E533BDF...5240`, gfx `69dc8c31...3cead5e`); `stage_lus.py` accepts
+isolation always and trace only diagnostic; CMake uses default separate
+staging dirs and adds POST_BUILD `audit_uam_isolation.py`. TDD RED commit
+`866c234` -> GREEN `3bbe2a2`; tests `test_lus_stage.py`+`test_uam_isolation.py` 15 OK
+(real-object audit FAILS drawtrace/prodcheck baselines, PASSES shadertrace);
+full Python discovery 36 OK, HIL offline 71 OK, self-check 31/31, 19 native
+C++ suites 1,520/0, `rom_identity_test` 11/0. Fresh builds: production
+`out/native/build-m04a-uamiso-prod` (`m04a-uamiso-prod-20261215`, NRO
+`2BB30DB024FB6871AF75111CC8B4C3E7B6A9AB532126C94A6FF7A648F4978955`
+12,337,208 B, ELF `9AB9F541...3103`, map `C4C53ED0...F1D`, build log
+`FBFB5A20...7C44`; isolation-only manifest, no trace define/markers; UAM
+audit PASS vtable slots 0x6b6820/0x6b6840; link audit PASS bytes 14,577,491;
+artifact audit PASS errors=0 `mapped=0xf78000 rela=74 relr=804/30,893`;
+`nm -u` 0) and diagnostic `out/native/build-m04a-uamiso-diag`
+(`m04a-uamiso-diag-20261215`, NRO `8D8EB5F7...7D88` 12,357,688 B, ELF
+`772124B4...E50B`, map `D10CC3D5...0DB5`, build log `8B3C9B16...7500B`;
+isolation+trace manifest, trace define present, 42 trace markers; UAM audit
+PASS vtable slots 0x6b9c60/0x6b9c80; link audit PASS bytes 14,605,873;
+artifact audit PASS errors=0 `mapped=0xf7e000 rela=74 relr=805/30,978`;
+`nm -u` 0). Frozen candidate and legacy Recompile/RT64 oracle untouched.
+N08/R47/R48/R49/R50 remain open; console verified netloader-ready.
+
+**Next action (one).** Non-restarting readiness, then one bounded run of the
+fresh production isolation-only artifact
+`out/native/build-m04a-uamiso-prod/sssvnx-native.nro` (`2BB30D...8955`) from
+isolated `/switch/sssvnx-hil/` with `--seconds=60 --stall-seconds=30`,
+timeout 90 s, `--no-restore`, no input/ROM/save; predict it reaches
+`FIRST_GRAPHICS_PRESENT` without trace markers and isolates whether the
+residual post-present timeout is independent of tracing; falsified by
+stalling/crashing before first present or exiting cleanly. Preserve logs and
+use verified non-restarting close-app if hung; never restart.

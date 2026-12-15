@@ -2951,3 +2951,86 @@ D-79), then run exactly one bounded experiment of the unchanged
 and legacy save), with `--seconds=60 --stall-seconds=30 --log-path
 /switch/sssvnx-game/native-diag.log --timeout 90 --no-restore`; use the last
 `SSSV_NATIVE_SHADER_TRACE` line to apply the smallest reviewed correction.
+
+## 22. Session 19 - first task reaches valid draw/present; residual timeout after `PUMP idle=3`; production UAM isolation split and fixed (2026-12-15)
+
+**Single bounded hardware run.** `ready --no-reboot --timeout 180` at
+10:11:28Z returned `ok=true`, `canTransfer=true`,
+`state=netloader-ready`, `restartAuthorized=false`, uptime 70,327 s. The
+unchanged frozen `out/native/build-m04a-shadertrace/sssvnx-native.nro`
+(NRO `7A50046149D0DDA7CC109443BB1345430C7977F79DD831481947E45ACA460C9D`)
+ran once as `nxlink-20261215-101135-6sda` from isolated
+`/switch/sssvnx-hil/`, exact args `--seconds=60 --stall-seconds=30` + run
+ID, timeout 90 s, `--no-restore`, no input/ROM/save; on-card SHA matched.
+Timeout at 90,294.55 ms, nxlink exit 1, `processLeaked=false`,
+`inputCleared=true`, verdict FAIL `timeout`, no new crash/fatal. Live stdout
+17,367 B SHA `F259A6A0...A2C8`, stderr 0 B. Ordered shader trace showed
+worker create/start ok, `worker_entry`, `uam_init_return`, `deko3d: renderer
+initialized`/`uam ready`, swapchain 1280x720; first task `GFX_TASK seq=1
+microcode=f3dex bytes=208 packets=28 used_words=98 sprite_draws=0
+sprite_rects=0 arena_peak=98`; stages through `interp_run_enter`;
+`program_create_enter id0=0000000010000108 id1=fffffffffffe0320`; Prism
+vertex/fragment (template 11,099 B; GLSL 1,319/2,704 B); cache misses for
+`./cache/dksh/09951b75d302c1fc.dksh` and `ebd7882902d57461.dksh`; worker
+received; `uam_compile_return stage=vertex ok=1 ms=55.3 dksh_bytes=768` and
+`stage=fragment ok=1 ms=133.6 dksh_bytes=1536`; publish/receive/cache
+writes; DKSH loads ok; `shader_program_valid ... valid=1 vs_bin=768
+fs_bin=1536`; `first_game_draw_enter recording=1 have_prog=1 valid=1
+tris=2` / `first_game_draw_return tris=2`; `interp_run_return`; ImGui
+401/228 B shaders compiled 54.6/53.8 ms; `gpu_submit_enter/return`,
+`gpu_present_enter slot=0`/`return`, `gpu_endframe_return`; `PUMP call=2
+rc=1`; durable `#66 FIRST_GRAPHICS_PRESENT value=1 extra=0`. No
+`SSSV_NATIVE_GFX_SPRITE_PRESENTED` (all logged tasks `sprite_draws=0`);
+pre-close captures were uniform black (22,161 B SHA `711B4760...12529`,
+mean RGB 0/0/0, distinctColors 1): no visible content/title claim. After
+first present `GFX_TASK seq=2..8` logged (cap 8), 10 `ImportTexture`
+warnings, `PUMP idle=2`/`idle=3`, last stdout
+`SSSV_NATIVE_PUMP idle=3 return`; no 10 s PROGRESS/RESULT/APP_EXIT. The
+first program is a valid draw and returned present; residual stall after
+first presented frames is not localized.
+
+**Cleanup/log recovery.** Immediate capture 404 both logs; verified
+non-restarting `close-app` (`recovery-20261215-101317-n64z`) succeeded
+(verified HOME 156,268 B `61CF1626...44981`, state=closed,
+inputCleared=true, uptime 70,436 s); locked post-close read recovered
+`native-diag.log` 3,991 B `E219EE23...D4E3` (67 records, ends
+`FIRST_GRAPHICS_PRESENT`) and `native-boot.log` 2,669 B
+`688A9D78...4828` (42 records, ends `MAIN_ENTER`); non-restarting
+`netloader --restore` (`recovery-20261215-101347-qbsa`) verified HOME,
+tapped A, `state=netloader-ready`, canTransfer=true,
+restartAuthorized=false, inputCleared=true, uptime 70,466 s; final uptime
+70,475 s, lock absent/port 28771 free/nxlink gone; no restart; isolated cwd
+kept saves untouched (R48 open).
+
+**Production isolation fix.** Baseline binary audit confirmed 52 local
+COMDAT `D5Ev` signatures unprefixed in drawtrace/prodcheck, 39 collisions
+with 485 linked libEGL members (20 members; archive 42/52 in 22), old UAM
+DominatorTree vtable slots +0x10/+0x18 = 0 and `delete domTree` null virtual
+deleting-destructor call; diagnostic-OFF `prodcheck` proved production
+skipped staging because `SSSVNX_STAGE_LUS` defaulted OFF. Split patches into
+mandatory `lus-native-uam-isolation.patch` (union of nm defined externals
+incl lowercase GNU unique `u/v/w` and `n` plus readelf
+`--section-groups` private signatures, public `_ZN3uam` preserved) and
+diagnostic-only `lus-native-shader-trace.patch`; `stage_lus.py` profiles,
+separate default stage dirs `lus-staged-prod`/`lus-staged-diag`, new
+`audit_uam_isolation.py` POST_BUILD real-object gate. Tests 15 OK (audit
+fails drawtrace/prodcheck baselines, passes shadertrace), full Python 36 OK,
+HIL 71 OK, self-check 31/31, native C++ 19 suites 1,520/0 + rom_identity
+11/0. Fresh production `out/native/build-m04a-uamiso-prod` (NRO `2BB30D...8955`,
+ELF `9AB9F5...3103`, no trace markers, UAM audit PASS vtable slots
+0x6b6820/0x6b6840, link 14,577,491, artifact PASS relr 804/30,893, `nm -u`
+0) and diagnostic `out/native/build-m04a-uamiso-diag` (NRO `8D8EB5...7D88`,
+ELF `772124...E50B`, trace 42 markers, UAM audit PASS vtable slots
+0x6b9c60/0x6b9c80, link 14,605,873, artifact PASS relr 805/30,978,
+`nm -u` 0) built/audited; frozen candidate and legacy Recompile/RT64
+untouched; console verified netloader-ready.
+
+**Next action (one).** Non-restarting readiness then one bounded run of the
+fresh production isolation-only artifact
+`out/native/build-m04a-uamiso-prod/sssvnx-native.nro` (`2BB30D...8955`) from
+isolated `/switch/sssvnx-hil/` with `--seconds=60 --stall-seconds=30`,
+timeout 90 s, `--no-restore`; prediction: reaches `FIRST_GRAPHICS_PRESENT`
+without trace markers and clarifies whether the residual post-present
+timeout is independent of tracing; falsified by stalling/crashing before
+first present or exiting cleanly. Never restart; preserve logs and use
+verified non-restarting close-app if hung.

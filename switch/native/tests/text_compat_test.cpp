@@ -422,7 +422,7 @@ int main() {
     /* R47 destination-capacity cases: 200 offsets / 0x1780 (6016) words
        with canaries immediately outside both destinations. */
     {
-        static uint16_t off_storage[202];
+        static uint16_t off_storage[352];
         static int16_t data_storage[6018];
         uint16_t* off = &off_storage[1];
         int16_t* data = &data_storage[1];

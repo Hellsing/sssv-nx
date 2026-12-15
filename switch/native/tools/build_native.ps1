@@ -96,9 +96,23 @@ if ($ProbeTools) {
 $buildPath = if ([System.IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $repo $BuildDir }
 $buildPath = [System.IO.Path]::GetFullPath($buildPath)
 $allowedRoot = [System.IO.Path]::GetFullPath((Join-Path $repo 'out'))
-if (-not $buildPath.StartsWith($allowedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+$allowedPrefix = $allowedRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+if (-not $buildPath.StartsWith($allowedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "BuildDir must be inside $allowedRoot (got: $buildPath); refusing to create or delete outside the project out/ tree"
 }
+function Resolve-StageDir {
+    param([string]$Value, [string]$Label)
+    if (-not $Value) { return '' }
+    $candidate = if ([System.IO.Path]::IsPathRooted($Value)) { $Value } else { Join-Path $repo $Value }
+    $full = [System.IO.Path]::GetFullPath($candidate)
+    if (-not $full.StartsWith($allowedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "$Label must be a child directory of $allowedRoot (got: $full); refusing destructive staging outside the project out/ tree"
+    }
+    return $full
+}
+$gameStagePath = Resolve-StageDir $GameStageDir '-GameStageDir'
+$lusStagePath = Resolve-StageDir $LusStageDir '-LusStageDir'
+$imguiStagePath = Resolve-StageDir $ImGuiStageDir '-ImGuiStageDir'
 if ($Fresh -and (Test-Path $buildPath)) {
     Write-Host "removing build directory $buildPath"
     Remove-Item -Recurse -Force $buildPath
@@ -138,9 +152,9 @@ if ($Overlay2Linked -and -not $LinkGame) {
 # Cross-builds must isolate all three staging trees before the first configure:
 # stage_game_sources.py removes/recreates its stage and the other stagers are
 # shared by default, so a fresh build directory alone is not isolation.
-if ($GameStageDir) { $configureArgs += "-DSSSVNX_GAME_STAGE_DIR=$GameStageDir" }
-if ($LusStageDir) { $configureArgs += "-DSSSVNX_LUS_STAGE_DIR=$LusStageDir" }
-if ($ImGuiStageDir) { $configureArgs += "-DSSSVNX_IMGUI_STAGE_DIR=$ImGuiStageDir" }
+if ($gameStagePath) { $configureArgs += "-DSSSVNX_GAME_STAGE_DIR=$($gameStagePath.Replace('\', '/'))" }
+if ($lusStagePath) { $configureArgs += "-DSSSVNX_LUS_STAGE_DIR=$($lusStagePath.Replace('\', '/'))" }
+if ($imguiStagePath) { $configureArgs += "-DSSSVNX_IMGUI_STAGE_DIR=$($imguiStagePath.Replace('\', '/'))" }
 $configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=$($(if ($EarlyBootDiagnostic) { 'ON' } else { 'OFF' }))"
 if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {

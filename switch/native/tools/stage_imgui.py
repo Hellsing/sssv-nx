@@ -45,6 +45,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 PATCH_REL = "cmake/dependencies/patches/imgui-fixes-and-config.patch"
 PATCH_SHA256 = "dbfc9d146c849a594c444bc4244f23dd631806bcc2ab79762aa8631e7458bfa8"
@@ -231,6 +232,12 @@ def main(argv: list[str]) -> int:
     git_exe = os.path.abspath(args.git)
     lus_src = os.path.abspath(args.lus)
     stage = os.path.abspath(args.stage)
+    out_root = (Path(__file__).resolve().parents[3] / "out").resolve()
+    stage_resolved = Path(stage).resolve()
+    if stage_resolved == out_root or not stage_resolved.is_relative_to(out_root):
+        die(f"stage directory must be a child of {out_root} (got {stage_resolved}); "
+            "refusing destructive staging outside out/")
+    stage = str(stage_resolved)
     imgui = os.path.join(stage, "imgui-src")
     patch_path = os.path.join(stage, "patch", "imgui-fixes-and-config.patch")
     manifest_path = os.path.join(stage, "manifest.json")

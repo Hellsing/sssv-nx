@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import sys
+from pathlib import Path
 
 ADDRESS_MACROS = {
     # name: zero-based index of the address argument
@@ -557,6 +558,13 @@ def main():
     ensure(diff.returncode == 0, "pinned checkout has tracked modifications")
 
     stage = os.path.abspath(args.stage)
+    out_root = Path(__file__).resolve().parents[3] / "out"
+    out_root = out_root.resolve()
+    stage_resolved = Path(stage).resolve()
+    ensure(stage_resolved != out_root and stage_resolved.is_relative_to(out_root),
+           "stage directory must be a child of %s (got %s); refusing destructive staging outside out/" %
+           (out_root, stage_resolved))
+    stage = str(stage_resolved)
     if os.path.isdir(stage):
         shutil.rmtree(stage)
     os.makedirs(os.path.join(stage, "include"), exist_ok=True)

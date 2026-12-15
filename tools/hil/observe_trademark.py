@@ -48,11 +48,7 @@ def eligible(text, run_id):
     if len(ids) != 1 or ids[0][1] != "RUN_ID=" + run_id:
         return False
     tail = lines[ids[0][0] + 1:]
-    stop = ("SSSV_NATIVE_OVERLAY load=0", "SSSV_NATIVE_GFX_REPORT",
-            "SSSV_NATIVE_GFX_TRANSLATE_FAIL", "SSSV_NATIVE_GAME failure",
-            "SSSV_NATIVE_VERDICT", "SSSV_NATIVE_RESULT", "RESULT:", "APP_EXIT=",
-            "SSSV_NATIVE_APP_EXIT")
-    if any(s.startswith(stop) for s in tail):
+    if any(s.startswith(STOP_PREFIXES) for s in tail):
         return False
     last = next((s for s in reversed(tail)
                  if s.startswith("SSSV_NATIVE_GFX_SPRITE_PRESENTED ")), "")
@@ -180,10 +176,14 @@ class TrademarkObserver:
         }
 
     def _write_record(self) -> None:
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        path = self.run_dir / "observer.json"
-        path.write_text(json.dumps(self.record, indent=2, sort_keys=True),
-                        encoding="utf-8")
+        try:
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            path = self.run_dir / "observer.json"
+            path.write_text(json.dumps(self.record, indent=2, sort_keys=True),
+                            encoding="utf-8")
+        except OSError as exc:
+            # Observer bookkeeping must never abort the runner's cleanup path.
+            self.record["recordWriteError"] = f"{type(exc).__name__}: {exc}"
 
     def _fresh_text(self, fallback: str) -> str:
         try:

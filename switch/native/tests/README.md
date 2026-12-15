@@ -39,14 +39,68 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   switch/native/tests/f3dex_accept_test.cpp ^
   /Fe:$out\f3dex_accept_test.exe /Fo:$out\\"
 
-REM Sprite2D producer proof. The C fixture compiles the staged 2.0I GBI macros;
-REM the translator and the real acceptance table are the production sources.
+REM Sprite2D producer proof plus actual staged main_10DC0.c sprite callers,
+REM production compat header, real token registry and real snapshot helper.
+REM The five host objects below use test-only host shims where MSVC needs them
+REM (bitfield layout, include_next and the host switch.h); target builds compile
+REM the production headers unchanged. The C fixture compiles the staged 2.0I GBI macros; the
+REM translator and the real acceptance table are the production sources.
+cmd /c "`"$vcvars`" >nul && cl /nologo /c /Gy /std:c17 /D_CRT_FUNCTIONS_REQUIRED=0 ^
+  /D__SWITCH__ /D_LANGUAGE_C /D_FINALROM /DF3DEX_GBI /DWIN32 /DSSSV ^
+  /DVERSION_US /DNON_MATCHING /DAVOID_UB ^
+  /I out\native\staged\sssv\include\2.0I ^
+  /I out\native\staged\sssv\include\2.0I\PR ^
+  /I switch\native\compat /I out\native\staged\sssv\include ^
+  /I ..\sssv-native\sssv\src.us /I ..\sssv-native\sssv\src.us\core ^
+  /I ..\sssv-native\sssv\src.us\libultra\audio ^
+  /FI `"%CD%\switch\native\compat\PR\ultratypes.h`" ^
+  /FI `"%CD%\switch\native\tests\host_msvc_compat.h`" ^
+  /FI `"%CD%\switch\native\compat\sssvnx_gbi_compat.h`" ^
+  /Fo:$out\main_10DC0_host.obj out\native\staged\sssv\src.us\main_10DC0.c"
+
+cmd /c "`"$vcvars`" >nul && cl /nologo /c /Gy /std:c17 /D_CRT_FUNCTIONS_REQUIRED=0 ^
+  /D__SWITCH__ /D_LANGUAGE_C /D_FINALROM /DF3DEX_GBI /DWIN32 /DSSSV ^
+  /DVERSION_US /DNON_MATCHING /DAVOID_UB ^
+  /Dsssvnx_sprite_stage=sssvnx_sprite_stage_impl ^
+  /I out\native\staged\sssv\include\2.0I ^
+  /I out\native\staged\sssv\include\2.0I\PR ^
+  /I switch\native\compat /I out\native\staged\sssv\include ^
+  /I switch\native\src ^
+  /FI `"%CD%\switch\native\compat\PR\ultratypes.h`" ^
+  /FI `"%CD%\switch\native\tests\host_msvc_compat.h`" ^
+  /Fo:$out\gu_compat_host.obj switch\native\src\gu_compat.c"
+
+cmd /c "`"$vcvars`" >nul && cl /nologo /c /Gy /std:c17 /D_CRT_FUNCTIONS_REQUIRED=0 ^
+  /D__SWITCH__ /D_LANGUAGE_C /D_FINALROM /DF3DEX_GBI /DWIN32 /DSSSV ^
+  /DVERSION_US /DNON_MATCHING /DAVOID_UB ^
+  /I out\native\staged\sssv\include\2.0I ^
+  /I out\native\staged\sssv\include\2.0I\PR ^
+  /I switch\native\compat /I out\native\staged\sssv\include ^
+  /I ..\sssv-native\sssv\src.us /I ..\sssv-native\sssv\src.us\core ^
+  /I ..\sssv-native\sssv\src.us\libultra\audio ^
+  /FI `"%CD%\switch\native\compat\PR\ultratypes.h`" ^
+  /FI `"%CD%\switch\native\tests\host_msvc_compat.h`" ^
+  /FI `"%CD%\switch\native\compat\sssvnx_gbi_compat.h`" ^
+  /Fo:$out\sprite2d_display_list_host.obj switch\native\tests\sprite2d_display_list_host.c"
+
+cmd /c "`"$vcvars`" >nul && cl /nologo /c /Gy /std:c17 ^
+  /I switch\native\tests\fake_switch /I switch\native\compat /I switch\native\src ^
+  /Fo:$out\gfx_token_host.obj switch\native\src\gfx_token.c"
+
+cmd /c "`"$vcvars`" >nul && cl /nologo /c /Gy /std:c17 /I switch\native\src ^
+  /Fo:$out\run_state_host.obj switch\native\src\run_state.c"
+
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   /I switch/native/src /I out\native\staged\sssv\include ^
   /I ..\sssv-native\libultraship-nx\include ^
   switch/native/src/gfx_translate.cpp ^
   switch/native/tests/sprite2d_producer.c ^
   switch/native/tests/sprite2d_path_test.cpp ^
+  out\native\tests\main_10DC0_host.obj ^
+  out\native\tests\gu_compat_host.obj ^
+  out\native\tests\sprite2d_display_list_host.obj ^
+  out\native\tests\gfx_token_host.obj ^
+  out\native\tests\run_state_host.obj ^
   /Fe:$out\sprite2d_path_test.exe /Fo:$out\\"
 
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
@@ -157,7 +211,7 @@ Expected results (2026-12-14 session 11 early-boot diagnostic pass):
 
 ```
 RESULT: PASS checks=68  failures=0     # gfx_translate_test
-RESULT: PASS checks=200 failures=0     # sprite2d_path_test
+RESULT: PASS checks=220 failures=0     # sprite2d_path_test (session 20 adds the actual staged caller + registry/snapshot proof)
 RESULT: PASS checks=38  failures=0     # sched_core_test
 RESULT: PASS checks=35  failures=0     # run_verdict_test
 RESULT: PASS checks=32  failures=0     # dma_contract_test
@@ -266,6 +320,7 @@ against the staged 2.0I macros; the translator is the production
 | 19 | The pinned `ImportTextureRgba16` byte order (high byte first) is mirrored with known colours and alpha |
 | 20 | A `draw_chunked_image` 64x64 list still translates every chunk rectangle as a three-packet unit |
 | 21 | Primitive depth, depth source, render mode, filter, prim/env colour and the scissor around the expansion are preserved |
+| 22 | The actual staged `main_10DC0.c` `draw_sprite`/`draw_sprite_with_prim_depth` callers (production compat header) pass the live 64-bit descriptor to `sssvnx_sprite_stage` (guarded identity spy, no token dereference), advance one packet per BASE/draw stage and increment `usedSprites` once per draw; the real registry resolves w1 to a distinct snapshot that preserves the image pointer/fields after the live descriptor is overwritten, and the isolated 320x240 RGBA16 sprite still tiles in 38 scissored bands |
 
 `sched_core_test` is the N06 oracle:
 

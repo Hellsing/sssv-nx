@@ -18,7 +18,9 @@ s32 sssvnx_test_display_list_used_sprites(void) {
 }
 
 uSprite* sssvnx_test_display_list_sprite(int index) {
-    if (index < 0 || index >= 140) {
+    const int count = (int)(sizeof(g_test_display_list.sprites) /
+                            sizeof(g_test_display_list.sprites[0]));
+    if (index < 0 || index >= count) {
         return NULL;
     }
     return &g_test_display_list.sprites[index];

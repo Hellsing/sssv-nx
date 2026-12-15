@@ -264,13 +264,62 @@ def replace_once(text, old, new, label):
 def replace_once_in_function(text, signature, old, new, label):
     ensure(text.count(signature) == 1, "function signature not unique: " + label)
     start = text.index(signature)
-    end = text.find("\n}\n", start)
-    ensure(end != -1, "function body end not found: " + label)
-    body = text[start:end + 3]
+    brace = text.find("{", start)
+    ensure(brace != -1, "function body opening not found: " + label)
+    depth = 0
+    end = None
+    state = "code"
+    i = brace
+    while i < len(text):
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if state == "code":
+            if ch == "/" and nxt == "/":
+                state = "line"
+                i += 2
+                continue
+            if ch == "/" and nxt == "*":
+                state = "block"
+                i += 2
+                continue
+            if ch == '"':
+                state = "string"
+            elif ch == "'":
+                state = "char"
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        elif state == "line":
+            if ch == "\n":
+                state = "code"
+        elif state == "block":
+            if ch == "*" and nxt == "/":
+                state = "code"
+                i += 2
+                continue
+        elif state == "string":
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                state = "code"
+        elif state == "char":
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "'":
+                state = "code"
+        i += 1
+    ensure(end is not None, "function body end not found: " + label)
+    body = text[start:end]
     count = body.count(old)
     ensure(count == 1, "expected one exact match in %s, found %d: %s" % (signature, count, label))
     body = body.replace(old, new, 1)
-    return text[:start] + body + text[end + 3:]
+    return text[:start] + body + text[end:]
 
 
 def copy_tree(src, dst):
@@ -911,8 +960,10 @@ def main():
     main_10dc0_path = os.path.join(code_dir, "main_10DC0.c")
     with open(main_10dc0_path, encoding="utf-8", errors="replace") as handle:
         main_10dc0 = handle.read()
-    ensure("OS_K0_TO_PHYSICAL(&gDisplayListContext->sprites[" not in main_10dc0,
-           "main_10DC0.c still wraps a Sprite2D BASE descriptor in OS_K0_TO_PHYSICAL")
+    ensure("OS_K0_TO_PHYSICAL" not in main_10dc0,
+           "main_10DC0.c still contains OS_K0_TO_PHYSICAL after staging")
+    ensure(main_10dc0.count("gSPSprite2DBase(") == 2,
+           "main_10DC0.c must contain exactly two gSPSprite2DBase calls")
 
     # core/dma.c receives a completion into a four-byte s32. On the N64 the
     # message word is 32 bits so that is exact; on AArch64 an OSMesg is 8

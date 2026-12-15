@@ -122,7 +122,8 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
         self.assertIn("g_diagOverlay2Armed.exchange(0)", self.submit)
         self.assertIn("g_diagOverlay2SubmitSeq.store", self.submit)
         for flag in ("DequeuedSeq", "DrawSeq", "PresentSeq"):
-            self.assertIn("g_diagOverlay2" + flag, self.submit)
+            self.assertTrue("g_diagOverlay2" + flag in self.submit,
+                            "missing sequence tracker g_diagOverlay2" + flag)
         self.assertNotIn("g_diagOverlay2DequeuedLogged", self.submit)
         self.assertNotIn("g_diagOverlay2DrawLogged", self.submit)
         self.assertNotIn("g_diagOverlay2PresentLogged", self.submit)

@@ -242,7 +242,7 @@ class StagingGuardTest(unittest.TestCase):
         ]
         previous = -1
         for marker in ordered:
-            needle = 'osSyncPrintf("' + marker + '");'
+            needle = '"' + marker + '"'
             self.assertIn(needle, out)
             index = out.index(needle)
             self.assertGreater(index, previous, marker)

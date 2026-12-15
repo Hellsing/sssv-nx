@@ -189,16 +189,16 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
         lines = self.compat.splitlines()
         # A weak declaration keeps diagnostic LINK_GAME=OFF platform builds
         # linkable; the wrapper null-checks it before every call.
-        self.assertIn("void sssv_native_gfx_diag_overlay2_scheduler_done(void) "
+        self.assertIn("void sssv_native_gfx_diag_overlay2_scheduler_done(int posted) "
                       "__attribute__((weak));", self.header)
         self.assertIn("sssv_native_gfx_diag_overlay2_scheduler_done != NULL",
                       self.compat)
-        self.assertIn("sssv_native_gfx_diag_overlay2_scheduler_done(0);",
+        self.assertIn("sssv_native_gfx_diag_overlay2_scheduler_done(posted);",
                       self.compat)
         self.assertEqual(
-            self.compat.count("sssv_native_gfx_diag_overlay2_scheduler_done(0);"), 2)
+            self.compat.count("diag_overlay2_scheduler_done(0);"), 2)
         self.assertEqual(
-            self.compat.count("sssv_native_gfx_diag_overlay2_scheduler_done(1);"), 1)
+            self.compat.count("diag_overlay2_scheduler_done(1);"), 1)
         for index, line in enumerate(lines):
             if ("sssv_native_gfx_diag_overlay2_scheduler_done" in line or
                     "diag_overlay2_scheduler_done(" in line):
@@ -215,7 +215,10 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
         cleared = [i for i, line in enumerate(lines)
                    if "diag_overlay2_scheduler_done(0);" in line]
         self.assertEqual(len(cleared), 2)
-        self.assertTrue(all(i > send for i in cleared))
+        missing = next(i for i, line in enumerate(lines)
+                       if "completion_queue == NULL || completion_message == NULL" in line)
+        self.assertTrue(all(i > missing for i in cleared))
+        self.assertGreater(cleared[-1], send)
         # Pending sequence is stored only for a successful worker job and is
         # consumed exactly once.
         self.assertIn("if (job_rc == 0) {", self.submit)

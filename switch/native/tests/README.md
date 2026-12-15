@@ -242,10 +242,11 @@ Python: `test_lus_stage.py` + `test_uam_isolation.py` -> Ran 15 tests ... OK
 (session 19). `test_pos_staging.py` (6 tests, session 26) +
 `test_mtx_staging.py` (6 tests, session 27) -> 12 tests OK. Full
 `python -m unittest discover -s switch\native\tests -p "test_*.py"`:
-**117 tests OK** (session 27). HIL offline: **80 tests OK**;
-`switch_hil.py self-check`: **31/31**. Nineteen native host suites total
-**1,664 checks, 0 failures** (session 26 was 1,559; session 27 replaced
-`gfx_translate_test`'s 68 with 173 checks).
+**124 tests OK** (session 28; adds 7 `test_overlay2_gfx_diag_contract.py`
+tests and expanded overlay-2 reload staging guards). HIL offline:
+**80 tests OK**; `switch_hil.py self-check`: **31/31**. Nineteen native host
+suites total **1,664 checks, 0 failures** (session 26 was 1,559; session 27
+replaced `gfx_translate_test`'s 68 with 173 checks).
 
 Session 18 added the staged libultraship shader-trace checks; session 19
 splits the contract into the mandatory `lus-native-uam-isolation.patch`
@@ -693,3 +694,45 @@ x64 `clang-cl` reproduced these; signed right shifts are implementation-defined
 `gfx_translate_test` compiled with clang-cl UBSan passes `checks=173
 failures=0` with no UBSan reports; the pinned producer UB is not fixed here
 (out of scope) and MSVC ASan does not diagnose it.
+
+## Session 28 overlay-2 reload and pipeline diagnostics
+
+```powershell
+python -m unittest switch\native\tests\test_overlay2_staging.py switch\native\tests\test_overlay2_gfx_diag_contract.py
+python switch\native\tests\test_dispatch_logging_gap.py
+```
+
+Session 28 added diagnostics-only overlay-2 instrumentation for the stalled
+level-frame transition, with RED/GREEN evidence under
+`out/native/evidence/session28/`. `transform_overlay2_frame_diag` now also
+brackets the exact pinned reload branch (`overlay2_6A6500.c:295-304`) with
+frame-ordinaled entry/return markers for `load_data_section`,
+`load_level_texture_data`, `load_water_texture`, state clearing, optional
+widescreen mode, reload completion and bounded frame exit (`reload != 0` or
+first four frames, including the terminal-background early return). Every
+injected marker is under `SSSVNX_NATIVE_DIAGNOSTIC`; drift in any anchor fails
+closed. `test_overlay2_staging.py` asserts marker order, exact call order,
+bounded terminal/end exits, per-line guard membership and six drift negative
+controls.
+
+`test_overlay2_gfx_diag_contract.py` (7 tests) pins the diagnostic graphics
+contract: the scheduler-done hook is a weak declaration in `gfx_bridge.h` with
+a null-checked wrapper in `libultra_compat.c` (so diagnostic `LINK_GAME=OFF`
+platform builds link, verified by a separate Session-28 offcheck build); a
+bounded budget (`kDiagOverlay2MaxTrackedTasks=8`, reset at callee entry and
+reload) marks tasks in `SssvNativeGfxJob.diag_overlay2_tracked`; each tracked
+task logs `TASK_ENTER`, `IDLE_WAIT_ENTER/RETURN`,
+`TRANSLATE_ENTER/RETURN`, `SUBMIT`, `DEQUEUED`, `RENDER_ENTER`, `DRAW`, all 12
+`STAGE` entry/return markers, `DRAW_RETURN`, `PRESENT`, `WORKER_RETURN` and
+`SCHED_DONE`. Main-thread markers are gated by the tracked job flag, worker
+markers by the task flag, and `SCHED_DONE` is consumed once and cleared on
+failed completion sends (posted-status argument). Production staging does not
+apply the transform, production still calls
+`Fast3dWindow::DrawAndRunGraphicsCommands` directly, and the production S27
+ELF contains none of the new marker strings. Expected focused result:
+**24 tests OK**; dispatch sequence `1,1,0,0` production/diagnostic PASS; full
+Python discovery **124 tests OK**; target `-fsyntax-only` (prod + diag) rc=0.
+New diagnostic candidate (NOT DEPLOYED): `out/native/build-m04a-ov2-diags28`
+(`m04a-ov2-diag-20261215-s28`, `LINK_GAME=ON`, `OVERLAY2_LINKED=ON`,
+`DIAGNOSTIC=ON`, `EARLY_BOOT_DIAGNOSTIC=OFF`); see
+`out/native/evidence/session28/final-evidence.txt`.

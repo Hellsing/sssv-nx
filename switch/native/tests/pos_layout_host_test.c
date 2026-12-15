@@ -271,6 +271,15 @@ int main(void) {
         CHECK(o->collisionGridNodes[0].animal == (Animal *)o,
               "fractional x keeps grid node linkage");
 
+        /* Writing only h must preserve the low fractional half of w. */
+        o->position.xPos.w = (s32)0xFFFB5678;
+        CHECK(o->position.xPos.h == -5 &&
+                  (u32)o->position.xPos.w == 0xFFFB5678u,
+              "negative word reads high half and keeps fraction");
+        o->position.xPos.h = -2;
+        CHECK((u32)o->position.xPos.w == 0xFFFE5678u,
+              "h write preserves low fraction 0x5678");
+
         /* Move to cell 4 (x=4096,z=0) and verify the real grid update removes
            the old cell membership and links the new cells [4,3]. */
         o->position.xPos.w = (s32)(4096 << 16);
@@ -367,6 +376,23 @@ int main(void) {
         CHECK((u32)o->newPosition.xPos.w == 0x00060000u &&
                   o->newPosition.xPos.h == 6,
               "real position/velocity addition carries into high half");
+
+        /* Negative fractional velocity borrow through real entity fields. */
+        o->position.xPos.w = (s32)0x00050000;
+        o->xVelocity.w = (s32)0xFFFF0001;
+        o->newPosition.xPos.w = o->position.xPos.w + o->xVelocity.w;
+        CHECK((u32)o->newPosition.xPos.w == 0x00040001u &&
+                  o->newPosition.xPos.h == 4,
+              "negative fractional velocity borrow yields h=4");
+
+        /* Pointer use of the velocity word lvalue remains valid. */
+        {
+            s32 *xVelPtr = &o->xVelocity.w;
+            *xVelPtr = (s32)0x00028000;
+            CHECK((u32)o->xVelocity.w == 0x00028000u &&
+                      o->xVelocity.h == 2,
+                  "pointer write to velocity word updates high half");
+        }
     }
 
     {

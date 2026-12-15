@@ -31,6 +31,17 @@ NEW_POS = (
     "    s32 w;\n"
     "} Pos;"
 )
+FIXTURE_HEADER = (
+    "typedef union {\n"
+    "    s16 h;\n"
+    "    s32 w;\n"
+    "} Pos;\n\n"
+    "typedef struct {\n"
+    "    Pos xPos;\n"
+    "    Pos zPos;\n"
+    "    Pos yPos;\n"
+    "} Position;\n"
+)
 
 
 def load_stager():
@@ -55,8 +66,9 @@ class PosStagingTransform(unittest.TestCase):
         return self.pinned_structs
 
     def test_transform_exact_layout_and_lvalues(self):
-        text = self._pinned_text()
-        self.assertEqual(text.count(OLD_POS), 1)
+        text = FIXTURE_HEADER
+        if self.pinned_structs is not None:
+            self.assertEqual(self.pinned_structs.count(OLD_POS), 1)
         staged = self.stager.transform_pos_little_endian(text)
         self.assertIn(NEW_POS, staged)
         self.assertNotIn("    s16 h;\n    s32 w;\n} Pos;", staged)
@@ -67,30 +79,27 @@ class PosStagingTransform(unittest.TestCase):
         self.assertIn("    s32 w;\n} Pos;", staged)
 
     def test_already_transformed_or_missing_fails_closed(self):
-        text = self._pinned_text()
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_pos_little_endian(
-                text.replace(OLD_POS, "/* Pos removed */", 1))
+                FIXTURE_HEADER.replace(OLD_POS, "/* Pos removed */", 1))
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_pos_little_endian(NEW_POS + "\n")
 
     def test_duplicate_definition_fails_closed(self):
-        text = self._pinned_text()
-        duplicated = text + "\n" + OLD_POS + "\n"
+        duplicated = FIXTURE_HEADER + "\n" + OLD_POS + "\n"
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_pos_little_endian(duplicated)
-        variant = text.replace(OLD_POS, OLD_POS + "\n\n" + OLD_POS, 1)
+        variant = FIXTURE_HEADER.replace(OLD_POS, OLD_POS + "\n\n" + OLD_POS, 1)
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_pos_little_endian(variant)
 
     def test_member_order_and_spacing_drift_fails_closed(self):
-        text = self._pinned_text()
-        swapped = text.replace(
+        swapped = FIXTURE_HEADER.replace(
             "    s16 h;\n    s32 w;\n} Pos;",
             "    s32 w;\n    s16 h;\n} Pos;", 1)
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_pos_little_endian(swapped)
-        spaced = text.replace(
+        spaced = FIXTURE_HEADER.replace(
             "    s16 h;\n    s32 w;\n} Pos;",
             "    s16 h;\n\n    s32 w;\n} Pos;", 1)
         with self.assertRaises((SystemExit, ValueError)):

@@ -248,7 +248,7 @@ def compile_and_run(root: Path, work: Path, variant: str, stage: Path,
     lines.append("exit /b 0")
     batch = obj_dir / "build.bat"
     batch.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
-    proc = subprocess.run(["cmd", "/c", str(batch)], cwd=str(REPO),
+    proc = subprocess.run(["cmd", "/c", str(batch)], cwd=str(obj_dir),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:

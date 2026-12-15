@@ -13,108 +13,152 @@ ADR 0004 / D-73), **HIL `OPERATIONAL`** (bounded hardware runs authorized,
 HIL §5.1; **D-79 console restart prohibited without fresh explicit owner
 instruction**).
 
-M04A status: N01/N02/N03 host-complete, **N04 overlay-2 data/link closure
-DONE on the host 2026-12-15 (session 23)**: all 112 residual data names are
-generated from pinned asm/YAML/ld/ROM, the ON link reaches zero unresolved
-references, and the first ON ELF/NRO is built and audited (not deployed;
-runtime overlay-2/levels not hardware-tested). N05 Sprite2D host proof 200/200
-and title-sprite presentation hardware-validated; N06 host oracle; N07
-deferred by owner; N08 visible/pixel evidence for the trademark captured
-in-window but named human panel evidence NOT OBSERVED, and the new ON artifact
-has not yet run on hardware. Open risks: R47, R48, R49, R50 (N08 open).
+M04A status: N01/N02/N03 host-complete; **N04 overlay-2 data/link closure
+DONE on the host 2026-12-15 (session 23)**. Session 24 (host-only) proved a
+concrete out-of-bounds write in the first Overlay-2 load path of the session-23
+ON artifact (`gWaterTextureBuffer[2000]` receiving the 0x2200-byte `img_water`
+DMA), so **hardware validation was withheld / NOT PERFORMED**. The proven
+first-load defect is fixed only in a separate production-fix build; a separate
+diagnostics-only build with corrected Overlay-2 markers was also built and
+audited. Neither build is deployed. N05 Sprite2D host proof 200/200 and
+title-sprite presentation hardware-validated; N06 host oracle; N07 deferred by
+owner; N08 visible/pixel evidence for the trademark captured in-window but
+named human panel evidence NOT OBSERVED and no Overlay-2 hardware run exists.
+Open risks: R47, R48, R49, R50 (N08 open).
 
-## Session 23 (2026-12-15, host-only; no console access/deployment/restart)
+## Session 24 (2026-12-15, host-only; hardware run withheld; no deployment/restart)
 
-Starting HEAD `7dd69f59a51e7c0cb7671bec360d0f42ef4f29cf` clean; compared equal
-to the requested baseline (no newer work). Pins re-verified clean:
-`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`,
-`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`,
-Shipwright `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`, pcport
-`7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; frozen NROs re-hashed unchanged
-(sprite-prod `3EEC125E...603C4`, shadertrace `7A500461...0C9D`, sprite-diag
-`B4507FF4...C4DE`, uamiso-prod `2BB30DB0...8955`, uamiso-diag `8D8EB5...7D88`).
-
-**Baseline.** Fresh isolated ON baseline reproduced exactly **112 unique / 453
-references** (`out/native/evidence/session23/on-baseline.log`, SHA
-`0B07D871...C9B8D`); effective `SSSVNX_NATIVE_OVERLAY2_LINKED=1` in
-`compile_commands.json` and `bl func_80294E50_6A6500` at
-`sssv_native_overlay_frame+0x40`.
-
-**Generator and staged fixes.** `gen_standalone_data.py` gained strict generic
-`parse_asm_region` (multi-label, checked ROM/VRAM offsets, directives, strings,
-alignment, fail-closed drift). New ON-only `gen_overlay2_data.py` validates
-pinned `sssv.us.yaml`/`sssv.us.ld`, every pinned asm region, the verified ROM
-and the current build's `rom_assets.json`; writes deterministic manifest +
-21 C units under the staged `src/` directory only. Batches: Gorilla 20, pose
-56, independent 32 (including the verified unreferenced `D_803A5590` table),
-particles 4; the independent group also carries the separate contiguous `D_803A5330_7B69E0` counter next to the 18-word `D_803A52E8_7B6998` table (no overlapping objects; staged `overlay2_707310.c` helper preserves the original N64 BE over-read of elements 18/19);
-total 112 names. `D_803A231C_7B39CC` is not a separate generated symbol: the
-staged `overlay2_6DCA10.c` reads `D_803A20C0_7B3770[25].unk4`; the overlapping
-D20C0/D2C00 particle views are preserved explicitly. Review hardening added
-complete struct offset/width/alignment asserts, alignment fail-closed checks,
-consistent group normalization/per-group CMake staged checks, and aborting
-host-only doubles. ON-only staged transforms also correct Gorilla/rabbit/scorpion pose
-declarations (`overlay2_7312E0.c`, `rabbit.c`, `scorpion.c`) and compile
-clean against `-Werror=incompatible-pointer-types` for the targeted hazards
-(staged rabbit retains only pre-existing unrelated lines 118/280). CMake runs
-the generator after `gen_rom_segments`, adds all generated sources and
-configure dependencies, and checks mandatory staged fixes; default ON output
-is all groups, with a build-only `--overlay2-groups` incremental gate.
-Evidence in `out/native/evidence/session23/`.
-
-**Exact incremental ON relinks** (work build `out/native/build-m04a-ov2-s23a`;
-logs recorded before the final review-hardening rebuild; removed/added sets
-are unchanged):
-`112/453 -> 92/307` (removed exactly 20 Gorilla names, added 0; log
-`F1F8185D...C66C52`) -> `36/115` (removed exactly 56 pose names, added 0; log
-`26F93C07...74CD`) -> `5/16` (removed exactly 31 independent names, added 0;
-log `A50DCC7B...7DB8`) -> **0 unresolved** (removed exactly 5 particle/alias
-names, added 0; `m04a-ov2-20261215-s23`). Target objects: 21 files, 112
-symbols, 0 aliases, 73 pads, `VERIFY_GENERATED_OBJECTS PASS checks=297`; final
-ELF separate contiguous symbols `D_803A5330 0xcbfb80` vs `D_803A52E8 0xcbfb38` (+0x48);
-`D_803A231C` absent.
-
-**First ON ELF/NRO.** Build exit 0: NRO
-`DA835166C03C9ED9696C222BC6668F2320A9580021A43C8D5A84CD01F606D73A`
-13,516,856 B; ELF `27FF177B11A6FC1A22325C504D52FB0F152000D09A4B716D0BB5E8ED07AC1035`
+Starting HEAD `3ecdd0f8f0ddc4e5d118021d1faaf62767a49803` clean. Pins verified
+clean: `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`,
+`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, Shipwright
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`, pcport
+`7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; session-23/frozen artifacts
+re-hashed unchanged. Frozen candidate `out/native/build-m04a-ov2-s23a`
+(build `m04a-ov2-20261215-s23`, NRO
+`DA835166C03C9ED9696C222BC6668F2320A9580021A43C8D5A84CD01F606D73A` 13,516,856 B;
+ELF `27FF177B11A6FC1A22325C504D52FB0F152000D09A4B716D0BB5E8ED07AC1035`
 33,787,984 B; map `4E171032F1948C1FE29D0474E2DF50D4718E7E042F4B493D46278962B72F1831`
-16,458,540 B; NACP `2E7FD5E0F88A100DD4693321802AB2EFF9003807EE331D5DAD5FB7C10B72C950`.
-Audits: `audit_link` PASS map bytes 16,268,811; UAM isolation PASS 13/0;
-`audit_artifact --profile full-native` PASS errors=0 `nro_bytes=13516856
-mapped=0x1162000 rela=638 relr_entries=984 relr_targets=32735`; `nm -u` 0.
-**NOT DEPLOYED on hardware.**
+16,458,540 B) still carries staged `variables.us.h` `gWaterTextureBuffer[2000]`,
+no staged `src.us/buffers/images.c`, zero `SSSVNX_NATIVE_DIAGNOSTIC` definitions
+and 12 `SSSVNX_NATIVE_OVERLAY2_LINKED` definitions.
 
-**Tests/audits and OFF.** New `test_overlay2_generated.py` 10 tests and 6
-staging transform tests; full Python discovery **95 OK** (59 targeted overlay2
-tests). New `overlay2_consumer_host_test` compiles generated pose/particle data
-with real staged `overlay2_6DCA10.c` and pinned `pose_interpolation.c`:
-**RESULT PASS checks=473 failures=0** (all 13 pose triples, steps
-0/1/16/17/30/31/32; particle record 25/124 and views; test-only doubles).
-Existing 19 native host suites **1,559/0**, Dan host harness **4,697/0**,
-offline HIL **80 OK**, self-check **31/31**. Fresh isolated OFF regression
-`out/native/build-m04a-ov2-off-reg-s23` (`m04a-off-reg-20261215-s23`) exit 0:
-NRO `3D5B46B645FA12771CF09BF4F3CB0AE606D48E9B3CE90AC32C22FC4202ADB1A1`
-12,341,304 B; ELF `020D7365A96655C87A94F248CDBCA679C5EA58501442279A917D5CFEDC230500`
-26,961,256 B; map `25491185F01D85F5857668B84B7B31546E1313DC9ACD20D2B4A45931219317E4`
-14,742,881 B; link PASS 14,578,148; UAM PASS 13/0; artifact full-native PASS
-errors=0 `nro_bytes=12341304 mapped=0xf79000 rela=74 relr=804/30,893`; `nm -u`
-0; OFF stage has no ON data/transforms/bin and no overlay2 define. N08/human
-acceptance/R47-R50 remain open; no push/release/renderer/dependency change.
+**Proven unsafe first-load write (candidate s23a).** Real staged
+`sssv/init.c` `load_water_texture()` computes
+`_img_waterSegmentRomEnd - _img_waterSegmentRomStart = 0x546BC0-0x5449C0 =
+0x2200` (8704 B) and copies it to `gWaterTextureBuffer`, declared `u8[2000]`
+(`0x7d0`). Overflow = `0x1a30` (6704) bytes. The ELF places
+`gWaterTextureBuffer` at `0xfbc570` size `0x7d0` immediately before
+`D_800BA760` (`TEXTURES_BASE_ADDRESS`) at `0xfbcd40` size `0x224c0`, so the DMA
+overwrites `D_800BA760[0..0x1a30)`. `D_800DD3F0`/`D_800DE390` are before
+`gWaterTextureBuffer` in the native link layout (GCC emitted `images.c` BSS in
+reverse source order) and are not touched by this write; N64 source order
+placed them after it (`0x7d0+0xfa0+0xa90=0x2200`). The old staged assert
+compared against `sizeof(WaterTexture)` (extern `u8[0x2200]`), and
+`dma_read`/`sssv_dma_transfer` checks only ROM bounds before `memcpy`. This is
+concrete OOB write/UB and wrong-object corruption; a causal link to the prior
+hardware hang is **not** proven (water reads stay contiguous and the menu path
+may overwrite `D_800BA760` soon after). TDD RED `29710cd` reproduces with
+canary (checks=7 failures=1, delta=2000, dma_bytes=8704) and MSVC ASan
+(`global-buffer-overflow WRITE of size 8704 0 bytes after global variable
+'gWaterTextureBuffer' defined in images.c size 2000`). TDD GREEN `7c896d1`
+stages `buffers/images.c` and `include/variables.us.h` with
+`gWaterTextureBuffer[0x2200]`, binds the staged `init.c` assert to
+`sizeof(gWaterTextureBuffer)`, adds CMake mandatory staged-source and staging
+drift guards; GREEN canary checks=7/0 (delta=8704) and ASan checks=6/0. UBSan
+NOT PERFORMED (MSVC ignores `/fsanitize=undefined`; no host clang/gcc).
+
+**Additional proven later-path defect (not fixed).** `load_level_data(DMA_INTRO=36)`
+`.dat` payloads are big-endian (BE); native LE reads of the first INTRO section
+(tag 12 `.dat`, 160 B) give `textureBank` BE 6 / LE low byte 0 and counts
+`.cmd` 4252 vs 39952, `.cob/.can` 7 vs 1792, `.rng/.paf` 1 vs 256, `.cam` 3 vs
+768, type15 1 vs 256. `load_level_texture_data(u8 bank=0, u8 level=0)` does
+`level--` -> 255 -> LUT index 510 past the 82-pointer table -> reads `0xc87030`
+and issues invalid DMA (`dev=0x01380138`, `bytes=0xF8C8F8C8`) -> giant memset.
+`copy_or_extract` claims swap but does raw `memcpy`/`UnpackRNC`; `svle` packs
+big-endian. This is a separate later path after the first init sequence, not
+claimed executed before the water overflow and not fixed in session 24.
+
+**Corrected overlay-2 marker semantics.** `overlay_dispatch.h` maps runtime ID
+1 to Overlay 1 and ID 0 to Overlay 2 (entry 2). `sssv_native_overlay_load(0)`
+emits `SSSV_NATIVE_OVERLAY load=0 state=linked entry=2`; optional staged
+`main_7770.c` emits `SSSV_NATIVE overlay=0 linked=native`. The session-23
+expectations `SSSV_NATIVE overlay=2 linked=native` and
+`OVERLAY_FRAME enter id=2` are **impossible** and are corrected in
+`PROGRESS.md`/milestone handoff. `libultra_compat.c` uses process-wide static
+one-shots `g_overlayFrameLoggedEnter`/`Return`; the first Overlay-1 menu frame
+consumes them, so later ID 0 calls emit no `enter id=0`/`return id=0`. Host
+regression `test_dispatch_logging_gap.py` calls the actual extracted dispatch
+for sequence `1,1,0,0`: `CALLS menu=2 game=2`, only id=1 enter/return in
+production; diagnostic build adds one-shot `SSSV_NATIVE_OVERLAY2 callee_return`
+once. Overlay-2 transition source evidence: `overlay1_6384F0.c` title timer
+`D_80299E08` sets `D_80152E90=0`, `gOverlayState=4`, `gAttractModeState=10`;
+`thread6.c` `phi_s1==3` sets `D_80152E98=1` and calls `load_overlay(0)`;
+`thread7` calls `sssv_native_overlay_frame(D_80152E90)`; staged
+`overlay2_6A6500.c:61` sees `D_80152E98==1` and calls
+`func_8038FD74_7A1424` -> lang33 text -> generate_stars ->
+load_ingame_objects -> load_water_texture -> load_intro (DMA_INTRO=36).
+Checked safe on that first sequence: lang33 compressed 11,664 <= scratch
+14,000, decompressed 38,088 <= `D_80235410[40400]`, language 2 offset 4984 /
+215 messages / 4002 s16 <= caps 350/7000; `generate_stars` writes 180/1024
+Star entries; `load_ingame_objects` 286,400 <= `gfxdlist[320000]`; no proven
+32-bit N64-token-as-pointer defect in the transition. Diagnostic-only commit
+`18cb847` adds guarded one-shot `callee_enter`/`init_return`/`callee_return`
+and sequence-correlated `OVERLAY2_GFX_SUBMIT/DEQUEUED/DRAW/PRESENT` markers;
+production preprocessor/markers are unchanged and confirmed absent from the
+production-fix ELF/NRO.
+
+**Session-24 builds (not deployed).**
+- Separate production-fix build `out/native/build-m04a-ov2-waterfix-s24`
+  (`m04a-ov2-waterfix-20261215-s24`, `SSSVNX_NATIVE_DIAGNOSTIC=OFF`,
+  `OVERLAY2_LINKED=ON`): NRO
+  `371B144A4D3EE21B3072CF4277E2356B21B33227337ACEBC0C3EB84220074353` 13,516,856 B;
+  ELF `7CD00B2E981CA6E818C61DE8EAEB4340ABCD40A7388DA682B43FBDCD92A7D1CF`
+  33,792,912 B; map
+  `A8F8EC2C22C728505F87FE35F7A82609C15370E4F349D1DEBA9AA5FE01AB2F84`
+  16,458,916 B; NACP `2E7FD5E0...C950`. ELF `gWaterTextureBuffer` size
+  `0x2200` at `0xfbc570`, `D_800BA760` at `0xfbe770`; zero
+  `SSSV_NATIVE_OVERLAY2`/`OVERLAY2_GFX_*` marker strings; `audit_link` PASS
+  bytes=16,269,187; UAM isolation PASS 13/0 (trace absent); `audit_artifact
+  --profile full-native` PASS errors=0 `nro_bytes=13516856 mapped=0x1164000
+  rela=638 relr_entries=984 relr_targets=32735`; `nm -u` 0.
+- Separate diagnostics-only build `out/native/build-m04a-ov2-diags24`
+  (`m04a-ov2-diag-20261215-s24`, `SSSVNX_NATIVE_DIAGNOSTIC=ON`,
+  `OVERLAY2_LINKED=ON`; first fresh attempt hit a transient devkitA64
+  `cc1plus` ICE on `ControlDeck.cpp`, incremental rebuild without source change
+  succeeded, both logs preserved): NRO
+  `3DED3FF833DF0BC8492C8C7EAF21C5FD94B0E8DFDCEAC383C6BB49CF19706B30` 13,525,048 B;
+  ELF `4A641D844A41452F91D72F974C9065558D9211D4E8528E55C83262A72D026998`
+  34,346,272 B; map
+  `6001BA715A80B3E8874D4EE4E7F7567D92834693596FA0F48169C2CD110FEC27`
+  16,469,232 B; NACP `A35F1E24...0242`. ELF `gWaterTextureBuffer` size
+  `0x2200` at `0xfbe590`, `D_800BA760` at `0xfc0790`; 7
+  `SSSV_NATIVE_OVERLAY2`/GFX marker strings present; `audit_link` PASS
+  bytes=16,279,459; UAM isolation PASS 13/0 (trace present); `audit_artifact`
+  PASS errors=0 `nro_bytes=13525048 mapped=0x1166000 rela=638 relr_entries=984
+  relr_targets=32735`; `nm -u` 0.
+
+**Tests/evidence.** Python discovery **97 OK**; `first_load_host_test` PASS
+canary 7/0 + ASan 6/0; `test_dispatch_logging_gap.py` PASS; existing 19 native
+suites **1,559/0**; `rom_identity_test` 11/0; `overlay2_consumer_host_test`
+473/0; Dan host harness 4,697/0; offline HIL **80 OK**; self-check **31/31**.
+Logs under `out/native/evidence/session24/`. Hardware run **NOT PERFORMED /
+WITHHELD** (no `ready`, no nxlink-run, no run ID, no console interaction or
+restart); evidence is host/offline only.
 
 ## Next action (one)
 
-After non-restarting readiness (`ready --no-reboot --timeout 180`; never
-restart under D-79; stop/report if safe readiness cannot be established and no
-console access is assumed), run exactly one bounded hardware validation of the
-new ON artifact `out/native/build-m04a-ov2-s23a/sssvnx-native.nro`
-(`DA835166...D73A`, build `m04a-ov2-20261215-s23`, unchanged) from isolated
-`/switch/sssvnx-hil/`, args `--seconds=60 --stall-seconds=30`, timeout 90 s,
-`--no-restore`, no input/ROM/save; expect overlay-2 linked/load/entry
-(`SSSV_NATIVE overlay=2 linked=native`, `OVERLAY_FRAME enter id=2`) and first
-graphics task/frame or the next exact blocker. Claim no overlay-2 gameplay or
-frame without hardware evidence; preserve delayed logs. If hardware is
-unavailable this session, keep the host evidence and record the hardware
-validation as NOT PERFORMED.
+Run one offline host reproduction of the next proven hazard — the Overlay-2
+`load_level_data` `.dat` big-endian decode — against the real staged consumer
+with canaries and MSVC ASan (no hardware, no deployment, no changes outside
+test/fix scope): drive the first INTRO `.dat` payload through
+`load_level_data_sections`/`load_level_texture_data` and predict the observed
+`textureBank=0`/`level -> 255`/LUT index 510 OOB read (`0xc87030` bytes) and
+invalid DMA (`dev=0x01380138`, `bytes=0xF8C8F8C8`) or an earlier fail-closed
+guard; falsified if the actual staged consumer bounds/validates bank/level and
+returns a safe failure without OOB read, LUT escape or invalid DMA. Do not
+deploy either session-24 build; hardware validation remains withheld until the
+proven unsafe accesses are closed and separately authorized. Never restart
+under D-79.
 
 ## Owner no-restart directive (binding)
 
@@ -123,8 +167,8 @@ explicit owner instruction for that restart (D-79). Unreadable/unknown
 screens are not authorization. Automatic readiness/recovery/restore paths
 fail closed; manual restart requires BOTH confirmation and explicit
 `owner_authorized`. The owner follow-up permits closing a hung foreground NRO
-via the verified non-restarting `close-app` path. Session 23 did not touch the
-console; no deployment or restart was performed.
+via the verified non-restarting `close-app` path. Session 24 did not touch the
+console; no deployment, hardware run, or restart was performed.
 
 ## Control-plane rules (binding)
 

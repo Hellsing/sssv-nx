@@ -578,3 +578,9 @@ Gorilla/pose/particle data with the real staged `overlay2_6DCA10.c` and pinned
 the consumer harness. Expected: `RESULT PASS checks=473 failures=0`. It covers
 all 13 pose triples at steps 0/1/16/17/30/31/32, the particle record 25/124 and
 overlapping view values, and `D_80151424`.
+
+REM Session 24 first-load water DMA host regression (real staged init.c/images.c, verified ROM slice; canary + ASan).
+python switch\native\tests\build_first_load_host_test.py
+
+REM Session 24 overlay-2 dispatch/logging gap regression (sequence 1,1,0,0; production vs diagnostic).
+python switch\native\tests\test_dispatch_logging_gap.py

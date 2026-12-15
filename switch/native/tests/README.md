@@ -207,10 +207,10 @@ host MSVC layout of `Gpopmtx`'s mixed bitfields differs from the target ABI, so
 the fixture compacts each macro slot's `w0/w1`; `abi_game_contract.c` asserts the
 target layout (`sizeof(Gfx) == 8`, `sizeof(uSprite) == 32`, field offsets).
 
-Expected results (2026-12-14 session 11 early-boot diagnostic pass):
+Expected results (session 27 current; earlier baselines below):
 
 ```
-RESULT: PASS checks=68  failures=0     # gfx_translate_test
+RESULT: PASS checks=173 failures=0     # gfx_translate_test (session 27: 68 -> 173)
 RESULT: PASS checks=220 failures=0     # sprite2d_path_test (session 20 adds the actual staged caller + registry/snapshot proof)
 RESULT: PASS checks=38  failures=0     # sched_core_test
 RESULT: PASS checks=35  failures=0     # run_verdict_test
@@ -227,11 +227,25 @@ RESULT: PASS checks=537 failures=0     # native_policy_test (session 14)
 RESULT: PASS checks=25  failures=0     # controller_bridge_test (session 15)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
-RESULT: PASS checks=61  failures=0     # text_compat_test (session 16)
+RESULT: PASS checks=80  failures=0     # text_compat_test (session 26 registry refresh)
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
-
-Python: test_lus_stage.py + test_uam_isolation.py -> Ran 15 tests ... OK (session 19)
+RESULT: PASS checks=295 failures=0     # mtx_layout_host_test canary and ASan (session 27)
+RESULT: PASS mode=canary checks=71 failures=0  # pos_layout_host_test (session 26)
+RESULT: PASS mode=asan   checks=71 failures=0  # pos_layout_host_test (session 26)
+RESULT: PASS mode=canary checks=7 failures=0   # first_load_host_test (session 24)
+RESULT: PASS mode=asan   checks=6 failures=0   # first_load_host_test (session 24)
+RESULT: PASS mode=canary checks=4 failures=0   # dma_reject_host_test (session 25)
+RESULT: PASS mode=asan   checks=19 failures=0  # dma_reject_host_test (session 25)
 ```
+
+Python: `test_lus_stage.py` + `test_uam_isolation.py` -> Ran 15 tests ... OK
+(session 19). `test_pos_staging.py` (6 tests, session 26) +
+`test_mtx_staging.py` (6 tests, session 27) -> 12 tests OK. Full
+`python -m unittest discover -s switch\native\tests -p "test_*.py"`:
+**117 tests OK** (session 27). HIL offline: **80 tests OK**;
+`switch_hil.py self-check`: **31/31**. Nineteen native host suites total
+**1,664 checks, 0 failures** (session 26 was 1,559; session 27 replaced
+`gfx_translate_test`'s 68 with 173 checks).
 
 Session 18 added the staged libultraship shader-trace checks; session 19
 splits the contract into the mandatory `lus-native-uam-isolation.patch`
@@ -259,7 +273,8 @@ mirror (`mouse_start`, `gui_start`, `interp_start`, `interp_run`, `gui_end`,
 `startup_diag_test` for the 59th checkpoint `FIRST_GRAPHICS_STAGE`. Session 17's
 nineteen native C++ host suites totaled **1,520 checks, 0 failures** at that
 time (session 11 baseline 850; session 12 892; session 14 1,429; session 15
-1,454; session 16 1,515; session 25 current 1,559 checks, 0 failures). A local host probe against the RNC-decompressed lang34 output (not
+1,454; session 16 1,515; session 25 1,559; session 27 current **1,664 checks, 0
+failures** after `gfx_translate_test` grew from 68 to 173 checks). A local host probe against the RNC-decompressed lang34 output (not
 committed) returned 20 messages with offset14=666/offset16=712 and
 data[offset]=352/339 ending EOM=30000.
 The ABI contract is not an MSVC test.
@@ -288,10 +303,11 @@ See `docs/m04a/native-source-route.md` §13 and
 | 11 | A child's segment rebind persists into the caller (RSP state semantics) |
 | 12 | The optional F3DEX header selects `ucode_f3dex`, includes the zero packet (a valid G_SPNOOP the pin advances past), and leaves the first real command intact |
 | 13 | A ROM-backed (big-endian) `E7 ... B8` list translates to exactly `E7 B8`; scalar words are swapped once |
-| 14 | A big-endian Vtx operand is copied into the arena and swapped; a host operand is passed unchanged |
-| 15 | A host list that references a big-endian operand still gets a correct host copy |
+| 14 | A big-endian Vtx operand is copied into the arena; only the six 16-bit fields (first 12 bytes) are byte-swapped and the final four independent RGBA or normal/alpha bytes are preserved; a host operand is passed unchanged |
+| 15 | A host list that references a big-endian vertex still gets a full correct 16-byte host copy with RGBA/normal tail preserved |
 | 16 | An unsupported opcode in a nested list fails at the child's source offset, not silently |
 | 17 | A Sprite2D switch expands into standard F3DEX/RDP commands; no raw 0x09/0xBE/0xBD is emitted |
+| 18 | Session 27: big-endian G_VTX multi-vertex lists (3 and maximum 32 vertices), signed coordinates/texture coordinates/flags, RGBA `11 22 33 44` and normal/alpha `80 7F 01 FE` tails, host-list and BE-list paths, native host-order pass-through, source immutability, arena alignment/bounds/guards, exact/undersized capacity failures, invalid counts (0/33/63 on both big-endian and host-order operands) and rich matrix/viewport conversion controls all hold |
 
 `sprite2d_path_test` is the overlay-1 sprite proof. The producer is C compiled
 against the staged 2.0I macros; the translator is the production
@@ -625,3 +641,55 @@ texture/object spans and worst `levelObjects` span `0x9990 <= 0x9C40`).
 `test_level_staging.py` checks the stage transforms, drift failures, CMake
 mandatory staged list, function signatures and staged manifest. Session 25
 Python discovery total: **105 tests OK**.
+
+## Session 26 Pos layout staging
+
+```powershell
+python switch\native\tests\build_pos_layout_host_test.py
+python -m unittest switch\native\tests\test_pos_staging.py -v
+```
+
+`build_pos_layout_host_test.py` stages a fresh pinned tree, compiles the real
+staged/pinned `spawn_animal`, `spawn_object`, collision-grid registration and
+grid-update bodies with the actual staged `include/structs.h`, and runs canary
+and MSVC ASan variants. Expected: `RESULT PASS mode=canary checks=71 failures=0`
+and `RESULT PASS mode=asan checks=71 failures=0`; both check the 65,536 signed
+read/write alias cases and the synthetic animal/object collision cells.
+`test_pos_staging.py` (6 tests) covers the exact-one-match
+`transform_pos_little_endian` transform, little-endian `Pos` ABI assertions in
+`abi_game_contract.c`, staging drift/negative controls and the full pinned-tree
+stage (`u16 fraction; s16 h;` with `w` at offset 0).
+
+## Session 27 FracIntHelper layout and G_VTX tail bytes
+
+```powershell
+python switch\native\tests\build_mtx_layout_host_test.py
+python -m unittest switch\native\tests\test_mtx_staging.py -v
+```
+
+`build_mtx_layout_host_test.py` stages a fresh pinned tree, extracts the real
+`func_80126388`, `func_80127994`, `build_ship_window_z_projection_matrix`,
+`build_ship_window_x_projection_matrix`, `guMtxF2L` and `guMtxL2F` bodies by
+exact signature, compiles them against the actual staged `include/structs.h`,
+extracts the pinned fixed-point decode loop from
+`Interpreter::GfxSpMatrix`, and links the production `gfx_translate.cpp`.
+Canary and MSVC ASan both expect `RESULT: PASS checks=295 failures=0`: layout
+size 8/alignment 4, offsets `w.unk0=0`, `w.unk4=4`, `h.unk2=0`, `h.unk0=2`,
+`h.unk6=4`, `h.unk4=6`; zero read/write mismatches across 65,536 alias cases;
+all 16 packed words and all 16 fixed-point interpreter-decoded values plus
+all 16 `guMtxL2F` values for the axis, joints, z-window, x-window and gu-control
+matrices; and native plus big-endian translator paths. `test_mtx_staging.py` (6 tests) covers the exact-one-match
+`transform_fracint_little_endian` transform, required field order
+`unk2,unk0,unk6,unk4`, preserved word offsets/size/alignment, ABI assertions in
+both game targets, missing/duplicate/already-transformed/mixed/order/spacing
+drift negative controls, and the full pinned-tree stage.
+
+Signed-shift verification is separate: the pinned `mtx.c` producer bodies
+contain pre-existing ISO C signed left-shift UB (`u16` promoted to `int`,
+e.g. `sp0.h.unk4 << 0x10` for `FTOFIX32(-1.0)` at `mtx.c:600` and `:621`;
+broader instances listed in session 27 evidence). UBSan via the installed
+x64 `clang-cl` reproduced these; signed right shifts are implementation-defined
+(arithmetic on target GCC/MSVC) and are not reported as UB. The production
+`gfx_translate_test` compiled with clang-cl UBSan passes `checks=173
+failures=0` with no UBSan reports; the pinned producer UB is not fixed here
+(out of scope) and MSVC ASan does not diagnose it.

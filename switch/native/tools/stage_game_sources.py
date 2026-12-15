@@ -336,6 +336,28 @@ def _replace_count(text, old, new, expected, label):
     return text.replace(old, new)
 
 
+def transform_images_buffers(text):
+    """Size gWaterTextureBuffer for the full 0x2200-byte img_water DMA."""
+    return _replace_count(
+        text,
+        "u8 gWaterTextureBuffer[2000]; // = 0x800DCC20; // water texture",
+        "u8 gWaterTextureBuffer[0x2200]; // = 0x800DCC20; // water texture (native: 0x2200-byte img_water DMA)",
+        1,
+        "water texture buffer capacity",
+    )
+
+
+def transform_variables_header(text):
+    """Keep the staged gWaterTextureBuffer declaration consistent with images.c."""
+    return _replace_count(
+        text,
+        "extern u8   gWaterTextureBuffer[2000];",
+        "extern u8   gWaterTextureBuffer[0x2200]; // native: 0x2200-byte img_water DMA",
+        1,
+        "water texture buffer declaration",
+    )
+
+
 TEXT_LEVEL_CALL = ("load_level_text_data(gEepromGlobal.language, "
                    "D_803F7DA8.currentLevel, D_803F3330, D_803F34C0);")
 TEXT_MENU32_CALL = ("load_level_text_data(gEepromGlobal.language, 32, "
@@ -733,6 +755,13 @@ def main():
 
     # --- include tree -------------------------------------------------------
     copy_tree(os.path.join(args.sssv, "include"), os.path.join(stage, "include"))
+
+    variables_path = os.path.join(stage, "include", "variables.us.h")
+    with open(variables_path, encoding="utf-8", errors="replace") as handle:
+        variables_header = handle.read()
+    variables_header = transform_variables_header(variables_header)
+    with open(variables_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(variables_header)
 
     with open(os.path.join(stage, "include", "structs.h"), encoding="utf-8") as handle:
         structs = handle.read()
@@ -1183,6 +1212,11 @@ def main():
         ),
     ])
 
+    # The first Overlay-2 frame loads img_water with a 0x2200-byte DMA. The
+    # pinned decomp declares gWaterTextureBuffer as only 2000 bytes; on the
+    # native link layout the overflow hits D_800BA760.
+    stage_transformed("buffers/images.c", transform_images_buffers)
+
     # Segment buffers: the native link owns real arrays; the decomp's linker
     # symbols are not defined by the libnx link script.
     stage_code("sssv/init.c", [
@@ -1195,6 +1229,11 @@ def main():
             "SSSV_ASSERT(len < (_gfxdlistSegmentEnd - _gfxdlistSegmentStart), \"../src/init.c\", 93);\n    gSegment1Base = _gfxdlistSegmentStart;",
             "SSSV_ASSERT(len <= sizeof(gfxdlist), \"../src/init.c\", 93);\n    gSegment1Base = gfxdlist;",
             "segment1 buffer",
+        ),
+        (
+            "SSSV_ASSERT(len <= sizeof(WaterTexture), \"../src/init.c\", 115);",
+            "SSSV_ASSERT(len <= sizeof(gWaterTextureBuffer), \"../src/init.c\", 115);",
+            "water texture destination capacity",
         ),
     ])
 
@@ -1613,6 +1652,7 @@ def main():
             "src.us/core/thread6.c",
             "src.us/sssv/objects.c",
             "src.us/sssv/dan.c",
+            "src.us/buffers/images.c",
         ] + overlay2_code_files,
         "dan_header": "src.us/sssv/dan.h",
     }

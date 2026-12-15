@@ -185,6 +185,32 @@ class StagingGuardTest(unittest.TestCase):
         self.assertNotIn("text_i < 350", out)
         self.assertNotIn("msg_offsets, 350, dst, 7000", out)
 
+    def test_water_texture_capacity_transform_and_guards(self):
+        self.assertTrue(hasattr(self.stage, "transform_images_buffers"))
+        self.assertTrue(hasattr(self.stage, "transform_variables_header"))
+        images = (PIN / "src.us" / "buffers" / "images.c").read_text(
+            encoding="utf-8", errors="replace")
+        out = self.stage.transform_images_buffers(images)
+        self.assertIn("u8 gWaterTextureBuffer[0x2200];", out)
+        self.assertNotIn("gWaterTextureBuffer[2000]", out)
+        with self.assertRaises(SystemExit):
+            self.stage.transform_images_buffers(
+                images.replace("gWaterTextureBuffer[2000]",
+                               "gWaterTextureBuffer[4096]", 1))
+        with self.assertRaises(SystemExit):
+            self.stage.transform_images_buffers(
+                images + "\nu8 gWaterTextureBuffer[2000]; // = 0x800DCC20; // water texture\n")
+
+        header = (PIN / "include" / "variables.us.h").read_text(
+            encoding="utf-8", errors="replace")
+        out_header = self.stage.transform_variables_header(header)
+        self.assertIn("extern u8   gWaterTextureBuffer[0x2200];", out_header)
+        self.assertNotIn("gWaterTextureBuffer[2000]", out_header)
+        with self.assertRaises(SystemExit):
+            self.stage.transform_variables_header(
+                header.replace("gWaterTextureBuffer[2000]",
+                               "gWaterTextureBuffer[4096]", 1))
+
     def test_base_wrapper_transform_preserves_coordinate_units(self):
         self.assertTrue(hasattr(self.stage, "transform_overlay2_base"))
         overlay2 = (PIN / "src.us" / "overlay2_7A0DA0.c").read_text(

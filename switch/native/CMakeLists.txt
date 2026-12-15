@@ -298,20 +298,21 @@ if(SSSVNX_NATIVE_LINK_GAME)
     )
 endif()
 
-# The 17 patched translation units must come from the stage. The fallback in
+# The patched translation units must come from the stage. The fallback in
 # sssvnx_stage_source is correct for untouched files; for these it would build
 # the unpatched pin silently. main_10DC0.c, overlay2_7A0DA0.c and
 # ui_main_menu.c keep the Sprite2D BASE operands live for the production
 # snapshot helper; overlay1_63C660.c/overlay2_7A0DA0.c/ui_main_menu.c and
 # main_78F0.c carry destination-specific text capacities. core/string.c carries
-# the devkitA64 GCC 16.1.0 strcpy codegen workaround.
+# the devkitA64 GCC 16.1.0 strcpy codegen workaround. buffers/images.c sizes
+# gWaterTextureBuffer for the 0x2200-byte img_water DMA.
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     foreach(_sssvnx_rel IN ITEMS
             main_C770.c main_10DC0.c overlay2_78E970.c overlay1_6384F0.c
             overlay1_63C660.c overlay2_7A0DA0.c sssv/ui_main_menu.c
             core/audiomgr.c main_7770.c core/string.c sssv/init.c
             sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
-            core/thread6.c sssv/objects.c sssv/dan.c)
+            core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "

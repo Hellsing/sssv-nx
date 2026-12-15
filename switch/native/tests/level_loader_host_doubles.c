@@ -83,6 +83,26 @@ jmp_buf g_dma_abort_jmp;
 int g_level_fail_calls;
 char g_level_fail_reason[TEST_LEVEL_FAIL_REASON_MAX];
 
+static int g_level_override_active;
+static uintptr_t g_level_override_offset;
+static const unsigned char *g_level_override_data;
+static uint32_t g_level_override_length;
+
+void test_set_level_override(uintptr_t offset, const unsigned char *data,
+                             uint32_t length) {
+    g_level_override_active = 1;
+    g_level_override_offset = offset;
+    g_level_override_data = data;
+    g_level_override_length = length;
+}
+
+void test_clear_level_override(void) {
+    g_level_override_active = 0;
+    g_level_override_offset = 0;
+    g_level_override_data = NULL;
+    g_level_override_length = 0;
+}
+
 /* Consumer call counters/snapshots inspected by the test. */
 unsigned g_dma_calls_total;
 unsigned g_spawn_object_calls;
@@ -216,7 +236,19 @@ void dma_read(u8 *devAddr, void *vAddr, s32 nbytes) {
         call->matched_length = 0;
     }
     int valid = 0;
-    for (size_t i = 0; i < g_test_rom_slice_count; ++i) {
+    if (g_level_override_active && offset == g_level_override_offset) {
+        if (nbytes >= 0 && (uint32_t)nbytes <= g_level_override_length) {
+            valid = 1;
+            if (call != NULL) {
+                call->valid = 1;
+                call->matched_length = g_level_override_length;
+            }
+            if (vAddr != NULL && nbytes > 0) {
+                memcpy(vAddr, g_level_override_data, (size_t)nbytes);
+            }
+        }
+    }
+    for (size_t i = 0; !valid && i < g_test_rom_slice_count; ++i) {
         const TestRomSlice *s = &g_test_rom_slices[i];
         if ((uintptr_t)s->offset == offset && nbytes >= 0 &&
             (uint32_t)nbytes <= s->length) {

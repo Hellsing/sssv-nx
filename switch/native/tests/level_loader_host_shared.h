@@ -40,6 +40,9 @@ extern char g_level_fail_reason[TEST_LEVEL_FAIL_REASON_MAX];
 void test_reset_doubles(void);
 void test_reset_dma_log(void);
 void test_reset_level_fail(void);
+void test_set_level_override(uintptr_t offset, const unsigned char *data,
+                             uint32_t length);
+void test_clear_level_override(void);
 
 #ifdef __cplusplus
 }

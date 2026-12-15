@@ -46,7 +46,7 @@ int sssv_native_input_preinit(void);
 /* ROM-loaded segment buffers (src.us/buffers). */
 extern unsigned char gfxdlist[320000];
 extern unsigned char gfxanim[95520];
-extern unsigned char gfxspecific[16000];
+extern unsigned char gfxspecific[0x9C40];
 }
 
 extern "C" int sssv_native_game_boot(void) {
@@ -94,6 +94,24 @@ extern "C" int sssv_native_game_boot(void) {
     const int entry_rc = sssv_run_state_failed() ? 1 : 0;
     sssv_diag_record(SSSV_DIAG_GAME_ENTRY_RETURN, entry_rc, 0);
     return entry_rc;
+}
+
+extern "C" void sssv_native_level_fail(const char* reason) {
+    char safe[48];
+    size_t n = 0;
+    if (reason != NULL) {
+        for (size_t i = 0; reason[i] != '\0' && n + 1 < sizeof(safe); ++i) {
+            const unsigned char c = (unsigned char)reason[i];
+            safe[n++] = (c >= 0x20 && c <= 0x7E) ? (char)c : '_';
+        }
+    }
+    safe[n] = '\0';
+    const char* token = n != 0 ? safe : "decode";
+    char sticky[96];
+    std::snprintf(sticky, sizeof(sticky), "level-%s", token);
+    std::printf("SSSV_NATIVE_FATAL level_load reason=%s\n", token);
+    std::fflush(stdout);
+    sssv_run_state_fail(sticky);
 }
 
 extern "C" void sssv_native_text_fail(const char* reason) {

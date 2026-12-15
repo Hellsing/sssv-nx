@@ -89,6 +89,31 @@ static void check_mem(const void *actual, const void *expected, size_t bytes,
     }
 }
 
+static void put_be16(unsigned char *p, unsigned v) {
+    p[0] = (unsigned char)(v >> 8);
+    p[1] = (unsigned char)(v & 0xFF);
+}
+
+static void put_be32(unsigned char *p, unsigned long v) {
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)((v >> 16) & 0xFF);
+    p[2] = (unsigned char)((v >> 8) & 0xFF);
+    p[3] = (unsigned char)(v & 0xFF);
+}
+
+static void check_level_failure(const char *label, const char *expected_reason) {
+    char what[96];
+    snprintf(what, sizeof(what), "%s fail calls", label);
+    check(g_level_fail_calls == 1, what);
+    snprintf(what, sizeof(what), "%s reason '%s' (got '%s')", label,
+             expected_reason, g_level_fail_reason);
+    check(strcmp((u8 *)g_level_fail_reason, (u8 *)expected_reason) == 0, what);
+    snprintf(what, sizeof(what), "%s no invalid DMA", label);
+    check(g_dma_invalid_count == 0, what);
+    snprintf(what, sizeof(what), "%s emitted only the level DMA", label);
+    check(g_dma_call_count == 1, what);
+}
+
 static uint64_t fnv1a64(const void *data, size_t bytes) {
     const unsigned char *p = (const unsigned char *)data;
     uint64_t h = 0xCBF29CE484222325ULL;
@@ -279,6 +304,82 @@ int main(int argc, char **argv) {
           "waypoint path pointer/count");
     check_mem(g_geo_snapshot, expected_geometry, sizeof(expected_geometry),
               "geometry section decoded before real consumer boundary");
+
+    /* Malformed level streams must fail closed through the real staged loader. */
+    {
+        static unsigned char frame[4224];
+        const uintptr_t level_offset = (uintptr_t)expected_dma[0].offset;
+        check(expected_dma[0].bytes <= sizeof(frame), "malformed fixture capacity");
+
+        memset(frame, 0, sizeof(frame));
+        put_be32(frame, 5000ul);
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("outer raw length", "chunk-raw-length");
+
+        memset(frame, 0, sizeof(frame));
+        put_be32(frame, 0ul);
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("empty outer stream", "section-tag");
+
+        memset(frame, 0, sizeof(frame));
+        put_be32(frame, 1ul);
+        frame[4] = 0xFFu;
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("unknown section type", "section-type");
+
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 12;
+            put_be32(frame + p, 160ul);
+            p += 4;
+            put_be16(frame + p + 0x20, 7u);
+            put_be16(frame + p + 0x52, 1u);
+            p += 160;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("invalid .dat texture bank", "texture-bank");
+
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 4;
+            put_be32(frame + p, 12ul);
+            p += 4;
+            put_be16(frame + p, 12u);
+            put_be16(frame + p + 2, 0x00FFu);
+            p += 12;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("unknown command type", "cmd-type");
+
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 10;
+            put_be32(frame + p, 52ul);
+            p += 4;
+            p += 52;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("truncated geometry", "geo-truncated");
+        test_clear_level_override();
+    }
 
     printf("RESULT %s checks=%d failures=%d\n",
            g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

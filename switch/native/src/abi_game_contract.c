@@ -55,3 +55,31 @@ SSSVNX_ABI_ASSERT(offsetof(RigAnimation, boneTrack) == 8,
                   "RigAnimation must have an 8-byte alignment gap");
 SSSVNX_ABI_ASSERT(offsetof(RigAnimation, boneTrack) + 10 * sizeof(BoneTrack) == 0xA8,
                   "ten native BoneTrack entries require 0xA8 bytes");
+
+/* Serialized level-data boundary (svle wire layout vs native LevelConfig).
+   Only the 0xA0-byte .dat prefix is wire data; runtime fields after it keep
+   their native layout. */
+SSSVNX_ABI_ASSERT(sizeof(LevelConfig) == 0x148, "LevelConfig must be 0x148 bytes");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, sourceFovY) == 0x40, "sourceFovY offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, textureBank) == 0x52, "textureBank offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, cellLightingModes) == 0x5C, "cellLightingModes offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, lightDirX) == 0x76, "lightDirX offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, pad79) == 0x79, "pad79 offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, padA0) == 0xA0, "padA0 offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, entranceTeleporter) == 0xC0, "entranceTeleporter offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, exitTeleporter) == 0xC8, "exitTeleporter offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, evoSuitColor) == 0xDA, "evoSuitColor offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, screenWidth) == 0xE6, "screenWidth offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, ready) == 0xE8, "ready offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, fovY) == 0xEC, "fovY offset");
+SSSVNX_ABI_ASSERT(sizeof(struct090) == 0x16, "cob wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct091) == 0x10, "can wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct092) == 0x6, "joi wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct097) == 0x1A, "cha wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct074) == 0x14, "cam B wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct105) == 0x8, "cam A wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct063) == 0x8, "map wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct064) == 0xC, "mat wire record size");
+SSSVNX_ABI_ASSERT(sizeof(struct116) == 0x8, "type14 wire record size");
+SSSVNX_ABI_ASSERT(sizeof(CmdWrapper) == 0xA, "command wire record size");
+SSSVNX_ABI_ASSERT(sizeof(Cmd) == 0x8, "command union size");

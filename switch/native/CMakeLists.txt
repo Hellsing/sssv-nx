@@ -315,7 +315,8 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             overlay1_63C660.c overlay2_7A0DA0.c sssv/ui_main_menu.c
             core/audiomgr.c main_7770.c core/string.c sssv/init.c
             sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
-            core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c)
+            core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c
+            buffers/gfxspecific.c core/rnc.c overlay2_72C680.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "
@@ -730,6 +731,7 @@ add_executable(sssvnx-native
     src/gfx_token.c
     src/sched_core.c
     src/text_compat.c
+    src/level_compat.c
     src/run_verdict.c
 )
 if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)

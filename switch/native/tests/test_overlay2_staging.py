@@ -1,0 +1,207 @@
+"""Synthetic host proofs for overlay-2 data typing and staging guards.
+
+These tests use raw 16-byte synthetic fixtures, never ROM-derived bytes or the
+user's cartridge image. The pinned asm source is read only to verify the exact
+label/offset/padding layout of the standalone 0x7C79C0-0x7C79D0 data interval.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+TOOLS = REPO / "switch" / "native" / "tools"
+PIN = REPO.parent / "sssv-native" / "sssv"
+
+
+def load_tool(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, TOOLS / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TerminalDataEmitterTest(unittest.TestCase):
+    def setUp(self):
+        self.gen = load_tool("gen_standalone_data", "gen_standalone_data.py")
+        self.schema = self.gen.SCHEMA_7C79C0
+
+    def test_layout_spec_offsets_types_and_padding(self):
+        fields = {f["name"]: f for f in self.schema["fields"]}
+        self.assertEqual(self.schema["rom_start"], 0x7C79C0)
+        self.assertEqual(self.schema["rom_end"], 0x7C79D0)
+        self.assertEqual(fields["D_803B6310_7C79C0"]["kind"], "u16")
+        self.assertEqual(fields["D_803B6310_7C79C0"]["offset"], 0)
+        self.assertEqual(fields["D_803B6310_7C79C0"]["size"], 2)
+        self.assertEqual(fields["gTerminalFadeStep"]["kind"], "s16")
+        self.assertEqual(fields["gTerminalFadeStep"]["offset"], 4)
+        self.assertEqual(fields["gTerminalFadeStep"]["size"], 2)
+        self.assertEqual(fields["gTerminalPhase"]["kind"], "u8")
+        self.assertEqual(fields["gTerminalPhase"]["offset"], 8)
+        self.assertEqual(fields["gTerminalPhase"]["size"], 1)
+        self.assertEqual(fields["gTerminalTransitionCounter"]["kind"], "u8")
+        self.assertEqual(fields["gTerminalTransitionCounter"]["offset"], 12)
+        self.assertEqual(fields["gTerminalTransitionCounter"]["size"], 1)
+        self.assertEqual(self.schema.get("total_size"), 16)
+        self.assertEqual(self.schema.get("padding_spans"),
+                         [(2, 4), (6, 8), (9, 12), (13, 16)])
+
+    def test_pinned_asm_layout_matches_schema(self):
+        asm = PIN / "asm" / "data" / "7C79C0.data.s"
+        if not asm.is_file():
+            self.skipTest("pinned asm source not present")
+        parsed = self.gen.parse_asm(asm.read_text(encoding="utf-8"),
+                                    self.gen.SCHEMA_7C79C0)
+        self.assertEqual(parsed["labels"],
+                         [("D_803B6310_7C79C0", 0, 4),
+                          ("gTerminalFadeStep", 4, 4),
+                          ("gTerminalPhase", 8, 4),
+                          ("gTerminalTransitionCounter", 12, 4)])
+        self.assertEqual(parsed["raw"], bytes(16))
+        decoded = self.gen.decode_region(parsed["raw"], self.schema)
+        self.assertEqual([f["value"] for f in decoded["fields"]], [0, 0, 0, 0])
+        self.assertEqual(decoded["padding_bytes"], [[0, 0], [0, 0],
+                                                     [0, 0, 0], [0, 0, 0]])
+
+    def test_nonzero_fixture_preserves_every_field_and_pad_byte(self):
+        raw = bytes.fromhex("1234AABB1ABCCCDD8099887781665544")
+        decoded = self.gen.decode_region(raw, self.schema)
+        values = {f["name"]: f["value"] for f in decoded["fields"]}
+        self.assertEqual(values["D_803B6310_7C79C0"], 0x1234)
+        self.assertEqual(values["gTerminalFadeStep"], 0x1ABC)
+        self.assertEqual(values["gTerminalPhase"], 0x80)
+        self.assertEqual(values["gTerminalTransitionCounter"], 0x81)
+        self.assertEqual(decoded["padding_bytes"],
+                         [[0xAA, 0xBB], [0xCC, 0xDD],
+                          [0x99, 0x88, 0x77], [0x66, 0x55, 0x44]])
+        source = self.gen.emit_c(raw, self.schema, "synthetic")
+        self.assertIn("uint16_t D_803B6310_7C79C0", source)
+        self.assertIn("int16_t gTerminalFadeStep", source)
+        self.assertIn("uint8_t gTerminalPhase", source)
+        self.assertIn("uint8_t gTerminalTransitionCounter", source)
+        self.assertIn("0x1234", source)
+        self.assertIn("0xAABB", source)
+        self.assertIn("0xCCDD", source)
+        self.assertIn("0x998877", source)
+        self.assertIn("0x665544", source)
+
+    def test_signed_fixture_keeps_negative_s16_value(self):
+        raw = bytearray(16)
+        raw[4:6] = (0xFFFE).to_bytes(2, "big")  # -2
+        decoded = self.gen.decode_region(bytes(raw), self.schema)
+        values = {f["name"]: f["value"] for f in decoded["fields"]}
+        self.assertEqual(values["gTerminalFadeStep"], -2)
+        source = self.gen.emit_c(bytes(raw), self.schema, "signed")
+        self.assertIn("int16_t gTerminalFadeStep = -2;", source)
+        raw[4:6] = (0x8000).to_bytes(2, "big")  # -32768
+        decoded = self.gen.decode_region(bytes(raw), self.schema)
+        values = {f["name"]: f["value"] for f in decoded["fields"]}
+        self.assertEqual(values["gTerminalFadeStep"], -32768)
+        source = self.gen.emit_c(bytes(raw), self.schema, "signed-min")
+        self.assertIn("int16_t gTerminalFadeStep = -32768;", source)
+
+    def test_padded_fixture_preserves_gaps_and_rejects_malformed_sizes(self):
+        raw = bytearray(16)
+        raw[0:2] = (0x7FFF).to_bytes(2, "big")
+        raw[4:6] = (0x8001).to_bytes(2, "big")
+        raw[8] = 0x01
+        raw[12] = 0xFE
+        raw[2:4] = b"\x5A\xA5"
+        raw[6:8] = b"\x11\x22"
+        raw[9:12] = b"\x33\x44\x55"
+        raw[13:16] = b"\x66\x77\x88"
+        decoded = self.gen.decode_region(bytes(raw), self.schema)
+        values = {f["name"]: f["value"] for f in decoded["fields"]}
+        self.assertEqual(values["D_803B6310_7C79C0"], 0x7FFF)
+        self.assertEqual(values["gTerminalFadeStep"], -32767)
+        self.assertEqual(values["gTerminalPhase"], 1)
+        self.assertEqual(values["gTerminalTransitionCounter"], 254)
+        self.assertEqual(decoded["padding_bytes"],
+                         [[0x5A, 0xA5], [0x11, 0x22],
+                          [0x33, 0x44, 0x55], [0x66, 0x77, 0x88]])
+        for bad in (b"", b"\x00" * 15, b"\x00" * 17):
+            with self.assertRaises(ValueError):
+                self.gen.decode_region(bad, self.schema)
+
+    def test_asm_drift_and_overlap_fail_closed(self):
+        good = (PIN / "asm" / "data" / "7C79C0.data.s")
+        if not good.is_file():
+            self.skipTest("pinned asm source not present")
+        text = good.read_text(encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.gen.parse_asm(text.replace("dlabel gTerminalFadeStep",
+                                            "dlabel gTerminalFadeStepX"),
+                               self.schema)
+        with self.assertRaises(ValueError):
+            self.gen.parse_asm(text.replace("/* 7C79C4 803B6314 */",
+                                            "/* 7C79C6 803B6316 */"),
+                               self.schema)
+        bad_schema = dict(self.schema)
+        bad_schema["fields"] = [dict(f) for f in self.schema["fields"]]
+        bad_schema["fields"][1]["offset"] = 2
+        with self.assertRaises(ValueError):
+            self.gen.decode_region(bytes(16), bad_schema)
+
+
+class StagingGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.stage = load_tool("stage_game_sources", "stage_game_sources.py")
+
+    def test_overlay2_text_calls_capacities_by_destination(self):
+        # Pure transform seams must exist and be drift-guarded.
+        self.assertTrue(hasattr(self.stage, "transform_text_callers"))
+        overlay2 = (PIN / "src.us" / "overlay2_7A0DA0.c").read_text(
+            encoding="utf-8", errors="replace")
+        ui = (PIN / "src.us" / "sssv" / "ui_main_menu.c").read_text(
+            encoding="utf-8", errors="replace")
+        out2 = self.stage.transform_text_callers("src.us/overlay2_7A0DA0.c", overlay2)
+        out_ui = self.stage.transform_text_callers("src.us/sssv/ui_main_menu.c", ui)
+        self.assertEqual(out2.count("D_803F3330, D_803F34C0, 200, 0x1780);"), 3)
+        self.assertEqual(out2.count("(u16*)D_8022E3F0.messages, D_8022E3F0.data, 350, 7000);"), 2)
+        self.assertEqual(out_ui.count("D_803F3330, D_803F34C0, 200, 0x1780);"), 1)
+
+        ov1 = (PIN / "src.us" / "overlay1_6384F0.c").read_text(
+            encoding="utf-8", errors="replace")
+        ov1b = (PIN / "src.us" / "overlay1_63C660.c").read_text(
+            encoding="utf-8", errors="replace")
+        out1 = self.stage.transform_text_callers("src.us/overlay1_6384F0.c", ov1)
+        out1b = self.stage.transform_text_callers("src.us/overlay1_63C660.c", ov1b)
+        self.assertEqual(out1.count("D_8022E3F0.messages, D_8022E3F0.data, 350, 7000);"), 1)
+        self.assertEqual(out1b.count("D_8022E3F0.messages, D_8022E3F0.data, 350, 7000);"), 1)
+
+    def test_main_loader_signature_capacities_and_rnc_failure_loop(self):
+        self.assertTrue(hasattr(self.stage, "transform_text_loader"))
+        src = (PIN / "src.us" / "main_78F0.c").read_text(
+            encoding="utf-8", errors="replace")
+        out = self.stage.transform_text_loader(src)
+        self.assertIn("s16 load_level_text_data(s16 language, s16 level, "
+                      "u16 *msg_offsets, s16 *dst, s16 msg_offsets_count, "
+                      "s16 data_capacity)", out)
+        self.assertIn("text_i < msg_offsets_count", out)
+        self.assertIn("msg_offsets, (size_t)msg_offsets_count, dst, (size_t)data_capacity", out)
+        self.assertNotIn("text_i < 350", out)
+        self.assertNotIn("msg_offsets, 350, dst, 7000", out)
+
+    def test_base_wrapper_transform_preserves_coordinate_units(self):
+        self.assertTrue(hasattr(self.stage, "transform_overlay2_base"))
+        overlay2 = (PIN / "src.us" / "overlay2_7A0DA0.c").read_text(
+            encoding="utf-8", errors="replace")
+        ui = (PIN / "src.us" / "sssv" / "ui_main_menu.c").read_text(
+            encoding="utf-8", errors="replace")
+        out2 = self.stage.transform_overlay2_base("overlay2_7A0DA0.c", overlay2)
+        out_ui = self.stage.transform_overlay2_base("sssv/ui_main_menu.c", ui)
+        self.assertNotIn("OS_K0_TO_PHYSICAL", out2)
+        self.assertNotIn("OS_K0_TO_PHYSICAL", out_ui)
+        self.assertEqual(out2.count("gSPSprite2DBase("), 1)
+        self.assertEqual(out_ui.count("gSPSprite2DBase("), 1)
+        self.assertIn("gSPSprite2DDraw((*dl)++, p_screen_x, p_screen_y);", out2)
+        self.assertIn("gSPSprite2DDraw((*dl)++, p_screen_x * 4, p_screen_y * 4);", out_ui)
+        self.assertIn("(f32)(((f32)width  / (((f32)arg3 - (f32)p_screen_x) * 0.25)) * 1024)", out2)
+        self.assertIn("gSPSprite2DScaleFlip((*dl)++, 1024.0f / scale_x, 1024.0f / scale_y",
+                      out_ui)
+
+
+if __name__ == "__main__":
+    unittest.main()

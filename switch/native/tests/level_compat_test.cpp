@@ -314,10 +314,14 @@ static void test_commands() {
     check(sssv_native_decode_level_commands(small, 12, out, sizeof(out),
                                             &count, reason, sizeof(reason)) != 0,
           "unknown command type rejected");
+    put_be16(small, 1);
+    check(sssv_native_decode_level_commands(small, 2, out, sizeof(out),
+                                            &count, reason, sizeof(reason)) != 0,
+          "command byte count below header rejected");
     put_be16(small, 10);
     check(sssv_native_decode_level_commands(small, 10, out, sizeof(out),
                                             &count, reason, sizeof(reason)) != 0,
-          "command byte count below header rejected");
+          "command non-record remainder rejected");
     put_be16(small, 12);
     check(sssv_native_decode_level_commands(small, 11, out, sizeof(out),
                                             &count, reason, sizeof(reason)) != 0,
@@ -328,9 +332,9 @@ static void test_commands() {
     check(sssv_native_decode_level_commands(badrem, 14, out, sizeof(out),
                                             &count, reason, sizeof(reason)) != 0,
           "command non-record remainder rejected");
-    uint8_t cap[10];
+    uint8_t cap[12];
     memset(cap, 0, sizeof(cap));
-    cap[2] = 0; put_be16(cap, 12); put_be16(cap + 2, 0);
+    put_be16(cap, 12); put_be16(cap + 2, 0);
     check(sssv_native_decode_level_commands(cap, 12, cap, 9, &count,
                                             reason, sizeof(reason)) != 0,
           "command destination capacity rejected");
@@ -454,6 +458,14 @@ static void test_paf() {
     check(sssv_native_decode_level_paf(buf, 6, &count, &used,
                                        reason, sizeof(reason)) == 0,
           "paf decode even");
+    /* capacity > 1100: two paths of length 200 -> used=1202, total 1204 */
+    memset(buf, 0, sizeof(buf));
+    put_be16(buf, 2);
+    buf[2] = 200; buf[603] = 200;
+    check(sssv_native_decode_level_paf(buf, 1204, &count, &used,
+                                       reason, sizeof(reason)) != 0 &&
+          strcmp(reason, "paf-capacity") == 0,
+          "paf used capacity rejected");
     check(count == 1 && used == 4, "paf even used");
 
     /* zero paths */
@@ -482,13 +494,6 @@ static void test_paf() {
     check(sssv_native_decode_level_paf(bad, 5, &count, &used,
                                        reason, sizeof(reason)) != 0,
           "paf wrong total rejected");
-    /* capacity > 1100: two paths of length 200 -> used=1202, total 1204 even */
-    memset(buf, 0, sizeof(buf));
-    put_be16(buf, 2);
-    buf[2] = 200; buf[203] = 200;
-    check(sssv_native_decode_level_paf(buf, 1204, &count, &used,
-                                       reason, sizeof(reason)) != 0,
-          "paf used capacity rejected");
     check(sssv_native_decode_level_paf(nullptr, 2, &count, &used,
                                        reason, sizeof(reason)) != 0,
           "paf null rejected");
@@ -531,25 +536,39 @@ static void test_geo() {
                   "geo vertex fields host order/opaque preserved");
         }
     }
+    memcpy(geo, before, sizeof(before));
     memset(geo + sizeof(before), 0, 4);
     check(sssv_native_decode_level_geo(geo, sizeof(geo) - 1, &faces,
-                                       reason, sizeof(reason)) != 0,
+                                       reason, sizeof(reason)) != 0 &&
+          strcmp(reason, "geo-tail") == 0,
           "geo truncated tail rejected");
+    memcpy(geo, before, sizeof(before));
+    memset(geo + sizeof(before), 0, 4);
     geo[sizeof(before) + 3] = 1;
     check(sssv_native_decode_level_geo(geo, sizeof(geo), &faces,
-                                       reason, sizeof(reason)) != 0,
+                                       reason, sizeof(reason)) != 0 &&
+          strcmp(reason, "geo-tail") == 0,
           "geo nonzero tail rejected");
-    memset(geo, 0, sizeof(geo));
+    memcpy(geo, before, sizeof(before));
+    memset(geo + sizeof(before), 0, 4);
     check(sssv_native_decode_level_geo(geo, 24 * 52, &faces,
-                                       reason, sizeof(reason)) != 0,
+                                       reason, sizeof(reason)) != 0 &&
+          strcmp(reason, "geo-tail") == 0,
           "geo missing 4-byte tail rejected");
     /* no cell-end flags: runs out before 24 cells */
+    memset(geo, 0, sizeof(geo));
     check(sssv_native_decode_level_geo(geo, sizeof(before), &faces,
-                                       reason, sizeof(reason)) != 0,
+                                       reason, sizeof(reason)) != 0 &&
+          strcmp(reason, "geo-truncated") == 0,
           "geo missing cell ends rejected");
     check(sssv_native_decode_level_geo(nullptr, sizeof(geo), &faces,
                                        reason, sizeof(reason)) != 0,
           "geo null rejected");
+    static uint8_t huge_geo[(SSSVNX_LEVEL_GEO_MAX_FACES + 1) * 52 + 4];
+    memset(huge_geo, 0, sizeof(huge_geo));
+    check(sssv_native_decode_level_geo(huge_geo, sizeof(huge_geo),
+                                       &faces, reason, sizeof(reason)) != 0,
+          "geo face count above verified maximum rejected");
 }
 
 static void test_cam() {
@@ -622,14 +641,16 @@ static void test_type14_15() {
     check(sssv_native_decode_level_type15(buf, 18, &count,
                                           reason, sizeof(reason)) == 0,
           "type15 decode");
-    check(count == 2 && buf[2] == 0xA0 && buf[17] == 0xAF,
+    check(count == 2 && get_le16(buf) == 2 && buf[2] == 0xA0 && buf[17] == 0xAF,
           "type15 count and opaque bytes");
     memset(buf, 0, sizeof(buf));
     put_be16(buf, 65);
     check(sssv_native_decode_level_type15(buf, 2 + 65 * 8, &count,
                                           reason, sizeof(reason)) != 0,
           "type15 count above 64 rejected");
-    check(sssv_native_decode_level_type15(buf, 10, &count,
+    memset(buf, 0, sizeof(buf));
+    put_be16(buf, 1);
+    check(sssv_native_decode_level_type15(buf, 9, &count,
                                           reason, sizeof(reason)) != 0,
           "type15 wrong length rejected");
     check(sssv_native_decode_level_type15(nullptr, 18, &count,
@@ -681,6 +702,18 @@ static void test_plans_and_spans() {
           plan.level_mipmap_pair == 32 && plan.level_regular_pair == 22 &&
           plan.level_objects_pair == 22,
           "bank 3 LUT bases");
+    check(SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_OFFSET == 0u &&
+          SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_OFFSET == 20u * SSSVNX_LEVEL_BA16_SLOT &&
+          SSSVNX_LEVEL_TEXTURE_BIOME_IA16_OFFSET == 32u * SSSVNX_LEVEL_BA16_SLOT &&
+          SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_OFFSET == 40u * SSSVNX_LEVEL_BA16_SLOT &&
+          SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_OFFSET ==
+              (40u * SSSVNX_LEVEL_BA16_SLOT + 5u * SSSVNX_LEVEL_BA8_SLOT) &&
+          SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_BYTES == 21u * SSSVNX_LEVEL_BA16_SLOT &&
+          SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_BYTES == 12u * SSSVNX_LEVEL_BA16_SLOT &&
+          SSSVNX_LEVEL_TEXTURE_BIOME_IA16_BYTES == 8u * SSSVNX_LEVEL_BA16_SLOT &&
+          SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_BYTES == 5u * SSSVNX_LEVEL_BA8_SLOT &&
+          SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_BYTES == 10u * SSSVNX_LEVEL_BA8_SLOT,
+          "texture region offset/capacity constants");
 
     uint32_t bytes = 0;
     const void* base = (const void*)(uintptr_t)0x1000;

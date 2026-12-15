@@ -99,6 +99,9 @@ def main(argv=None) -> int:
     if hashlib.sha256(rom).hexdigest().upper() != ROM_SHA256:
         raise SystemExit("verified ROM SHA-256 mismatch")
     root = Path(args.root).resolve()
+    out_root = (REPO / "out").resolve()
+    if root == out_root or not root.is_relative_to(out_root):
+        raise SystemExit("--root must stay inside %s (got %s)" % (out_root, root))
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)

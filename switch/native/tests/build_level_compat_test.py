@@ -79,6 +79,9 @@ def main(argv=None) -> int:
     parser.add_argument("--mode", choices=["canary", "asan", "both"], default="both")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
+    out_root = (REPO / "out").resolve()
+    if root == out_root or not root.is_relative_to(out_root):
+        raise SystemExit("--root must stay inside %s (got %s)" % (out_root, root))
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)

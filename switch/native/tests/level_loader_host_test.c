@@ -365,6 +365,24 @@ int main(int argc, char **argv) {
         load_level_data(36);
         check_level_failure("unknown command type", "cmd-type");
 
+        /* .cmd semantic object id 247 (above 246). */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 4;
+            put_be32(frame + p, 12ul);
+            p += 4;
+            put_be16(frame + p, 12u);
+            put_be16(frame + p + 2, 16u); /* command type 16 */
+            frame[p + 2 + 2] = 247u;      /* payload offset 0 id */
+            p += 12;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("command object id", "cmd-index");
+
         memset(frame, 0, sizeof(frame));
         {
             size_t p = 4;
@@ -378,6 +396,158 @@ int main(int argc, char **argv) {
         test_set_level_override(level_offset, frame, sizeof(frame));
         load_level_data(36);
         check_level_failure("truncated geometry", "geo-truncated");
+
+        /* .cmd then .cob: reference idx=1, length=1 with one command must
+           still reject because load_commands_into_object() reads &cmds[1]. */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 4;
+            put_be32(frame + p, 12ul);
+            p += 4;
+            put_be16(frame + p, 12u);
+            put_be16(frame + p + 2, 0u);
+            p += 12;
+            frame[p++] = 0;
+            put_be32(frame + p, 24ul);
+            p += 4;
+            put_be16(frame + p, 1u); /* count */
+            /* record at p+2: id=0, reference=1, commandsLength=1 */
+            put_be16(frame + p + 2 + 16, 1u);
+            frame[p + 2 + 20] = 1u;
+            p += 24;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("cob command reference one-past", "cob-command-ref");
+
+        /* The exact valid boundary (ref idx=1, commandsLength=0) must pass
+           the .cob guard; trailing unknown section then fails closed. */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 4;
+            put_be32(frame + p, 12ul);
+            p += 4;
+            put_be16(frame + p, 12u);
+            put_be16(frame + p + 2, 0u);
+            p += 12;
+            frame[p++] = 0;
+            put_be32(frame + p, 24ul);
+            p += 4;
+            put_be16(frame + p, 1u);
+            put_be16(frame + p + 2 + 16, 1u);
+            p += 24;
+            frame[p++] = 0xFFu;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("cob last-command boundary", "section-type");
+
+        /* .cob with object id 247 (above 246 table entries). */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 0;
+            put_be32(frame + p, 24ul);
+            p += 4;
+            put_be16(frame + p, 1u);
+            put_be16(frame + p + 2, 247u);
+            p += 24;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("cob object id", "cob-object-id");
+
+        /* .can with 51 records exceeds the 50-slot animal state. */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 1;
+            put_be32(frame + p, 818ul);
+            p += 4;
+            put_be16(frame + p, 51u);
+            p += 818;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("can animal capacity", "can-capacity");
+
+        /* .can with animal definition id 68. */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 1;
+            put_be32(frame + p, 18ul);
+            p += 4;
+            put_be16(frame + p, 1u);
+            put_be16(frame + p + 2, 68u);
+            p += 18;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("can animal id", "can-id");
+
+        /* .can command index beyond zero commands. */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 1;
+            put_be32(frame + p, 18ul);
+            p += 4;
+            put_be16(frame + p, 1u);
+            put_be16(frame + p + 2 + 12, 1u); /* unkC */
+            p += 18;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("can command reference", "can-command-ref");
+
+        /* .joi referenceIdx 8 exceeds unk248[1+idx] capacity (idx < 8). */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 2;
+            put_be32(frame + p, 8ul);
+            p += 4;
+            put_be16(frame + p, 1u);
+            put_be16(frame + p + 2 + 4, 8u); /* referenceIdx */
+            p += 8;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("joi reference idx", "joi-ref");
+
+        /* .cha object ref 170 above 0..169 entity range. */
+        memset(frame, 0, sizeof(frame));
+        {
+            size_t p = 4;
+            frame[p++] = 7;
+            put_be32(frame + p, 28ul);
+            p += 4;
+            put_be16(frame + p, 1u);
+            put_be16(frame + p + 2 + 14, 170u); /* unkE */
+            p += 28;
+            put_be32(frame, (unsigned long)(p - 4));
+        }
+        test_reset_doubles();
+        test_set_level_override(level_offset, frame, sizeof(frame));
+        load_level_data(36);
+        check_level_failure("cha object ref", "cha-ref");
         test_clear_level_override();
     }
 

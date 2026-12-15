@@ -60,9 +60,36 @@ SSSVNX_ABI_ASSERT(offsetof(RigAnimation, boneTrack) + 10 * sizeof(BoneTrack) == 
    Only the 0xA0-byte .dat prefix is wire data; runtime fields after it keep
    their native layout. */
 SSSVNX_ABI_ASSERT(sizeof(LevelConfig) == 0x148, "LevelConfig must be 0x148 bytes");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, unk0) == 0x00, "unk0 offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, fogMin) == 0x02, "fogMin offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, fogMax) == 0x04, "fogMax offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, fogRed) == 0x06, "fogRed offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, fogGreen) == 0x08, "fogGreen offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, fogBlue) == 0x0A, "fogBlue offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, nearClip) == 0x0C, "nearClip offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, farClip) == 0x0E, "farClip offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, waterTileX) == 0x10, "waterTileX offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, waterTileZ) == 0x12, "waterTileZ offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, waterTileWidth) == 0x14, "waterTileWidth offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, waterTileDepth) == 0x16, "waterTileDepth offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, unk18) == 0x18, "unk18 offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, animalId) == 0x1A, "animalId offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, unk1C) == 0x1C, "unk1C offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, unk1E) == 0x1E, "unk1E offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, segment) == 0x20, "segment offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, waterWaveMode) == 0x22, "waterWaveMode offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, pad24) == 0x24, "pad24 offset");
 SSSVNX_ABI_ASSERT(offsetof(LevelConfig, sourceFovY) == 0x40, "sourceFovY offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, primDepthOffset) == 0x42, "primDepthOffset offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, pad44) == 0x44, "pad44 offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, waterMode) == 0x4C, "waterMode offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, startHeading) == 0x4E, "startHeading offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, cameraHeading) == 0x50, "cameraHeading offset");
 SSSVNX_ABI_ASSERT(offsetof(LevelConfig, textureBank) == 0x52, "textureBank offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, waterPrimRed) == 0x54, "waterPrimRed offset");
 SSSVNX_ABI_ASSERT(offsetof(LevelConfig, cellLightingModes) == 0x5C, "cellLightingModes offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, pad74) == 0x74, "pad74 offset");
+SSSVNX_ABI_ASSERT(offsetof(LevelConfig, useDynamicLightDir) == 0x75, "useDynamicLightDir offset");
 SSSVNX_ABI_ASSERT(offsetof(LevelConfig, lightDirX) == 0x76, "lightDirX offset");
 SSSVNX_ABI_ASSERT(offsetof(LevelConfig, pad79) == 0x79, "pad79 offset");
 SSSVNX_ABI_ASSERT(offsetof(LevelConfig, padA0) == 0xA0, "padA0 offset");

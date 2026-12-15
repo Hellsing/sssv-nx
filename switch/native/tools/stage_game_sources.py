@@ -616,10 +616,7 @@ int sssv_native_unpack_rnc_bounded(const uint8_t *src, uint32_t src_size,
         return -6;
     }
     avail = src_size - 18u;
-    limit = (csize <= 0xFFFFFFFCu) ? (csize + 3u) : 0xFFFFFFFFu;
-    if (limit > avail) {
-        limit = avail;
-    }
+    limit = (csize < avail) ? csize : avail;
     st.data = src + 18u;
     st.compressed_size = csize;
     st.read_limit = limit;
@@ -806,12 +803,12 @@ def transform_level_loader(text):
         "}\n"
         "\n"
         "static int sssv_level_load_texture(u8 **rom_addr, u8 *dst, u32 dst_offset,\n"
-        "                                   const char *token) {\n"
-        "    char reason[32];\n"
+        "                                   u32 dst_capacity, const char *token) {\n"
         "    u32 bytes = 0;\n"
         "    u32 unpacked = 0;\n"
-        "    if (dst_offset >= SSSVNX_LEVEL_TEXTURE_BUFFER_BYTES) {\n"
-        "        sssv_native_level_fail(\"texture-offset\");\n"
+        "    if (dst_offset > SSSVNX_LEVEL_TEXTURE_BUFFER_BYTES ||\n"
+        "        dst_capacity > SSSVNX_LEVEL_TEXTURE_BUFFER_BYTES - dst_offset) {\n"
+        "        sssv_native_level_fail(\"texture-capacity\");\n"
         "        return -1;\n"
         "    }\n"
         "    if (sssv_level_copy_rom_span(rom_addr, &D_80100000,\n"
@@ -820,12 +817,10 @@ def transform_level_loader(text):
         "        return -1;\n"
         "    }\n"
         "    if (sssv_native_unpack_rnc_bounded((const u8 *)&D_80100000, bytes, dst,\n"
-        "                                       SSSVNX_LEVEL_TEXTURE_BUFFER_BYTES - dst_offset,\n"
-        "                                       &unpacked) != 0) {\n"
+        "                                       dst_capacity, &unpacked) != 0) {\n"
         "        sssv_native_level_fail(token);\n"
         "        return -1;\n"
         "    }\n"
-        "    (void)reason;\n"
         "    return 0;\n"
         "}\n"
         "\n"
@@ -844,30 +839,50 @@ def transform_level_loader(text):
         "    osSyncPrintf(\"Bank - %d Texture - %d\\n\", (int)bank, plan.biome_mipmap_bank);\n"
         "\n"
         "    rom_addr = &biomeRgba16MipmapTextures[plan.biome_mipmap_pair * 2u];\n"
-        "    if (sssv_level_load_texture(rom_addr, TEXTURES_BIOME_RGBA16_MIPMAP,\n"
-        "                                0u, \"texture-biome-mipmap\") != 0) {\n"
+        "    if (sssv_level_load_texture(\n"
+        "            rom_addr,\n"
+        "            TEXTURES_BASE_ADDRESS + SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_BYTES,\n"
+        "            \"texture-biome-mipmap\") != 0) {\n"
         "        return -1;\n"
         "    }\n"
         "    rom_addr = &biomeIa16MipmapTextures[plan.biome_ia16_pair * 2u];\n"
-        "    if (sssv_level_load_texture(rom_addr, TEXTURES_BIOME_IA16_MIPMAP,\n"
-        "                                32u * 0xAB8u, \"texture-biome-ia16\") != 0) {\n"
+        "    if (sssv_level_load_texture(\n"
+        "            rom_addr,\n"
+        "            TEXTURES_BASE_ADDRESS + SSSVNX_LEVEL_TEXTURE_BIOME_IA16_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_BIOME_IA16_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_BIOME_IA16_BYTES,\n"
+        "            \"texture-biome-ia16\") != 0) {\n"
         "        return -1;\n"
         "    }\n"
         "    rom_addr = &biomeRgba16Textures[plan.biome_regular_pair * 2u];\n"
-        "    if (sssv_level_load_texture(rom_addr, TEXTURES_BIOME_RGBA16,\n"
-        "                                120000u, \"texture-biome-regular\") != 0) {\n"
+        "    if (sssv_level_load_texture(\n"
+        "            rom_addr,\n"
+        "            TEXTURES_BASE_ADDRESS + SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_BYTES,\n"
+        "            \"texture-biome-regular\") != 0) {\n"
         "        return -1;\n"
         "    }\n"
         "    rom_addr = levelRgba16MipmapTexturesLUT[plan.lut_bank] +\n"
         "               (plan.level_index * 2u);\n"
-        "    if (sssv_level_load_texture(rom_addr, TEXTURES_LEVEL_RGBA16_MIPMAP,\n"
-        "                                20u * 0xAB8u, \"texture-level-mipmap\") != 0) {\n"
+        "    if (sssv_level_load_texture(\n"
+        "            rom_addr,\n"
+        "            TEXTURES_BASE_ADDRESS + SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_BYTES,\n"
+        "            \"texture-level-mipmap\") != 0) {\n"
         "        return -1;\n"
         "    }\n"
         "    rom_addr = levelRgba16TexturesLUT[plan.lut_bank] +\n"
         "               (plan.level_index * 2u);\n"
-        "    if (sssv_level_load_texture(rom_addr, TEXTURES_LEVEL_RGBA16,\n"
-        "                                40u * 0xAB8u, \"texture-level-regular\") != 0) {\n"
+        "    if (sssv_level_load_texture(\n"
+        "            rom_addr,\n"
+        "            TEXTURES_BASE_ADDRESS + SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_OFFSET,\n"
+        "            SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_BYTES,\n"
+        "            \"texture-level-regular\") != 0) {\n"
         "        return -1;\n"
         "    }\n"
         "    gSegment5Base = gfxspecific;\n"
@@ -957,6 +972,27 @@ def transform_level_loader(text):
         "level sections signature and extract macro",
     )
 
+    text = replace_once(
+        text,
+        "    s16 i;\n"
+        "    u8  done; // sp85\n"
+        "    s16 j;\n"
+        "\n"
+        "    u16 count;\n"
+        "    s16 length;\n",
+        "    u8  done; // sp85\n"
+        "    s16 j;\n"
+        "\n"
+        "    s16 length;\n",
+        "level sections remove unused locals",
+    )
+    text = replace_once(
+        text,
+        "    s16 type15EntryCount;\n"
+        "    u16 count2;\n",
+        "    u16 count2;\n",
+        "level sections remove type15 temp",
+    )
     text = replace_once(
         text,
         "    s32 payloadLength;\n"
@@ -1066,14 +1102,53 @@ def transform_level_loader(text):
         "                    goto sssv_level_fail;\n"
         "                }\n"
         "                if (cob->commandReferenceIdx != 0 &&\n"
-        "                    (cob->commandReferenceIdx > D_803E8E54 ||\n"
-        "                     cob->commandsLength >\n"
-        "                         (D_803E8E54 - (cob->commandReferenceIdx - 1)))) {\n"
+        "                    ((u32)cob->commandReferenceIdx - 1u >= (u32)D_803E8E54 ||\n"
+        "                     (u32)cob->commandsLength >\n"
+        "                         (u32)D_803E8E54 - 1u -\n"
+        "                             ((u32)cob->commandReferenceIdx - 1u))) {\n"
         "                    sssv_native_level_fail(\"cob-command-ref\");\n"
+        "                    goto sssv_level_fail;\n"
+        "                }\n"
+        "                if (cob->unk12 > D_803E8E54) {\n"
+        "                    sssv_native_level_fail(\"cob-cmd-index\");\n"
         "                    goto sssv_level_fail;\n"
         "                }\n"
         "                if (D_801E9EB8.unk0[cob->id].orientationMode == 5) {\n",
         "cob decode and bounds",
+    )
+    text = replace_once(
+        text,
+        "                obj = spawn_object(\n"
+        "                    cob->id,\n"
+        "                    cob->x,\n"
+        "                    cob->z,\n"
+        "                    cob->y,\n"
+        "                    0, // xVel\n"
+        "                    0, // zVel\n"
+        "                    0, // yVel\n"
+        "                    cob->zRotation,\n"
+        "                    cob->angle,\n"
+        "                    cob->scale);\n"
+        "\n"
+        "                if (cob->id == OBJECT_ENTRANCE_TELEPORTER) {\n",
+        "                obj = spawn_object(\n"
+        "                    cob->id,\n"
+        "                    cob->x,\n"
+        "                    cob->z,\n"
+        "                    cob->y,\n"
+        "                    0, // xVel\n"
+        "                    0, // zVel\n"
+        "                    0, // yVel\n"
+        "                    cob->zRotation,\n"
+        "                    cob->angle,\n"
+        "                    cob->scale);\n"
+        "                if (obj == NULL) {\n"
+        "                    sssv_native_level_fail(\"cob-spawn-null\");\n"
+        "                    goto sssv_level_fail;\n"
+        "                }\n"
+        "\n"
+        "                if (cob->id == OBJECT_ENTRANCE_TELEPORTER) {\n",
+        "cob spawn null check",
     )
 
     # Case 1: .can
@@ -1102,7 +1177,17 @@ def transform_level_loader(text):
         "\n"
         "            while (length-- > 0) {\n"
         "                CmdWrapper *cmdWrapper;\n"
-        "                if (can->unkC != 0 && can->unkC > D_803E8E54) {\n"
+        "                if ((s32)gNumAnimalsInLevel + (s32)length + 1 >\n"
+        "                        (s32)SSSVNX_LEVEL_ANIMAL_SLOT_CAPACITY) {\n"
+        "                    sssv_native_level_fail(\"can-capacity\");\n"
+        "                    goto sssv_level_fail;\n"
+        "                }\n"
+        "                if (can->id >= SSSVNX_LEVEL_ANIMAL_DEF_COUNT) {\n"
+        "                    sssv_native_level_fail(\"can-id\");\n"
+        "                    goto sssv_level_fail;\n"
+        "                }\n"
+        "                if ((can->unkC != 0 && can->unkC > D_803E8E54) ||\n"
+        "                    can->unkE > D_803E8E54) {\n"
         "                    sssv_native_level_fail(\"can-command-ref\");\n"
         "                    goto sssv_level_fail;\n"
         "                }\n"
@@ -1130,6 +1215,30 @@ def transform_level_loader(text):
         "            length = (s16)sectionCount;\n"
         "            joi = (struct092*) base->s.payload;\n",
         "joi decode",
+    )
+    text = replace_once(
+        text,
+        "            while (length-- > 0) {\n"
+        "                if (joi->parent >= 1000) {\n",
+        "            while (length-- > 0) {\n"
+        "                if (startingAnimalIndex > gNumAnimalsInLevel ||\n"
+        "                    (joi->parent >= 1000 &&\n"
+        "                     (u32)(joi->parent - 1000) >=\n"
+        "                         (u32)(gNumAnimalsInLevel - startingAnimalIndex)) ||\n"
+        "                    (joi->parent < 1000 &&\n"
+        "                     joi->parent > SSSVNX_LEVEL_OBJECT_ENTITY_COUNT - 1u) ||\n"
+        "                    (joi->child >= 1000 &&\n"
+        "                     (u32)(joi->child - 1000) >=\n"
+        "                         (u32)(gNumAnimalsInLevel - startingAnimalIndex)) ||\n"
+        "                    (joi->child < 1000 &&\n"
+        "                     joi->child > SSSVNX_LEVEL_OBJECT_ENTITY_COUNT - 1u) ||\n"
+        "                    joi->referenceIdx >=\n"
+        "                        SSSVNX_LEVEL_JOI_REFERENCE_CAPACITY) {\n"
+        "                    sssv_native_level_fail(\"joi-ref\");\n"
+        "                    goto sssv_level_fail;\n"
+        "                }\n"
+        "                if (joi->parent >= 1000) {\n",
+        "joi semantic reference checks",
     )
 
     # Case 4: .cmd
@@ -1162,6 +1271,39 @@ def transform_level_loader(text):
         "            D_803E8E54 = (u16)sectionCount;\n"
     )
     text = replace_once(text, old_cmd, new_cmd, "cmd decode")
+    old_cmd_loop = (
+        "            for (j = 0; j < D_803E8E54; j++) {\n"
+        "                if ((*(CmdWrapper*)((u8*)D_803E4D40 + j * 10)).type == 24) {\n"
+    )
+    new_cmd_loop = (
+        "            for (j = 0; j < D_803E8E54; j++) {\n"
+        "                {\n"
+        "                    CmdWrapper *cmdCheck =\n"
+        "                        (CmdWrapper *)((u8 *)D_803E4D40 + j * 10);\n"
+        "                    if ((cmdCheck->type == 16 &&\n"
+        "                         cmdCheck->cmd.type16.id >=\n"
+        "                             SSSVNX_LEVEL_OBJECT_DATA_COUNT) ||\n"
+        "                        (cmdCheck->type == 17 &&\n"
+        "                         cmdCheck->cmd.type17.id >=\n"
+        "                             SSSVNX_LEVEL_OBJECT_DATA_COUNT) ||\n"
+        "                        (cmdCheck->type == 0x5F &&\n"
+        "                         cmdCheck->cmd.type95.unk0 >=\n"
+        "                             SSSVNX_LEVEL_ANIMAL_DEF_COUNT) ||\n"
+        "                        (cmdCheck->type == 0x60 &&\n"
+        "                         cmdCheck->cmd.type96.id >=\n"
+        "                             SSSVNX_LEVEL_ANIMAL_DEF_COUNT) ||\n"
+        "                        (cmdCheck->type == 14 &&\n"
+        "                         cmdCheck->cmd.type14.unk0 >= D_803E8E54) ||\n"
+        "                        (cmdCheck->type == 72 &&\n"
+        "                         cmdCheck->cmd.type72.unk0 >= D_803E8E54)) {\n"
+        "                        sssv_native_level_fail(\"cmd-index\");\n"
+        "                        goto sssv_level_fail;\n"
+        "                    }\n"
+        "                }\n"
+        "                if ((*(CmdWrapper*)((u8*)D_803E4D40 + j * 10)).type == 24) {\n"
+    )
+    text = replace_once(text, old_cmd_loop, new_cmd_loop,
+                        "command semantic index checks")
 
     # Case 5: .rng
     old_rng = (
@@ -1216,6 +1358,20 @@ def transform_level_loader(text):
         "            paf2 = paf = (u8 *)base->s.payload;\n"
     )
     text = replace_once(text, old_paf, new_paf, "paf decode")
+    old_paf_tail = (
+        "            // NOTE: no boundary check that pafBytesUsed < sizeof(gWaypointPathBuffer)!\n"
+        "            memcpy_sssv(paf2, (u8*)gWaypointPathBuffer, pafBytesUsed);\n"
+        "            gWaypointPathCount = count2;\n"
+    )
+    new_paf_tail = (
+        "            if ((u32)pafBytesUsed != sectionBytes) {\n"
+        "                sssv_native_level_fail(\"paf-used\");\n"
+        "                goto sssv_level_fail;\n"
+        "            }\n"
+        "            memcpy_sssv(paf2, (u8*)gWaypointPathBuffer, pafBytesUsed);\n"
+        "            gWaypointPathCount = count2;\n"
+    )
+    text = replace_once(text, old_paf_tail, new_paf_tail, "paf used-size check")
 
     # Case 7: .cha
     text = replace_once(
@@ -1237,6 +1393,25 @@ def transform_level_loader(text):
         "            length = (s16)sectionCount;\n"
         "            cha = (struct097*) base->s.payload;\n",
         "cha decode",
+    )
+    text = replace_once(
+        text,
+        "            while (length-- > 0) {\n"
+        "                // s32 a0, a1, a2, a3;\n",
+        "            while (length-- > 0) {\n"
+        "                if ((cha->unkE != -1 &&\n"
+        "                     (cha->unkE < 0 ||\n"
+        "                      (u16)cha->unkE >\n"
+        "                          SSSVNX_LEVEL_OBJECT_ENTITY_COUNT - 1u)) ||\n"
+        "                    (cha->unk16 != -1 &&\n"
+        "                     (cha->unk16 < 0 ||\n"
+        "                      (u16)cha->unk16 >\n"
+        "                          SSSVNX_LEVEL_OBJECT_ENTITY_COUNT - 1u))) {\n"
+        "                    sssv_native_level_fail(\"cha-ref\");\n"
+        "                    goto sssv_level_fail;\n"
+        "                }\n"
+        "                // s32 a0, a1, a2, a3;\n",
+        "cha semantic reference checks",
     )
 
     # Case 9: .map
@@ -1411,13 +1586,12 @@ def transform_level_loader(text):
         "        case 15: /* unknown; every svle-unpacked level seen has the same payload */\n"
         "            SSSV_LEVEL_EXTRACT_OR_FAIL();\n"
         "\n"
-        "            if (sssv_native_decode_level_type15((const u8 *)base,\n"
+        "            if (sssv_native_decode_level_type15((u8 *)base,\n"
         "                                                payloadLength, &sectionCount,\n"
         "                                                reason, sizeof(reason)) != 0) {\n"
         "                sssv_native_level_fail(reason);\n"
         "                goto sssv_level_fail;\n"
         "            }\n"
-        "            type15EntryCount = (s16)sectionCount;\n"
         "            payload = base->s.payload;\n"
         "\n"
         "            memcpy_sssv((u8 *)payload, (u8*)D_803B1D20_7C33D0,\n"
@@ -1462,8 +1636,6 @@ def transform_level_loader(text):
     ensure("copy_or_extract(" not in text, "staged loader still calls copy_or_extract")
     ensure("get_uncompressed_size(" not in text, "staged loader still calls get_uncompressed_size")
     ensure("get_compressed_size(" not in text, "staged loader still calls get_compressed_size")
-    ensure("UnpackRNC(" not in text.split("int load_level_texture_data")[0],
-           "staged texture loader still calls legacy UnpackRNC")
     old_collision = (
         "    osWritebackDCacheAll();\n"
         "    dma_read(_model_collision_rncSegmentRomStart, D_80100000, _model_collision_rncSegmentRomEnd - _model_collision_rncSegmentRomStart);\n"

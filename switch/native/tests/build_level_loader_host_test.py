@@ -291,8 +291,8 @@ def generate_expected(sssv: Path, values: dict[str, int], rom: bytes,
             raise ValueError(".dat oracle mismatch at %#x %s: %r != %r" %
                              (off, name, raw_value, svle_dat[name]))
     # opaque padding must remain byte-identical
-    opaque_offsets = list(range(0x24, 0x40)) + list(range(0x44, 0x4C)) + \
-        list(range(0x54, 0x7A)) + list(range(0x7A, 0xA0))
+    opaque_offsets = (list(range(0x24, 0x40)) + list(range(0x44, 0x4C)) +
+                      list(range(0x54, 0xA0)))
     for off in opaque_offsets:
         if dat_expected[off] != dat_wire[off]:
             raise ValueError("opaque .dat byte changed at %#x" % off)
@@ -582,6 +582,9 @@ def main(argv=None):
     if hashlib.sha256(rom_path.read_bytes()).hexdigest().upper() != ROM_SHA256:
         raise SystemExit("verified ROM SHA-256 mismatch")
     root = Path(args.root).resolve()
+    out_root = (REPO / "out").resolve()
+    if root == out_root or not root.is_relative_to(out_root):
+        raise SystemExit("--root must stay inside %s (got %s)" % (out_root, root))
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)

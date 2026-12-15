@@ -41,20 +41,12 @@ def load_module(name: str, path: Path):
 
 
 def load_reference_sets():
-    script = TESTS / "build_level_loader_host_test.py"
-    text = script.read_text(encoding="utf-8")
-    start = text.index("COND_TYPES =")
-    end = text.index("CUSTOM_COMMAND_SWAPS")
-    body = text[start:text.index("def decode_command_record")]
-    ns = {}
-    exec(body, ns)
-    supported = (set(ns["COND_TYPES"]) | set(ns["REGULAR_TYPES"]) |
-                 set(ns["SIMPLE_TYPES"]) | set(ns["NO_FIELD_TYPES"]))
-    custom_start = text.index("CUSTOM_COMMAND_SWAPS =")
-    custom_end = text.index("def decode_command_record")
-    ns2 = {}
-    exec(text[custom_start:custom_end], ns2)
-    return supported | set(ns2["CUSTOM_COMMAND_SWAPS"])
+    module = load_module("level_loader_host_test_oracle",
+                         TESTS / "build_level_loader_host_test.py")
+    supported = (set(module.COND_TYPES) | set(module.REGULAR_TYPES) |
+                 set(module.SIMPLE_TYPES) | set(module.NO_FIELD_TYPES) |
+                 set(module.CUSTOM_COMMAND_SWAPS))
+    return supported
 
 
 class LevelAllContracts(unittest.TestCase):
@@ -118,6 +110,7 @@ class LevelAllContracts(unittest.TestCase):
         all_types = Counter()
         problems = []
         max_obj_span = 0
+        max_geo_faces = 0
         for name, _ in self.pairs("levelObjects"):
             span = len(self.segment(name, _))
             max_obj_span = max(max_obj_span, span)
@@ -179,6 +172,53 @@ class LevelAllContracts(unittest.TestCase):
             counted(sections[7], 26, 0x7FFF, "cha")
             counted(sections[13], 28, 128, "cam")
             counted(sections[15], 8, 64, "type15")
+
+            # Semantic guards matching the staged loader (all verified US
+            # level data must pass them).
+            cmd_count = (struct.unpack(">H", sections[4][:2])[0] - 2) // 10
+            cob = sections[0]
+            for i in range(struct.unpack(">H", cob[:2])[0]):
+                rec = cob[2 + i * 22:24 + i * 22]
+                (oid, _x, _z, _y, _zr, _ang, _unkc, _scale, ref, unk12,
+                 cmd_len, _unk15) = struct.unpack(">HhhhhhHHHHBB", rec)
+                if oid >= 247:
+                    problems.append((name, "cob id", oid))
+                if ref != 0 and ((ref - 1) >= cmd_count or
+                                 (ref - 1) + cmd_len >= cmd_count):
+                    problems.append((name, "cob command ref", ref, cmd_len, cmd_count))
+                if unk12 > cmd_count:
+                    problems.append((name, "cob cmdIndex", unk12, cmd_count))
+            can = sections[1]
+            can_count = struct.unpack(">H", can[:2])[0]
+            for i in range(can_count):
+                rec = can[2 + i * 16:18 + i * 16]
+                (cid, _x, _z, _y, _rot, _hp, unkC, unkE) = struct.unpack(
+                    ">HhhhhhHH", rec)
+                if cid >= 68:
+                    problems.append((name, "can id", cid))
+                if unkC > cmd_count or unkE > cmd_count:
+                    problems.append((name, "can cmdIndex/ref", unkC, unkE, cmd_count))
+            if can_count > 50:
+                problems.append((name, "can capacity", can_count))
+            joi = sections[2]
+            for i in range(struct.unpack(">H", joi[:2])[0]):
+                rec = joi[2 + i * 6:8 + i * 6]
+                par, child, ref = struct.unpack(">HHH", rec)
+                for v in (par, child):
+                    if v >= 1000:
+                        if v - 1000 >= can_count:
+                            problems.append((name, "joi animal ref", v, can_count))
+                    elif v > 169:
+                        problems.append((name, "joi object ref", v))
+                if ref >= 8:
+                    problems.append((name, "joi referenceIdx", ref))
+            cha = sections[7]
+            for i in range(struct.unpack(">H", cha[:2])[0]):
+                rec = cha[2 + i * 26:28 + i * 26]
+                for off in (14, 22):
+                    v = struct.unpack(">h", rec[off:off + 2])[0]
+                    if v != -1 and not (0 <= v <= 169):
+                        problems.append((name, "cha object ref", v))
             if len(sections[11]) != 3072:
                 problems.append((name, "mat", len(sections[11])))
             if len(sections[9]) != 65 * 97 * 8:
@@ -199,6 +239,14 @@ class LevelAllContracts(unittest.TestCase):
                 all_types[cmd_type] += 1
                 if cmd_type not in self.supported_commands:
                     problems.append((name, "command type", cmd_type))
+                if cmd_type in (16, 17) and rec[2] >= 247:
+                    problems.append((name, "command object id", cmd_type, rec[2]))
+                if cmd_type in (0x5F, 0x60) and rec[2] >= 68:
+                    problems.append((name, "command animal id", cmd_type, rec[2]))
+                if cmd_type in (14, 72):
+                    cmd_idx = struct.unpack(">H", rec[2:4])[0]
+                    if cmd_idx >= count:
+                        problems.append((name, "command index", cmd_type, cmd_idx, count))
 
             paf = sections[6]
             paf_count = struct.unpack(">H", paf[:2])[0]
@@ -229,20 +277,24 @@ class LevelAllContracts(unittest.TestCase):
             geo = sections[10]
             off = 0
             cells = 0
+            faces = 0
             while cells < 24:
                 if off + 52 > len(geo):
                     problems.append((name, "geo truncated"))
                     break
                 flags = struct.unpack(">H", geo[off:off + 2])[0]
                 off += 52
+                faces += 1
                 if flags & 2:
                     cells += 1
+            max_geo_faces = max(max_geo_faces, faces)
             if cells != 24:
                 problems.append((name, "geo cells", cells))
             if len(geo) - off != 4 or any(geo[off:]):
                 problems.append((name, "geo tail", len(geo) - off, geo[off:].hex()))
         self.assertEqual(problems, [])
         self.assertEqual(len(all_types), 92)
+        self.assertEqual(max_geo_faces, 2083)
 
     def test_all_referenced_texture_and_object_spans_fit(self):
         tables = {
@@ -283,10 +335,11 @@ class LevelAllContracts(unittest.TestCase):
 
     def test_c_contract_constants(self):
         header = (REPO / "switch" / "native" / "compat" / "sssvnx_level.h").read_text()
+        header = header.replace("\\\n", " ")
         constants = {}
-        for m in re.finditer(r"#define\s+(SSSVNX_LEVEL_[A-Z0-9_]+)\s+([0-9xA-Fa-fu]+)", header):
-            token = m.group(2).rstrip("uU")
-            constants[m.group(1)] = int(token, 0)
+        for m in re.finditer(r"#define\s+(SSSVNX_LEVEL_[A-Z0-9_]+)\s+([^\n/]+)", header):
+            expr = re.sub(r"(?<=\d)[uU]\b", "", m.group(2).strip())
+            constants[m.group(1)] = int(eval(expr, {"__builtins__": {}}, dict(constants)))
         self.assertEqual(constants["SSSVNX_LEVEL_SCRATCH_CAPACITY"], 0x25800)
         self.assertEqual(constants["SSSVNX_LEVEL_D80100000_CAPACITY"], 0x40000)
         self.assertEqual(constants["SSSVNX_LEVEL_COMMAND_CAPACITY"], 1666)
@@ -302,6 +355,24 @@ class LevelAllContracts(unittest.TestCase):
         self.assertEqual(constants["SSSVNX_LEVEL_TYPE14_BYTES"], 2048)
         self.assertEqual(constants["SSSVNX_LEVEL_TYPE15_ENTRIES"], 64)
         self.assertEqual(constants["SSSVNX_LEVEL_OBJECT_DATA_COUNT"], 247)
+        self.assertEqual(constants["SSSVNX_LEVEL_ANIMAL_DEF_COUNT"], 68)
+        self.assertEqual(constants["SSSVNX_LEVEL_OBJECT_ENTITY_COUNT"], 170)
+        self.assertEqual(constants["SSSVNX_LEVEL_ANIMAL_SLOT_CAPACITY"], 50)
+        self.assertEqual(constants["SSSVNX_LEVEL_JOI_REFERENCE_CAPACITY"], 8)
+        self.assertEqual(constants["SSSVNX_LEVEL_GEO_MAX_FACES"], 2083)
+        slot16 = constants["SSSVNX_LEVEL_BA16_SLOT"]
+        slot8 = constants["SSSVNX_LEVEL_BA8_SLOT"]
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_OFFSET"], 0)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_OFFSET"], 20 * slot16)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_BIOME_IA16_OFFSET"], 32 * slot16)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_OFFSET"], 40 * slot16)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_OFFSET"],
+                         40 * slot16 + 5 * slot8)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_BYTES"], 21 * slot16)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_BYTES"], 12 * slot16)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_BIOME_IA16_BYTES"], 8 * slot16)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_BYTES"], 5 * slot8)
+        self.assertEqual(constants["SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_BYTES"], 10 * slot8)
 
 
 if __name__ == "__main__":

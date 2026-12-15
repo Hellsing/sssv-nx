@@ -24,6 +24,7 @@
 #include "gfx_bridge.h"
 #include "platform.h"
 #include "run_state.h"
+#include "sssvnx_level.h"
 #include "sssvnx_rom.h"
 #include "startup_diag.h"
 
@@ -46,7 +47,7 @@ int sssv_native_input_preinit(void);
 /* ROM-loaded segment buffers (src.us/buffers). */
 extern unsigned char gfxdlist[320000];
 extern unsigned char gfxanim[95520];
-extern unsigned char gfxspecific[0x9C40];
+extern unsigned char gfxspecific[SSSVNX_LEVEL_OBJECTS_CAPACITY];
 }
 
 extern "C" int sssv_native_game_boot(void) {
@@ -96,7 +97,8 @@ extern "C" int sssv_native_game_boot(void) {
     return entry_rc;
 }
 
-extern "C" void sssv_native_level_fail(const char* reason) {
+static void sssv_native_fail_token(const char* kind, const char* label,
+                                   const char* reason) {
     char safe[48];
     size_t n = 0;
     if (reason != NULL) {
@@ -108,28 +110,18 @@ extern "C" void sssv_native_level_fail(const char* reason) {
     safe[n] = '\0';
     const char* token = n != 0 ? safe : "decode";
     char sticky[96];
-    std::snprintf(sticky, sizeof(sticky), "level-%s", token);
-    std::printf("SSSV_NATIVE_FATAL level_load reason=%s\n", token);
+    std::snprintf(sticky, sizeof(sticky), "%s-%s", kind, token);
+    std::printf("SSSV_NATIVE_FATAL %s reason=%s\n", label, token);
     std::fflush(stdout);
     sssv_run_state_fail(sticky);
 }
 
+extern "C" void sssv_native_level_fail(const char* reason) {
+    sssv_native_fail_token("level", "level_load", reason);
+}
+
 extern "C" void sssv_native_text_fail(const char* reason) {
-    char safe[48];
-    size_t n = 0;
-    if (reason != NULL) {
-        for (size_t i = 0; reason[i] != '\0' && n + 1 < sizeof(safe); ++i) {
-            const unsigned char c = (unsigned char)reason[i];
-            safe[n++] = (c >= 0x20 && c <= 0x7E) ? (char)c : '_';
-        }
-    }
-    safe[n] = '\0';
-    const char* token = n != 0 ? safe : "decode";
-    char sticky[96];
-    std::snprintf(sticky, sizeof(sticky), "text-%s", token);
-    std::printf("SSSV_NATIVE_FATAL text_load reason=%s\n", token);
-    std::fflush(stdout);
-    sssv_run_state_fail(sticky);
+    sssv_native_fail_token("text", "text_load", reason);
 }
 
 /* The game owns its own threads (thread1/thread6/thread7/thread9). The main

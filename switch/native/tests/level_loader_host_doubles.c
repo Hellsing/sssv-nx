@@ -57,9 +57,9 @@ s16 gNumAnimalsInLevel;
 ScreenTransition gScreenTransition;
 struct064 D_803E1D30[256 + (GUARD_BYTES / 12)];
 struct116 D_803E2930[256 + (GUARD_BYTES / 8)];
-CmdWrapper D_803E4D40[1666 + 8];
+CmdWrapper D_803E4D40[1666];
 u16 D_803E8E54;
-WaypointData *gWaypointPaths[64 + 8];
+WaypointData *gWaypointPaths[64];
 u8 gWaypointPathBuffer[1100 + GUARD_BYTES];
 LevelRegion gLevelRegions[65 + (GUARD_BYTES / 8)];
 Collision D_803E9840[16];
@@ -161,6 +161,7 @@ void test_reset_level_fail(void) {
 void test_reset_doubles(void) {
     test_reset_dma_log();
     test_reset_level_fail();
+    test_clear_level_override();
     g_dma_calls_total = 0;
     g_spawn_object_calls = 0;
     g_spawn_animal_calls = 0;

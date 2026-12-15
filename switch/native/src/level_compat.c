@@ -124,7 +124,7 @@ int sssv_native_decode_level_dat(const uint8_t *src, size_t src_len,
     swap16_at(dst, 0x4E); /* startHeading */
     swap16_at(dst, 0x50); /* cameraHeading */
     swap16_at(dst, 0x52); /* textureBank */
-    /* pad24 (0x24..0x3F), pad44 (0x44..0x4B), bytes 0x54..0x79 and
+    /* pad24 (0x24..0x3F), pad44 (0x44..0x4B), byte fields 0x54..0x78 and
        pad79 (0x79..0x9F) are deliberately copied unchanged. */
     return 0;
 }
@@ -409,6 +409,9 @@ int sssv_native_decode_level_geo(uint8_t *data, size_t len,
         if (len - offset < 52u) {
             return fail(reason, reason_size, "geo-truncated");
         }
+        if (faces >= SSSVNX_LEVEL_GEO_MAX_FACES) {
+            return fail(reason, reason_size, "geo-faces");
+        }
         const uint16_t flags = read_be16(data + offset);
         write_le16(data + offset, flags);
         for (unsigned k = 0; k < 4u; ++k) {
@@ -473,9 +476,11 @@ int sssv_native_decode_level_type14(uint8_t *data, size_t len,
     return 0;
 }
 
-int sssv_native_decode_level_type15(const uint8_t *data, size_t len,
+int sssv_native_decode_level_type15(uint8_t *data, size_t len,
                                     uint32_t *out_count,
                                     char *reason, size_t reason_size) {
+    /* Type 15 entries are opaque 8-byte words; only the count word is
+       converted to host order, matching the other counted sections. */
     if (data == NULL || out_count == NULL) {
         return fail(reason, reason_size, "type15-buffer");
     }
@@ -489,6 +494,7 @@ int sssv_native_decode_level_type15(const uint8_t *data, size_t len,
     if (2u + (size_t)count * 8u != len) {
         return fail(reason, reason_size, "type15-size");
     }
+    write_le16(data, count);
     *out_count = count;
     return 0;
 }

@@ -34,6 +34,21 @@ extern "C" {
 #define SSSVNX_LEVEL_TEXTURE_BUFFER_BYTES 0x224C0u
 #define SSSVNX_LEVEL_BA16_SLOT 0xAB8u
 #define SSSVNX_LEVEL_BA8_SLOT 0x800u
+/* Destination offsets/capacities for the five texture regions. The biome
+   mipmap slot spans 21 slots on the verified jungle asset; its spill is
+   overwritten by the subsequent level mipmap unpack, matching the original
+   load order. All regions remain within D_800BA760. */
+#define SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_OFFSET 0u
+#define SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_OFFSET (20u * SSSVNX_LEVEL_BA16_SLOT)
+#define SSSVNX_LEVEL_TEXTURE_BIOME_IA16_OFFSET (32u * SSSVNX_LEVEL_BA16_SLOT)
+#define SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_OFFSET (40u * SSSVNX_LEVEL_BA16_SLOT)
+#define SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_OFFSET \
+    ((40u * SSSVNX_LEVEL_BA16_SLOT) + (5u * SSSVNX_LEVEL_BA8_SLOT))
+#define SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_BYTES (21u * SSSVNX_LEVEL_BA16_SLOT)
+#define SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_BYTES (12u * SSSVNX_LEVEL_BA16_SLOT)
+#define SSSVNX_LEVEL_TEXTURE_BIOME_IA16_BYTES (8u * SSSVNX_LEVEL_BA16_SLOT)
+#define SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_BYTES (5u * SSSVNX_LEVEL_BA8_SLOT)
+#define SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_BYTES (10u * SSSVNX_LEVEL_BA8_SLOT)
 #define SSSVNX_LEVEL_WAYPOINT_COUNT_CAPACITY 64u
 #define SSSVNX_LEVEL_WAYPOINT_BYTES_CAPACITY 1100u
 #define SSSVNX_LEVEL_REGION_CAPACITY 65u
@@ -41,6 +56,12 @@ extern "C" {
 #define SSSVNX_LEVEL_TYPE14_BYTES 2048u
 #define SSSVNX_LEVEL_TYPE15_ENTRIES 64u
 #define SSSVNX_LEVEL_OBJECT_DATA_COUNT 247u
+#define SSSVNX_LEVEL_ANIMAL_DEF_COUNT 68u
+#define SSSVNX_LEVEL_OBJECT_ENTITY_COUNT 170u
+#define SSSVNX_LEVEL_ANIMAL_SLOT_CAPACITY 50u
+#define SSSVNX_LEVEL_JOI_REFERENCE_CAPACITY 8u
+/* Maximum verified face count across the 36 US level streams (HOPPA_CHOPPA). */
+#define SSSVNX_LEVEL_GEO_MAX_FACES 2083u
 
 typedef struct {
     int is_rnc;
@@ -134,7 +155,7 @@ int sssv_native_decode_level_type14(uint8_t *data, size_t len,
 
 /* type 15: count-prefixed opaque 8-byte entries (no field conversion; the
    pinned source documents this table as write-only). */
-int sssv_native_decode_level_type15(const uint8_t *data, size_t len,
+int sssv_native_decode_level_type15(uint8_t *data, size_t len,
                                     uint32_t *out_count,
                                     char *reason, size_t reason_size);
 

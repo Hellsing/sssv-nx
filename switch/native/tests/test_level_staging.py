@@ -47,6 +47,23 @@ class LevelStagingTransforms(unittest.TestCase):
         self.assertIn("sssv_native_decode_level_dat", staged)
         self.assertIn("sssv_native_unpack_rnc_bounded", staged)
         self.assertIn("SSSV_LEVEL_EXTRACT_OR_FAIL", staged)
+        for token in ("SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_BYTES",
+                      "SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_BYTES",
+                      "SSSVNX_LEVEL_TEXTURE_BIOME_IA16_BYTES",
+                      "SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_BYTES",
+                      "SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_BYTES",
+                      "SSSVNX_LEVEL_TEXTURE_BIOME_MIPMAP_OFFSET",
+                      "SSSVNX_LEVEL_TEXTURE_LEVEL_MIPMAP_OFFSET",
+                      "SSSVNX_LEVEL_TEXTURE_BIOME_IA16_OFFSET",
+                      "SSSVNX_LEVEL_TEXTURE_LEVEL_REGULAR_OFFSET",
+                      "SSSVNX_LEVEL_TEXTURE_BIOME_REGULAR_OFFSET"):
+            self.assertIn(token, staged)
+        self.assertIn("cob-command-ref", staged)
+        self.assertIn("cmd-index", staged)
+        self.assertIn("joi-ref", staged)
+        self.assertIn("cha-ref", staged)
+        self.assertNotIn("120000u", staged)
+        self.assertNotIn("20u * 0xAB8u", staged)
         self.assertNotIn("copy_or_extract(", staged)
         self.assertNotIn("get_uncompressed_size(", staged)
         self.assertNotIn("get_compressed_size(", staged)
@@ -63,7 +80,9 @@ class LevelStagingTransforms(unittest.TestCase):
         self.assertIn("int sssv_native_unpack_rnc_bounded(", staged)
         self.assertIn("WORD UnpackRNC(RNC_fileptr FilePtr, BYTE *OutputBuffer)", staged)
         self.assertIn("SssvRncDecodeMethod1", staged)
-        self.assertNotIn("gBound", staged)
+        self.assertEqual(
+            staged.count("WORD UnpackRNC(RNC_fileptr FilePtr, BYTE *OutputBuffer)"), 1)
+        self.assertEqual(staged.count("int sssv_native_unpack_rnc_bounded("), 1)
         with self.assertRaises((ValueError, SystemExit)):
             self.stager.transform_rnc_bounded("#include <stdio.h>\n")
 

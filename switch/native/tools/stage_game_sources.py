@@ -564,6 +564,79 @@ def transform_dan_header(text):
     return head + marker + block + "};" + rest
 
 
+def transform_gorilla_pose_decls(text):
+    """Correct the three Gorilla pose consumers from struct076[] to s16[]."""
+    names = ("D_803B555C_7C6C0C", "D_803B5574_7C6C24",
+             "D_803B558C_7C6C3C")
+    for name in names:
+        old_decl = "extern struct076 %s[];" % name
+        if text.count(old_decl) != 1:
+            raise ValueError("overlay2_7312E0 %s declaration count %d != 1" %
+                             (name, text.count(old_decl)))
+        text = text.replace(old_decl, "extern s16 %s[];" % name, 1)
+        old_cast = "(s16*)%s" % name
+        if text.count(old_cast) != 2:
+            raise ValueError("overlay2_7312E0 %s cast count %d != 2" %
+                             (name, text.count(old_cast)))
+        text = text.replace(old_cast, name)
+    if re.search(r"extern\s+struct076\s+D_803B55", text):
+        raise ValueError("overlay2_7312E0 still declares struct076 pose data")
+    if "(s16*)D_803B55" in text:
+        raise ValueError("overlay2_7312E0 still casts pose data")
+    return text
+
+
+def transform_rabbit_pose_decls(text):
+    """Make Rabbit's two pose streams s16[] arrays and drop the stale '&'."""
+    for name in ("D_803A53E0_7B6A90", "D_803A53FC_7B6AAC"):
+        old_decl = "extern struct077 %s;" % name
+        if text.count(old_decl) != 1:
+            raise ValueError("rabbit.c %s declaration count %d != 1" %
+                             (name, text.count(old_decl)))
+        text = text.replace(old_decl, "extern s16 %s[];" % name, 1)
+        old_use = "&%s" % name
+        if text.count(old_use) != 1:
+            raise ValueError("rabbit.c %s address count %d != 1" %
+                             (name, text.count(old_use)))
+        text = text.replace(old_use, name, 1)
+    if re.search(r"extern\s+struct077\s+D_803A53", text):
+        raise ValueError("rabbit.c still declares struct077 pose data")
+    return text
+
+
+def transform_scorpion_pose_decls(text):
+    """Make the Scorpion pose stream s16[] to match the pinned data layout."""
+    old_decl = "extern u8  D_803B5298_7C6948[];"
+    if text.count(old_decl) != 1:
+        raise ValueError("scorpion.c D_803B5298 declaration count %d != 1" %
+                         text.count(old_decl))
+    text = text.replace(old_decl, "extern s16 D_803B5298_7C6948[];", 1)
+    if "extern u8  D_803B5298_7C6948[];" in text:
+        raise ValueError("scorpion.c still declares D_803B5298 as u8[]")
+    return text
+
+
+def transform_6dca10_particle_alias(text):
+    """Replace the interior D_803A231C symbol with its typed struct099 field."""
+    old_decl = ("// s16 D_803A231C_7B39CC = 0x26;\n"
+                "extern s16 D_803A231C_7B39CC;")
+    new_decl = ("/* SSSV-NX N04: the former 0x7B39CC symbol is record 25's\n"
+                "   unk4 field inside D_803A20C0_7B3770 (value 0x26). */")
+    if text.count(old_decl) != 1:
+        raise ValueError("overlay2_6DCA10.c D_803A231C declaration count %d != 1" %
+                         text.count(old_decl))
+    text = text.replace(old_decl, new_decl, 1)
+    old_use = "particle->unk18 = D_803A231C_7B39CC;"
+    new_use = "particle->unk18 = D_803A20C0_7B3770[25].unk4;"
+    if text.count(old_use) != 1:
+        raise ValueError("overlay2_6DCA10.c D_803A231C use count %d != 1" %
+                         text.count(old_use))
+    text = text.replace(old_use, new_use, 1)
+    if "D_803A231C_7B39CC" in text:
+        raise ValueError("overlay2_6DCA10.c still references D_803A231C")
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sssv", required=True)
@@ -571,7 +644,16 @@ def main():
     parser.add_argument("--pin", required=True)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--overlay2-linked", action="store_true")
+    parser.add_argument("--overlay2-groups", default="all",
+                        help="comma-separated overlay-2 data batches (default all)")
     args = parser.parse_args()
+    overlay2_groups = [g.strip() for g in args.overlay2_groups.split(",")
+                       if g.strip()]
+    if args.overlay2_groups.strip() == "all":
+        overlay2_groups = ["gorilla", "pose", "independent", "particles"]
+    for group in overlay2_groups:
+        ensure(group in ("gorilla", "pose", "independent", "particles"),
+               "unknown overlay-2 data group: " + group)
 
     pin_file = os.path.join(args.sssv, ".git", "HEAD")
     ensure(os.path.isdir(os.path.join(args.sssv, "src.us")), "not an mkst/sssv checkout")
@@ -1406,7 +1488,29 @@ def main():
         handle.write("\n".join(static_lines))
 
     standalone_files = []
+    overlay2_code_files = []
     if args.overlay2_linked:
+        # ON-only declaration/alias fixes for the residual overlay-2 pose and
+        # particle data. OFF builds never stage these files. The group gates
+        # keep incremental batch relinks faithful to the original reference
+        # set until the owning batch is selected; the production default is
+        # all groups.
+        transforms = []
+        if "gorilla" in overlay2_groups:
+            transforms.append(("overlay2_7312E0.c",
+                               transform_gorilla_pose_decls))
+        if "pose" in overlay2_groups:
+            transforms.append(("sssv/animals/rabbit.c",
+                               transform_rabbit_pose_decls))
+            transforms.append(("sssv/animals/scorpion.c",
+                               transform_scorpion_pose_decls))
+        if "particles" in overlay2_groups:
+            transforms.append(("overlay2_6DCA10.c",
+                               transform_6dca10_particle_alias))
+        for rel, transform in transforms:
+            stage_transformed(rel, transform)
+            overlay2_code_files.append("src.us/" + rel)
+
         # Overlay-2 standalone data intervals carried only as pinned asm
         # source. Generate typed writable definitions into the stage (never
         # the pin), verifying linker/YAML boundaries for the array table.
@@ -1443,6 +1547,8 @@ def main():
         "tokens": report["tokens"],
         "include_files": sum(len(files) for _, _, files in os.walk(os.path.join(stage, "include"))),
         "standalone_data_files": standalone_files,
+        "overlay2_groups": overlay2_groups,
+        "overlay2_code_files": overlay2_code_files,
         "code_files": [
             "src.us/main_C770.c",
             "src.us/main_10DC0.c",
@@ -1462,7 +1568,7 @@ def main():
             "src.us/core/thread6.c",
             "src.us/sssv/objects.c",
             "src.us/sssv/dan.c",
-        ],
+        ] + overlay2_code_files,
         "dan_header": "src.us/sssv/dan.h",
     }
     with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as handle:

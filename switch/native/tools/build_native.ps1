@@ -36,6 +36,7 @@ param(
     [string]$Target = '',
     [switch]$LinkGame,
     [switch]$Overlay2Linked,
+    [string]$Overlay2DataGroups = 'all',
     [string]$GameStageDir = '',
     [string]$LusStageDir = '',
     [string]$ImGuiStageDir = '',
@@ -146,6 +147,7 @@ if ($EarlyBootDiagnostic -and -not $Diagnostic) {
 }
 $configureArgs += "-DSSSVNX_NATIVE_LINK_GAME=$($(if ($LinkGame) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_OVERLAY2_LINKED=$($(if ($Overlay2Linked) { 'ON' } else { 'OFF' }))"
+$configureArgs += "-DSSSVNX_OVERLAY2_DATA_GROUPS=$Overlay2DataGroups"
 if ($Overlay2Linked -and -not $LinkGame) {
     throw "Overlay2Linked requires LinkGame (SSSVNX_NATIVE_OVERLAY2_LINKED needs the game archive)"
 }

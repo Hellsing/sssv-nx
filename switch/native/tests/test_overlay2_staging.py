@@ -203,5 +203,82 @@ class StagingGuardTest(unittest.TestCase):
                       out_ui)
 
 
+class Overlay2PoseParticleTransformTest(unittest.TestCase):
+    def setUp(self):
+        self.stage = load_tool("stage_game_sources_pose_particle",
+                               "stage_game_sources.py")
+
+    def test_gorilla_pose_declarations_and_cast_count(self):
+        path = PIN / "src.us" / "overlay2_7312E0.c"
+        if not path.is_file():
+            self.skipTest("pinned overlay2_7312E0.c not present")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        out = self.stage.transform_gorilla_pose_decls(text)
+        self.assertNotIn("extern struct076 D_803B55", out)
+        self.assertNotIn("(s16*)D_803B55", out)
+        for name in ("D_803B555C_7C6C0C", "D_803B5574_7C6C24",
+                     "D_803B558C_7C6C3C"):
+            self.assertIn("extern s16 %s[];" % name, out)
+            self.assertEqual(out.count(name), 3)
+        drifted = text.replace("(s16*)D_803B5574_7C6C24",
+                               "D_803B5574_7C6C24", 1)
+        with self.assertRaises(ValueError):
+            self.stage.transform_gorilla_pose_decls(drifted)
+        with self.assertRaises(ValueError):
+            self.stage.transform_gorilla_pose_decls(
+                text.replace("extern struct076 D_803B558C_7C6C3C[];", "", 1))
+
+    def test_rabbit_pose_declarations_and_ampersands(self):
+        path = PIN / "src.us" / "sssv" / "animals" / "rabbit.c"
+        if not path.is_file():
+            self.skipTest("pinned rabbit.c not present")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        out = self.stage.transform_rabbit_pose_decls(text)
+        self.assertIn("extern s16 D_803A53E0_7B6A90[];", out)
+        self.assertIn("extern s16 D_803A53FC_7B6AAC[];", out)
+        self.assertIn("D_803A53D4_7B6A84, D_803A53E0_7B6A90);", out)
+        self.assertIn("D_803A53D4_7B6A84, D_803A53FC_7B6AAC);", out)
+        self.assertNotIn("&D_803A53E0_7B6A90", out)
+        self.assertNotIn("&D_803A53FC_7B6AAC", out)
+        self.assertNotIn("extern struct077 D_803A53", out)
+        with self.assertRaises(ValueError):
+            self.stage.transform_rabbit_pose_decls(
+                text.replace("&D_803A53E0_7B6A90",
+                             "D_803A53E0_7B6A90", 1))
+        with self.assertRaises(ValueError):
+            self.stage.transform_rabbit_pose_decls(
+                text.replace("extern struct077 D_803A53FC_7B6AAC;", "", 1))
+
+    def test_scorpion_pose_declaration_signed_type(self):
+        path = PIN / "src.us" / "sssv" / "animals" / "scorpion.c"
+        if not path.is_file():
+            self.skipTest("pinned scorpion.c not present")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        out = self.stage.transform_scorpion_pose_decls(text)
+        self.assertIn("extern s16 D_803B5298_7C6948[];", out)
+        self.assertNotIn("extern u8  D_803B5298_7C6948[];", out)
+        with self.assertRaises(ValueError):
+            self.stage.transform_scorpion_pose_decls(
+                text.replace("extern u8  D_803B5298_7C6948[];", "", 1))
+
+    def test_particle_interior_alias_replacement(self):
+        path = PIN / "src.us" / "overlay2_6DCA10.c"
+        if not path.is_file():
+            self.skipTest("pinned overlay2_6DCA10.c not present")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        out = self.stage.transform_6dca10_particle_alias(text)
+        self.assertNotIn("D_803A231C_7B39CC", out)
+        self.assertIn("particle->unk18 = "
+                      "D_803A20C0_7B3770[25].unk4;", out)
+        self.assertEqual(out.count("D_803A20C0_7B3770[25].unk4"), 1)
+        with self.assertRaises(ValueError):
+            self.stage.transform_6dca10_particle_alias(
+                text.replace("particle->unk18 = D_803A231C_7B39CC;",
+                             "particle->unk18 = 0;", 1))
+        with self.assertRaises(ValueError):
+            self.stage.transform_6dca10_particle_alias(
+                text.replace("extern s16 D_803A231C_7B39CC;", "", 1))
+
+
 if __name__ == "__main__":
     unittest.main()

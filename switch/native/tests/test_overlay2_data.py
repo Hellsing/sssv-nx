@@ -1783,6 +1783,16 @@ class Overlay2WiringTest(unittest.TestCase):
             "src.us/sssv/dan.c",
             "src.us/data/7D1AD0.c",
             "src.us/data/7D2F50.c",
+            "gen_overlay2_data.py",
+            "sssvnx_gorilla_data.c",
+            "sssvnx_pose_707310.c",
+            "sssvnx_particle_data.c",
+            "asm/data/overlay2_6DCA10.data.s",
+            "asm/data/sssv/animals/gorilla.data.s",
+            "src.us/overlay2_7312E0.c",
+            "src.us/overlay2_6DCA10.c",
+            "src.us/sssv/animals/rabbit.c",
+            "src.us/sssv/animals/scorpion.c",
         )
         for token in required:
             with self.subTest(token=token):

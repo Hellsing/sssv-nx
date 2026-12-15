@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import os
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -257,6 +258,180 @@ def parse_asm(text: str, schema=SCHEMA_7C79C0):
     if len(raw) != schema["total_size"]:
         raise ValueError(f"asm region length {len(raw)} != {schema['total_size']}")
     return {"labels": labels, "raw": bytes(raw), "directives": directives}
+
+
+def parse_asm_region(text: str, rom_start: int, vram_start: int, total_size: int):
+    """Parse a multi-label Splat data assembly interval with checked offsets.
+
+    The parser accepts mixed .byte/.short/.word/.float/.asciz directives and
+    .align fill. Every directive must carry the exact ROM and VRAM offset of
+    the bytes already emitted; labels must be unique and inside the interval.
+    It returns the raw bytes, ordered label offsets, and directive records.
+    """
+    if not isinstance(total_size, int) or total_size <= 0:
+        raise ValueError("region total_size must be positive")
+    raw = bytearray()
+    labels = {}
+    label_order = []
+    directives = []
+    open_labels = []
+    for line_no, original in enumerate(text.splitlines(), 1):
+        line = original.rstrip("\r")
+        stripped = line.strip()
+        if not stripped or stripped.startswith((".include", ".section")):
+            continue
+        if stripped.startswith("/*") and stripped.endswith("*/"):
+            # Bare Hex-encoded alignment comments (e.g. /* 3F000000 */) are
+            # tool annotations; .align directives carry the actual padding.
+            continue
+        if stripped.startswith("nonmatching "):
+            continue
+        m = re.match(r"^(?:dlabel|glabel)\s+([A-Za-z_]\w*)$", stripped)
+        if m:
+            name = m.group(1)
+            if name in labels:
+                raise ValueError(f"line {line_no}: duplicate label {name}")
+            if len(raw) >= total_size:
+                raise ValueError(f"line {line_no}: label {name} outside interval")
+            labels[name] = len(raw)
+            label_order.append(name)
+            open_labels.append(name)
+            continue
+        m = re.match(r"^end(?:dlabel|glabel)(?:\s+([A-Za-z_]\w*))?$", stripped)
+        if m:
+            name = m.group(1)
+            if name is not None:
+                if name not in labels or name not in open_labels:
+                    raise ValueError(f"line {line_no}: unknown enddlabel {name}")
+                # Close the named label and any nested labels opened inside
+                # it (spimdisasm emits overlapping nested dlabels in 2CB20).
+                start_index = open_labels.index(name)
+                for closed in open_labels[start_index:]:
+                    open_labels.remove(closed)
+            continue
+        m = re.match(r"^\.align\s+(\d+)$", stripped)
+        if m:
+            exponent = int(m.group(1))
+            if exponent > 16:
+                raise ValueError(f"line {line_no}: implausible .align {exponent}")
+            align = 1 << exponent
+            while len(raw) % align:
+                raw.append(0)
+            if len(raw) > total_size:
+                raise ValueError(f"line {line_no}: alignment exceeds interval")
+            continue
+        m = re.match(
+            r"^/\*\s*([0-9A-Fa-f]+)\s+([0-9A-Fa-f]+)"
+            r"(?:\s+([0-9A-Fa-f]+))?\s*\*/\s*"
+            r"\.(byte|short|word|float|double|asciz|ascii)\s+(.*)$", stripped)
+        if not m:
+            raise ValueError(f"line {line_no}: unsupported asm line: {stripped[:80]}")
+        rom_off = int(m.group(1), 16)
+        vram = int(m.group(2), 16)
+        comment_value = m.group(3)
+        kind = m.group(4)
+        arg = m.group(5).strip()
+        expected_off = rom_start + len(raw)
+        if rom_off != expected_off:
+            raise ValueError(
+                f"line {line_no}: ROM offset 0x{rom_off:X} != 0x{expected_off:X}")
+        expected_vram = vram_start + len(raw)
+        if vram != expected_vram:
+            raise ValueError(
+                f"line {line_no}: VRAM offset 0x{vram:X} != 0x{expected_vram:X}")
+        if kind in ("byte", "short", "word", "float", "double"):
+            if kind in ("byte", "short", "word"):
+                width = {"byte": 1, "short": 2, "word": 4}[kind]
+                if not re.fullmatch(r"0[xX][0-9A-Fa-f]+|\d+", arg):
+                    raise ValueError(f"line {line_no}: bad integer {arg!r}")
+                value = int(arg, 0)
+                if value < 0 or value >= (1 << (8 * width)):
+                    raise ValueError(f"line {line_no}: value does not fit width")
+                chunk = value.to_bytes(width, "big")
+            elif kind == "float":
+                token = arg.split("<")[0].strip()
+                if token.endswith(("f", "F")):
+                    token = token[:-1]
+                value = float(token)
+                chunk = struct.pack(">f", value)
+                value = int.from_bytes(chunk, "big")
+                width = 4
+            else:
+                token = arg.split("<")[0].strip()
+                if token.endswith(("f", "F")):
+                    token = token[:-1]
+                value = float(token)
+                chunk = struct.pack(">d", value)
+                value = int.from_bytes(chunk, "big")
+                width = 8
+            if comment_value is not None and kind in ("byte", "short", "word"):
+                if int(comment_value, 16) != value:
+                    raise ValueError(
+                        f"line {line_no}: comment value disagrees with directive")
+            raw.extend(chunk)
+            directives.append((kind, rom_off, width, value))
+        else:
+            strings = re.findall(r'"((?:\\.|[^"\\])*)"', arg)
+            if not strings:
+                raise ValueError(f"line {line_no}: invalid string directive")
+            def _decode(seq):
+                out = bytearray()
+                i = 0
+                while i < len(seq):
+                    ch = seq[i]
+                    if ch != "\\":
+                        out.extend(ch.encode("latin-1"))
+                        i += 1
+                        continue
+                    i += 1
+                    if i >= len(seq):
+                        raise ValueError("trailing backslash")
+                    esc = seq[i]
+                    mapping = {"n": 10, "r": 13, "t": 9, "\\": 92, '"': 34, "'": 39}
+                    if esc in mapping:
+                        out.append(mapping[esc])
+                        i += 1
+                    elif esc in "01234567":
+                        digits = esc
+                        i += 1
+                        while i < len(seq) and len(digits) < 3 and seq[i] in "01234567":
+                            digits += seq[i]
+                            i += 1
+                        out.append(int(digits, 8) & 0xFF)
+                    elif esc == "x":
+                        digits = ""
+                        i += 1
+                        while i < len(seq) and re.match(r"[0-9A-Fa-f]", seq[i]):
+                            digits += seq[i]
+                            i += 1
+                        if not digits:
+                            raise ValueError("empty hex escape")
+                        out.append(int(digits, 16) & 0xFF)
+                    else:
+                        out.extend(esc.encode("latin-1"))
+                        i += 1
+                return bytes(out)
+            chunk = bytearray()
+            for chunk_text in strings:
+                chunk.extend(_decode(chunk_text))
+                if kind == "asciz":
+                    chunk.append(0)
+            chunk = bytes(chunk)
+            raw.extend(chunk)
+            directives.append((kind, rom_off, len(chunk), None))
+        if len(raw) > total_size:
+            raise ValueError(f"line {line_no}: directives exceed interval")
+    if len(raw) != total_size:
+        raise ValueError(
+            f"region length {len(raw)} != expected {total_size}")
+    if open_labels:
+        raise ValueError(f"unterminated dlabel: {open_labels[-1]}")
+    return {
+        "raw": bytes(raw),
+        "labels": labels,
+        "label_order": label_order,
+        "directives": directives,
+    }
 
 
 def parse_asm_array(text: str, schema=SCHEMA_7C6F90):

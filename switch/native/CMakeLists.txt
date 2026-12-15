@@ -34,6 +34,8 @@ set(SSSVNX_NATIVE_BUILD_ADDRESS_MODEL_PROBE OFF CACHE BOOL
     "Also build the two address-model files that still assume 32-bit pointer-in-int storage (expected to fail)")
 option(SSSVNX_NATIVE_OVERLAY2_LINKED
     "Link the gameplay overlay 2 entry (blocked on the overlay data closure)" OFF)
+set(SSSVNX_OVERLAY2_DATA_GROUPS "all" CACHE STRING
+    "Overlay-2 data batches to generate (all or a comma-separated subset)")
 set(SSSVNX_STAGE_GAME_SOURCES ON CACHE BOOL
     "Stage the pinned game source (tokens, address-model fixes) into a build-owned tree")
 set(SSSVNX_GAME_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/staged/sssv"
@@ -95,7 +97,8 @@ if(SSSVNX_STAGE_GAME_SOURCES)
         --pin "${SSSVNX_SSSV_PIN}"
         --repo "${CMAKE_CURRENT_LIST_DIR}/../..")
     if(SSSVNX_NATIVE_OVERLAY2_LINKED)
-        list(APPEND _sssvnx_stage_game_args --overlay2-linked)
+        list(APPEND _sssvnx_stage_game_args --overlay2-linked
+            --overlay2-groups "${SSSVNX_OVERLAY2_DATA_GROUPS}")
     endif()
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
@@ -208,6 +211,29 @@ if(SSSVNX_NATIVE_LINK_GAME)
         endif()
         string(STRIP "${_sssvnx_dan_out}" _sssvnx_dan_out)
         message(STATUS "${_sssvnx_dan_out}")
+
+        # ON-only generated typed definitions for the remaining 111 overlay-2
+        # data symbols (Gorilla, pose, independent tables and particles).
+        set(_sssvnx_overlay2_manifest
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_overlay2_data.json")
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/gen_overlay2_data.py"
+                    --sssv "${SSSVNX_SSSV_SRC}"
+                    --rom "${SSSVNX_ROM_PATH}"
+                    --table "${SSSVNX_ROM_STAGE_DIR}/rom_assets.json"
+                    --out-dir "${SSSVNX_GAME_STAGE_DIR}/src"
+                    --manifest "${_sssvnx_overlay2_manifest}"
+                    --groups "${SSSVNX_OVERLAY2_DATA_GROUPS}"
+            RESULT_VARIABLE _sssvnx_overlay2_rc
+            OUTPUT_VARIABLE _sssvnx_overlay2_out
+            ERROR_VARIABLE _sssvnx_overlay2_err
+        )
+        if(NOT _sssvnx_overlay2_rc EQUAL 0)
+            message(FATAL_ERROR "overlay-2 data generation failed (rc=${_sssvnx_overlay2_rc}):\n"
+                "${_sssvnx_overlay2_out}\n${_sssvnx_overlay2_err}")
+        endif()
+        string(STRIP "${_sssvnx_overlay2_out}" _sssvnx_overlay2_out)
+        message(STATUS "${_sssvnx_overlay2_out}")
     endif()
 
     execute_process(
@@ -237,15 +263,36 @@ if(SSSVNX_NATIVE_LINK_GAME)
         "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_standalone_data.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_dan_data.py"
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_overlay2_data.py"
         "${SSSVNX_SSSV_SRC}/sssv.us.yaml"
         "${SSSVNX_SSSV_SRC}/sssv.us.ld"
         "${SSSVNX_SSSV_SRC}/symbol_addrs.us.txt"
         "${SSSVNX_SSSV_SRC}/asm/data/7C79C0.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/7C6F90.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/7B7C80.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/2CB20.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/overlay2_6DCA10.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/overlay2_707310.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/overlay2_716900.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/overlay2_716900_data.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/overlay2_716900_cont.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/overlay2_725D10.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/gorilla.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/kangaroo.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/polar_bear.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/vulture.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/walrus.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/scorpion.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/evo.data.s"
+        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/rabbit.data.s"
         "${SSSVNX_SSSV_SRC}/src.us/sssv/dan.h"
         "${SSSVNX_SSSV_SRC}/src.us/sssv/dan.c"
         "${SSSVNX_SSSV_SRC}/src.us/data/7D1AD0.c"
         "${SSSVNX_SSSV_SRC}/src.us/data/7D2F50.c"
+        "${SSSVNX_SSSV_SRC}/src.us/overlay2_7312E0.c"
+        "${SSSVNX_SSSV_SRC}/src.us/overlay2_6DCA10.c"
+        "${SSSVNX_SSSV_SRC}/src.us/sssv/animals/rabbit.c"
+        "${SSSVNX_SSSV_SRC}/src.us/sssv/animals/scorpion.c"
         "${SSSVNX_ROM_PATH}"
     )
 endif()
@@ -274,6 +321,17 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
         message(FATAL_ERROR
             "staged declaration-compatible dan.h missing: "
             "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/dan.h")
+    endif()
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED AND SSSVNX_OVERLAY2_DATA_GROUPS STREQUAL "all")
+        foreach(_sssvnx_rel IN ITEMS
+                overlay2_7312E0.c overlay2_6DCA10.c
+                sssv/animals/rabbit.c sssv/animals/scorpion.c)
+            if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
+                message(FATAL_ERROR
+                    "staged overlay-2 declaration fix missing: "
+                    "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
+            endif()
+        endforeach()
     endif()
 endif()
 
@@ -495,11 +553,33 @@ if(SSSVNX_NATIVE_LINK_GAME)
                    "(data, audio, address model)")
     if(SSSVNX_NATIVE_OVERLAY2_LINKED)
         # ON-only generated typed data: standalone [0x7C79C0,0x7C79D0),
-        # animal-stats [0x7C6F90,0x7C73D0), and the 31 raw Dan rigs.
+        # animal-stats [0x7C6F90,0x7C73D0), the 31 raw Dan rigs, and the 21
+        # Gorilla/pose/independent/particle source units.
         set(_sssvnx_overlay2_data_sources
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_terminal_data_7C79C0.c"
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_standalone_data_7C6F90.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_data.c")
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_data.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_gorilla_data.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_707310.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_rabbit.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_kangaroo.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_polar_bear.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_scorpion.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_evo.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_vulture.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_walrus.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_polar_bear.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_707310.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_scorpion_a.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_scorpion_b.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_evo.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_716900.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_716900_data.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_716900_cont.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_7B7C80.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_725D10.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_2CB20.c"
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_particle_data.c")
         foreach(_sssvnx_data IN LISTS _sssvnx_overlay2_data_sources)
             if(NOT EXISTS "${_sssvnx_data}")
                 message(FATAL_ERROR

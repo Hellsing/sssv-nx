@@ -552,3 +552,27 @@ production), and runs the focused selection/playback harness. Expected:
 slot offsets 0/23/10, both banks, clips 13 and 21, repeated loads, long then
 short transfers with guard canaries, signed extremes, null count-0 tracks and
 the fixed 10-track loop independent of the leading field.
+
+## Session 23 overlay-2 residual data closure
+
+```powershell
+python -m unittest switch\native\tests\test_overlay2_generated.py switch\native\tests\test_overlay2_staging.py switch\native\tests\test_overlay2_data.py
+```
+
+New `test_overlay2_generated.py` covers the strict multi-label assembly parser,
+YAML/ld metadata drift rejection, deterministic manifest/files, group batch
+isolation, typed generated sources and fail-closed ROM-hash/group errors;
+`test_overlay2_staging.py` adds the Gorilla/rabbit/scorpion pose declaration
+and particle interior-alias transform tests. Full Python discovery: **92 OK**.
+
+```powershell
+python switch\native\tests\build_overlay2_consumer_host_test.py
+```
+
+Test-only utility; stages a fresh tree, runs the production
+`gen_overlay2_data.py` with the verified ROM, compiles generated
+Gorilla/pose/particle data with the real staged `overlay2_6DCA10.c` and pinned
+`pose_interpolation.c` via MSVC (test-only doubles, never production), and runs
+the consumer harness. Expected: `RESULT PASS checks=473 failures=0`. It covers
+all 13 pose triples at steps 0/1/16/17/30/31/32, the particle record 25/124 and
+overlapping view values, and `D_80151424`.

@@ -3138,6 +3138,17 @@ def main():
     stage_transformed("sssv/hilites.c", transform_hilites_kseg_pointers)
     stage_transformed("sssv/teleporters.c", transform_teleporters_kseg_pointers)
     stage_transformed("sssv/animals/tortoise.c", transform_tortoise_kseg_pointers)
+    # tortoise.c includes the unchanged sibling header by quoted name. Its
+    # pinned directory is not on the game include path, so put the header next
+    # to its staged source.
+    tortoise_header_src = os.path.join(
+        args.sssv, "src.us", "sssv", "animals", "tortoise.h")
+    ensure(os.path.exists(tortoise_header_src),
+           "missing source " + tortoise_header_src)
+    tortoise_header_dst = os.path.join(
+        code_dir, "sssv", "animals", "tortoise.h")
+    os.makedirs(os.path.dirname(tortoise_header_dst), exist_ok=True)
+    shutil.copyfile(tortoise_header_src, tortoise_header_dst)
 
     # --- generated data -----------------------------------------------------
     symbols = {}

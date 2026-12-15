@@ -13,8 +13,11 @@ What it does
                           get_sound_by_object_and_id takes uintptr_t
      * PR/os.h            OS_K0_TO_PHYSICAL no longer narrows a host pointer
      * common.h           pulls in the project address-model header
-3. Copies and patches the nine code files that need a source-level change:
+3. Copies and patches the code files that need a source-level change:
      * main_C770.c        full-width data_ptr
+     * main_10DC0.c       Sprite2D draw callers pass the live descriptor; the
+                          production BASE macro stages the snapshot and encodes
+                          the stable copy in w1 (no outer OS_K0_TO_PHYSICAL)
      * overlay2_78E970.c  original 32-bit address-token table
      * overlay1_6384F0.c  collision-free sound identity literal
      * audiomgr.c         sound identity is a full-width token
@@ -258,6 +261,18 @@ def replace_once(text, old, new, label):
     return text.replace(old, new, 1)
 
 
+def replace_once_in_function(text, signature, old, new, label):
+    ensure(text.count(signature) == 1, "function signature not unique: " + label)
+    start = text.index(signature)
+    end = text.find("\n}\n", start)
+    ensure(end != -1, "function body end not found: " + label)
+    body = text[start:end + 3]
+    count = body.count(old)
+    ensure(count == 1, "expected one exact match in %s, found %d: %s" % (signature, count, label))
+    body = body.replace(old, new, 1)
+    return text[:start] + body + text[end + 3:]
+
+
 def copy_tree(src, dst):
     if os.path.isdir(dst):
         shutil.rmtree(dst)
@@ -477,9 +492,15 @@ def main():
         ensure(os.path.exists(src), "missing source " + src)
         with open(src, encoding="utf-8", errors="replace") as handle:
             text = handle.read()
-        for old, new, label in patches:
-            ensure(old in text, "expected text not found in %s: %s" % (relative, label))
-            text = text.replace(old, new)
+        for patch in patches:
+            if len(patch) == 3:
+                old, new, label = patch
+                ensure(old in text, "expected text not found in %s: %s" % (relative, label))
+                text = text.replace(old, new)
+            else:
+                signature, old, new, label = patch
+                text = replace_once_in_function(text, signature, old, new,
+                                                "%s: %s" % (relative, label))
         dst = os.path.join(code_dir, relative)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w", encoding="utf-8", newline="\n") as handle:
@@ -857,6 +878,42 @@ def main():
         ),
     ])
 
+    # The production compat header rewrites gSPSprite2DBase(pkt, s) to stage
+    # sssvnx_sprite_stage(s) and encode the stable copy token in w1. The
+    # descriptor is a full-width host pointer, so both draw_sprite callers must
+    # pass the live pointer directly. Wrapping it in OS_K0_TO_PHYSICAL turns it
+    # into a 32-bit token first; the snapshot helper would then memcpy from that
+    # token value. Remove only these two outer wrappers and require exactly one
+    # match inside each named function so source drift fails staging.
+    sprite_base_old = ("gSPSprite2DBase((*dl)++, "
+                       "OS_K0_TO_PHYSICAL(&gDisplayListContext->sprites["
+                       "gDisplayListContext->usedSprites]));")
+    sprite_base_new = ("gSPSprite2DBase((*dl)++, "
+                       "&gDisplayListContext->sprites[gDisplayListContext->usedSprites]);")
+    stage_code("main_10DC0.c", [
+        (
+            "void draw_sprite_with_prim_depth(Gfx **dl, uSprite *arg1, u16 width, "
+            "u16 height, u16 scale_x, u16 scale_y, u8 flip_x, u8 flip_y, "
+            "u16 p_screen_x, u16 p_screen_y, u16 z) {",
+            sprite_base_old,
+            sprite_base_new,
+            "prim-depth Sprite2D BASE live descriptor",
+        ),
+        (
+            "void draw_sprite(Gfx **dl, uSprite *sprite, u16 width, u16 height, "
+            "u16 scale_x, u16 scale_y, u8 flip_x, u8 flip_y, u16 p_screen_x, "
+            "u16 p_screen_y, u8 depth) {",
+            sprite_base_old,
+            sprite_base_new,
+            "Sprite2D BASE live descriptor",
+        ),
+    ])
+    main_10dc0_path = os.path.join(code_dir, "main_10DC0.c")
+    with open(main_10dc0_path, encoding="utf-8", errors="replace") as handle:
+        main_10dc0 = handle.read()
+    ensure("OS_K0_TO_PHYSICAL(&gDisplayListContext->sprites[" not in main_10dc0,
+           "main_10DC0.c still wraps a Sprite2D BASE descriptor in OS_K0_TO_PHYSICAL")
+
     # core/dma.c receives a completion into a four-byte s32. On the N64 the
     # message word is 32 bits so that is exact; on AArch64 an OSMesg is 8
     # bytes and osRecvMesg would write past the slot. Use the SDK's own type
@@ -1081,6 +1138,7 @@ def main():
         "include_files": sum(len(files) for _, _, files in os.walk(os.path.join(stage, "include"))),
         "code_files": [
             "src.us/main_C770.c",
+            "src.us/main_10DC0.c",
             "src.us/overlay2_78E970.c",
             "src.us/overlay1_6384F0.c",
             "src.us/core/audiomgr.c",

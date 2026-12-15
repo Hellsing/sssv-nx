@@ -208,13 +208,14 @@ if(SSSVNX_NATIVE_LINK_GAME)
     )
 endif()
 
-# The 13 patched translation units must come from the stage. The fallback in
+# The 14 patched translation units must come from the stage. The fallback in
 # sssvnx_stage_source is correct for untouched files; for these it would build
-# the unpatched pin silently. core/string.c carries the devkitA64 GCC 16.1.0
-# strcpy codegen workaround.
+# the unpatched pin silently. main_10DC0.c keeps the Sprite2D BASE operands
+# live for the production snapshot helper. core/string.c carries the devkitA64
+# GCC 16.1.0 strcpy codegen workaround.
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     foreach(_sssvnx_rel IN ITEMS
-            main_C770.c overlay2_78E970.c overlay1_6384F0.c
+            main_C770.c main_10DC0.c overlay2_78E970.c overlay1_6384F0.c
             core/audiomgr.c main_7770.c core/string.c sssv/init.c
             sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
             core/thread6.c sssv/objects.c)

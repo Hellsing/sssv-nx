@@ -3034,3 +3034,87 @@ without trace markers and clarifies whether the residual post-present
 timeout is independent of tracing; falsified by stalling/crashing before
 first present or exiting cleanly. Never restart; preserve logs and use
 verified non-restarting close-app if hung.
+
+## 23. Session 20 - Sprite2D BASE token/descriptor defect fixed; 238 title-sprite frames expand/present; clean overlay-2 failure (2026-12-15)
+
+**Evidence and code path.** Starting HEAD `89ee11f82ffb8a16831cab81e262b543f2d04bd6` clean;
+pins clean (`mkst/sssv` `1ed404c...`, `libultraship-nx` `90af8e5...`, Shipwright ref `ac8b23a...`).
+Frozen shadertrace `compile_commands.json` (and prod/diag) compile `main_10DC0.c` from the pin with
+`-DF3DEX_GBI` (not `_2`), force-included production `sssvnx_gbi_compat.h`, and staged
+`PR/os.h:1005` `OS_K0_TO_PHYSICAL(x) -> (u32)sssvnx_gfx_token_from_ptr((const void *)(x))`; all
+three builds use the same mutable shared game stage `out/native/staged/sssv/include` (verified header
+hash; session 18/19 staged files changed only by later configure; current hashes recorded). `-E -dD -H`
+of both calls expands `gSPSprite2DBase((*dl)++, ((u32)sssvnx_gfx_token_from_ptr(&sprites[...])))`
+-> `gDma1p(..., sssvnx_sprite_stage(token), ...) -> SSSVNX_GFX_ADDR(...)` in one evaluated arm.
+`aarch64-none-elf-objdump -drS` of the frozen shadertrace object and linked ELF (draw_sprite_with_prim_depth
+0x12dc00: bl token_from_ptr 0xec, mov w0,w0 0xf0, bl sprite_stage 0xf4, bl token_from_ptr 0xf8,
+str w1 0xfc; draw_sprite 0x12e250: 0xdc/e0/e4/e8/ec) proves the stage helper receives a zero-extended
+u32 token (`0x2000xxxx`) as `const void*`; `gu_compat.c:315` then `memcpy` dereferences it.
+Build logs show the demoted `-Wint-conversion` warning at main_10DC0.c:127,185; focused
+`-Werror=int-conversion` probe rc=1/4 errors at both lines. Caller audit: main_10DC0.c:127,185
+linked; `overlay2_7A0DA0.c:2385` and `sssv/ui_main_menu.c:1340` carry the same wrapper but are absent
+from the linked prod ELF/map (overlay2 OFF), left unchanged under the narrow-fix scope.
+
+**Fix and host proof.** `stage_game_sources.py` stages `main_10DC0.c` with only those two outer
+`OS_K0_TO_PHYSICAL` wrappers removed (live descriptor to `sssvnx_sprite_stage`, stable copy pointer
+encoded in w1), using per-function brace-depth exact-match checks plus no-`OS_K0_TO_PHYSICAL` and
+exact-two-`gSPSprite2DBase` guards; `manifest.code_files` and CMake mandatory staged-source list
+include it; global conversions unchanged. TDD RED `5c0c7ef` (`sprite2d_path_test` 207/2) -> GREEN
+`45c22ae` (220/0), hardening `0119d6d`. The test compiles actual staged `main_10DC0.c` with production
+header, real `gfx_token.c` registry and real `gu_compat.c` snapshot (renamed impl) behind a guarded
+pointer-identity spy (no token dereference); verifies 64-bit pointers, packet/usedSprites increments,
+w1 token resolution to a distinct snapshot, overwrite stability, and the isolated 320x240 RGBA16
+stride-320/scale-1024/no-flip/scissor(8,8)-(312,232) 38-band fixture. Fresh prod
+`out/native/build-m04a-sprite-prod` (`m04a-sprite-prod-20261215`, NRO
+`3EEC125E46D78DCE78C0572D0D39518155AB5F1BBB34F0B278AF227EC8F603C4` 12,337,208 B, ELF
+`660992EF...C593`, map `69C39285...18EA9`, build log `F1602009...5D61`; isolation only, UAM audit
+PASS slots 0x6b6820/0x6b6840, link 14,577,444, artifact PASS relr 804/30,893, `nm -u` 0) and fresh
+separate stage diag `out/native/build-m04a-sprite-diag` (`m04a-sprite-diag-20261215`, separate
+`out/native/staged/sssv-diag`, NRO `B4507FF4F7543026CBA4CD295953716A5E28264B498EE541AEC02033005CC4DE`
+12,357,688 B, ELF `8DDC100C...7766`, map `72A8A560...B4C`, build log `F431D6EA...EDA6`; trace
+present, UAM audit PASS slots 0x6b9c60/0x6b9c80, link 14,606,046, artifact PASS relr 805/30,978,
+`nm -u` 0); each compiles main_10DC0.c once from its respective stage with no main_10DC0 warnings.
+Staged source hash `DE126D99BA25AEBBDD7E76129BCCE2DCABDF8408CBB97283FC2B62EDE1C25296` identical for
+both.
+
+**Hardware run (one bounded production launch, no restart).** `ready --no-reboot --timeout 180` at
+11:33:43Z: ok=true, canTransfer=true, state=sphaira-visible, restartAuthorized=false, uptime 75,262 s.
+One unchanged prod launch `nxlink-20261215-113348-ci5k` (remote
+`/switch/sssvnx-hil/sssvnx-native-sprite.nro`, on-card SHA matched, args
+`--seconds=60 --stall-seconds=30`, `--log-path /switch/sssvnx-game/native-diag.log`, timeout 90 s,
+`--no-restore`, no input/ROM/save transfer): elapsed 9,827.52 ms, nxlink exit 0, `timedOut=false`,
+`processLeaked=false`, `inputCleared=true`, verdict FAIL `overlay2-not-linked`, app teardown marker
+`SSSV_NATIVE_APP_EXIT status=clean`, no crash/fatal/timeout. Live stdout 44,720 B SHA
+`448CD74DCDF111C6ED77FD53E84DD65FFE9ACC6CB98952B68BEAD844819CCCAA`, stderr 26 B
+`B2CF22C8B53F1D41222A72A5B608ED0EA0157162E85DFFF9698B5A5865607BFC`; fresh `native-diag.log` 3,757 B
+SHA `BC341F1D8FDEBDA428B8FBF9C621866522B256665CD3A69C8D87BB783FE95601` ends `VERDICT value=0`
+(FAIL, `overlay2-not-linked`); `native-boot.log` retrieved was stale session-19
+`688A9D785B5904CB2290807A8D78E9619DC8D28415A61A64EAA4E389AF964828` because production early-boot
+diagnostic is OFF. Ordered markers: language=2/messages=20, region=US, controller connected=0x0F,
+overlay1 frame, first 8 logged `GFX_TASK` seq 1..8 all 208 B/28 packets/sprite_draws=0; 0
+`GFX_TRANSLATE_FAIL`; first `GFX_SPRITE_LIST seq=11 draws=1 rects=38 arena_peak=784`; 238
+`GFX_SPRITE_LIST` (seq 11..248) and 238 `GFX_SPRITE_PRESENTED` (frame 11..248, job seq 10..247,
+draws=1 rects=38 arena_peak=784); `GFX_REPORT accepted=262 translated=262 executed=262 presented=262
+dropped=0 rejected=0 frames=262 sprite_frames=238 sprite_draws=238 sprite_rects=9044 rects_max=38
+arena_peak=784`; `TOKENS dynamic=9 static=60 symbols=267 big_endian=3 next=0x20090000
+low_pointers=0`; 11 `ImportTexture` warnings (cannot establish frame count); overlay load=0 after the
+238 sprite frames (counter skipped >260 to 761 and title transitioned) -> `failed=2
+first=overlay2-not-linked`, no 10 s PROGRESS because process exited before cadence. Visible content
+NOT OBSERVED: no in-run capture; returned presentation is not pixel proof; no title/frame visible
+claim.
+
+**Cleanup and final state.** Post-run read-only status uptime 75,296 s; crashes/fatals newest mtime
+1796973392 unchanged. Non-restarting `netloader --restore` (`recovery-20261215-113423-cjgx`) failed
+closed `state=screen-unverified` after HOME/active/dialog/home steps, `inputCleared=true`,
+`restartAuthorized=false`, uptime 75,301 s; later read-only screenshot guard observed Sphaira netloader
+active; final non-restarting `ready --no-reboot` (`recovery-20261215-113528-0dhb`) returned ok=true,
+canTransfer=true, state=sphaira-visible, screenshot `F95BDB8574C2DA9A51F37672169349A00100799A46F1520971F85212CD0ECB76`,
+restartAuthorized=false, uptime 75,367 s. Final status uptime 75,382 s, battery 78%, FW 22.5.0/AMS
+1.12.2/sys-autopilot 1.6.0; lock absent, port 28771 free, nxlink gone; uptime continuous
+75,262->75,382 s, no restart; isolated `/switch/sssvnx-hil/` cwd kept saves untouched (R48 open).
+First missing observation: visible/pixel content of the presented title sprite (then N04 overlay-2
+linkage for title transition/game entry). Next experiment: one bounded run of unchanged production
+artifact with a named-owner panel observation of the title-sprite window; prediction visibly
+non-uniform 320x240 title sprite during the 238 sprite frames (seq 11..248); falsified by a valid
+observation/capture showing uniform black or absent title sprite despite presented frames; visible
+content remains NOT OBSERVED until proven.

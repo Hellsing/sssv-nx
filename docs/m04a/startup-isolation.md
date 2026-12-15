@@ -1273,3 +1273,25 @@ GREEN `fb046d0` (trace patch; 5 tests OK) and RED `86aec9a` -> GREEN
 built/audited: NRO `7A50046149D0DDA7CC109443BB1345430C7977F79DD831481947E45ACA460C9D` 12,357,688 B; ELF `254A9A45F37B007A9D9DC1A16459D615B2E05BED3E260A2FF30F319BB192A152` 27,575,248 B; map `A239B44B21DA765C24380F7A71A4B42671D243A995CF45685589C057BBC65210` 14,770,913 B; NACP `A319F8C6...B378`; manifest `1B8D9223903F5A056E340D02B2D0A28B082C32AFCF3F3F3076C9635124576A18` 5,931 B; build log SHA `8357934504EF9C93980BC2C5AABE76CE45023CFCA1172728B091CD79E245A7D5` 190,593,126 B; full-native artifact audit PASS errors=0 (`nro_bytes=12357688 mapped=0xf7e000 rela=74 relr_entries=805 relr_targets=30978`); link audit PASS bytes=14605873; `nm -u` 0; 42 `SSSV_NATIVE_SHADER_TRACE` format strings in NRO; UAM rename list 3,630 lines (52 `D5Ev`), 696/696 `.group` signatures prefixed `uamp_`, 3 public `uam::` symbols, new ELF 2 remaining zero vtable slots are pre-existing inline empty abstract base slots (`Value`/`CodeEmitter` in original `uam_all.o`), DominatorTree D1/D2/D0 and vtable slots restored; **NOT DEPLOYED**; no second
 hardware launch. Production builds keep the pinned clean checkout and compile
 the markers out.
+
+## 17. Session 20 hardware validation of the Sprite2D caller fix and isolated-save deployment (2026-12-15)
+
+Fresh production `out/native/build-m04a-sprite-prod/sssvnx-native.nro` (`m04a-sprite-prod-20261215`,
+NRO `3EEC125E46D78DCE78C0572D0D39518155AB5F1BBB34F0B278AF227EC8F603C4`, on-card SHA matched) was
+deployed once to approved isolated `/switch/sssvnx-hil/sssvnx-native-sprite.nro` (live
+`NOTE ARGV0=sdmc:/switch/sssvnx-hil/sssvnx-native-sprite.nro`, LUS archive path
+`sdmc:/switch/sssvnx-hil/./mods`; `./default.sav`/cache remain isolated from
+`/switch/sssvnx-game/default.sav`; R48 open; no save/ROM transfer). Run
+`nxlink-20261215-113348-ci5k` completed cleanly in 9,827.52 ms (nxlink exit 0, `timedOut=false`,
+`processLeaked=false`, `inputCleared=true`) with verdict FAIL `overlay2-not-linked` after 262
+presented frames and 238 expanded/presented title-sprite frames (38 rects each; 0 translation
+failures); no visible content capture was made (NOT OBSERVED). Fresh `native-diag.log` 3,757 B SHA
+`BC341F1D8FDEBDA428B8FBF9C621866522B256665CD3A69C8D87BB783FE95601`; `native-boot.log` remained stale
+session-19 `688A9D78...4828` (production early-boot diagnostic OFF). Non-restarting
+`netloader --restore` (`recovery-20261215-113423-cjgx`) failed closed `screen-unverified` with
+`inputCleared=true`/`restartAuthorized=false`; final non-restarting `ready --no-reboot`
+(`recovery-20261215-113528-0dhb`) returned ok=true, canTransfer=true, state=sphaira-visible, screenshot
+`F95BDB8574C2DA9A51F37672169349A00100799A46F1520971F85212CD0ECB76`, uptime 75,367 s. Final uptime
+chain 75,262 (ready) -> 75,296 (post-run) -> 75,301 (restore attempt) -> 75,382 s (final), continuous,
+no restart; lock absent/port 28771 free/nxlink gone; crashes/fatals newest mtime 1796973392 unchanged;
+D-79 honored.

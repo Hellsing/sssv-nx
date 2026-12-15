@@ -15,192 +15,164 @@ instruction**).
 
 M04A status: N01/N02/N03 host-complete, N04 asset/address closure complete
 (overlay 2 open), N05 Sprite2D host proof 200/200, N06 host oracle, N07
-deferred by owner, **N08 first native hardware frame NOT achieved (no visible
-content proven).**
+deferred by owner, **N08 first native hardware frame NOT achieved (title
+sprite translation/presentation now hardware-validated, but visible content
+and original gameplay entry are not proven).** Open risks: R47, R48, R49,
+R50.
 
-Session 19 (2026-12-15, starting HEAD
-`c85311a4c67661d819495f1ab32b4294d048bac9` clean; pins clean) made one bounded
-hardware experiment with the unchanged frozen candidate
-`out/native/build-m04a-shadertrace/sssvnx-native.nro` (build
-`m04a-shadertrace-20261214`, NRO
-`7A50046149D0DDA7CC109443BB1345430C7977F79DD831481947E45ACA460C9D`,
-12,357,688 B; on-card SHA matched) as run `nxlink-20261215-101135-6sda`
-(started 10:11:35Z, timed out 10:13:06Z after 90,294.55 ms; nxlink exit 1,
-`timedOut=true`, `processLeaked=false`, `inputCleared=true`, verdict FAIL
-`timeout`).
+## Session 20 (2026-12-15, hardware + host)
 
-**Hardware result.** The first native F3DEX task now completed the whole
-shader/draw/present path. Live output and ordered trace markers:
-`worker_create_result rc=0x0`, `worker_start_result rc=0x0`/`worker_entry`,
-`uam_init_return`, `deko3d: renderer initialized`, `deko3d: uam ready`,
-`deko3d: swapchain 1280x720`;
-`SSSV_NATIVE_GFX_TASK seq=1 microcode=f3dex bytes=208 packets=28 used_words=98
-sprite_draws=0 sprite_rects=0 arena_peak=98`; `PUMP call=2 enter`; stage
-markers through `interp_run_enter`;
-`program_create_enter id0=0000000010000108 id1=fffffffffffe0320`; Prism
-vertex/fragment build (template 11,099 B, GLSL 1,319 B / 2,704 B); cache
-misses for `./cache/dksh/09951b75d302c1fc.dksh` (vertex) and
-`ebd7882902d57461.dksh` (fragment); worker job receipt;
-`uam_compile_return stage=vertex ok=1 ms=55.3 dksh_bytes=768` and
-`stage=fragment ok=1 ms=133.6 dksh_bytes=1536`; result publish/receive; cache
-writes; DKSH loads 768/1536 ok;
-`shader_program_valid id0=0000000010000108 id1=fffffffffffe0320 valid=1
-vs_bin=768 fs_bin=1536`; `first_game_draw_enter recording=1 have_prog=1
-valid=1 tris=2` and `first_game_draw_return tris=2`; `interp_run_return`;
-ImGui shader pair 401/228 B compiled (54.6 / 53.8 ms, 768 B each); GPU
-`gpu_submit_enter/return`, `gpu_present_enter slot=0`/`return`,
-`gpu_endframe_return`; `PUMP call=2 rc=1`; durable diag
-`#66 FIRST_GRAPHICS_PRESENT value=1 extra=0`. The first task is a valid draw
-and a returned present, not visible content: `sprite_draws=0` on all logged
-tasks, no `SSSV_NATIVE_GFX_SPRITE_PRESENTED`, and pre-close captures were
-uniform black (`before-101318-887380.jpg` 22,161 B SHA
-`711B4760...12529`, mean RGB 0/0/0, uniformApprox true, distinctColors 1).
-Source check in pinned `mkst/sssv` `1ed404c` `src.us/overlay1_6384F0.c`: state
-0 calls `black_out_screen`, and the normal title sprite branch requires
-`10 < D_80299E08_63D4A8 < 249` (lines 893-894).
+Starting HEAD `89ee11f82ffb8a16831cab81e262b543f2d04bd6` clean; pins clean
+(`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, Shipwright ref
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`, pcport
+`7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`).
 
-The app did not exit: task logging is capped at 8 (`GFX_TASK seq=1..8`), 10
-`ImportTexture` null-tile warnings appeared, then stdout ended at
-`SSSV_NATIVE_PUMP idle=3 return`; no 10 s `PROGRESS`, RESULT or APP_EXIT. The
-remaining stall is after the first presented frames and is not localized.
-No new crash/fatal report (fatal newest mtime 1796973392).
+**Confirmed defect and narrow fix.** Targeted pin comparison confirmed
+Shipwright reuses the existing `Fast3dWindow::DrawAndRunGraphicsCommands`
+path already used by production `switch/native/src/gfx_submit.cpp:166-205`;
+Shipwright sets `F3DEX_GBI_2`, while SSSV keeps 8-byte `F3DEX_GBI` (GBI1)
+widened by `gfx_translate.cpp` and runtime `ucode_f3dex`. LUS
+`f3dexHandlers` has no 0x09 and maps 0xBE/0xBD to CULLDL/POPMTX; the existing
+GBI1->F3DEX Sprite2D adapter, token registry, snapshot ring, Fast3D/deko3d
+and UAM isolation were preserved; no upstream legacy GBI1 Sprite2D
+implementation was found.
 
-**Evidence and cleanup.** Immediate runner diagnostic capture was HTTP 404
-for both logs (preserved in `result.json`). Verified non-restarting
-`close-app` (`recovery-20261215-101317-n64z`) succeeded: two black
-screenshots, HOME, active, X, dialog, A, verified HOME frame 156,268 B SHA
-`61CF1626...44981`, `state=closed`, `inputCleared=true`, uptime 70,436 s.
-Locked post-close read recovered `native-diag.log` 3,991 B SHA
-`E219EE23D82B234BEEE1A18B383496B2EA99FC4FD6E62BA7D9F5EEC00270D4E3` (67
-records `#0..#66`, ends `FIRST_GRAPHICS_PRESENT value=1`) and
-`native-boot.log` 2,669 B SHA
+The confirmed production caller defect was pinned `main_10DC0.c:127,185`
+passing `OS_K0_TO_PHYSICAL(&...sprites[...])` into production compat
+`gSPSprite2DBase` -> `sssvnx_sprite_stage(s)`. Staged `PR/os.h:1005` expands
+`OS_K0_TO_PHYSICAL` to a u32 registry token; preprocessing, object
+disassembly and linked ELF show `sssvnx_sprite_stage` receives that
+zero-extended token and `gu_compat.c:315` `memcpy` dereferences it; focused
+`-Werror=int-conversion` probe failed rc=1 with four errors at both lines.
+Same-wrapper calls in unlinked `overlay2_7A0DA0.c:2385` and
+`sssv/ui_main_menu.c:1340` were left unchanged under the narrow scope and
+remain a latent enablement risk. Fix removes only the two outer
+`OS_K0_TO_PHYSICAL` wrappers in a build-owned staged copy of `main_10DC0.c`,
+supplies the live descriptor to the existing snapshot helper and encodes
+the stable copy in `w1`; per-function brace-depth exact-match and drift
+guards, manifest `code_files`, and CMake mandatory staged-source list
+updated; global conversions unchanged. TDD RED `5c0c7ef` (`sprite2d_path_test`
+207/2) -> GREEN `45c22ae` (220/0) + hardening `0119d6d`; test compiles the
+actual staged `main_10DC0.c` with production header, real `gfx_token.c`
+registry and real `gu_compat.c` snapshot behind a guarded identity spy.
+All 19 native C++ suites passed 1,540/0; rom_identity 11/0; Python 36 OK;
+HIL offline 71 OK; self-check 31/31; frozen `build-m04a-shadertrace`
+hashes unchanged.
+
+**Fresh artifacts.** Production `out/native/build-m04a-sprite-prod`
+(`m04a-sprite-prod-20261215`, diagnostic OFF, fresh stage
+`out/native/staged/sssv`): NRO
+`3EEC125E46D78DCE78C0572D0D39518155AB5F1BBB34F0B278AF227EC8F603C4`
+12,337,208 B; ELF
+`660992EF895867E46D928F260FB0A3E9338482A91EB7EAC85B7DD8B85EBEC593`;
+map `69C392856A95757E56826331959BBF7F9B6C04FAA4B1E3080FEBCEE918618EA9`;
+manifest `7438865F8F6A311DC041DB1C20D2C41A2823ED909A16A4AF6F85970F10BD4D28`;
+build log `F16020092AD969558F34B5B30A99D0FABE546B55027DF8F93A5611C4B2A45D61`;
+isolation only, trace markers absent, UAM audit PASS slots
+`0x6b6820/0x6b6840`, link audit PASS bytes 14,577,444, artifact audit PASS
+`mapped=0xf78000 rela=74 relr=804/30,893`, `nm -u` 0. Diagnostic
+`out/native/build-m04a-sprite-diag` (`m04a-sprite-diag-20261215`, separate
+fresh stage `out/native/staged/sssv-diag`, trace present): NRO
+`B4507FF4F7543026CBA4CD295953716A5E28264B498EE541AEC02033005CC4DE`
+12,357,688 B; ELF
+`8DDC100C92197CE2E639A0571F12B1713AF487B27C4585F0BF3A9309D8287766`;
+map `72A8A5601FD79BFDE3161CA7075455BBE5F4C225B08CFF1CE2F4CEDE0FA95B4C`;
+manifest `91C999BFE3EFC0FE19A2975DFA8CD83A5B4125286F1D9CB2497A17D4CD6F70C0`;
+build log `F431D6EA1D762904E20A12913C391F80513D5F72727ED9FF4BE7228627F2EDA6`;
+UAM audit PASS slots `0x6b9c60/0x6b9c80`, link 14,606,046, artifact PASS
+`mapped=0xf7e000 rela=74 relr=805/30,978`, `nm -u` 0. Both compile staged
+`main_10DC0.c` exactly once (SHA
+`DE126D99BA25AEBBDD7E76129BCCE2DCABDF8408CBB97283FC2B62EDE1C25296`).
+The fresh production build, not the deferred unchanged `2BB30D…8955`, was
+deployed once.
+
+## Hardware result and cleanup
+
+Readiness `ready --no-reboot --timeout 180` at 11:33:43Z: `ok=true`,
+`canTransfer=true`, `state=sphaira-visible`, `restartAuthorized=false`,
+uptime 75,262 s. One bounded production run
+`nxlink-20261215-113348-ci5k` (remote
+`/switch/sssvnx-hil/sssvnx-native-sprite.nro`, on-card SHA matched, args
+`--seconds=60 --stall-seconds=30`, log
+`/switch/sssvnx-game/native-diag.log`, timeout 90 s, `--no-restore`, no
+input/ROM/save): elapsed 9,827.52 ms, nxlink exit 0, `timedOut=false`,
+`processLeaked=false`, `inputCleared=true`, verdict FAIL
+`overlay2-not-linked`, marker `SSSV_NATIVE_APP_EXIT status=clean`.
+Exact `APP_EXIT=clean` is PASS-only, so runner `app_exit_clean` check and
+post-exit screenshot were not met/performed.
+
+Live stdout 44,720 B SHA
+`448CD74DCDF111C6ED77FD53E84DD65FFE9ACC6CB98952B68BEAD844819CCCAA`;
+stderr 26 B SHA
+`B2CF22C8B53F1D41222A72A5B608ED0EA0157162E85DFFF9698B5A5865607BFC`;
+fresh `native-diag.log` 3,757 B SHA
+`BC341F1D8FDEBDA428B8FBF9C621866522B256665CD3A69C8D87BB783FE95601`
+ends VERDICT FAIL; `native-boot.log` retrieved was stale session-19
 `688A9D785B5904CB2290807A8D78E9619DC8D28415A61A64EAA4E389AF964828`
-(42 records, ends `MAIN_ENTER`); exact BUILD/RUN. Live stdout 17,367 B SHA
-`F259A6A0B7EF67146531A8BB37CE5EFCCCE441EB8CF14E671848F957AE25A2C8`,
-stderr 0 B. Non-restarting `netloader --restore`
-(`recovery-20261215-101347-qbsa`) verified HOME, tapped A, returned
-`state=netloader-ready`, `canTransfer=true`, `restartAuthorized=false`,
-`inputCleared=true`, uptime 70,466 s. Final status uptime 70,475 s, battery
-95 %, charging false; lock absent, no nxlink process, port 28771 free; no
-restart (uptime chain 70,327 -> 70,436 -> 70,466 -> 70,475 s continuous);
-no input plan, ROM or save transfer; isolated `/switch/sssvnx-hil/` cwd kept
-existing saves untouched (R48 remains open). Console left verified
-Sphaira/netloader-ready.
+(production early-boot diagnostic OFF). Ordered markers: language=2/
+messages=20, region=US, controller connected=0x0F, overlay1 frame; first 8
+logged `GFX_TASK` seq=1..8 (cap; all 208 B/28 packets/sprite_draws=0);
+0 `GFX_TRANSLATE_FAIL`; first `GFX_SPRITE_LIST seq=11 draws=1 rects=38
+arena_peak=784`; 238 `GFX_SPRITE_LIST` (seq 11..248) and 238
+`GFX_SPRITE_PRESENTED` (frame 11..248; job seq 10..247; draws=1 rects=38
+arena_peak=784); `GFX_REPORT accepted=262 translated=262 executed=262
+presented=262 dropped=0 rejected=0 frames=262 sprite_frames=238
+sprite_draws=238 sprite_rects=9044 rects_max=38 arena_peak=784`; 11
+`ImportTexture` warnings (not a frame count); no 10 s PROGRESS because exit
+occurred before cadence at overlay-0 dispatch (`SSSV_NATIVE_OVERLAY load=0
+state=gameplay-unlinked entry=2`; `SSSV_NATIVE_GAME failure
+reason=overlay2-not-linked`; `frames_run=264 game_frames=262`). Visible
+content was **NOT OBSERVED** (no in-run capture; presented frames are not
+pixel proof). No crash/fatal/timeout; cache state: production has no
+shader-trace output, and session-19 wrote `./cache/dksh/...` in isolated
+`/switch/sssvnx-hil/`; no manual cache change was made.
 
-**Confirmed UAM linkage defect and production fix.** Compared
-`out/native/build-m04a-drawtrace`, `build-m04a-shadertrace` and
-`build-m04a-drawtrace-prodcheck` objects/ELFs/maps with devkitA64 binutils:
-drawtrace/prodcheck rename list 3,578 entries, 644/696 `.group` signatures
-prefixed, 52 local `_ZN...D5Ev` signatures unprefixed; 39 of those collide
-with the 485 linked `libEGL.a` members (20 members; full archive has 42/52
-in 22 members). Linker discarded UAM's duplicate groups; old ELF
-`uamp__ZTVN7nv50_ir13DominatorTreeE` slots +0x10/+0x18 are both zero while
-UAM's DominatorTree destructors are absent; `uamp__ZN7nv50_ir8FunctionD1Ev`
-executes `delete domTree` through a virtual deleting-destructor slot
-(`ldr x1,[x0]; ldr x1,[x1,#8]; blr x1`) with x1=0 (branch to address 0, not a
-libEGL destructor call). Shadertrace has 3,630 renames, 696/696 groups
-prefixed, vtable slots +0x10/+0x18 = 0x6b9c60 (`uamp...D1Ev/D2Ev`) and
-0x6b9c80 (`uamp...D0Ev`). The shadertrace candidate changed both the link fix
-and trace instrumentation, so causality for the hardware success is not
-isolated by that run alone.
-
-`switch/native/CMakeLists.txt` confirmed production defect:
-`SSSVNX_STAGE_LUS` defaulted OFF and was forced ON only for
-`SSSVNX_NATIVE_DIAGNOSTIC`, so diagnostic-OFF production builds used the
-pinned checkout and old `nm --defined-only -g` rule. Fixed by splitting the
-checked-in patches into mandatory `lus-native-uam-isolation.patch` and
-diagnostic-only `lus-native-shader-trace.patch`; `stage_lus.py` now requires
-isolation always, adds trace only with diagnostic, verifies exact hashes and
-uses separate default staging dirs (`out/native/deps/lus-staged-prod` and
-`-diag`). The isolation patch derives the rename list from the union of
-defined external symbols (`nm --defined-only`, including lowercase GNU unique
-`u/v/w` and `n`) and actual private COMDAT `.group` signatures from
-`readelf -W --section-groups`, excluding public `^_ZN3uam`. New
-`audit_uam_isolation.py` inspects real objects/ELF and runs as a POST_BUILD
-gate; it FAILS on drawtrace/prodcheck baselines and PASSes on shadertrace.
-Public `uam::init/compile/shutdown` remain unprefixed; pinned checkouts remain
-clean. TDD RED test commit `866c234`; GREEN implementation commit `3bbe2a2`.
-
-**Fresh builds (verified, not deployed).**
-- Production `out/native/build-m04a-uamiso-prod` (build
-  `m04a-uamiso-prod-20261215`, diagnostic OFF): NRO
-  `2BB30DB024FB6871AF75111CC8B4C3E7B6A9AB532126C94A6FF7A648F4978955`
-  12,337,208 B; ELF
-  `9AB9F5412BD5005E64E1B057C3EB411C0EDBF2E215C4254F0AD1F0A6ED6A3103`
-  26,955,904 B; map
-  `C4C53ED06079739C5C20E209894CDBBAE37B11D2CC53DDF99F9764D6F85ADF1D`
-  14,742,225 B; build log SHA
-  `FBFB5A20C5015E1F7DE4F9CF930AA02FD4BB3F987A975CE685019A41A5737C44`;
-  isolation-only manifest, switch.cmake SHA `fe344bc1...8488d7`, pinned
-  gfx_deko3d.cpp SHA `2ed9fd88...a68e21`, no trace define/markers; UAM
-  audit PASS (vtable slots 0x6b6820/0x6b6840), link audit PASS bytes
-  14,577,491, artifact audit PASS errors=0 (`mapped=0xf78000`, rela 74, relr
-  804/30,893), `nm -u` 0.
-- Diagnostic `out/native/build-m04a-uamiso-diag` (build
-  `m04a-uamiso-diag-20261215`, diagnostic ON): NRO
-  `8D8EB5F77E4A4FEBBC8EF740DAF6EEFE779192709BDE68ABA3ED845BE2C87D88`
-  12,357,688 B; ELF
-  `772124B42D7951B1AF4605117A7C9F5A105FB2D95FD6D3523D0654F871B2E50B`
-  27,575,336 B; map
-  `D10CC3D55ABF30B9E0B1D81F8FF3B817A72F04F6BB24A7763B4C1024EB990DB5`
-  14,770,913 B; build log SHA
-  `8B3C9B1624BC5E2F27DF5BE703FFAFE52EEB1B9F245747B1059AF37549C7500B`;
-  isolation+trace manifest, gfx SHA `69dc8c31...3cead5e`, compile define
-  `SSSVNX_NATIVE_SHADER_TRACE=1`; UAM audit PASS (vtable slots
-  0x6b9c60/0x6b9c80), link audit PASS bytes 14,605,873, artifact audit PASS
-  errors=0 (`mapped=0xf7e000`, rela 74, relr 805/30,978), `nm -u` 0.
-- Frozen `build-m04a-shadertrace` artifacts re-hashed unchanged. No legacy
-  Recompile/RT64 file touched.
-Host verification: test_lus_stage + real-object audit 15 tests OK; full
-Python discovery 36 OK; HIL offline 71 OK; self-check 31/31; native C++
-suites 19/19 = 1,520 checks/0 failures, rom_identity 11/0.
-
-Known open items in `docs/RISKS.md`: **R47** language capacity mismatch;
-**R48** native cwd-relative save path outside isolated policy; **R49**
-zero-message stale offsets; **R50** residual post-first-present timeout
-(after `PUMP idle=3 return`, no 10 s PROGRESS/RESULT/APP_EXIT; exact inner
-operation unknown; candidate changed link+trace; no visible content). Pinned
-upstream structural defects remain (ignored `threadStart` Result, unbounded
-condition-variable wait with borrowed source, no shutdown/cancel). Do not add
-a timeout while worker borrows `mJobSource`; do not tune priorities on
-speculation. Legacy frozen Recompile/RT64 oracle untouched.
+Cleanup: post-run status uptime 75,296 s; crashes/fatals newest mtime
+1796973392 unchanged. Non-restarting `netloader --restore`
+(`recovery-20261215-113423-cjgx`) failed closed `screen-unverified`
+(`inputCleared=true`, `restartAuthorized=false`, uptime 75,301 s). Final
+non-restarting `ready --no-reboot` (`recovery-20261215-113528-0dhb`)
+returned `ok=true`, `canTransfer=true`, `state=sphaira-visible`, screenshot
+`F95BDB8574C2DA9A51F37672169349A00100799A46F1520971F85212CD0ECB76`,
+uptime 75,367 s; final status uptime 75,382 s, battery 78%, FW 22.5.0/AMS
+1.12.2/sys-autopilot 1.6.0; lock absent, port 28771 free, nxlink process
+gone. Uptime continuous 75,262->75,382 s, **no restart**; isolated
+`/switch/sssvnx-hil/` cwd kept saves untouched (R48 open). Console left
+Sphaira-visible.
 
 ## Next action (one)
 
-Establish non-restarting readiness (`python tools/hil/switch_hil.py ready
---no-reboot --timeout 180`; console is verified netloader-ready; **never
-restart under D-79**; stop/report if safe readiness cannot be established).
-If positive (`canTransfer=true`; do not re-probe), run exactly one bounded
-hardware experiment of the fresh production isolation-only artifact
-`out/native/build-m04a-uamiso-prod/sssvnx-native.nro`
-(`2BB30DB024FB6871AF75111CC8B4C3E7B6A9AB532126C94A6FF7A648F4978955`, build
-`m04a-uamiso-prod-20261215`, no trace markers) from isolated
-`/switch/sssvnx-hil/sssvnx-native-uamiso-prod.nro` with exact `--sha256
-2BB30DB024FB6871AF75111CC8B4C3E7B6A9AB532126C94A6FF7A648F4978955`, args
-`--seconds=60 --stall-seconds=30` (no `--rom` override), `--log-path
-/switch/sssvnx-game/native-diag.log`, timeout 90 s, `--no-restore`, no input
-plan, no ROM/save transfer, no retry. Prediction: it reaches
-`FIRST_GRAPHICS_PRESENT`/a valid draw without trace instrumentation and then
-shows whether the post-present timeout is independent of tracing; falsified
-if it stalls/crashes before `FIRST_GRAPHICS_PRESENT` (isolation alone
-insufficient/instrumentation causal) or exits cleanly. Preserve immediate and
-post-close logs; on timeout use verified non-restarting `close-app` then
-locked delayed read; never restart; claim no visible frame/title without
-independent visual evidence.
+Obtain independent visible-content evidence for the presented title sprite
+in exactly one bounded hardware experiment of unchanged production
+`out/native/build-m04a-sprite-prod/sssvnx-native.nro`
+(`3EEC125E46D78DCE78C0572D0D39518155AB5F1BBB34F0B278AF227EC8F603C4`) from
+isolated `/switch/sssvnx-hil/sssvnx-native-sprite.nro`, after non-restarting
+readiness (`ready --no-reboot --timeout 180`; never restart under D-79),
+using a named-owner panel observation of the title-sprite window (or an
+approved valid in-window capture that does not block the run), args
+`--seconds=60 --stall-seconds=30`, log `/switch/sssvnx-game/native-diag.log`,
+timeout 90 s, `--no-restore`, no input plan/ROM/save transfer/manual cache
+change. Prediction: the 320x240 title sprite is visibly non-uniform during
+the 238 sprite frames (seq 11..248). Falsified by a valid observation or
+capture showing uniform black or absent title-sprite content despite
+presented frames. Preserve raw evidence; visible content remains NOT
+OBSERVED until proven; N08/R50 stay open. The next engineering blocker
+after visible proof is N04 overlay-2 linkage (`overlay2-not-linked`).
 
 ## Owner no-restart directive (binding)
 
 On 2026-12-14 the owner forbade any further console restart without a fresh,
-explicit owner instruction for that restart (D-79). Unreadable/unknown screens
-are not authorization. Automatic readiness/recovery/restore paths fail closed;
-manual restart requires BOTH confirmation and explicit `owner_authorized`.
-The owner follow-up permits closing a hung foreground NRO via the verified
-non-restarting `close-app` path. Session 19 used `ready --no-reboot --timeout
-180` (`ok=true`, `canTransfer=true`, `restartAuthorized=false`), one bounded
-`nxlink-run --no-restore`, verified non-restarting `close-app`, locked delayed
-reads, and non-restarting `netloader --restore`; **no restart was performed**
-(uptime continuous 70,327 -> 70,475 s). Console is left verified
-Sphaira/netloader-ready.
+explicit owner instruction for that restart (D-79). Unreadable/unknown
+screens are not authorization. Automatic readiness/recovery/restore paths
+fail closed; manual restart requires BOTH confirmation and explicit
+`owner_authorized`. The owner follow-up permits closing a hung foreground
+NRO via the verified non-restarting `close-app` path. Session 20 used
+`ready --no-reboot --timeout 180` (`ok=true`, `canTransfer=true`,
+`restartAuthorized=false`), one bounded `nxlink-run --no-restore`, failed
+non-restarting restore, final `ready --no-reboot`; **no restart was
+performed** (uptime continuous 75,262 -> 75,382 s). Console is left verified
+Sphaira-visible.
 
 ## Control-plane rules (binding)
 

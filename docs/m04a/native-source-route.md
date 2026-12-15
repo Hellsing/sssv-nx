@@ -2828,3 +2828,62 @@ timeout 90 s, `--no-restore`, no input/ROM/save; predict it reaches
 residual post-present timeout is independent of tracing; falsified by
 stalling/crashing before first present or exiting cleanly. Preserve logs and
 use verified non-restarting close-app if hung; never restart.
+
+## Session 20 - Sprite2D BASE descriptor token fix, reuse decision, host proof and hardware progress (2026-12-15)
+
+Starting HEAD `89ee11f82ffb8a16831cab81e262b543f2d04bd6` clean; pins unchanged/clean (`mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`,
+Shipwright ref `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`). Reuse decision (architect/search-first):
+Shipwright `Graph_ProcessGfxCommands` -> `OTRGlobals.cpp:1878`/`Fast3dWindow::DrawAndRunGraphicsCommands`
+is already the SSSV production path through `gfx_submit.cpp:166-205`; Shipwright compiles
+`F3DEX_GBI_2`, SSSV compiles `F3DEX_GBI` 8-byte GBI1 and widens in `gfx_translate.cpp`, with runtime
+`ucode_f3dex`. LUS `f3dexHandlers` lacks 0x09 and maps 0xBE/0xBD to CULLDL/POPMTX (legacy Sprite2D
+means BASE/SCALEFLIP/DRAW); no upstream legacy GBI1 Sprite2D implementation found (local pins + GitHub
+raw/web search). Preserved existing adapter, token registry, snapshot ring, Fast3D/deko3d, UAM
+isolation; no renderer/S2DEX/global GBI/shader/COMDAT work.
+
+Defect (cpp-reviewer independently confirmed codegen; strongest alternative scope only): production
+header `sssvnx_gbi_compat.h:26-39` stages every BASE via `sssvnx_sprite_stage(s)`, while pinned
+`main_10DC0.c:127,185` pass `OS_K0_TO_PHYSICAL(&gDisplayListContext->sprites[...])`, which staged
+`PR/os.h:1004-1005` expands to a u32 registry token. Preprocessed calls (`-E -dD -H`) and objects/ELF
+(shadertrace object draw_sprite_with_prim_depth 0xec token_from_ptr, 0xf0 mov w0,w0, 0xf4
+sprite_stage, 0xf8 token_from_ptr, 0xfc str w1; draw_sprite 0xdc/e0/e4/e8/ec; linked no fixes) prove
+`memcpy` in `gu_compat.c:315` receives the token value; registry resolves only live host pointers
+(64-bit host pointers -> dynamic 0x2xxxxxxx; token unchanged by `sssvnx_gfx_token_from_ptr`).
+Focused `-Werror=int-conversion` probe on the recorded target command fails rc=1 with 4 errors at both
+lines (CMake demotes at line 328). Pinned caller audit: main_10DC0.c:127,185 linked;
+`overlay2_7A0DA0.c:2385` and `sssv/ui_main_menu.c:1340` same wrapper but not linked in the prod ELF/map
+(overlay2 OFF); left unchanged per narrow-fix instruction / N04 boundary.
+
+Fix: `stage_game_sources.py` emits build-owned `main_10DC0.c` with only those two outer wrappers
+removed (live descriptor -> existing snapshot helper; stable copy pointer tokenized into w1 by gDma1p).
+Per-function brace-depth exact-match replacement plus guards (no remaining `OS_K0_TO_PHYSICAL`, exactly
+two `gSPSprite2DBase` calls); manifest.code_files and CMake mandatory staged-source list updated;
+staged file verified compiled exactly once in prod/diag compile_commands. Global conversions and
+overlay2/ui files unchanged. TDD RED `5c0c7ef` (`sprite2d_path_test` 207/2) -> GREEN `45c22ae`
+(220/0); hardening `0119d6d` (code-reviewer re-review PASS). `sprite2d_path_test` now links actual
+staged `main_10DC0.c` (production header), real `gfx_token.c` registry and real `gu_compat.c` snapshot
+(renamed impl) behind guarded identity spy; checks 64-bit pointer, one packet/BASE and one usedSprites
+per draw, w1 resolve distinct snapshot, overwrite stability, and isolated 320x240 RGBA16 stride320
+scale1024 no-flip scissor(8,8)-(312,232) 38 bands. Full host: 19 suites 1,540/0, rom_identity 11/0,
+Python 36 OK, HIL offline 71 OK, self-check 31/31. Fresh prod `build-m04a-sprite-prod` (NRO
+`3EEC125E...603C4`, ELF `660992...C593`, map `69C392...EA9`, manifest `743886...D28`, build log
+`F16020...5D61`, isolation only, UAM PASS slots 0x6b6820/0x6b6840, link PASS 14,577,444, artifact PASS
+relr 804/30,893, `nm -u` 0) and diag `build-m04a-sprite-diag` (separate fresh game stage `sssv-diag`,
+NRO `B4507FF4...C4DE`, ELF `8DDC10...7766`, map `72A8A5...B4C`, manifest `91C999...70C0`, build log
+`F431D6...EDA6`, trace present, UAM PASS slots 0x6b9c60/0x6b9c80, link 14,606,046, artifact PASS relr
+805/30,978, `nm -u` 0). Staged main_10DC0.c SHA `DE126D99BA25AEBBDD7E76129BCCE2DCABDF8408CBB97283FC2B62EDE1C25296`.
+
+Hardware: one bounded production run `nxlink-20261215-113348-ci5k` from isolated
+`/switch/sssvnx-hil/` reached 262 accepted/translated/executed/presented frames with 238 consecutive
+expanded/presented title-sprite frames (seq 11..248, job seq 10..247, draws=1 rects=38, 0 translate
+failures), then clean FAIL `overlay2-not-linked` (known N04; `SSSV_NATIVE_APP_EXIT status=clean`, exit 0,
+9,827.52 ms, inputCleared=true, no timeout/crash/fatal, no visible content capture). Fresh
+`native-diag.log` `BC341F...5601`; `native-boot.log` was stale session-19 `688A9D...4828` (prod early
+diag OFF); stdout `448CD7...CAA`, stderr `B2CF22...7BFC`. Final Sphaira-visible (`F95BDB...CB76`),
+uptime 75,262->75,382 s continuous, lock absent/port free/nxlink gone, no restart; R48 save isolation
+kept; N08/R47/R48/R49/R50 remain open. Next experiment: one bounded run of unchanged production
+artifact with a named-owner panel observation of the title-sprite window (prediction visibly
+non-uniform 320x240 title sprite during seq 11..248; falsified by a valid observation/capture showing
+uniform black or absent title sprite despite presented frames); visible content remains NOT OBSERVED
+until proven; then N04 overlay-2 linkage.

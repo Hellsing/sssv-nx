@@ -1317,3 +1317,28 @@ queue/wait/receive/publish, UAM compile enter/return, DKSH load/program valid,
 first draw, and first-frame GPU acquire/submit/present. Production builds
 compile the markers out and use the pinned clean checkout. Built artifact:
 NRO `7A50046149D0DDA7CC109443BB1345430C7977F79DD831481947E45ACA460C9D` 12,357,688 B; ELF `254A9A45F37B007A9D9DC1A16459D615B2E05BED3E260A2FF30F319BB192A152` 27,575,248 B; map `A239B44B21DA765C24380F7A71A4B42671D243A995CF45685589C057BBC65210` 14,770,913 B; NACP `A319F8C6...B378`; manifest `1B8D9223903F5A056E340D02B2D0A28B082C32AFCF3F3F3076C9635124576A18` 5,931 B; build log SHA `8357934504EF9C93980BC2C5AABE76CE45023CFCA1172728B091CD79E245A7D5` 190,593,126 B; full-native artifact audit PASS errors=0 (`nro_bytes=12357688 mapped=0xf7e000 rela=74 relr_entries=805 relr_targets=30978`); link audit PASS bytes=14605873; `nm -u` 0; 42 `SSSV_NATIVE_SHADER_TRACE` format strings in NRO; UAM rename list 3,630 lines (52 `D5Ev`), 696/696 `.group` signatures prefixed `uamp_`, 3 public `uam::` symbols, new ELF 2 remaining zero vtable slots are pre-existing inline empty abstract base slots (`Value`/`CodeEmitter` in original `uam_all.o`), DominatorTree D1/D2/D0 and vtable slots restored.
+
+### 11.12 Session 20 Sprite2D caller fix hardware run and final state (2026-12-15)
+
+One bounded production run of `out/native/build-m04a-sprite-prod/sssvnx-native.nro` (build
+`m04a-sprite-prod-20261215`, NRO `3EEC125E46D78DCE78C0572D0D39518155AB5F1BBB34F0B278AF227EC8F603C4`,
+on-card SHA matched) deployed to isolated `/switch/sssvnx-hil/sssvnx-native-sprite.nro`, run
+`nxlink-20261215-113348-ci5k`, args `--seconds=60 --stall-seconds=30`, `--log-path
+/switch/sssvnx-game/native-diag.log`, timeout 90 s, `--no-restore`, no input/ROM/save. Readiness
+`ready --no-reboot --timeout 180` at 11:33:43Z: ok=true, canTransfer=true, state=sphaira-visible,
+restartAuthorized=false, uptime 75,262 s. Run elapsed 9,827.52 ms, nxlink exit 0,
+`timedOut=false`, `processLeaked=false`, `inputCleared=true`, failureCategory ok, verdict FAIL
+`overlay2-not-linked`, marker `SSSV_NATIVE_APP_EXIT status=clean` (exact `APP_EXIT=clean` is PASS-only, so runner `app_exit_clean` check and post-exit screenshot were not met/performed); fresh `native-diag.log` 3,757 B
+`BC341F1D8FDEBDA428B8FBF9C621866522B256665CD3A69C8D87BB783FE95601` ends `VERDICT value=0`;
+`native-boot.log` retrieved was stale session-19 `688A9D78...4828` (prod early-boot diagnostic OFF).
+Live stdout 44,720 B `448CD74D...CCCAA`, stderr 26 B `B2CF22C8...7BFC`. 262 accepted/translated/
+executed/presented frames; 238 `GFX_SPRITE_LIST`/`GFX_SPRITE_PRESENTED` frames seq 11..248/job
+seq 10..247 (draws=1 rects=38, sprite_rects=9044, rects_max=38, arena_peak=784); 0
+`GFX_TRANSLATE_FAIL`; no visible content capture (NOT OBSERVED); no timeout/crash/fatal. Post-run
+status uptime 75,296 s; non-restarting `netloader --restore` (`recovery-20261215-113423-cjgx`) failed
+closed screen-unverified with inputCleared=true/restartAuthorized=false; final non-restarting
+`ready --no-reboot` (`recovery-20261215-113528-0dhb`) ok=true/canTransfer=true/state=sphaira-visible
+screenshot `F95BDB8574C2DA9A51F37672169349A00100799A46F1520971F85212CD0ECB76`, uptime 75,367 s;
+final status uptime 75,382 s, battery 78%, lock absent/port 28771 free/nxlink gone; uptime continuous
+75,262->75,382 s, no restart; isolated cwd preserved saves (R48 open); crashes/fatals newest mtime
+1796973392 unchanged.

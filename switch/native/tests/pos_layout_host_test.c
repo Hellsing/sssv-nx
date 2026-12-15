@@ -260,11 +260,11 @@ int main(void) {
 
         /* Fractional update within the same cell must preserve the fraction
            and the grid membership while reading the high half for the cell. */
-        o->position.xPos.w = (s32)0x06008000;
+        o->position.xPos.w = (s32)0x06018000;
         CHECK(o->position.xPos.h == 1537,
               "fractional x word reads high half 1537");
         update_entity_collision_grid(o);
-        CHECK((u32)o->position.xPos.w == 0x06008000u,
+        CHECK((u32)o->position.xPos.w == 0x06018000u,
               "fractional x word is preserved by grid update");
         CHECK(o->collisionGridCells[0] == 11,
               "fractional x stays in primary cell 11");

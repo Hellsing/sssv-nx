@@ -16,6 +16,18 @@
 
 #include "sssvnx_abi_contract.h"
 
+/* Fixed-point position layout. The pinned big-endian N64 union { s16 h; s32 w; }
+   puts h at the high half of the 32-bit word; the staged little-endian target
+   overlays w with { u16 fraction; s16 h; } so h is at offset 2. */
+SSSVNX_ABI_ASSERT(sizeof(Pos) == 4, "Pos must be 4 bytes");
+SSSVNX_ABI_ASSERT(_Alignof(Pos) == 4, "Pos must have 4-byte alignment");
+SSSVNX_ABI_ASSERT(offsetof(Pos, w) == 0, "Pos.w must be at offset 0");
+SSSVNX_ABI_ASSERT(offsetof(Pos, h) == 2, "Pos.h must be at the high half (offset 2)");
+SSSVNX_ABI_ASSERT(sizeof(Position) == 12, "Position must be 12 bytes");
+SSSVNX_ABI_ASSERT(offsetof(Position, xPos) == 0, "Position.xPos offset");
+SSSVNX_ABI_ASSERT(offsetof(Position, zPos) == 4, "Position.zPos offset");
+SSSVNX_ABI_ASSERT(offsetof(Position, yPos) == 8, "Position.yPos offset");
+
 /* OSScTask is written by the game into FrameContext.tasks[taskIdx]. The slot
    must be at least one full OSScTask and the stride must equal the slot. */
 SSSVNX_ABI_ASSERT(sizeof(OSScTask) == 0xA0,

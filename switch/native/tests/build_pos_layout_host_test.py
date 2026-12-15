@@ -235,12 +235,14 @@ def compile_and_run(root: Path, work: Path, variant: str, stage: Path,
     cmd = (["cl", "/nologo", "/c", "/std:c17", "/W4", "/TC"] + common_flags +
            defines + asan_flags + ["/I", q(work), "/I", q(stage / "include"),
                                    "/I", q(REPO / "switch" / "native" / "compat" / "PR"),
+                                   "/Fd:" + q(obj_dir / "vc140.pdb"),
                                    "/Fo:" + q(obj),
                                    q(TESTS / "pos_layout_host_test.c")])
     lines.append(" ".join(cmd))
     lines.append("if errorlevel 1 exit /b 1")
+    pdb = obj_dir / ("pos_layout_host_test_%s.pdb" % variant)
     link = (["cl", "/nologo"] + asan_flags + ["/Fe:" + q(exe), q(obj),
-            "/link", "/OPT:REF"])
+            "/link", "/OPT:REF", "/PDB:" + q(pdb)])
     lines.append(" ".join(link))
     lines.append("if errorlevel 1 exit /b 1")
     lines.append("exit /b 0")

@@ -347,6 +347,35 @@ def transform_images_buffers(text):
     )
 
 
+def transform_pos_little_endian(text):
+    """Make the staged fixed-point Pos match the N64 high-half semantics.
+
+    The pinned mkst/sssv header is a union of s16 h and s32 w, which relies on
+    the N64 big-endian byte order so that h aliases the high 16 bits of w. On
+    the little-endian native target the low 16 bits of w are addressed first,
+    so overlay w with an anonymous struct whose fields are the u16 fraction
+    (least-significant half) followed by s16 h (most-significant half). Both
+    w and h remain lvalues; the union stays 4 bytes with 4-byte alignment.
+    Require exactly one pinned definition so source drift fails closed.
+    """
+    old = (
+        "typedef union {\n"
+        "    s16 h;\n"
+        "    s32 w;\n"
+        "} Pos;"
+    )
+    new = (
+        "typedef union {\n"
+        "    struct { u16 fraction; s16 h; };\n"
+        "    s32 w;\n"
+        "} Pos;"
+    )
+    count = text.count(old)
+    ensure(count == 1,
+           "expected exactly one Pos definition, found %d" % count)
+    return text.replace(old, new, 1)
+
+
 def transform_gfxspecific_buffer(text):
     """Cover every levelObjects DMA in the native segment-5 buffer.
 
@@ -2146,6 +2175,7 @@ def main():
 
     with open(os.path.join(stage, "include", "structs.h"), encoding="utf-8") as handle:
         structs = handle.read()
+    structs = transform_pos_little_endian(structs)
     structs = replace_once(
         structs,
         "/* 0x28 */ s32 object; // ptr?",

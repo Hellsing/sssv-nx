@@ -1408,7 +1408,10 @@ class DanRealDataTest(unittest.TestCase):
             self.assertEqual(out_s1.read_bytes(), out_s2.read_bytes())
             c_text = out_c1.read_text(encoding="utf-8")
             s_text = out_s1.read_text(encoding="utf-8")
-            self.assertEqual(c_text.count("RigAnimation D_"), 31)
+            self.assertEqual(
+                len(re.findall(r"(?m)^RigAnimation\s+D_[A-Za-z0-9_]+\s*=", c_text)),
+                31,
+            )
             self.assertIn('.section .bss.sssvnx_dan_banks,"aw",%nobits', s_text)
 
 
@@ -1697,7 +1700,7 @@ class DanHeaderTransformTest(unittest.TestCase):
                                  "stage_game_sources.py")
         text = self.synthetic_dan_header()
         pattern = re.compile(
-            r"^extern RigAnimation (D_[0-9A-Fa-f]{8}_[0-9A-Fa-f]{4})\[\];$",
+            r"^extern RigAnimation (D_[0-9A-Fa-f]{8}_[0-9A-Fa-f]{6})\[\];$",
             re.M,
         )
         self.assertEqual(len(pattern.findall(text)), 33)
@@ -1738,7 +1741,7 @@ class DanHeaderTransformTest(unittest.TestCase):
             self.skipTest("pinned dan.h not present")
         text = dan_h.read_text(encoding="utf-8", errors="replace")
         pattern = re.compile(
-            r"^extern RigAnimation (D_[0-9A-Fa-f]{8}_[0-9A-Fa-f]{4})\[\];$",
+            r"^extern RigAnimation (D_[0-9A-Fa-f]{8}_[0-9A-Fa-f]{6})\[\];$",
             re.M,
         )
         self.assertEqual(len(pattern.findall(text)), 33)

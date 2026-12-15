@@ -100,6 +100,9 @@ if(SSSVNX_STAGE_GAME_SOURCES)
         list(APPEND _sssvnx_stage_game_args --overlay2-linked
             --overlay2-groups "${SSSVNX_OVERLAY2_DATA_GROUPS}")
     endif()
+    if(SSSVNX_NATIVE_DIAGNOSTIC)
+        list(APPEND _sssvnx_stage_game_args --diagnostic)
+    endif()
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
                 ${_sssvnx_stage_game_args}
@@ -324,6 +327,12 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             "staged declaration-compatible dan.h missing: "
             "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/dan.h")
     endif()
+    if(SSSVNX_NATIVE_DIAGNOSTIC AND SSSVNX_NATIVE_OVERLAY2_LINKED AND
+       NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/overlay2_6A6500.c")
+        message(FATAL_ERROR
+            "staged diagnostic overlay2_6A6500.c missing: "
+            "${SSSVNX_GAME_STAGE_DIR}/src.us/overlay2_6A6500.c")
+    endif()
     if(SSSVNX_NATIVE_OVERLAY2_LINKED)
         set(_sssvnx_overlay2_staged_fixes "")
         string(STRIP "${SSSVNX_OVERLAY2_DATA_GROUPS}" _sssvnx_overlay2_group_spec)
@@ -493,6 +502,9 @@ target_compile_definitions(sssvnx_game PRIVATE
     strcmp=sssvnx_game_strcmp
     rand=sssvnx_game_rand
 )
+if(SSSVNX_NATIVE_DIAGNOSTIC)
+    target_compile_definitions(sssvnx_game PRIVATE SSSVNX_NATIVE_DIAGNOSTIC=1)
+endif()
 # Runtime mirror of the staged data transform. Data files use gs* (constant
 # tokens) and do not need it, but the same target also owns the 144 code files
 # that build runtime lists with g* macros.
@@ -654,6 +666,9 @@ add_library(sssvnx_libultra_compat STATIC
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
 if(SSSVNX_NATIVE_OVERLAY2_LINKED)
     target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_NATIVE_OVERLAY2_LINKED=1)
+endif()
+if(SSSVNX_NATIVE_DIAGNOSTIC)
+    target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_NATIVE_DIAGNOSTIC=1)
 endif()
 target_compile_options(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_OPTIONS})
 set_target_properties(sssvnx_libultra_compat PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

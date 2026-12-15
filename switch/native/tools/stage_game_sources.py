@@ -358,6 +358,60 @@ def transform_variables_header(text):
     )
 
 
+def transform_overlay2_frame_diag(text):
+    """Inject diagnostics-only one-shot markers into the Overlay 2 callee."""
+    text = _replace_count(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n\n'
+        '#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC\n'
+        'extern void sssv_native_gfx_diag_overlay2_arm(void);\n'
+        '#endif\n',
+        1,
+        "overlay2 diagnostic arm declaration",
+    )
+    text = _replace_count(
+        text,
+        "void func_80294E50_6A6500(void) {\n    s16 width;\n",
+        "void func_80294E50_6A6500(void) {\n    s16 width;\n\n"
+        "#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC\n"
+        "    {\n"
+        "        static int sssvDiagOverlay2EnterLogged = 0;\n"
+        "        if (!sssvDiagOverlay2EnterLogged) {\n"
+        "            sssvDiagOverlay2EnterLogged = 1;\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 callee_enter\\n\");\n"
+        "            sssv_native_gfx_diag_overlay2_arm();\n"
+        "        }\n"
+        "    }\n"
+        "#endif\n",
+        1,
+        "overlay2 callee enter diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "    if (D_80152E98 == 1) {\n"
+        "        func_8038FD74_7A1424();\n"
+        "        D_80152E98 = 0;\n"
+        "    }\n",
+        "    if (D_80152E98 == 1) {\n"
+        "        func_8038FD74_7A1424();\n"
+        "        D_80152E98 = 0;\n"
+        "#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC\n"
+        "        {\n"
+        "            static int sssvDiagOverlay2InitLogged = 0;\n"
+        "            if (!sssvDiagOverlay2InitLogged) {\n"
+        "                sssvDiagOverlay2InitLogged = 1;\n"
+        "                osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 init_return\\n\");\n"
+        "            }\n"
+        "        }\n"
+        "#endif\n"
+        "    }\n",
+        1,
+        "overlay2 init diagnostic",
+    )
+    return text
+
+
 TEXT_LEVEL_CALL = ("load_level_text_data(gEepromGlobal.language, "
                    "D_803F7DA8.currentLevel, D_803F3330, D_803F34C0);")
 TEXT_MENU32_CALL = ("load_level_text_data(gEepromGlobal.language, 32, "
@@ -705,6 +759,8 @@ def main():
     parser.add_argument("--pin", required=True)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--overlay2-linked", action="store_true")
+    parser.add_argument("--diagnostic", action="store_true",
+                        help="stage diagnostics-only markers (never used by production)")
     parser.add_argument("--overlay2-groups", default="all",
                         help="comma-separated overlay-2 data batches (default all)")
     args = parser.parse_args()
@@ -1570,6 +1626,9 @@ def main():
 
     standalone_files = []
     overlay2_code_files = []
+    if args.diagnostic and args.overlay2_linked:
+        stage_transformed("overlay2_6A6500.c", transform_overlay2_frame_diag)
+        overlay2_code_files.append("src.us/overlay2_6A6500.c")
     if args.overlay2_linked:
         # ON-only declaration/alias fixes for the residual overlay-2 pose and
         # particle data. OFF builds never stage these files. The group gates

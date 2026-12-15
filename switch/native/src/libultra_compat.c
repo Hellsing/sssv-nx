@@ -317,6 +317,16 @@ void sssv_native_overlay_frame(s8 overlay_id) {
     if (sssv_overlay_entry_for_id(overlay_id) == 2) {
 #if defined(SSSVNX_NATIVE_OVERLAY2_LINKED)
         func_80294E50_6A6500();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        {
+            static int s_overlay2CalleeReturnLogged = 0;
+            if (!s_overlay2CalleeReturnLogged) {
+                s_overlay2CalleeReturnLogged = 1;
+                printf("SSSV_NATIVE_OVERLAY2 callee_return\n");
+                fflush(stdout);
+            }
+        }
+#endif
 #else
         /* The overlay-2 entry references data symbols the decomp cannot yet
            define without the overlay data closure. Fail the run at the first

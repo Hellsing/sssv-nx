@@ -233,3 +233,14 @@ void sssv_native_gfx_job_finish(int status) {
     condvarWakeAll(&g_jobDone);
     mutexUnlock(&g_mutex);
 }
+
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+/* Diagnostic-only peek: the next sequence number the bridge will assign. */
+uint32_t sssv_native_gfx_diag_next_sequence(void) {
+    ensure_sync();
+    mutexLock(&g_mutex);
+    const uint32_t next = g_sequence;
+    mutexUnlock(&g_mutex);
+    return next;
+}
+#endif

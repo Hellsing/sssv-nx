@@ -20,6 +20,9 @@
 #include <memory>
 #include <thread>
 #include <unordered_map>
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include <atomic>
+#endif
 
 #include <libultraship/libultraship.h>
 #include <ship/Context.h>
@@ -62,6 +65,15 @@ int g_last_microcode = -1;
 int g_logged_microcode_transitions;
 int g_logged_tasks;
 int g_fb_notice;
+
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+extern "C" uint32_t sssv_native_gfx_diag_next_sequence(void);
+std::atomic<int> g_diagOverlay2Armed{0};
+std::atomic<int> g_diagOverlay2SubmitSeq{-1};
+std::atomic<int> g_diagOverlay2DequeuedLogged{0};
+std::atomic<int> g_diagOverlay2DrawLogged{0};
+std::atomic<int> g_diagOverlay2PresentLogged{0};
+#endif
 
 void* ResolveToken(void* /*user*/, uint32_t token) {
     return sssvnx_gfx_resolve(token);
@@ -184,6 +196,18 @@ int RenderJob(const SssvNativeGfxJob& job) {
 
     window->HandleEvents();
     sssv_native_input_pump();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    {
+        const int overlay2_seq = g_diagOverlay2SubmitSeq.load();
+        if (overlay2_seq >= 0 && (int)job.sequence == overlay2_seq &&
+            g_diagOverlay2DrawLogged.exchange(1) == 0) {
+            std::printf("SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\n",
+                        (unsigned)job.sequence, (unsigned)job.word_count);
+            std::fflush(stdout);
+            sssv_diag_note_int("OVERLAY2_GFX_DRAW_SEQ", (int64_t)job.sequence);
+        }
+    }
+#endif
     {
         static bool first_draw_enter = true;
         if (first_draw_enter) {
@@ -228,6 +252,18 @@ int RenderJob(const SssvNativeGfxJob& job) {
                              (int64_t)g_game_frames, (int64_t)job.sequence);
         }
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    {
+        const int overlay2_seq = g_diagOverlay2SubmitSeq.load();
+        if (overlay2_seq >= 0 && (int)job.sequence == overlay2_seq &&
+            g_diagOverlay2PresentLogged.exchange(1) == 0) {
+            std::printf("SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\n",
+                        (unsigned)job.sequence, (unsigned)g_game_frames);
+            std::fflush(stdout);
+            sssv_diag_note_int("OVERLAY2_GFX_PRESENT_SEQ", (int64_t)job.sequence);
+        }
+    }
+#endif
     if (job.sprite_draws != 0) {
         ++g_sprite_frames;
         g_sprite_draws += job.sprite_draws;
@@ -264,6 +300,12 @@ int RenderJob(const SssvNativeGfxJob& job) {
  * posts the game's done message. Any other value stalls the guest visibly
  * instead of advancing as if the frame had been retired.
  */
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+extern "C" void sssv_native_gfx_diag_overlay2_arm(void) {
+    g_diagOverlay2Armed.store(1);
+}
+#endif
+
 extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     SssvNativeGfxTask task;
     std::memset(&task, 0, sizeof(task));
@@ -368,6 +410,18 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     job.sprite_draws = translated.sprite_draws;
     job.sprite_rectangles = translated.sprite_rectangles;
     job.arena_peak_words = (uint32_t)translated.arena_peak_words;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    if (g_diagOverlay2Armed.exchange(0) != 0) {
+        const uint32_t seq = sssv_native_gfx_diag_next_sequence();
+        g_diagOverlay2SubmitSeq.store((int)seq);
+        std::printf("SSSV_NATIVE_OVERLAY2_GFX_SUBMIT seq=%u accepted=%u "
+                    "microcode=%s bytes=%u\n",
+                    (unsigned)seq, (unsigned)g_accepted,
+                    sssv_native_gfx_microcode_name(task.microcode),
+                    (unsigned)task.list_bytes);
+        std::fflush(stdout);
+    }
+#endif
     return sssv_native_gfx_job_run(&job);
 }
 
@@ -415,6 +469,18 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
                              (int64_t)job.sequence, (int64_t)job.word_count);
         }
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    {
+        const int overlay2_seq = g_diagOverlay2SubmitSeq.load();
+        if (overlay2_seq >= 0 && (int)job.sequence == overlay2_seq &&
+            g_diagOverlay2DequeuedLogged.exchange(1) == 0) {
+            std::printf("SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED seq=%u words=%u\n",
+                        (unsigned)job.sequence, (unsigned)job.word_count);
+            std::fflush(stdout);
+            sssv_diag_note_int("OVERLAY2_GFX_DEQUEUED_SEQ", (int64_t)job.sequence);
+        }
+    }
+#endif
     const int status = RenderJob(job);
     sssv_native_gfx_job_finish(status);
     return 1;

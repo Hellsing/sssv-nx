@@ -211,6 +211,20 @@ class StagingGuardTest(unittest.TestCase):
                 header.replace("gWaterTextureBuffer[2000]",
                                "gWaterTextureBuffer[4096]", 1))
 
+    def test_overlay2_diagnostic_transform_is_guarded_and_drift_checked(self):
+        self.assertTrue(hasattr(self.stage, "transform_overlay2_frame_diag"))
+        src = (PIN / "src.us" / "overlay2_6A6500.c").read_text(
+            encoding="utf-8", errors="replace")
+        out = self.stage.transform_overlay2_frame_diag(src)
+        self.assertIn("#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC", out)
+        self.assertIn('osSyncPrintf("SSSV_NATIVE_OVERLAY2 callee_enter\\n");', out)
+        self.assertIn('osSyncPrintf("SSSV_NATIVE_OVERLAY2 init_return\\n");', out)
+        self.assertIn("sssv_native_gfx_diag_overlay2_arm();", out)
+        self.assertGreaterEqual(out.count("sssvDiagOverlay2"), 4)
+        drifted = src.replace("void func_80294E50_6A6500(void) {", "", 1)
+        with self.assertRaises((SystemExit, ValueError)):
+            self.stage.transform_overlay2_frame_diag(drifted)
+
     def test_base_wrapper_transform_preserves_coordinate_units(self):
         self.assertTrue(hasattr(self.stage, "transform_overlay2_base"))
         overlay2 = (PIN / "src.us" / "overlay2_7A0DA0.c").read_text(

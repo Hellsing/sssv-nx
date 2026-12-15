@@ -189,7 +189,8 @@ def main(argv=None) -> int:
         root, "asan", True, common,
         [(init_c, ["/DSSSVNX_TEST_WATER_BYTES=%d" % images_capacity]),
          (images_c, []),
-         (test_c, ["/DFIRST_LOAD_ASAN"]),
+         (test_c, ["/DFIRST_LOAD_ASAN",
+                   "/DSSSVNX_TEST_WATER_BYTES=%d" % images_capacity]),
          (slice_c, common_slice)],
         root / "asan.exe")
     print("--- asan exit=%d ---" % asan_rc)

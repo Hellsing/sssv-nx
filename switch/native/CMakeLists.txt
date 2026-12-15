@@ -89,12 +89,17 @@ endif()
 # buffer aliases. The pinned checkout is never modified.
 # -----------------------------------------------------------------------------
 if(SSSVNX_STAGE_GAME_SOURCES)
+    set(_sssvnx_stage_game_args
+        --sssv "${SSSVNX_SSSV_SRC}"
+        --stage "${SSSVNX_GAME_STAGE_DIR}"
+        --pin "${SSSVNX_SSSV_PIN}"
+        --repo "${CMAKE_CURRENT_LIST_DIR}/../..")
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        list(APPEND _sssvnx_stage_game_args --overlay2-linked)
+    endif()
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
-                --sssv "${SSSVNX_SSSV_SRC}"
-                --stage "${SSSVNX_GAME_STAGE_DIR}"
-                --pin "${SSSVNX_SSSV_PIN}"
-                --repo "${CMAKE_CURRENT_LIST_DIR}/../.."
+                ${_sssvnx_stage_game_args}
         RESULT_VARIABLE _sssvnx_stage_rc
         OUTPUT_VARIABLE _sssvnx_stage_out
         ERROR_VARIABLE _sssvnx_stage_err
@@ -201,21 +206,26 @@ if(SSSVNX_NATIVE_LINK_GAME)
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_rom_segments.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_game_assets.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_standalone_data.py"
         "${SSSVNX_SSSV_SRC}/sssv.us.yaml"
         "${SSSVNX_SSSV_SRC}/sssv.us.ld"
         "${SSSVNX_SSSV_SRC}/symbol_addrs.us.txt"
+        "${SSSVNX_SSSV_SRC}/asm/data/7C79C0.data.s"
         "${SSSVNX_ROM_PATH}"
     )
 endif()
 
-# The 14 patched translation units must come from the stage. The fallback in
+# The 17 patched translation units must come from the stage. The fallback in
 # sssvnx_stage_source is correct for untouched files; for these it would build
-# the unpatched pin silently. main_10DC0.c keeps the Sprite2D BASE operands
-# live for the production snapshot helper. core/string.c carries the devkitA64
-# GCC 16.1.0 strcpy codegen workaround.
+# the unpatched pin silently. main_10DC0.c, overlay2_7A0DA0.c and
+# ui_main_menu.c keep the Sprite2D BASE operands live for the production
+# snapshot helper; overlay1_63C660.c/overlay2_7A0DA0.c/ui_main_menu.c and
+# main_78F0.c carry destination-specific text capacities. core/string.c carries
+# the devkitA64 GCC 16.1.0 strcpy codegen workaround.
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     foreach(_sssvnx_rel IN ITEMS
             main_C770.c main_10DC0.c overlay2_78E970.c overlay1_6384F0.c
+            overlay1_63C660.c overlay2_7A0DA0.c sssv/ui_main_menu.c
             core/audiomgr.c main_7770.c core/string.c sssv/init.c
             sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
             core/thread6.c sssv/objects.c)
@@ -443,6 +453,22 @@ if(SSSVNX_NATIVE_LINK_GAME)
     list(LENGTH _kept _link_count)
     message(STATUS "SSSV native: game link adds ${_link_count} sources "
                    "(data, audio, address model)")
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        # First verified overlay-2 link obstacle: the standalone 16-byte data
+        # interval [0x7C79C0,0x7C79D0) generated from pinned asm/data source.
+        set(_sssvnx_terminal_data
+            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_terminal_data_7C79C0.c")
+        if(NOT EXISTS "${_sssvnx_terminal_data}")
+            message(FATAL_ERROR
+                "SSSVNX_NATIVE_OVERLAY2_LINKED=ON needs generated typed data "
+                "${_sssvnx_terminal_data}; restage with the pinned asm source.")
+        endif()
+        target_sources(sssvnx_game PRIVATE "${_sssvnx_terminal_data}")
+        set_source_files_properties("${_sssvnx_terminal_data}" PROPERTIES
+            COMPILE_OPTIONS "-fno-toplevel-reorder")
+        message(STATUS "SSSV native: overlay2 linked; standalone data definitions "
+                       "${_sssvnx_terminal_data}")
+    endif()
 endif()
 
 if(SSSVNX_NATIVE_BUILD_ADDRESS_MODEL_PROBE)

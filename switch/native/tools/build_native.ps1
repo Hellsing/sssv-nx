@@ -35,6 +35,10 @@ param(
     [string]$Seed = '',
     [string]$Target = '',
     [switch]$LinkGame,
+    [switch]$Overlay2Linked,
+    [string]$GameStageDir = '',
+    [string]$LusStageDir = '',
+    [string]$ImGuiStageDir = '',
     [switch]$Diagnostic,
     [switch]$EarlyBootDiagnostic,
     [string]$BuildId = '',
@@ -127,6 +131,16 @@ if ($EarlyBootDiagnostic -and -not $Diagnostic) {
     throw "EarlyBootDiagnostic requires Diagnostic (SSSVNX_NATIVE_DIAGNOSTIC=ON)"
 }
 $configureArgs += "-DSSSVNX_NATIVE_LINK_GAME=$($(if ($LinkGame) { 'ON' } else { 'OFF' }))"
+$configureArgs += "-DSSSVNX_NATIVE_OVERLAY2_LINKED=$($(if ($Overlay2Linked) { 'ON' } else { 'OFF' }))"
+if ($Overlay2Linked -and -not $LinkGame) {
+    throw "Overlay2Linked requires LinkGame (SSSVNX_NATIVE_OVERLAY2_LINKED needs the game archive)"
+}
+# Cross-builds must isolate all three staging trees before the first configure:
+# stage_game_sources.py removes/recreates its stage and the other stagers are
+# shared by default, so a fresh build directory alone is not isolation.
+if ($GameStageDir) { $configureArgs += "-DSSSVNX_GAME_STAGE_DIR=$GameStageDir" }
+if ($LusStageDir) { $configureArgs += "-DSSSVNX_LUS_STAGE_DIR=$LusStageDir" }
+if ($ImGuiStageDir) { $configureArgs += "-DSSSVNX_IMGUI_STAGE_DIR=$ImGuiStageDir" }
 $configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=$($(if ($EarlyBootDiagnostic) { 'ON' } else { 'OFF' }))"
 if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {

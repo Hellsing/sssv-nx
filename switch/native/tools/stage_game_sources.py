@@ -328,12 +328,212 @@ def copy_tree(src, dst):
     shutil.copytree(src, dst)
 
 
+def _replace_count(text, old, new, expected, label):
+    count = text.count(old)
+    ensure(count == expected,
+           "%s: expected %d exact match(es), found %d" % (label, expected, count))
+    return text.replace(old, new)
+
+
+TEXT_LEVEL_CALL = ("load_level_text_data(gEepromGlobal.language, "
+                   "D_803F7DA8.currentLevel, D_803F3330, D_803F34C0);")
+TEXT_MENU32_CALL = ("load_level_text_data(gEepromGlobal.language, 32, "
+                    "(u16*)D_8022E3F0.messages, D_8022E3F0.data);")
+TEXT_OV1_6384_CALL = ("load_level_text_data(gEepromGlobal.language, 33, "
+                      "D_8022E3F0.messages, D_8022E3F0.data);")
+TEXT_OV1_63C_CALL = ("load_level_text_data(lang, 32, "
+                     "D_8022E3F0.messages, D_8022E3F0.data);")
+
+
+def transform_text_loader(text):
+    """Parameterize the shared text loader capacities through decode/RNC paths."""
+    text = replace_once(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n\n#include "sssvnx_text.h"\nextern u8 fontbuffer[57008];\n',
+        "main_78F0 text include")
+    text = replace_once(text, "_fontbufferSegmentStart", "fontbuffer",
+                        "fontbuffer start")
+    old_locals = (
+        "s16 load_level_text_data(s16 language, s16 level, u16 *msg_offsets, s16 *dst) {\n"
+        "    s16 copied;\n"
+        "    s16 msg_length;\n"
+        "    s16 i;\n"
+        "    s16 *src;\n"
+        "    s16 num_msgs;\n"
+        "    LangRomData *lang;\n"
+        "    u8 *src2;\n")
+    new_locals = (
+        "s16 load_level_text_data(s16 language, s16 level, u16 *msg_offsets, s16 *dst, s16 msg_offsets_count, s16 data_capacity) {\n"
+        "    LangRomData *lang;\n")
+    text = replace_once(text, old_locals, new_locals,
+                        "bounded big-endian language decode locals")
+    old_body = (
+        "    lang = (LangRomData*)&D_80154500[level + level];\n"
+        "    dma_read(lang->start, D_8022E3F0.scratch, lang->end - lang->start);\n"
+        "    UnpackRNC(D_8022E3F0.scratch, D_80235410);\n"
+        "\n"
+        "    src2 = D_80235410;\n"
+        "    src2 += ((s32*)src2)[language];\n"
+        "    memcpy_sssv(src2, D_8022E3F0.scratch, 12000);\n"
+        "\n"
+        "    // first item is the number of messages\n"
+        "    num_msgs = D_8022E3F0.numMsgs;\n"
+        "    src = (s16*)&D_8022E3F0.scratch[2];\n"
+        "\n"
+        "    for (i = 0, copied = 0; i < num_msgs; i++) {\n"
+        "        // first field is message length (bytes)\n"
+        "        msg_length = *src++;\n"
+        "        // update offset as end of previous message\n"
+        "        msg_offsets[i] = copied;\n"
+        "        memcpy_sssv(src, dst + copied, msg_length);\n"
+        "        copied += msg_length;\n"
+        "        // message length is in bytes but source is characters (i.e. s16s)\n"
+        "        src += msg_length / 2;\n"
+        "    }\n"
+        "\n"
+        "    return num_msgs;\n"
+        "}\n")
+    new_body = (
+        "    lang = (LangRomData*)&D_80154500[level + level];\n"
+        "    if (msg_offsets_count <= 0 || data_capacity <= 0) {\n"
+        "        osSyncPrintf(\"SSSV_NATIVE_TEXT fail reason=capacity\\n\");\n"
+        "        sssv_native_text_fail(\"capacity\");\n"
+        "        return 0;\n"
+        "    }\n"
+        "    dma_read(lang->start, D_8022E3F0.scratch, lang->end - lang->start);\n"
+        "    if (UnpackRNC((RNC_fileptr)D_8022E3F0.scratch, D_80235410) != 0) {\n"
+        "        s16 text_i;\n"
+        "        for (text_i = 0; text_i < msg_offsets_count; text_i++) {\n"
+        "            msg_offsets[text_i] = 0;\n"
+        "        }\n"
+        "        dst[0] = EOM;\n"
+        "        osSyncPrintf(\"SSSV_NATIVE_TEXT fail reason=rnc\\n\");\n"
+        "        sssv_native_text_fail(\"rnc\");\n"
+        "        return 0;\n"
+        "    }\n"
+        "\n"
+        "    {\n"
+        "        char reason[32];\n"
+        "        s16 decoded;\n"
+        "        decoded = (s16)sssv_native_decode_language(\n"
+        "            D_80235410, sizeof(D_80235410), (int)language,\n"
+        "            (u8 *)D_8022E3F0.scratch, sizeof(D_8022E3F0.scratch),\n"
+        "            msg_offsets, (size_t)msg_offsets_count, dst, (size_t)data_capacity,\n"
+        "            reason, sizeof(reason));\n"
+        "        if (decoded < 0) {\n"
+        "            osSyncPrintf(\"SSSV_NATIVE_TEXT fail reason=%s\\n\", reason);\n"
+        "            sssv_native_text_fail(reason);\n"
+        "            return 0;\n"
+        "        }\n"
+        "        osSyncPrintf(\"SSSV_NATIVE_TEXT language=%d messages=%d\\n\", (int)language,\n"
+        "                     (int)decoded);\n"
+        "        return decoded;\n"
+        "    }\n"
+        "}\n")
+    return replace_once(text, old_body, new_body, "big-endian language decode")
+
+
+def transform_text_callers(relative, text):
+    """Pass text capacities by destination for all staged language callers."""
+    key = relative.replace("\\", "/")
+    if not key.startswith("src.us/"):
+        key = "src.us/" + key
+    if key == "src.us/overlay1_6384F0.c":
+        text = _replace_count(
+            text, TEXT_OV1_6384_CALL,
+            TEXT_OV1_6384_CALL[:-2] + ", 350, 7000);", 1,
+            key + " title text capacities")
+    elif key == "src.us/overlay1_63C660.c":
+        text = _replace_count(
+            text, TEXT_OV1_63C_CALL,
+            TEXT_OV1_63C_CALL[:-2] + ", 350, 7000);", 1,
+            key + " language-select text capacities")
+    elif key == "src.us/overlay2_7A0DA0.c":
+        text = _replace_count(
+            text, TEXT_LEVEL_CALL,
+            TEXT_LEVEL_CALL[:-2] + ", 200, 0x1780);", 3,
+            key + " level text capacities")
+        text = _replace_count(
+            text, TEXT_MENU32_CALL,
+            TEXT_MENU32_CALL[:-2] + ", 350, 7000);", 2,
+            key + " menu text capacities")
+    elif key == "src.us/sssv/ui_main_menu.c":
+        text = _replace_count(
+            text, TEXT_LEVEL_CALL,
+            TEXT_LEVEL_CALL[:-2] + ", 200, 0x1780);", 1,
+            key + " level text capacities")
+    else:
+        raise ValueError("unsupported text caller file: " + relative)
+    import re
+    calls = re.findall(r"load_level_text_data\([^;]*\);", text)
+    ensure(calls, key + ": no load_level_text_data call found")
+    for call in calls:
+        ensure(call.endswith(", 200, 0x1780);") or call.endswith(", 350, 7000);"),
+               key + ": unpatched load_level_text_data call: " + call)
+    return text
+
+
+def verify_text_destinations(sssv):
+    """Fail staging if the overlay-2 destination declarations drift."""
+    path = os.path.join(sssv, "src.us", "sssv", "animals", "scorpion.c")
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    ensure("u16  D_803F3330[200];" in text,
+           "scorpion.c D_803F3330[200] declaration drifted")
+    ensure("s16  D_803F34C0[0x1780];" in text,
+           "scorpion.c D_803F34C0[0x1780] declaration drifted")
+    ensure("u16  D_803F3330[200];" in text and "s16  D_803F34C0[0x1780];" in text,
+           "overlay-2 text destinations missing")
+
+
+def transform_overlay2_base(relative, text):
+    """Remove only the outer OS_K0_TO_PHYSICAL wrapper at the two unlinked BASE sites."""
+    key = relative.replace("\\", "/")
+    if key.startswith("src.us/"):
+        key = key[len("src.us/"):]
+    sprite_base_old = ("gSPSprite2DBase((*dl)++, "
+                       "OS_K0_TO_PHYSICAL(&gDisplayListContext->sprites["
+                       "gDisplayListContext->usedSprites]));")
+    sprite_base_new = ("gSPSprite2DBase((*dl)++, "
+                       "&gDisplayListContext->sprites[gDisplayListContext->usedSprites]);")
+    if key == "overlay2_7A0DA0.c":
+        signature = ("void func_803962EC_7A799C(Gfx **dl, s16 p_screen_x, "
+                     "s16 p_screen_y, s16 arg3, s16 arg4, u8* img, u16 width, u16 height) {")
+        text = replace_once_in_function(
+            text, signature, sprite_base_old, sprite_base_new,
+            "overlay2_7A0DA0.c: Sprite2D BASE live descriptor")
+        ensure("gSPSprite2DDraw((*dl)++, p_screen_x, p_screen_y);" in text,
+               "overlay2_7A0DA0.c coordinate units drifted")
+        ensure("(f32)(((f32)width  / (((f32)arg3 - (f32)p_screen_x) * 0.25)) * 1024)" in text,
+               "overlay2_7A0DA0.c scale units drifted")
+    elif key == "sssv/ui_main_menu.c":
+        signature = ("void func_8039C834_7ADEE4(Gfx **dl, u8 *src, u16 width, "
+                     "u16 height, f32 scale_x, f32 scale_y, u8 flip_x, u8 flip_y, "
+                     "u16 p_screen_x, u16 p_screen_y) {")
+        text = replace_once_in_function(
+            text, signature, sprite_base_old, sprite_base_new,
+            "ui_main_menu.c: Sprite2D BASE live descriptor")
+        ensure("gSPSprite2DDraw((*dl)++, p_screen_x * 4, p_screen_y * 4);" in text,
+               "ui_main_menu.c coordinate units drifted")
+        ensure("gSPSprite2DScaleFlip((*dl)++, 1024.0f / scale_x, 1024.0f / scale_y, flip_x, flip_y);" in text,
+               "ui_main_menu.c scale units drifted")
+    else:
+        raise ValueError("unsupported BASE wrapper file: " + relative)
+    ensure("OS_K0_TO_PHYSICAL" not in text,
+           key + " still contains OS_K0_TO_PHYSICAL after staging")
+    ensure(text.count("gSPSprite2DBase(") == 1,
+           key + " must contain exactly one gSPSprite2DBase call")
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sssv", required=True)
     parser.add_argument("--stage", required=True)
     parser.add_argument("--pin", required=True)
     parser.add_argument("--repo", required=True)
+    parser.add_argument("--overlay2-linked", action="store_true")
     args = parser.parse_args()
 
     pin_file = os.path.join(args.sssv, ".git", "HEAD")
@@ -361,6 +561,7 @@ def main():
         shutil.rmtree(stage)
     os.makedirs(os.path.join(stage, "include"), exist_ok=True)
     os.makedirs(os.path.join(stage, "src.us"), exist_ok=True)
+    verify_text_destinations(args.sssv)
 
     # --- include tree -------------------------------------------------------
     copy_tree(os.path.join(args.sssv, "include"), os.path.join(stage, "include"))
@@ -532,6 +733,19 @@ def main():
     with open(os_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(os_h)
 
+    # The shared loader now takes destination capacities; stage its prototype
+    # so every game caller compiles against the bounded signature.
+    functions_path = os.path.join(stage, "include", "functions.h")
+    with open(functions_path, encoding="utf-8") as handle:
+        functions_h = handle.read()
+    functions_h = replace_once(
+        functions_h,
+        "s16  load_level_text_data(s16 language, s16 level, u16 *msg_lengths, s16 *dst);",
+        "s16  load_level_text_data(s16 language, s16 level, u16 *msg_offsets, s16 *dst, s16 msg_offsets_count, s16 data_capacity);",
+        "functions.h load_level_text_data capacity declaration")
+    with open(functions_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(functions_h)
+
     # --- code files ---------------------------------------------------------
     code_dir = os.path.join(stage, "src.us")
     os.makedirs(os.path.join(code_dir, "core"), exist_ok=True)
@@ -555,6 +769,20 @@ def main():
         with open(dst, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
         return dst
+
+    def patch_staged_text(relative, transform):
+        dst = os.path.join(code_dir, relative)
+        with open(dst, encoding="utf-8", errors="replace") as handle:
+            before = handle.read()
+        after = transform(before)
+        ensure(after != before, "staged transform made no change: " + relative)
+        with open(dst, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(after)
+        return dst
+
+    def stage_transformed(relative, transform):
+        stage_code(relative, [])
+        return patch_staged_text(relative, transform)
 
     stage_code("main_C770.c", [
         ("#include <ultra64.h>\n", "#include <ultra64.h>\n#include <stdint.h>\n\n"
@@ -705,6 +933,9 @@ def main():
             "overlay1 frame title markers",
         ),
     ])
+    patch_staged_text(
+        "overlay1_6384F0.c",
+        lambda text: transform_text_callers("src.us/overlay1_6384F0.c", text))
 
     stage_code("core/audiomgr.c", [
         (
@@ -847,85 +1078,7 @@ def main():
         ),
     ])
 
-    stage_code("main_78F0.c", [
-        (
-            "#include \"common.h\"\n",
-            "#include \"common.h\"\n\n#include \"sssvnx_text.h\"\nextern u8 fontbuffer[57008];\n",
-            "fontbuffer extern and text boundary",
-        ),
-        ("_fontbufferSegmentStart", "fontbuffer", "fontbuffer start"),
-        (
-            "s16 load_level_text_data(s16 language, s16 level, u16 *msg_offsets, s16 *dst) {\n"
-            "    s16 copied;\n"
-            "    s16 msg_length;\n"
-            "    s16 i;\n"
-            "    s16 *src;\n"
-            "    s16 num_msgs;\n"
-            "    LangRomData *lang;\n"
-            "    u8 *src2;\n",
-            "s16 load_level_text_data(s16 language, s16 level, u16 *msg_offsets, s16 *dst) {\n"
-            "    LangRomData *lang;\n",
-            "bounded big-endian language decode locals",
-        ),
-        (
-            "    lang = (LangRomData*)&D_80154500[level + level];\n"
-            "    dma_read(lang->start, D_8022E3F0.scratch, lang->end - lang->start);\n"
-            "    UnpackRNC(D_8022E3F0.scratch, D_80235410);\n"
-            "\n"
-            "    src2 = D_80235410;\n"
-            "    src2 += ((s32*)src2)[language];\n"
-            "    memcpy_sssv(src2, D_8022E3F0.scratch, 12000);\n"
-            "\n"
-            "    // first item is the number of messages\n"
-            "    num_msgs = D_8022E3F0.numMsgs;\n"
-            "    src = (s16*)&D_8022E3F0.scratch[2];\n"
-            "\n"
-            "    for (i = 0, copied = 0; i < num_msgs; i++) {\n"
-            "        // first field is message length (bytes)\n"
-            "        msg_length = *src++;\n"
-            "        // update offset as end of previous message\n"
-            "        msg_offsets[i] = copied;\n"
-            "        memcpy_sssv(src, dst + copied, msg_length);\n"
-            "        copied += msg_length;\n"
-            "        // message length is in bytes but source is characters (i.e. s16s)\n"
-            "        src += msg_length / 2;\n"
-            "    }\n"
-            "\n"
-            "    return num_msgs;\n"
-            "}\n",
-            "    lang = (LangRomData*)&D_80154500[level + level];\n"
-            "    dma_read(lang->start, D_8022E3F0.scratch, lang->end - lang->start);\n"
-            "    if (UnpackRNC((RNC_fileptr)D_8022E3F0.scratch, D_80235410) != 0) {\n"
-            "        s16 text_i;\n"
-            "        for (text_i = 0; text_i < 350; text_i++) {\n"
-            "            msg_offsets[text_i] = 0;\n"
-            "        }\n"
-            "        dst[0] = EOM;\n"
-            "        osSyncPrintf(\"SSSV_NATIVE_TEXT fail reason=rnc\\n\");\n"
-            "        sssv_native_text_fail(\"rnc\");\n"
-            "        return 0;\n"
-            "    }\n"
-            "\n"
-            "    {\n"
-            "        char reason[32];\n"
-            "        s16 decoded;\n"
-            "        decoded = (s16)sssv_native_decode_language(\n"
-            "            D_80235410, sizeof(D_80235410), (int)language,\n"
-            "            (u8 *)D_8022E3F0.scratch, sizeof(D_8022E3F0.scratch),\n"
-            "            msg_offsets, 350, dst, 7000, reason, sizeof(reason));\n"
-            "        if (decoded < 0) {\n"
-            "            osSyncPrintf(\"SSSV_NATIVE_TEXT fail reason=%s\\n\", reason);\n"
-            "            sssv_native_text_fail(reason);\n"
-            "            return 0;\n"
-            "        }\n"
-            "        osSyncPrintf(\"SSSV_NATIVE_TEXT language=%d messages=%d\\n\", (int)language,\n"
-            "                     (int)decoded);\n"
-            "        return decoded;\n"
-            "    }\n"
-            "}\n",
-            "big-endian language decode",
-        ),
-    ])
+    stage_transformed("main_78F0.c", transform_text_loader)
 
     # The production compat header rewrites gSPSprite2DBase(pkt, s) to stage
     # sssvnx_sprite_stage(s) and encode the stable copy token in w1. The
@@ -964,6 +1117,22 @@ def main():
            "main_10DC0.c still contains OS_K0_TO_PHYSICAL after staging")
     ensure(main_10dc0.count("gSPSprite2DBase(") == 2,
            "main_10DC0.c must contain exactly two gSPSprite2DBase calls")
+
+    # R47/R49: bound every text caller by its destination and cover the two
+    # remaining overlay-2/UI Sprite2D BASE wrappers (coordinates untouched).
+    stage_transformed(
+        "overlay1_63C660.c",
+        lambda text: transform_text_callers("src.us/overlay1_63C660.c", text))
+    stage_transformed(
+        "overlay2_7A0DA0.c",
+        lambda text: transform_overlay2_base(
+            "overlay2_7A0DA0.c",
+            transform_text_callers("src.us/overlay2_7A0DA0.c", text)))
+    stage_transformed(
+        "sssv/ui_main_menu.c",
+        lambda text: transform_overlay2_base(
+            "sssv/ui_main_menu.c",
+            transform_text_callers("src.us/sssv/ui_main_menu.c", text)))
 
     # core/dma.c receives a completion into a four-byte s32. On the N64 the
     # message word is 32 bits so that is exact; on AArch64 an OSMesg is 8
@@ -1179,6 +1348,25 @@ def main():
               "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(static_lines))
 
+    standalone_files = []
+    if args.overlay2_linked:
+        # The first verified overlay-2 link obstacle is the standalone 16-byte
+        # data interval [0x7C79C0,0x7C79D0), carried only as pinned asm source.
+        # Generate typed writable definitions into the stage (never the pin).
+        asm_path = os.path.join(args.sssv, "asm", "data", "7C79C0.data.s")
+        ensure(os.path.isfile(asm_path),
+               "missing pinned overlay-2 standalone data source: " + asm_path)
+        gen_script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "gen_standalone_data.py")
+        out_path = os.path.join(static_dir, "sssvnx_terminal_data_7C79C0.c")
+        proc = subprocess.run(
+            [sys.executable, gen_script, "--asm", asm_path, "--out", out_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        ensure(proc.returncode == 0,
+               "standalone data generation failed: " + proc.stderr.strip())
+        print(proc.stdout.strip())
+        standalone_files.append("src/sssvnx_terminal_data_7C79C0.c")
+
     manifest = {
         "pin": head,
         "stage": stage,
@@ -1187,11 +1375,15 @@ def main():
         "static_ranges": len(ordered),
         "tokens": report["tokens"],
         "include_files": sum(len(files) for _, _, files in os.walk(os.path.join(stage, "include"))),
+        "standalone_data_files": standalone_files,
         "code_files": [
             "src.us/main_C770.c",
             "src.us/main_10DC0.c",
             "src.us/overlay2_78E970.c",
             "src.us/overlay1_6384F0.c",
+            "src.us/overlay1_63C660.c",
+            "src.us/overlay2_7A0DA0.c",
+            "src.us/sssv/ui_main_menu.c",
             "src.us/core/audiomgr.c",
             "src.us/main_7770.c",
             "src.us/core/string.c",

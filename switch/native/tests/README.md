@@ -256,10 +256,10 @@ layout, EOM requirement, bounds and safe EOM-only fallback. Session 17 adds
 `gfx_draw_stages_test` (5 checks) for the diagnostic-only first-draw call-order
 mirror (`mouse_start`, `gui_start`, `interp_start`, `interp_run`, `gui_end`,
 `interp_end`, each bracketed by an entry/return marker) and updates
-`startup_diag_test` for the 59th checkpoint `FIRST_GRAPHICS_STAGE`. Nineteen
-native C++ host suites now total **1,520 checks, 0 failures** (session 11's
-14-suite baseline was 850; session 12 was 892; session 14 was 1,429; session 15
-was 1,454; session 16 was 1,515). A local host probe against the RNC-decompressed lang34 output (not
+`startup_diag_test` for the 59th checkpoint `FIRST_GRAPHICS_STAGE`. Session 17's
+nineteen native C++ host suites totaled **1,520 checks, 0 failures** at that
+time (session 11 baseline 850; session 12 892; session 14 1,429; session 15
+1,454; session 16 1,515; session 25 current 1,559 checks, 0 failures). A local host probe against the RNC-decompressed lang34 output (not
 committed) returned 20 messages with offset14=666/offset16=712 and
 data[offset]=352/339 ending EOM=30000.
 The ABI contract is not an MSVC test.
@@ -601,13 +601,13 @@ python -m unittest switch\native\tests\test_level_all.py switch\native\tests\tes
 ASan) and checks chunk framing, `.dat` defined-field/opaque preservation,
 command endianness across all union types, counted sections, `.paf` padding,
 `.geo` cells/tail, `.cam`, type 14/15, texture bank/level remaps, and span
-checks; expected `RESULT PASS checks=1251 failures=0` in both variants.
+checks; expected `RESULT PASS checks=1254 failures=0` in both variants.
 
 `build_level_loader_host_test.py` compiles the real staged
 `overlay2_72C680.c`, staged bounded `core/rnc.c`, `level_compat.c`, string and
 terrain sources with narrow boundary doubles and runs the verified ROM INTRO
-stream plus malformed raw-stream cases. Expected canary `127/0` and ASan
-`125/0`; observed INTRO values are `segment=0 textureBank=6 sourceFovY=75
+stream plus malformed raw-stream cases. Expected canary `163/0` and ASan
+`161/0`; observed INTRO values are `segment=0 textureBank=6 sourceFovY=75
 fovY=75.0 nearClip=5 farClip=7000 animalId=61 primDepth=43`, exact 8 DMA calls,
 425 commands, 122 geometry faces, texture hash `0x41F3D46A6CA3B62F`,
 grid hash `0x3420907746402BC4`, and `gfxspecific` span 28,848 inside 40,000.

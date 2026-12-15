@@ -25,7 +25,7 @@ and diagnostic session-25 builds were built and audited; **neither is
 deployed** and **no hardware/console interaction occurred**. N08 visible/pixel
 evidence for the trademark was captured in-window in session 21, but named
 human panel evidence is NOT OBSERVED and no Overlay-2 hardware run exists.
-Open risks: R47, R48, R49, R50, R51 (N08 open; hardware level validation NOT PERFORMED).
+Open risks: R47, R48, R49, R50, R51, R52, R53 (N08 open; hardware level validation NOT PERFORMED).
 
 ## Session 25 (2026-12-15, host-only; no deployment/restart)
 
@@ -57,8 +57,8 @@ enclosing `D_800BA760` capacity), and all RNC input/output/backref/Huffman
 bounds. `.cmd` copies/decodes exact `(byte_count-2)` bytes into the 1666×10
 table and `gfxspecific` covers the max `0x9990` levelObjects span.
 
-**Verification.** `build_level_compat_test.py`: canary/ASan 1251/0;
-`build_level_loader_host_test.py`: canary 127/0, ASan 125/0 (INTRO values
+**Verification.** `build_level_compat_test.py`: canary/ASan 1254/0;
+`build_level_loader_host_test.py`: canary 163/0, ASan 161/0 (INTRO values
 `segment=0 textureBank=6 sourceFovY=75 fovY=75.0 nearClip=5 farClip=7000
 animalId=61 primDepth=43`; 8 DMA calls; 425 commands; 122 faces; texture hash
 `0x41F3D46A6CA3B62F`; grid hash `0x3420907746402BC4`; malformed raw streams
@@ -72,36 +72,57 @@ ASan 6/0; `dma_reject_host_test` canary 4/0 + ASan 19/0;
 HIL offline 80 OK; self-check 31/31. UBSan NOT PERFORMED (MSVC ignores
 `/fsanitize=undefined`; no host clang/gcc).
 
+**Post-review hardening (`889e01a`).** Independent reviews found and this
+follow-up fixed the `.cob` reference boundary (`>` not `>=` so `cmds[count]`
+is one-past rejected while valid last-command boundaries pass), exact
+per-slot texture capacities/offsets, `.geo` max-face bound, `.can`/`.cob`
+count/id/cmdIndex and spawn-NULL guards, `.joi`/`.cha` reference bounds,
+command semantic index checks (including animal command ids), type15 host
+count writeback, bounded RNC lookahead clamped to compressed size, complete
+LevelConfig field ABI asserts, shared failure helper, and expanded malformed
+host fixtures. Residual downstream consumer/caller risks are tracked as R52/R53.
+
+**Post-review hardening (`889e01a`).** Independent reviews found and this
+follow-up fixed the `.cob` reference boundary (`>` not `>=` so `cmds[count]`
+is one-past rejected while valid last-command boundaries pass), exact
+per-slot texture capacities/offsets, `.geo` max-face bound, `.can`/`.cob`
+count/id/cmdIndex and spawn-NULL guards, `.joi`/`.cha` reference bounds,
+command semantic index checks (including animal command ids), type15 host
+count writeback, bounded RNC lookahead clamped to compressed size, complete
+LevelConfig field ABI asserts, shared failure helper, and expanded malformed
+host fixtures. Residual downstream consumer/caller risks are tracked as R52/R53.
+
 **Fresh builds (NOT DEPLOYED).** Production
 `out/native/build-m04a-ov2-levelfix-s25` (`m04a-ov2-levelfix-20261215-s25`,
 fresh stage `out/native/staged/sssv-ov2-levelfix-s25`, LUS/ImGui fresh stages,
 Diagnostic OFF, Overlay2Linked ON): NRO
-`F95D6A98C1BAFD01825CBAC197F264937CEA8817294CC3DF0A8E4730DC7D77FF`
+`BB1D4B2310FE9ABB6A86CC7F7A6575DED4D0B8037CDBB73306B8654AC522BD28`
 13,533,240 B; ELF
-`008226BA065541EC2D3E1BB34225912B1BF98A19FFF15FF4B66AB3252B2F2548`
-33,874,576 B; map
-`13B457E15E6C490317F61D845336FF2CE36418A1F76ED5941F0A4759EDCC69BE`
-16,471,870 B; NACP `2E7FD5E0...C950`. ELF `gfxspecific` size `0x9c40`,
+`71F99D0BAE6CBA29AC092D5B3DA523B854E0C74E48B607F5DF7D1019F9BB1CD4`
+33,876,368 B; map
+`DF0EDD6576EA139E3511A3310B09C020CFA6A2347EB2A4BEA5CDA1F1E468DBA1`
+16,472,297 B; NACP `2E7FD5E0...C950`. ELF `gfxspecific` size `0x9c40`,
 `D_800BA760` size `0x224c0`, `D_80100000` size `0x40000`, `D_803E4D40` size
 `0x4114`, `D_803F2D50` size `0x148`, `gWaterTextureBuffer` size `0x2200`;
 `nm -u` 0; zero diagnostic Overlay2/GFX marker strings; `audit_link` PASS
-bytes=16,281,960; UAM isolation PASS 13/0 (trace absent); `audit_artifact`
+bytes=16,282,381; UAM isolation PASS 13/0 (trace absent); `audit_artifact`
 full-native PASS errors=0 `nro_bytes=13533240 mapped=0x116e000 rela=638
 relr_entries=984 relr_targets=32735`. Diagnostic
 `out/native/build-m04a-ov2-leveldiag-s25` (`m04a-ov2-leveldiag-20261215-s25`,
 Diagnostic ON): NRO
-`4720729557C45E3C91DBDCC5C298720ED7AE175CB433CD8081DB12B75A4F7CE4`
+`88DF06A70FB8E8E3CB8F23C838C5A680A3B81B9CC114D55563EA034DF6E23445`
 13,541,432 B; ELF
-`D1809B5EC4EF6B0E5B7BE9ACA5F01E6D8110AF976F711535A3A5D620C5AA157A`
-34,431,016 B; map
-`23E2DA5C989B1E61B9A5611CFDA814B6F3C5DDED5153F149D806186267B248E0`
-16,482,421 B; NACP `A35F1E24...0242`; `nm -u` 0; diagnostic Overlay2/GFX
-markers present; `audit_link` PASS bytes=16,292,467; UAM isolation PASS 13/0
+`369552C1A80602E67EA95CA80BEAC1FC063349DC3C9DC780F6D3C700513EAA6A`
+34,432,808 B; map
+`E4CF6C4183EA2A030E5264D923466A4C9D95360F46AEE35BC4F8AF625580FDA6`
+16,482,944 B; NACP `A35F1E24...0242`; `nm -u` 0; diagnostic Overlay2/GFX
+markers present; `audit_link` PASS bytes=16,292,982; UAM isolation PASS 13/0
 (trace present); `audit_artifact` full-native PASS errors=0
 `nro_bytes=13541432 mapped=0x1170000 rela=638 relr_entries=984
 relr_targets=32735`. Both compile once from their respective staged sources
 (`compile_commands.json` confirms staged `overlay2_72C680.c`, `core/rnc.c`,
-`buffers/gfxspecific.c`, `level_compat.c`). Logs and audits under
+`buffers/gfxspecific.c`; project-owned `switch/native/src/level_compat.c` is
+compiled directly). Logs and audits under
 `out/native/evidence/session25/` (final evidence: `final-evidence.txt`).
 
 **No hardware run, deployment, nxlink, restart or push in session 25.**
@@ -115,7 +136,7 @@ restart without fresh explicit owner instruction under D-79) and isolated
 save cwd `/switch/sssvnx-hil/`, run exactly one bounded hardware validation
 of the fresh session-25 production artifact
 `out/native/build-m04a-ov2-levelfix-s25/sssvnx-native.nro`
-(`F95D6A98C1BAFD01825CBAC197F264937CEA8817294CC3DF0A8E4730DC7D77FF`, build
+(`BB1D4B2310FE9ABB6A86CC7F7A6575DED4D0B8037CDBB73306B8654AC522BD28`, build
 `m04a-ov2-levelfix-20261215-s25`, unchanged), with `--seconds=60
 --stall-seconds=30`, timeout 90 s, `--no-restore`, no input/ROM/save
 transfer. Predict Overlay-2 `load_intro`/`load_level_data(DMA_INTRO=36)`

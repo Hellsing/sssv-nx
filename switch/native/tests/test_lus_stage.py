@@ -14,7 +14,8 @@ Two separate patches are required:
   ``.group`` signatures extracted from ``readelf --section-groups``, excluding
   public ``^_ZN3uam`` symbols. It must not use ``nm --defined-only -g``.
 * lus-native-shader-trace.patch targets only src/fast/backends/gfx_deko3d.cpp
-  and adds compile-time-gated, observation-only one-shot stderr markers under
+  and src/fast/interpreter.cpp and adds compile-time-gated, observation-only
+  stderr markers and a bounded first-job interpreter/backend step trace under
   SSSVNX_NATIVE_SHADER_TRACE; production builds compile the markers out.
 
 These tests are host-only and do not require the pinned checkout or a console.
@@ -42,6 +43,7 @@ EXPECTED_ISOLATION_TARGETS = (
 )
 EXPECTED_TRACE_TARGETS = (
     "src/fast/backends/gfx_deko3d.cpp",
+    "src/fast/interpreter.cpp",
 )
 EXPECTED_TARGETS = EXPECTED_ISOLATION_TARGETS + EXPECTED_TRACE_TARGETS
 
@@ -176,6 +178,24 @@ class LusStageTests(unittest.TestCase):
                       "trace code must be compile-time gated")
         self.assertNotIn("nm --defined-only", added,
                          "trace patch must not carry isolation pipeline code")
+
+    def test_trace_patch_contains_bounded_overlay2_step_markers(self):
+        added = self._added_lines(
+            self._patch_bytes(TRACE_PATCH).decode("utf-8"))
+        self.assertIn('#define SSSV_NATIVE_INTERP_TRACE', added)
+        self.assertIn('#define SSSV_NATIVE_DK_TRACE', added)
+        for marker in ("run_enter", "step n=", "tri1_enter", "tri1_shader_lookup",
+                       "import_enter", "loadblock_enter", "loadtile_enter",
+                       "texrect_enter", "flush_enter", "draw_enter",
+                       "upload_texture_enter", "flushandwait_enter",
+                       "startframe_fence_wait_enter", "endframe_submit_enter"):
+            self.assertIn(marker, added, f"missing marker {marker}")
+        self.assertIn("sssv_native_diag_interp_trace_enabled", added,
+                      "step markers must be gated by the first-job hook")
+        self.assertIn("gSssvInterpTraceLines < 4096", added)
+        self.assertIn("gSssvDkTraceLines < 4096", added)
+        self.assertIn('SSSV_NATIVE_INTERP_TRACE("import_ci8_loop_enter', added)
+        self.assertIn('SSSV_NATIVE_DK_TRACE("flushandwait_wait_enter', added)
 
     def test_trace_patch_has_no_unsafe_runtime_waits_or_sd_writes(self):
         added = self._added_lines(

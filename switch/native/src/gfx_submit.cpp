@@ -44,6 +44,14 @@ extern "C" {
 #include "sssvnx_gfx_token.h"
 }
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+static std::atomic<int> g_sssvDiagInterpTrace{0};
+static std::atomic<int> g_sssvDiagInterpTraceFirstJob{1};
+extern "C" int sssv_native_diag_interp_trace_enabled(void) {
+    return g_sssvDiagInterpTrace.load();
+}
+#endif
+
 namespace {
 
 constexpr size_t kArenaWords = 1u << 17; /* 1 MiB of 16-byte packets */
@@ -235,6 +243,13 @@ int RenderJob(const SssvNativeGfxJob& job) {
                              (int64_t)job.sequence, (int64_t)job.word_count);
         }
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    const bool trace_first_overlay2 =
+        diag_overlay2_job && g_sssvDiagInterpTraceFirstJob.exchange(0) != 0;
+    if (trace_first_overlay2) {
+        g_sssvDiagInterpTrace.store(1);
+    }
+#endif
     const bool frame_ready =
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
         DrawFirstFrameInstrumented(window.get(), job, reinterpret_cast<Gfx*>(job.words),
@@ -244,6 +259,9 @@ int RenderJob(const SssvNativeGfxJob& job) {
             reinterpret_cast<Gfx*>(job.words), std::unordered_map<Mtx*, MtxF>{});
 #endif
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    if (trace_first_overlay2) {
+        g_sssvDiagInterpTrace.store(0);
+    }
     if (diag_overlay2_job) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN seq=%u ok=%d\n",
                     (unsigned)job.sequence, frame_ready ? 1 : 0);

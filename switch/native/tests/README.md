@@ -251,7 +251,9 @@ replaced `gfx_translate_test`'s 68 with 173 checks).
 Session 18 added the staged libultraship shader-trace checks; session 19
 splits the contract into the mandatory `lus-native-uam-isolation.patch`
 (`cmake/dependencies/switch.cmake` only) and diagnostic-only
-`lus-native-shader-trace.patch` (`src/fast/backends/gfx_deko3d.cpp` only),
+`lus-native-shader-trace.patch` (session 29 targets
+`src/fast/backends/gfx_deko3d.cpp` and `src/fast/interpreter.cpp`, adding the
+bounded first-overlay-2-job interpreter/backend step trace),
 and adds `audit_uam_isolation.py` real-object tests that FAIL on the
 drawtrace/prodcheck baselines and PASS on the shadertrace candidate. Isolation
 covers the union of defined external symbols (including GNU unique lowercase

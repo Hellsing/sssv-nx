@@ -17,7 +17,8 @@ Two patches are kept separate:
   UAM's private Mesa/nv50 definitions and group signatures from merging with
   linked ``libEGL`` members.
 * lus-native-shader-trace.patch (diagnostic only): adds compile-time-gated
-  one-shot shader/prism/cache/UAM/DKSH/GPU stderr trace markers under
+  one-shot shader/prism/cache/UAM/DKSH/GPU stderr trace markers and a bounded
+  first-overlay-2-job interpreter/backend step trace under
   ``SSSVNX_NATIVE_SHADER_TRACE``. The trace portion is observation-only (no
   timeouts, SD writes or replacements); production builds do not apply it and
   do not define the trace macro.
@@ -45,14 +46,19 @@ import sys
 from pathlib import Path
 
 ISOLATION_PATCH_TARGETS = ("cmake/dependencies/switch.cmake",)
-TRACE_PATCH_TARGETS = ("src/fast/backends/gfx_deko3d.cpp",)
+TRACE_PATCH_TARGETS = (
+    "src/fast/backends/gfx_deko3d.cpp",
+    "src/fast/interpreter.cpp",
+)
 PATCH_TARGETS = ISOLATION_PATCH_TARGETS + TRACE_PATCH_TARGETS
 
 EXPECTED_PATCHED_SHA256 = {
     "cmake/dependencies/switch.cmake":
         "fe344bc169216758e78c05cd9ddcbe95748f45eaab3ec6a31a94c32abb8488d7",
     "src/fast/backends/gfx_deko3d.cpp":
-        "69dc8c31ab9cb398fe26ebdaaae19deb4d79d4b4da5cfb652dbfa9ed33cead5e",
+        "17342b840426b7db9c161b5a5a712529290c8a52f7f1a6663ee30a1541a2270c",
+    "src/fast/interpreter.cpp":
+        "56b7e8917139ca6dece65b6b517e27101084aeac38ba1b041cc73413bb2369d5",
 }
 
 ISOLATION_MARKERS = {
@@ -82,6 +88,35 @@ TRACE_MARKERS = {
         "uam_compile_enter",
         "shader_result_publish",
         "first_game_draw_enter",
+        "SSSV_NATIVE_DK_TRACE",
+        "startframe_enter",
+        "startframe_fence_wait_enter",
+        "startframe_acquire_enter",
+        "endframe_enter",
+        "flushandwait_enter",
+        "upload_texture_enter",
+        "guard_tex_write_wait_enter",
+        "draw_enter",
+        "program_create_return",
+    ),
+    "src/fast/interpreter.cpp": (
+        "SSSV_NATIVE_INTERP_TRACE",
+        "run_enter",
+        "run_startframe_enter",
+        "run_loop_enter",
+        "step n=",
+        "vtx_enter",
+        "tri1_enter",
+        "tri1_shader_lookup",
+        "tri1_shader_info",
+        "import_enter",
+        "import_ci8_loop_enter",
+        "loadblock_enter",
+        "loadtile_enter",
+        "texrect_enter",
+        "fillrect_enter",
+        "moveword_numlight",
+        "flush_enter",
     ),
 }
 

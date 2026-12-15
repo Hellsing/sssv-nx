@@ -220,10 +220,75 @@ class StagingGuardTest(unittest.TestCase):
         self.assertIn('osSyncPrintf("SSSV_NATIVE_OVERLAY2 callee_enter\\n");', out)
         self.assertIn('osSyncPrintf("SSSV_NATIVE_OVERLAY2 init_return\\n");', out)
         self.assertIn("sssv_native_gfx_diag_overlay2_arm();", out)
-        self.assertGreaterEqual(out.count("sssvDiagOverlay2"), 4)
+        self.assertEqual(out.count("sssv_native_gfx_diag_overlay2_arm();"), 2)
+        self.assertGreaterEqual(out.count("sssvDiagOverlay2"), 12)
+
+        # The reload branch (overlay2_6A6500.c:295-304) must remain bracketed
+        # around the exact original calls, in order, with a frame ordinal.
+        ordered = [
+            "SSSV_NATIVE_OVERLAY2 reload_begin frame=%u segment=%d texture_bank=%d\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_load_data_section_enter frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_load_data_section_return frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_load_level_texture_data_enter frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_load_level_texture_data_return frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_load_water_texture_enter frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_load_water_texture_return frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_state_clear frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_tv_widescreen_enter frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_tv_widescreen_return frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 reload_complete frame=%u\\n",
+            "SSSV_NATIVE_OVERLAY2 frame_exit frame=%u reload=%d reason=terminal\\n",
+            "SSSV_NATIVE_OVERLAY2 frame_exit frame=%u reload=%d reason=end\\n",
+        ]
+        previous = -1
+        for marker in ordered:
+            needle = 'osSyncPrintf("' + marker + '");'
+            self.assertIn(needle, out)
+            index = out.index(needle)
+            self.assertGreater(index, previous, marker)
+            previous = index
+        self.assertIn("sssvDiagOverlay2Reloaded = 1;", out)
+        self.assertIn("static unsigned int sssvDiagOverlay2FrameCounter = 0;", out)
+        self.assertIn("sssvDiagOverlay2Frame = ++sssvDiagOverlay2FrameCounter;", out)
+
+        # Original call order and statements are preserved in the reload branch.
+        call_order = [
+            "load_data_section(D_803F2D50.segment);",
+            "load_level_texture_data(D_803F2D50.segment, D_803F2D50.textureBank);",
+            "load_water_texture();",
+            "gOverlayMenuState.unk27 = 0;",
+            "gOverlayMenuState.unk2D = 0;",
+            "set_tv_mode_widescreen();",
+        ]
+        positions = [out.index(token) for token in call_order]
+        self.assertEqual(positions, sorted(positions))
+
         drifted = src.replace("void func_80294E50_6A6500(void) {", "", 1)
         with self.assertRaises((SystemExit, ValueError)):
             self.stage.transform_overlay2_frame_diag(drifted)
+        for old, new in (
+            ("load_data_section(D_803F2D50.segment);",
+             "load_data_section(D_803F2D50.textureBank);"),
+            ("load_level_texture_data(D_803F2D50.segment, D_803F2D50.textureBank);",
+             "load_level_texture_data(D_803F2D50.segment, 0);"),
+            ("load_water_texture();\n            gOverlayMenuState.unk27 = 0;",
+             "load_water_texture();\n            gOverlayMenuState.unk27 = 1;"),
+            ("            if (D_803F6704 != 0) { // if widescreen?\n"
+             "                set_tv_mode_widescreen();\n"
+             "            }\n",
+             "            if (D_803F6704 != 0) { // if widescreen?\n"
+             "                set_tv_mode_normal();\n"
+             "            }\n"),
+            ("        render_terminal_background_frame();\n        return;\n",
+             "        render_terminal_background_frame();\n"),
+            ("    gMusicChannel1NoteOn = 0;\n}\n",
+             "    gMusicChannel1NoteOn = 1;\n}\n"),
+        ):
+            with self.subTest(drift=old[:48]):
+                self.assertIn(old, src)
+                mutated = src.replace(old, new, 1)
+                with self.assertRaises((SystemExit, ValueError)):
+                    self.stage.transform_overlay2_frame_diag(mutated)
 
     def test_base_wrapper_transform_preserves_coordinate_units(self):
         self.assertTrue(hasattr(self.stage, "transform_overlay2_base"))

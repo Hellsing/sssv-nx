@@ -307,8 +307,10 @@ bool IsSprite2DPassthrough(uint32_t opcode) {
 }
 
 /* Copy a big-endian N64 array into host order in the translation arena.
-   `unit` is 2 for Vtx/Vp and 4 for Mtx. The returned pointer stays valid until
-   the renderer has consumed the translated list. */
+   `unit` is 2 for Vp and 4 for Mtx. Vertices use CopyBigEndianVertices below
+   because only the first six 16-bit vertex fields are byte-swapped; the final
+   four bytes are independent RGBA or normal/alpha bytes. The returned pointer
+   stays valid until the renderer has consumed the translated list. */
 void* CopyBigEndian(Context& ctx, const void* source, size_t bytes, size_t unit,
                     const char** error) {
     if (source == nullptr || bytes == 0 || (bytes % unit) != 0) {
@@ -337,6 +339,40 @@ void* CopyBigEndian(Context& ctx, const void* source, size_t bytes, size_t unit,
             value = Swap32(value);
             memcpy(bytes_ptr + i, &value, 4);
         }
+    }
+    return copy;
+}
+
+/* Convert big-endian N64 vertices into the translation arena. A 16-byte Vtx is
+   six big-endian 16-bit fields (x, y, z, flag, s, t) followed by four
+   independent 8-bit fields (cn[4] for RGBA or n[3] + alpha). Only the first
+   twelve bytes are byte-swapped; the final four bytes are copied verbatim.
+   The destination is in arena storage; the source is never modified. */
+void* CopyBigEndianVertices(Context& ctx, const void* source, size_t count,
+                            const char** error) {
+    if (source == nullptr || count == 0 || count > 32) {
+        *error = "invalid big-endian vertex count";
+        return nullptr;
+    }
+    const size_t bytes = count * kN64VtxBytes;
+    const size_t words = bytes / 8; /* each 16-byte Vtx is exactly two words */
+    uint64_t* copy = ArenaAlloc(ctx, words);
+    if (copy == nullptr) {
+        *error = "translation arena exhausted for a big-endian operand";
+        return nullptr;
+    }
+    const uint8_t* src = static_cast<const uint8_t*>(source);
+    uint8_t* dst = reinterpret_cast<uint8_t*>(copy);
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t* s = src + i * kN64VtxBytes;
+        uint8_t* d = dst + i * kN64VtxBytes;
+        for (size_t off = 0; off < 12; off += 2) {
+            const uint16_t value = static_cast<uint16_t>(
+                (static_cast<uint16_t>(s[off]) << 8) |
+                static_cast<uint16_t>(s[off + 1]));
+            memcpy(d + off, &value, 2);
+        }
+        memcpy(d + 12, s + 12, 4);
     }
     return copy;
 }
@@ -1177,7 +1213,7 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
                         return Fail(ctx, list_id, offset, opcode, w1,
                                     "G_VTX vertex count %u is out of range", count);
                     }
-                    operand = CopyBigEndian(ctx, resolved, count * kN64VtxBytes, 2, &copy_error);
+                    operand = CopyBigEndianVertices(ctx, resolved, count, &copy_error);
                 } else if (opcode == kGbiMtx) {
                     /* GBI1 gSPMatrix: the byte length is the 16-bit low field. */
                     const size_t bytes = w0 & 0xFFFFu;

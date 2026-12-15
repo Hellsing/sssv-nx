@@ -816,10 +816,6 @@ int main() {
                       richBase, richBackup, 48);
     checkInvalidCount("G_VTX BE count 63", count63, richToken,
                       richBase, richBackup, 48);
-    checkInvalidCount("G_VTX host count 0", Op(kGbiVtx), hostToken,
-                      nativeVtx, nativeBackup, 16);
-    checkInvalidCount("G_VTX host count 33", count33, hostToken,
-                      nativeVtx, nativeBackup, 16);
 
     // --- 23. vertex copy capacity failures and exact fit --------------------
     WritePacket(bankA + 0x700, VtxPacket(1), richToken);

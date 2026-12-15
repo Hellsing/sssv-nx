@@ -2887,3 +2887,138 @@ artifact with a named-owner panel observation of the title-sprite window (predic
 non-uniform 320x240 title sprite during seq 11..248; falsified by a valid observation/capture showing
 uniform black or absent title sprite despite presented frames); visible content remains NOT OBSERVED
 until proven; then N04 overlay-2 linkage.
+
+## Session 21 - trademark capture evidence, overlay-2 link trace and first data obstacle (2026-12-15)
+
+Starting HEAD `2517b589f234358660920eff27491cd88db882be` clean; pins re-verified clean:
+`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`, Shipwright ref
+`ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`, pcport
+`7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`, upstream `a4dbfe40`. Frozen artifacts re-hashed
+unchanged: `build-m04a-sprite-prod` NRO `3EEC125E...603C4`, ELF `660992...C593`, map
+`69C392...EA9`, manifest `743886...D28`, build log `F16020...5D61`; frozen shadertrace NRO
+`7A500461...0C9D`; diag NRO `B4507FF4...C4DE`. Session-20 raw log hashes verified: stdout
+`448CD74D...CCCAA`, stderr `B2CF22C8...7BFC`, diag `BC341F...5601`, stale boot
+`688A9D...4828`. ECC `search-first` loaded: primary sources checked in pinned checkouts and
+online GitHub raw (`Shipwright-NX` `code_800FC620.c`, `libultraship-nx`
+`gfx_deko3d.cpp`); no new tool dependency.
+
+**Hardware observation (unchanged production build).** New observer
+`tools/hil/observe_trademark.py` with exact `eligible(text, run_id)` predicate (unique RUN_ID,
+stop-marker rejection, last presented frame 11..48/seq=frame-1/draws=1/rects=38) and one-shot
+`conditional=observe` for `nxlink_runner.run_nxlink` under `hil.device_lock("nxlink-run")`;
+`tools/hil/trademark_run.py` is only a thin launcher reusing the runner (no fork/second
+operator/NRO change). RED -> GREEN TDD commits `53797a5`, `1cd3717`; replay on growing prefixes
+of session-20 stdout plus partial/stale/late/duplicate/error/exit fake-client tests: 9 observer
+tests, HIL offline 80 OK, self-check 31/31. Hardware: one `ready --no-reboot --timeout 180`
+(`recovery-20261215-115919-qswj`, ok=true, canTransfer=true, state=sphaira-visible,
+restartAuthorized=false, uptime 76,798 s), then one run `nxlink-20261215-115924-r7ga` with the
+same `hil.new_run_id("nxlink")`, args `--seconds=60 --stall-seconds=30`, log
+`/switch/sssvnx-game/native-diag.log`, timeout 90 s, `ensure=false`, `restore=false`,
+`input_plan=None`, remote `/switch/sssvnx-hil/sssvnx-native-sprite.nro`; on-card SHA matched.
+Run: exit 0, timedOut=false, processLeaked=false, elapsed 9,896.68 ms, inputCleared=true, verdict
+FAIL `overlay2-not-linked`, `SSSV_NATIVE_APP_EXIT status=clean` (exact `APP_EXIT=clean` is
+PASS-only, absent; post-exit capture skipped by `restore=false`). Observer: eligible at frame
+13/seq 12 `4323.08 ms`; request `4325.08 ms`, return `5960.83 ms`, temp timeout 5.0 s restored
+to 15 s, `force=False`, no guard refusal; JPEG `trademark-115930-382246.jpg` 173,290 B
+1280x720 SHA `9EF35451...018D` (no exact frame assigned); latest frame before request 13,
+235 subsequent presented frames 14..248 logged. Source verification: `sssv.us.yaml:3973`
+`img/menu/trademark` at ROM `0x698340` 320x240 RGBA16, `overlay1_6384F0.c:544` unpack,
+`:891-922` counter/fade/scissor (`(8,8)-(312,232)`). Comparison against local extraction
+`out/native/evidence/session16-analysis/menu_trademark.bin`: bilinear 3x pillarbox+scissor
+full-frame MAE 1.537/RMSE 4.459/correlation 0.99683; bbox `(193,24)-(1095,695)` matches mapped
+reference; 99.995% outside scissor <=8 dark; 92,293 JPEG colors vs 1,486 source colors. Credible
+visible-title evidence obtained; named human panel evidence NOT OBSERVED (formal acceptance
+pending). Logs: stdout 44,720 B `9EE2C1F1...C61A`, stderr 26 B `B2CF22C8...7BFC`, fresh
+diag 3,757 B `685B1FB7...5087` (68 lines, ends VERDICT FAIL), stale boot `688A9D...4828`; no
+10 s PROGRESS; no crash/fatal. Cleanup: final status uptime 76,867 s continuous from 76,798 s,
+battery 73%, lock absent/port 28771 free/nxlink gone, final guarded non-forced screenshot
+`0xe0ce` (foreground unverified; no restart/close-app), console untouched, isolated cwd
+preserved saves (R48 open).
+
+**Overlay transition trace (architect review + source).** Pinned overlay1 `:912-922`:
+counter >260 sets `D_80299E08_63D4A8=761`; `>=0x2F9 && <0x3E8` sets `D_80152E90=0`,
+`gOverlayState=4`, `gAttractModeState=10`. `thread6.c:267-296` transforms state 4 to 2
+(phi_s1=1), after 3 frames sets `D_80152E98=1` and `load_overlay(D_80152E90=0)`; native
+`overlay_dispatch.h:12-14` maps ID 0 to overlay 2, `libultra_compat.c:307-339` logs/gates
+`func_80294E50_6A6500`. Entry `overlay2_6A6500.c:61-64` sees `D_80152E98==1`, calls
+`func_8038FD74_7A1424` and clears flag; `overlay2_7A0DA0.c:437-441` branches
+`gAttractModeState==10 -> load_intro()` which sets `gGameState.level = DMA_INTRO` (`:358`,
+`levels.h:41` = 36), `init_level()`/`reset_player_progress()`. Branch statically reachable and
+selected by the live transition; entry call itself unexecuted in the failing OFF run because
+`overlay2-not-linked` fires first. Shipwright reference `code_800FC620.c:23` makes `Overlay_Load`
+a no-op with static host objects; SSSV N64 loader instead DMA-reloads text/data/rodata and
+`bzero`s BSS on every `load_overlay`; native `main_7770.c` staged stub disables DMA/bzero, so
+overlay `.data/.rodata/.bss` initialize once at process load and persistent overlay state is
+not reset on re-entry (architect uncertainty: no native re-entry path exercised).
+
+**ON cross-build and exact link failure.** `build_native.ps1` extended with
+`-Overlay2Linked`, `-GameStageDir`, `-LusStageDir`, `-ImGuiStageDir`; default overlay OFF.
+Fresh isolated cross-build command: `build_native.ps1 -Fresh -BuildDir out/native/build-m04a-ov2
+-LinkGame -Overlay2Linked -BuildId m04a-ov2-link-20261215 -GameStageDir .../staged/sssv-ov2
+-LusStageDir .../deps/lus-staged-ov2 -ImGuiStageDir .../deps/imgui-staged-ov2 -Seed
+.../deps/imgui-staged/imgui-src` (Ninja, devkitA64, no shared-stage overwrite). Effective
+`SSSVNX_NATIVE_OVERLAY2_LINKED=1` verified in compile_commands and object disassembly:
+`libultra_compat.c.obj` has `bl func_80294E50_6A6500` at `sssv_native_overlay_frame+0x40`
+(overlay1 path at +0x28). First link failed: unique unresolved 215 / 619 references
+(`ov2-before-link.log` SHA `2410208944...BBC`, map `E7C57C50...BE257`, before cref map SHA
+`72F38763...9B51EB9B`); `nm -A` showed `terminal_background.c.obj` U for
+`D_803B6310_7C79C0`, `gTerminalFadeStep`, `gTerminalPhase`, `gTerminalTransitionCounter`,
+`D_803B58E0_7C6F90`; `--trace-symbol` shows the four 0x7C79C0 refs from
+`terminal_background.c.obj`; `--cref` confirms. Ownership: pinned `asm/data/7C79C0.data.s`
+(only in raw asm, not C data files), `sssv.us.ld:7469-7470`, `sssv.us.yaml:4180-4181`,
+`symbol_addrs.us.txt:1928-1930`; schema u16 @0 size4 slot, s16 @4, u8 @8, u8 @12, 16 bytes
+with padding spans `(2,4),(6,8),(9,12),(13,16)`. Not archive ordering/local symbols; excluded
+source/generated data (native links 637 generated `src.us/data/*.c`, not raw pinned
+`asm/data/*.s`); OFF `nm -u=0` proved nothing about ON.
+
+**First verified obstacle removed locally.** `gen_standalone_data.py` parses the pinned asm,
+fails closed on label/offset/drift/overlap, decodes big-endian values with signed s16,
+emits typed writable C definitions + explicit padding into the ON build stage only
+(`sssvnx_terminal_data_7C79C0.c`), never zero-filling unknown data or hardcoding ROM values.
+`stage_game_sources.py --overlay2-linked` runs it, adds `standalone_data_files` and the new
+staged file list; `CMakeLists.txt` adds it with `-fno-toplevel-reorder` only when ON; staged
+object `nm -n -S` offsets `0,2,4,6,8,9,12,13` (fields 0,4,8,12 sizes 2,2,1,1; pad 2,6,9,13),
+section size 0x10, bytes all zero (actual pinned values). Synthetic nonzero/signed/padded
+fixture tests (`test_overlay2_staging.py` 6 emitter tests) + host C fixture PASS. Rebuild ON:
+unique unresolved 215 -> 211, total 619 -> 589, removed exactly the four symbols, no added
+(after log SHA `3E98CFF1...0BB1`). Remaining blockers exact: 211 unique
+(144 raw data/global, 66 `__7D...Segment*` link symbols, 1 binary asset
+`D_010084A0_41D70_bin`); next direct overlay-2 group is `D_803B58E0_7C6F90` (pinned
+`asm/data/7C6F90.data.s`, 2 refs in `terminal_background.c.obj`), plus other raw
+`asm/data/*.s` groups/segment symbols; ON link still fails, no NRO/ELF produced.
+
+**R47/R49 and remaining BASE wrappers (host).** `text_compat.c` R49 fix clears full offset
+table on every successful decode and installs EOM at `data[0]` for zero messages; RED 80/4 ->
+GREEN 80/0 (`text_compat_test` includes canaries, 200 vs 201 offsets, 6000+32 words 6016 vs
+6000+34 words 6017, malformed/rollback, signed s16). Staged `main_78F0.c`/`functions.h` now
+take `msg_offsets_count,data_capacity`; all 8 staged callers pass 350/7000 (`D_8022E3F0`) or
+200/0x1780 (`D_803F3330`/`D_803F34C0`) by destination; UnpackRNC error loop bounded by
+capacity; `scorpion.c` declarations guarded. Two remaining BASE wrappers in
+`overlay2_7A0DA0.c:2385`/`ui_main_menu.c:1340` removed under per-function exact-match guards,
+coordinate units preserved (overlay2 direct 4x coords; UI `*4`). `test_overlay2_staging.py`
+9 OK; 45 Python tests OK; 19 native suites 1,559/0; `sprite2d_path_test` 220/0; artifact audit
+PASS for frozen production; OFF regression details below. N08/R47/R48/R49/R50 remain open
+(no runtime safety claim from failed link); no push/release/milestone closure.
+
+**OFF regression and artifact audits.** Fresh isolated OFF cross-build
+`out/native/build-m04a-ov2-off-reg` (`m04a-ov2-off-reg-20261215`, LinkGame ON,
+Overlay2 OFF, fresh stages `sssv-ov2-off`/`lus-staged-ov2-off`/
+`imgui-staged-ov2-off`, no `-DSSSVNX_NATIVE_OVERLAY2_LINKED=1` in
+compile_commands, no standalone data file in OFF stage) succeeded exit 0:
+NRO `CB3C4E6BD3E32FEB334C4B520BB6B628F06B388E0E9592D63FE1916DD606B09B`
+12,341,304 B; ELF
+`3F7861F81EEF8352D414B30F2BE0D486746AFE1982497FDC5777888725C28E0E`
+26,960,848 B; map
+`21D65037F9198339E9B6A15581167EBA6F38A92C72368F5B58E45C9BA598BFEC`
+14,742,577 B; NACP `2E7FD5E0...C950`; link audit PASS bytes 14,577,843; UAM
+isolation audit PASS 13/0; artifact audit PASS errors=0
+`mapped=0xf79000 rela=74 relr=804/30,893`; `nm -u` 0; NOT DEPLOYED. Frozen
+production artifact audit PASS independently (`m04a-sprite-prod-20261215`,
+relr 804/30,893, `nm -u` 0). Final code-reviewer review of code diff
+`2517b589...835b299`: two HIGH findings fixed in `835b299` (text fixture
+350-offset canary array enlarged 202->352; stage-directory overrides in
+`build_native.ps1` and destructive staging in `stage_game_sources.py`/
+`stage_imgui.py` now require strict children of repo `out/`; observer record
+writes catch OSError and STOP_PREFIXES is shared); re-review APPROVE (both
+HIGH findings resolved, no new blocker).

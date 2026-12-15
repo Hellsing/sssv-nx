@@ -1342,3 +1342,43 @@ screenshot `F95BDB8574C2DA9A51F37672169349A00100799A46F1520971F85212CD0ECB76`, u
 final status uptime 75,382 s, battery 78%, lock absent/port 28771 free/nxlink gone; uptime continuous
 75,262->75,382 s, no restart; isolated cwd preserved saves (R48 open); crashes/fatals newest mtime
 1796973392 unchanged.
+
+### 11.13 Session 21 unchanged-production trademark capture observation (2026-12-15)
+
+One bounded hardware experiment of the unchanged production artifact
+`out/native/build-m04a-sprite-prod/sssvnx-native.nro` (`m04a-sprite-prod-20261215`, NRO
+`3EEC125E46D78DCE78C0572D0D39518155AB5F1BBB34F0B278AF227EC8F603C4`) from isolated
+`/switch/sssvnx-hil/sssvnx-native-sprite.nro` via the approved runner under
+`hil.device_lock("nxlink-run")` (no fork, no second operator, NRO unchanged), args
+`--seconds=60 --stall-seconds=30`, log `/switch/sssvnx-game/native-diag.log`, timeout 90 s,
+`ensure=false`, `restore=false`, no input/ROM/save. First preflight `ready --no-reboot --timeout 180`
+at 11:59:19Z (`recovery-20261215-115919-qswj`): ok=true, canTransfer=true,
+state=sphaira-visible, restartAuthorized=false, uptime 76,798 s, authEnforced=true; no extra probe.
+Observer `tools/hil/observe_trademark.py` (one-shot, eligible predicate replayed on growing prefixes
+of session-20 stdout plus partial/stale/late/duplicate/error/exit fake-client cases; 9 tests, full
+HIL offline 80 OK, self-check 31/31) was passed as `run_nxlink conditional=observe` with the same
+`hil.new_run_id("nxlink")` run ID `nxlink-20261215-115924-r7ga`. Run: nxlink exit 0,
+timedOut=false, processLeaked=false, elapsed 9,896.68 ms, verdict FAIL `overlay2-not-linked`,
+`SSSV_NATIVE_APP_EXIT status=clean` (exact `APP_EXIT=clean` PASS-only; absent; `--no-restore` skips
+post-exit capture so post_exit_screenshot NOT_PERFORMED), on-card SHA matched, inputCleared=true.
+Observer triggered at frame 13/seq 12 (elapsed 4,323.08 ms): request 11:59:28Z at 4,325.08 ms,
+return 11:59:30Z at 5,960.83 ms; timeout temporarily set to 5.0 s and restored to 15 s;
+`force=False`; guard did not refuse (capture `out/hil/runs/nxlink-20261215-115924-r7ga/trademark-115930-382246.jpg`
+173,290 B, 1280x720, SHA-256 `9EF35451D619B5401569B1B1AB4CF7693FCB93FC9981CF3F9689C236CDBE018D`);
+latest frame before request frame 13, 235 subsequent presented frames 14..248 logged; no exact
+frame assigned to the asynchronous JPEG. Capture matches local trademark extraction (320x240
+RGBA16 source `sssv.us.yaml:3973`, overlay1_6384F0.c:544,891-922; extraction `menu_trademark.bin`)
+under bilinear 3x pillarbox + (8,8)-(312,232) scissor: full-frame MAE 1.537, RMSE 4.459,
+correlation 0.99683; shot non-dark bbox (193,24)-(1095,695) equals reference mapped bbox; 99.995%
+of pixels outside scissor <=8 dark; 92,293 JPEG colors vs 1,486 source colors. Visible title
+trademark evidence obtained; named human panel evidence NOT OBSERVED (formal acceptance pending).
+Logs: stdout 44,720 B `9EE2C1F14C5CF115F5DC995478A075190218D38B3EDDEBCD0D1F33F4DEB3C61A`,
+stderr 26 B `B2CF22C8B53F1D41222A72A5B608ED0EA0157162E85DFFF9698B5A5865607BFC`; fresh
+`native-diag.log` 3,757 B `685B1FB7E9B3F068A38B41366A91EB2F78BB2B2D0B470A158C35F505D0F25087`
+(68 lines, ends VERDICT FAIL); `native-boot.log` retrieved was stale session-19
+`688A9D785B5904CB2290807A8D78E9619DC8D28415A61A64EAA4E389AF964828` (early-boot diag OFF).
+No 10 s PROGRESS (exit before cadence); no crash/fatal. Final status uptime 76,867 s
+(battery 73%, FW 22.5.0/AMS 1.12.2/sys-autopilot 1.6.0), continuous 76,798->76,867 s, no restart;
+lock absent, port 28771 free, nxlink gone; final non-forced screenshot attempt returned `0xe0ce`
+(foreground unverified; not restart authorization), no close-app performed because app exited
+cleanly. Console left untouched; isolated cwd preserved saves (R48 open).

@@ -24,6 +24,26 @@ def load_tool(name: str, filename: str):
     return module
 
 
+def diagnostic_guard_map(text: str) -> list[bool]:
+    stack: list[bool] = []
+    result: list[bool] = []
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("#if"):
+            stack.append("SSSVNX_NATIVE_DIAGNOSTIC" in stripped)
+        elif stripped.startswith("#else"):
+            if stack:
+                stack[-1] = "SSSVNX_NATIVE_DIAGNOSTIC" in stripped
+        elif stripped.startswith("#elif"):
+            if stack:
+                stack[-1] = "SSSVNX_NATIVE_DIAGNOSTIC" in stripped
+        elif stripped.startswith("#endif"):
+            if stack:
+                stack.pop()
+        result.append(any(stack))
+    return result
+
+
 class TerminalDataEmitterTest(unittest.TestCase):
     def setUp(self):
         self.gen = load_tool("gen_standalone_data", "gen_standalone_data.py")
@@ -256,6 +276,14 @@ class StagingGuardTest(unittest.TestCase):
         self.assertIn("sssvDiagOverlay2Reloaded = 1;", out)
         self.assertIn("static unsigned int sssvDiagOverlay2FrameCounter = 0;", out)
         self.assertIn("sssvDiagOverlay2Frame = ++sssvDiagOverlay2FrameCounter;", out)
+        # Every injected overlay2 marker and arm call is inside a diagnostic guard.
+        lines = out.splitlines()
+        guards = diagnostic_guard_map(out)
+        for index, line in enumerate(lines):
+            if ("SSSV_NATIVE_OVERLAY2" in line or
+                    "sssv_native_gfx_diag_overlay2_arm" in line):
+                self.assertTrue(guards[index],
+                                "unguarded diagnostic line %d: %s" % (index + 1, line))
 
         # Original call order and statements are preserved in the reload branch.
         call_order = [

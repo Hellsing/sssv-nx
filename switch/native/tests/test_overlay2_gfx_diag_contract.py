@@ -47,54 +47,69 @@ def diagnostic_guard_map(text: str) -> list[bool]:
     return result
 
 
+MARKER_FORMATS = [
+    "SSSV_NATIVE_OVERLAY2_GFX_TASK_ENTER accepted=%u microcode=%s bytes=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_ENTER accepted=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_RETURN accepted=%u rc=%d\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_ENTER accepted=%u bytes=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_RETURN accepted=%u ok=%d packets=%zu used_words=%zu\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_SUBMIT seq=%u accepted=%u microcode=%s bytes=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_WORKER_RETURN seq=%u status=%d\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_SCHED_DONE seq=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED seq=%u words=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER seq=%u words=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_STAGE %s seq=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN seq=%u ok=%d\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\\n",
+]
+
+
 class Overlay2GfxDiagContractTest(unittest.TestCase):
     def setUp(self):
         self.submit = (SRC / "gfx_submit.cpp").read_text(encoding="utf-8")
         self.compat = (SRC / "libultra_compat.c").read_text(encoding="utf-8")
+        self.header = (SRC / "gfx_bridge.h").read_text(encoding="utf-8")
+
+    def assert_marker_guarded_by(self, marker, condition):
+        pattern = (re.escape(condition) + r"[^{]*\{(?:(?!\}).)*?" +
+                   re.escape(marker))
+        self.assertRegex(self.submit, pattern,
+                         "marker not enclosed by %s: %s" % (condition, marker))
 
     def test_required_markers_are_diagnostic_only(self):
-        formats = [
-            "SSSV_NATIVE_OVERLAY2_GFX_TASK_ENTER accepted=%u microcode=%s bytes=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_ENTER accepted=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_RETURN accepted=%u rc=%d\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_ENTER accepted=%u bytes=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_RETURN accepted=%u ok=%d packets=%zu used_words=%zu\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_SUBMIT seq=%u accepted=%u microcode=%s bytes=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_WORKER_RETURN seq=%u status=%d\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_SCHED_DONE seq=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED seq=%u words=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER seq=%u words=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_STAGE %s seq=%u\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN seq=%u ok=%d\\n",
-            "SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\\n",
-        ]
         lines = self.submit.splitlines()
         guards = diagnostic_guard_map(self.submit)
-        for fmt in formats:
+        for fmt in MARKER_FORMATS:
             needle = '"' + fmt + '"'
             hits = [i for i, line in enumerate(lines) if needle in line]
             self.assertEqual(len(hits), 1, "marker literal count: " + fmt)
             self.assertTrue(guards[hits[0]], "marker outside diagnostic guard: " + fmt)
 
+    def test_markers_are_gated_by_tracked_job_or_task_conditions(self):
+        task_markers = ("TASK_ENTER", "IDLE_WAIT_ENTER", "IDLE_WAIT_RETURN",
+                        "TRANSLATE_ENTER", "TRANSLATE_RETURN", "SUBMIT",
+                        "WORKER_RETURN")
+        for name in task_markers:
+            self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_" + name,
+                                          "if (diag_overlay2_task)")
+        self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED",
+                                      "if (DiagOverlay2IsTracked(job.sequence))")
+        self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER",
+                                      "if (diag_overlay2_job)")
+        self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_DRAW",
+                                      "if (diag_overlay2_job &&")
+        self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN",
+                                      "if (diag_overlay2_job)")
+        self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_PRESENT",
+                                      "if (diag_overlay2_job)")
+        self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_STAGE",
+                                      "if (overlay2_trace)")
+        self.assert_marker_guarded_by("SSSV_NATIVE_OVERLAY2_GFX_SCHED_DONE",
+                                      "if (posted && seq >= 0)")
+
     def test_submit_stage_order_and_exact_formats(self):
-        expected = [
-            'SSSV_NATIVE_OVERLAY2_GFX_TASK_ENTER accepted=%u microcode=%s bytes=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_ENTER accepted=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_RETURN accepted=%u rc=%d\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_ENTER accepted=%u bytes=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_RETURN accepted=%u ok=%d packets=%zu used_words=%zu\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_SUBMIT seq=%u accepted=%u microcode=%s bytes=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_WORKER_RETURN seq=%u status=%d\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_SCHED_DONE seq=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED seq=%u words=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER seq=%u words=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_STAGE %s seq=%u\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN seq=%u ok=%d\\n',
-            'SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\\n',
-        ]
-        for fmt in expected:
+        for fmt in MARKER_FORMATS:
             needle = '"' + fmt + '"'
             self.assertEqual(self.submit.count(needle), 1, needle)
         submit_fn = self.submit[self.submit.index("int sssv_native_gfx_submit_task"):]
@@ -172,15 +187,41 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
     def test_scheduler_done_hook_is_diagnostic_only_and_after_send(self):
         guard = diagnostic_guard_map(self.compat)
         lines = self.compat.splitlines()
-        hits = [i for i, line in enumerate(lines)
-                if "sssv_native_gfx_diag_overlay2_scheduler_done" in line]
-        self.assertEqual(len(hits), 1)
-        self.assertTrue(guard[hits[0]], "scheduler done hook outside diag guard")
+        # A weak declaration keeps diagnostic LINK_GAME=OFF platform builds
+        # linkable; the wrapper null-checks it before every call.
+        self.assertIn("void sssv_native_gfx_diag_overlay2_scheduler_done(void) "
+                      "__attribute__((weak));", self.header)
+        self.assertIn("sssv_native_gfx_diag_overlay2_scheduler_done != NULL",
+                      self.compat)
+        self.assertIn("sssv_native_gfx_diag_overlay2_scheduler_done(0);",
+                      self.compat)
+        self.assertEqual(
+            self.compat.count("sssv_native_gfx_diag_overlay2_scheduler_done(0);"), 2)
+        self.assertEqual(
+            self.compat.count("sssv_native_gfx_diag_overlay2_scheduler_done(1);"), 1)
+        for index, line in enumerate(lines):
+            if ("sssv_native_gfx_diag_overlay2_scheduler_done" in line or
+                    "diag_overlay2_scheduler_done(" in line):
+                self.assertTrue(guard[index],
+                                "scheduler done hook outside diag guard line %d"
+                                % (index + 1))
         send = next(i for i, line in enumerate(lines)
                     if "osSendMesg(completion_queue, completion_message, OS_MESG_NOBLOCK)" in line)
-        self.assertLess(send, hits[0])
+        posted = next(i for i, line in enumerate(lines)
+                      if "diag_overlay2_scheduler_done(1);" in line)
+        self.assertLess(send, posted)
+        # Failure branches clear a pending tracked completion instead of
+        # printing a stale SCHED_DONE on a later unrelated send.
+        cleared = [i for i, line in enumerate(lines)
+                   if "diag_overlay2_scheduler_done(0);" in line]
+        self.assertEqual(len(cleared), 2)
+        self.assertTrue(all(i > send for i in cleared))
+        # Pending sequence is stored only for a successful worker job and is
+        # consumed exactly once.
+        self.assertIn("if (job_rc == 0) {", self.submit)
+        self.assertIn("g_diagOverlay2DoneSeq.exchange(-1)", self.submit)
+        self.assertIn("if (posted && seq >= 0)", self.submit)
         # No diagnostic string literal is compiled into production.
-        self.assertNotIn("SSSV_NATIVE_OVERLAY2_GFX_", self.compat)
         for line in lines:
             if "SSSV_NATIVE_OVERLAY2_GFX_" in line:
                 self.fail("marker literal unexpectedly present in libultra_compat.c")

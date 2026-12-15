@@ -117,16 +117,29 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
                         pump_slice.index("const int status = RenderJob(job);"))
 
     def test_armed_job_is_rearmable_and_sequence_correlated(self):
-        # Re-arming must be allowed when the reload branch runs after the first
-        # overlay-2 frame; per-sequence logging replaces the one-shot bools.
-        self.assertIn("g_diagOverlay2Armed.exchange(0)", self.submit)
-        self.assertIn("g_diagOverlay2SubmitSeq.store", self.submit)
-        for flag in ("DequeuedSeq", "DrawSeq", "PresentSeq"):
-            self.assertTrue("g_diagOverlay2" + flag in self.submit,
-                            "missing sequence tracker g_diagOverlay2" + flag)
-        self.assertNotIn("g_diagOverlay2DequeuedLogged", self.submit)
-        self.assertNotIn("g_diagOverlay2DrawLogged", self.submit)
-        self.assertNotIn("g_diagOverlay2PresentLogged", self.submit)
+        # A bounded budget tracks the first N overlay-2 tasks after each arm
+        # (entry and reload), not only the first task. Unlike one-shot flags,
+        # membership is checked by unique bridge sequence in a small ring.
+        self.assertIn("kDiagOverlay2MaxTrackedTasks", self.submit)
+        self.assertIn("g_diagOverlay2RemainingTasks", self.submit)
+        self.assertIn("g_diagOverlay2TrackedSeqs", self.submit)
+        self.assertIn("DiagOverlay2BeginTask", self.submit)
+        self.assertIn("DiagOverlay2IsTracked", self.submit)
+        self.assertIn("compare_exchange_weak", self.submit)
+        budget = re.search(r"constexpr int kDiagOverlay2MaxTrackedTasks = (\d+);",
+                           self.submit)
+        self.assertIsNotNone(budget)
+        self.assertGreater(int(budget.group(1)), 1)
+        self.assertLessEqual(int(budget.group(1)), 8)
+        self.assertIn("g_diagOverlay2RemainingTasks.store(kDiagOverlay2MaxTrackedTasks)",
+                      self.submit)
+        for old in ("g_diagOverlay2Armed", "g_diagOverlay2SubmitSeq",
+                    "g_diagOverlay2DequeuedSeq", "g_diagOverlay2DrawSeq",
+                    "g_diagOverlay2PresentSeq", "DequeuedLogged",
+                    "DrawLogged", "PresentLogged"):
+            self.assertNotIn(old, self.submit)
+        # Every tracked job's markers are emitted once from its unique seq.
+        self.assertIn("DiagOverlay2IsTracked(job.sequence)", self.submit)
         # Worker path markers cannot call the main-thread-only durable writer.
         submit_fn = self.submit[self.submit.index("int sssv_native_gfx_submit_task"):]
         submit_to_pump = submit_fn[:submit_fn.index("int sssv_native_gfx_pump")]
@@ -145,6 +158,16 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
         prod = self.submit[self.submit.index("#else\n        window->DrawAndRunGraphicsCommands"):]
         self.assertTrue(prod.startswith(
             "#else\n        window->DrawAndRunGraphicsCommands("))
+
+    def test_bridge_header_prototype_is_diagnostic_only(self):
+        header = (SRC / "gfx_bridge.h").read_text(encoding="utf-8")
+        self.assertIn("sssv_native_gfx_diag_overlay2_scheduler_done", header)
+        lines = header.splitlines()
+        guards = diagnostic_guard_map(header)
+        hits = [i for i, line in enumerate(lines)
+                if "sssv_native_gfx_diag_overlay2_scheduler_done" in line]
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(guards[hits[0]], "bridge diag prototype outside diag guard")
 
     def test_scheduler_done_hook_is_diagnostic_only_and_after_send(self):
         guard = diagnostic_guard_map(self.compat)

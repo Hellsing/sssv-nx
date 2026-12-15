@@ -250,6 +250,9 @@ class StagingGuardTest(unittest.TestCase):
         self.assertIn(terminal, out)
         self.assertLess(out.index(terminal), out.index(
             '"SSSV_NATIVE_OVERLAY2 reload_begin'), "terminal return precedes reload block")
+        bounded = "if (sssvDiagOverlay2Reloaded != 0 || sssvDiagOverlay2Frame <= 4u) {"
+        self.assertEqual(out.count(bounded), 2,
+                         "terminal and normal frame_exit markers must share the bound")
         self.assertIn("sssvDiagOverlay2Reloaded = 1;", out)
         self.assertIn("static unsigned int sssvDiagOverlay2FrameCounter = 0;", out)
         self.assertIn("sssvDiagOverlay2Frame = ++sssvDiagOverlay2FrameCounter;", out)

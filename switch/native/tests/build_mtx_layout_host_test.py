@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -39,10 +40,35 @@ def q(path) -> str:
     return '"' + str(Path(path).resolve()).replace("\\", "/") + '"'
 
 
+def active_toolset_bin_dir() -> Path | None:
+    with tempfile.TemporaryDirectory() as tmp:
+        batch = Path(tmp) / "toolset.bat"
+        batch.write_text(
+            "@echo off\r\ncall \"%s\" >nul\r\necho %%VCToolsInstallDir%%\r\n" % VCVARS,
+            encoding="ascii")
+        proc = subprocess.run(["cmd", "/c", str(batch)], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True,
+                              encoding="utf-8", errors="replace", timeout=60)
+        toolset = proc.stdout.splitlines()[-1].strip() if proc.stdout.strip() else ""
+        if toolset:
+            candidate = Path(toolset) / "bin" / "Hostx64" / "x64"
+            if (candidate / "clang_rt.asan_dynamic-x86_64.dll").is_file():
+                return candidate
+    return None
+
+
 def asan_bin_dir() -> Path | None:
-    roots = list(Path(r"C:\Program Files (x86)\Microsoft Visual Studio").glob(
-        "*/BuildTools/VC/Tools/MSVC/*/bin/Hostx64/x64"))
-    for root in roots:
+    active = active_toolset_bin_dir()
+    if active is not None:
+        return active
+    roots = []
+    for pf in (os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+               os.environ.get("ProgramFiles", r"C:\Program Files")):
+        base = Path(pf) / "Microsoft Visual Studio"
+        if base.is_dir():
+            roots.extend(base.glob("*/BuildTools/VC/Tools/MSVC/*/bin/Hostx64/x64"))
+            roots.extend(base.glob("*/*/VC/Tools/MSVC/*/bin/Hostx64/x64"))
+    for root in sorted(set(roots), reverse=True):
         if (root / "clang_rt.asan_dynamic-x86_64.dll").is_file():
             return root
     return None
@@ -164,10 +190,10 @@ def build_inputs(stage: Path, sssv: Path, lus: Path, work: Path) -> None:
     gu_text = gu_path.read_text(encoding="utf-8", errors="replace")
 
     parts = [
-        extract_line(sssv / "include" / "common.h", "SQ(x)", "SQ"),
-        extract_line(sssv / "include" / "common.h", "SIN(x)", "SIN"),
-        extract_line(sssv / "include" / "common.h", "COS(x)", "COS"),
-        extract_line(sssv / "include" / "2.0I" / "PR" / "gu.h",
+        extract_line(stage / "include" / "common.h", "SQ(x)", "SQ"),
+        extract_line(stage / "include" / "common.h", "SIN(x)", "SIN"),
+        extract_line(stage / "include" / "common.h", "COS(x)", "COS"),
+        extract_line(stage / "include" / "2.0I" / "PR" / "gu.h",
                      "FTOFIX32(x)", "FTOFIX32"),
         extract_function(gu_text, "void guMtxF2L(float mf[4][4], Mtx* m) {",
                          "guMtxF2L"),
@@ -226,28 +252,34 @@ def compile_and_run(root: Path, work: Path, stage: Path, variant: str) -> tuple[
         "/D__SWITCH__", "/D_LANGUAGE_C", "/D_FINALROM", "/DF3DEX_GBI",
         "/DWIN32", "/DSSSV", "/DVERSION_US", "/DNON_MATCHING", "/DAVOID_UB",
     ]
+    pdb = obj_dir / ("mtx_layout_host_test_%s.pdb" % variant)
     lines = ["@echo off", 'call "%s" >nul' % VCVARS]
+    fd_flag = "/Fd:" + q(pdb)
     c_cmd = (["cl", "/nologo", "/c", "/std:c17", "/W4", "/TC"] + asan_flags +
-             defines + includes + ["/Fo:" + q(c_obj), q(TESTS / "mtx_layout_host_test.c")])
+             defines + includes + [fd_flag, "/Fo:" + q(c_obj),
+                                   q(TESTS / "mtx_layout_host_test.c")])
     lines += [" ".join(c_cmd), "if errorlevel 1 exit /b 1"]
     cpp_common = (["cl", "/nologo", "/c", "/std:c++17", "/EHsc", "/W4"] +
-                  asan_flags + defines + includes)
+                  asan_flags + defines + includes + [fd_flag])
     gfx_cmd = cpp_common + ["/Fo:" + q(gfx_obj),
                             q(REPO / "switch" / "native" / "src" / "gfx_translate.cpp")]
     lines += [" ".join(gfx_cmd), "if errorlevel 1 exit /b 1"]
     test_cmd = cpp_common + ["/Fo:" + q(cpp_obj),
                              q(TESTS / "mtx_layout_host_test.cpp")]
     lines += [" ".join(test_cmd), "if errorlevel 1 exit /b 1"]
-    pdb = obj_dir / ("mtx_layout_host_test_%s.pdb" % variant)
     link_cmd = (["cl", "/nologo"] + (["/fsanitize=address", "/Zi", "/Od"] if asan else []) +
                 ["/Fe:" + q(exe), q(c_obj), q(cpp_obj), q(gfx_obj),
                  "/link", "/OPT:REF", "/PDB:" + q(pdb)])
     lines += [" ".join(link_cmd), "if errorlevel 1 exit /b 1", "exit /b 0"]
     batch = obj_dir / "build.bat"
     batch.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
-    proc = subprocess.run(["cmd", "/c", str(batch)], cwd=str(obj_dir),
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8", errors="replace")
+    try:
+        proc = subprocess.run(["cmd", "/c", str(batch)], cwd=str(obj_dir),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding="utf-8", errors="replace",
+                              timeout=180)
+    except subprocess.TimeoutExpired as exc:
+        return 1, (exc.stdout or "") + "\\ncompile timed out"
     if proc.returncode != 0:
         return proc.returncode, proc.stdout
     env = os.environ.copy()
@@ -256,9 +288,13 @@ def compile_and_run(root: Path, work: Path, stage: Path, variant: str) -> tuple[
         if bin_dir is None:
             raise SystemExit("MSVC ASan runtime DLL directory not found")
         env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
-    run = subprocess.run([str(exe)], cwd=str(REPO), stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True,
-                         encoding="utf-8", errors="replace", env=env)
+    try:
+        run = subprocess.run([str(exe)], cwd=str(REPO), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", env=env,
+                             timeout=120)
+    except subprocess.TimeoutExpired:
+        return 1, "test execution timed out"
     return run.returncode, run.stdout
 
 
@@ -284,6 +320,10 @@ def main(argv=None) -> int:
                               capture_output=True, text=True)
     if lus_head.returncode != 0 or lus_head.stdout.strip() != LUS_PIN:
         raise SystemExit("pinned libultraship checkout is not at %s" % LUS_PIN)
+    lus_diff = subprocess.run(["git", "-C", str(lus), "diff", "--ignore-cr-at-eol",
+                               "--quiet"])
+    if lus_diff.returncode != 0:
+        raise SystemExit("pinned libultraship checkout has tracked modifications")
     root = Path(args.root).resolve()
     tests_root = (REPO / "out" / "native" / "tests").resolve()
     if (not root.is_relative_to(tests_root)) or root == tests_root:

@@ -84,13 +84,13 @@ class MtxStagingTransform(unittest.TestCase):
         self.assertEqual(staged.count("} FracIntHelper;"), 1)
         h_block = staged[staged.index("        struct {\n            u16 unk2;"):
                          staged.index("        } h;")]
-        order = [name for name in ("unk0", "unk2", "unk4", "unk6")
-                 if ("            u16 %s;\n" % name) in h_block]
-        self.assertEqual(order, ["unk0", "unk2", "unk4", "unk6"])
-        self.assertLess(h_block.index("            u16 unk2;"),
-                        h_block.index("            u16 unk0;"))
-        self.assertLess(h_block.index("            u16 unk6;"),
-                        h_block.index("            u16 unk4;"))
+        positions = {
+            name: h_block.index("            u16 %s;\n" % name)
+            for name in ("unk0", "unk2", "unk4", "unk6")
+        }
+        self.assertLess(positions["unk2"], positions["unk0"])
+        self.assertLess(positions["unk0"], positions["unk6"])
+        self.assertLess(positions["unk6"], positions["unk4"])
         self.assertIn("            s32 unk0;\n            s32 unk4;", staged)
         # The Pos transform is independent and still available.
         self.assertIn("typedef union {\n    struct { u16 fraction; s16 h; };\n"

@@ -147,8 +147,11 @@ int main() {
 
         Check(mtx_produce(sample, src, gu_decoded) == 1,
               "producer succeeded");
-        if (g_failures != 0 && sample == 0) {
-            /* Keep going so every word/value is reported in a RED run. */
+        for (int i = 0; i < 16; ++i) {
+            std::snprintf(label, sizeof(label),
+                          "%s guMtxL2F decoded[%d]=%.12g expected=%.12g",
+                          name, i, gu_decoded[i], ref[i]);
+            Check(gu_decoded[i] == ref[i], label);
         }
 
         uint32_t expected[16] = {};
@@ -270,12 +273,6 @@ int main() {
             Check(be_value_bad == 0, label);
         }
 
-        if (sample == 4) {
-            for (int i = 0; i < 16; ++i) {
-                Check(gu_decoded[i] == kGuIdentity[i],
-                      "guMtxF2L/guMtxL2F control stays identity");
-            }
-        }
         std::printf("%s w0=%08X w8=%08X d00=%.12g d22=%.12g d32=%.12g d33=%.12g\n",
                     name, static_cast<unsigned>(src[0]),
                     static_cast<unsigned>(src[8]), decoded[0][0],

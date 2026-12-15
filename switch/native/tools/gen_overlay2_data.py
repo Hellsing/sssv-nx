@@ -317,6 +317,12 @@ class ModelBuilder:
                 _fail(f"{chunk_id}: symbol {name} outside chunk")
             specs.append(spec)
         specs.sort(key=lambda s: s["source_offset"])
+        for spec in specs:
+            rel = spec["source_offset"] - start
+            if rel % spec["alignment"]:
+                _fail(
+                    f"{chunk_id}: symbol {spec['name']} offset 0x{rel:X} is "
+                    f"not aligned to {spec['alignment']}")
         for a, c in zip(specs, specs[1:]):
             if a["source_offset"] + a["size"] > c["source_offset"]:
                 _fail(f"{chunk_id}: symbols {a['name']} and {c['name']} overlap")
@@ -574,16 +580,18 @@ def build_model(regions):
                  note="mutable u8 counter; 3-byte padding follows")
     b.add_symbol("o707310", "D_803A52D4_7B6984", "s16", [], offset=0x4,
                  note="mutable s16 countdown; 18-byte remaining label bytes padding")
-    b.add_symbol("o707310", "D_803A52E8_7B6998", "s32", [20], offset=0x18,
-                 note="consumer loop i<10 reads 20 s32s (last 2 zero entries)")
-    b.add_alias("sssvnx_independent_707310.c", "D_803A5330_7B69E0",
-                "o707310", "D_803A52E8_7B6998", 0x48, "s16",
-                note="mutable s16 counter genuinely aliases D52E8[18] (label +0x48)")
+    b.add_symbol("o707310", "D_803A52E8_7B6998", "s32", [18], offset=0x18,
+                 note="18 raw s32 words; staged consumers emulate the N64 BE "
+                      "over-read of elements 18/19 into D5330/zero padding")
+    b.add_symbol("o707310", "D_803A5330_7B69E0", "s16", [], offset=0x60,
+                 note="mutable s16 counter immediately after the 18-word table")
     b.add_chunk(
         "sssvnx_independent_707310.c", "ind_707310", "o707310", 0x0, 0x70,
         "independent", [
-            "D_803A52D0_7B6980", "D_803A52D4_7B6984", "D_803A52E8_7B6998"],
-        notes="D_803A5330 emitted as verified alias into D52E8 element 18")
+            "D_803A52D0_7B6980", "D_803A52D4_7B6984", "D_803A52E8_7B6998",
+            "D_803A5330_7B69E0"],
+        notes="D52E8[18] + D5330 + 14-byte zero pad preserve the original "
+              "layout without overlapping C objects")
 
     # overlay2_716900 regions.
     for i, (name, off) in enumerate((
@@ -879,18 +887,18 @@ def emit_file(out_file, chunks, builder, manifest):
         "#define SSSVNX_OVERLAY2_DATA(section_name, align)",
         "#endif",
         "",
-        "_Static_assert(sizeof(u8) == 1, \"u8 size\");",
-        "_Static_assert(sizeof(s16) == 2, \"s16 size\");",
-        "_Static_assert(sizeof(u16) == 2, \"u16 size\");",
-        "_Static_assert(sizeof(s32) == 4, \"s32 size\");",
-        "_Static_assert(sizeof(f32) == 4, \"f32 size\");",
+        "_Static_assert(sizeof(u8) == 1 && sizeof(s16) == 2 && sizeof(u16) == 2 && sizeof(s32) == 4 && sizeof(f32) == 4, \"scalar sizes\");",
         "_Static_assert(sizeof(struct077) == 6, \"struct077 size\");",
+        "_Static_assert(__builtin_offsetof(struct077, unk0) == 0 && __builtin_offsetof(struct077, unk2) == 2 && __builtin_offsetof(struct077, unk4) == 4 && _Alignof(struct077) == 2, \"struct077 fields\");",
         "_Static_assert(sizeof(struct098) == 8, \"struct098 size\");",
-        "_Static_assert(__builtin_offsetof(struct098, id) == 4, \"struct098.id\");",
-        "_Static_assert(sizeof(struct099) == 24, \"struct099 size\");",
-        "_Static_assert(__builtin_offsetof(struct099, unkE) == 14, \"struct099.unkE\");",
-        "_Static_assert(__builtin_offsetof(struct099, unk10) == 16, \"struct099.unk10\");",
-        "_Static_assert(__builtin_offsetof(struct099, unk12) == 18, \"struct099.unk12\");",
+        "_Static_assert(__builtin_offsetof(struct098, unk0) == 0 && __builtin_offsetof(struct098, id) == 4 && _Alignof(struct098) == 4, \"struct098 fields\");",
+        "_Static_assert(sizeof(struct099) == 24 && _Alignof(struct099) == 2, \"struct099 size\");",
+        "_Static_assert(__builtin_offsetof(struct099, unk0) == 0 && __builtin_offsetof(struct099, unk2) == 2 && __builtin_offsetof(struct099, pad3) == 3, \"struct099 fields 0\");",
+        "_Static_assert(__builtin_offsetof(struct099, unk4) == 4 && __builtin_offsetof(struct099, unk6) == 6 && __builtin_offsetof(struct099, pad7) == 7, \"struct099 fields 1\");",
+        "_Static_assert(__builtin_offsetof(struct099, unkB) == 11 && __builtin_offsetof(struct099, unkC) == 12 && __builtin_offsetof(struct099, unkD) == 13, \"struct099 fields 2\");",
+        "_Static_assert(__builtin_offsetof(struct099, unkE) == 14 && __builtin_offsetof(struct099, unk10) == 16 && __builtin_offsetof(struct099, unk12) == 18, \"struct099 fields 3\");",
+        "_Static_assert(sizeof(((struct099 *)0)->unk0) == 2 && sizeof(((struct099 *)0)->unk2) == 1 && sizeof(((struct099 *)0)->unk4) == 2 && sizeof(((struct099 *)0)->unk6) == 1 && sizeof(((struct099 *)0)->unkE) == 2 && sizeof(((struct099 *)0)->unk10) == 2, \"struct099 widths\");",
+        "_Static_assert(sizeof(((struct098 *)0)->unk0) == 4 && sizeof(((struct098 *)0)->id) == 2, \"struct098 widths\");",
         "",
     ]
     for chunk in chunks:
@@ -1018,8 +1026,12 @@ def main(argv=None):
                         help="comma-separated batch list (default all)")
     args = parser.parse_args(argv)
     groups = None
-    if args.groups and args.groups != "all":
-        groups = [g.strip() for g in args.groups.split(",") if g.strip()]
+    group_spec = args.groups.strip()
+    if group_spec not in ("", "all"):
+        groups = [g.strip() for g in group_spec.split(",")]
+        if not all(groups):
+            print("gen_overlay2_data: empty group entry", file=sys.stderr)
+            return 1
     try:
         return generate(args.sssv, args.rom, args.table, args.out_dir,
                         args.manifest, groups)

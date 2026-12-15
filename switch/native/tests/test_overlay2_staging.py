@@ -8,6 +8,7 @@ label/offset/padding layout of the standalone 0x7C79C0-0x7C79D0 data interval.
 from __future__ import annotations
 
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -278,6 +279,94 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.stage.transform_6dca10_particle_alias(
                 text.replace("extern s16 D_803A231C_7B39CC;", "", 1))
+
+    def test_707310_overread_helper_preserves_be_composition(self):
+        path = PIN / "src.us" / "overlay2_707310.c"
+        if not path.is_file():
+            self.skipTest("pinned overlay2_707310.c not present")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        out = self.stage.transform_707310_d52e8_tail(text)
+        self.assertIn("static s32 sssvnx_d52e8_word(s16 i)", out)
+        self.assertIn("(s32)((u32)(u16)D_803A5330_7B69E0 << 16)", out)
+        self.assertIn("sssvnx_d52e8_word((s16)(i*2))", out)
+        self.assertIn("sssvnx_d52e8_word((s16)(i*2+1))", out)
+        self.assertNotIn("D_803A52E8_7B6998[i*2", out)
+        with self.assertRaises(ValueError):
+            self.stage.transform_707310_d52e8_tail(
+                text.replace("extern s16  D_803A5330_7B69E0;", "", 1))
+        with self.assertRaises(ValueError):
+            self.stage.transform_707310_d52e8_tail(
+                text.replace("D_803A52E8_7B6998[i*2]", "0", 1))
+
+    def test_stage_cli_group_normalization_and_off_isolation(self):
+        import shutil
+        import subprocess
+        import sys
+        if not ((PIN / "sssv.us.yaml").is_file() and
+                (PIN / ".git" / "HEAD").is_file()):
+            self.skipTest("pinned sssv checkout not present")
+        out_root = REPO / "out" / "native" / "tests"
+        out_root.mkdir(parents=True, exist_ok=True)
+        temp = Path(tempfile.mkdtemp(prefix="overlay2_stage_groups_",
+                                     dir=out_root))
+        try:
+            def invoke(name, extra):
+                stage = temp / name
+                proc = subprocess.run(
+                    [sys.executable,
+                     str(TOOLS / "stage_game_sources.py"),
+                     "--sssv", str(PIN), "--stage", str(stage),
+                     "--pin", "1ed404c386dba09450502b96b631643e343b09e3",
+                     "--repo", str(REPO), *extra],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    timeout=300)
+                return proc, stage
+
+            proc, stage = invoke("all", ["--overlay2-linked",
+                                         "--overlay2-groups", ""])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            import json
+            manifest = json.loads(
+                (stage / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["overlay2_groups"],
+                             ["gorilla", "pose", "independent", "particles"])
+            self.assertEqual(len(manifest["overlay2_code_files"]), 5)
+            for rel in ("overlay2_7312E0.c", "overlay2_707310.c",
+                        "overlay2_6DCA10.c",
+                        "sssv/animals/rabbit.c", "sssv/animals/scorpion.c"):
+                self.assertTrue((stage / "src.us" / rel).is_file(), rel)
+
+            proc, stage = invoke("subset", ["--overlay2-linked",
+                                            "--overlay2-groups",
+                                            "gorilla,pose"])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            manifest = json.loads(
+                (stage / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["overlay2_groups"],
+                             ["gorilla", "pose"])
+            self.assertFalse(
+                (stage / "src.us" / "overlay2_6DCA10.c").exists())
+            self.assertFalse(
+                (stage / "src.us" / "overlay2_707310.c").exists())
+
+            proc, stage = invoke("off", [])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            manifest = json.loads(
+                (stage / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["overlay2_code_files"], [])
+            for rel in ("overlay2_7312E0.c", "overlay2_707310.c",
+                        "overlay2_6DCA10.c",
+                        "sssv/animals/rabbit.c", "sssv/animals/scorpion.c"):
+                self.assertFalse((stage / "src.us" / rel).exists(), rel)
+
+            proc, _ = invoke("bad", ["--overlay2-linked",
+                                     "--overlay2-groups", "bogus"])
+            self.assertNotEqual(proc.returncode, 0)
+            proc, _ = invoke("emptyentry", ["--overlay2-linked",
+                                            "--overlay2-groups", "gorilla,"])
+            self.assertNotEqual(proc.returncode, 0)
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
 
 
 if __name__ == "__main__":

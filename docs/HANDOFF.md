@@ -46,12 +46,14 @@ alignment, fail-closed drift). New ON-only `gen_overlay2_data.py` validates
 pinned `sssv.us.yaml`/`sssv.us.ld`, every pinned asm region, the verified ROM
 and the current build's `rom_assets.json`; writes deterministic manifest +
 21 C units under the staged `src/` directory only. Batches: Gorilla 20, pose
-56, independent 31 (including the verified unreferenced `D_803A5590` table),
-particles 4; one verified alias `D_803A5330_7B69E0 = D_803A52E8_7B6998 + 0x48`;
+56, independent 32 (including the verified unreferenced `D_803A5590` table),
+particles 4; the independent group also carries the separate contiguous `D_803A5330_7B69E0` counter next to the 18-word `D_803A52E8_7B6998` table (no overlapping objects; staged `overlay2_707310.c` helper preserves the original N64 BE over-read of elements 18/19);
 total 112 names. `D_803A231C_7B39CC` is not a separate generated symbol: the
-staged `overlay2_6DCA10.c` reads `D_803A20C0_7B3770[25].unk4`; D52E8/D5330
-shape/padding and the overlapping D20C0/D2C00 particle views are preserved
-explicitly. ON-only staged transforms also correct Gorilla/rabbit/scorpion pose
+staged `overlay2_6DCA10.c` reads `D_803A20C0_7B3770[25].unk4`; the overlapping
+D20C0/D2C00 particle views are preserved explicitly. Review hardening added
+complete struct offset/width/alignment asserts, alignment fail-closed checks,
+consistent group normalization/per-group CMake staged checks, and aborting
+host-only doubles. ON-only staged transforms also correct Gorilla/rabbit/scorpion pose
 declarations (`overlay2_7312E0.c`, `rabbit.c`, `scorpion.c`) and compile
 clean against `-Werror=incompatible-pointer-types` for the targeted hazards
 (staged rabbit retains only pre-existing unrelated lines 118/280). CMake runs
@@ -60,28 +62,30 @@ configure dependencies, and checks mandatory staged fixes; default ON output
 is all groups, with a build-only `--overlay2-groups` incremental gate.
 Evidence in `out/native/evidence/session23/`.
 
-**Exact incremental ON relinks** (work build `out/native/build-m04a-ov2-s23a`):
+**Exact incremental ON relinks** (work build `out/native/build-m04a-ov2-s23a`;
+logs recorded before the final review-hardening rebuild; removed/added sets
+are unchanged):
 `112/453 -> 92/307` (removed exactly 20 Gorilla names, added 0; log
 `F1F8185D...C66C52`) -> `36/115` (removed exactly 56 pose names, added 0; log
 `26F93C07...74CD`) -> `5/16` (removed exactly 31 independent names, added 0;
 log `A50DCC7B...7DB8`) -> **0 unresolved** (removed exactly 5 particle/alias
-names, added 0; `m04a-ov2-20261215-s23`). Target objects: 21 files, 111
-symbols, 1 alias, 73 pads, `VERIFY_GENERATED_OBJECTS PASS checks=296`; final
-ELF alias addresses `D_803A5330 0xcbfb80` vs `D_803A52E8 0xcbfb38` (+0x48);
+names, added 0; `m04a-ov2-20261215-s23`). Target objects: 21 files, 112
+symbols, 0 aliases, 73 pads, `VERIFY_GENERATED_OBJECTS PASS checks=297`; final
+ELF separate contiguous symbols `D_803A5330 0xcbfb80` vs `D_803A52E8 0xcbfb38` (+0x48);
 `D_803A231C` absent.
 
 **First ON ELF/NRO.** Build exit 0: NRO
-`F6BF77623297389C10848E97AD9BE9A4A4B755D2D35144C7172EBF1366CA4319`
-13,516,856 B; ELF `4AAD63F87D8FB2F182414D6459CF72705CA811545C42198E2D7A892B0BD4D8C5`
-33,780,312 B; map `0BC05BCF996DB980615B84F028B34E5D45CE438CD9555A175989E08D6D15AD5B`
+`DA835166C03C9ED9696C222BC6668F2320A9580021A43C8D5A84CD01F606D73A`
+13,516,856 B; ELF `27FF177B11A6FC1A22325C504D52FB0F152000D09A4B716D0BB5E8ED07AC1035`
+33,787,984 B; map `4E171032F1948C1FE29D0474E2DF50D4718E7E042F4B493D46278962B72F1831`
 16,458,540 B; NACP `2E7FD5E0F88A100DD4693321802AB2EFF9003807EE331D5DAD5FB7C10B72C950`.
 Audits: `audit_link` PASS map bytes 16,268,811; UAM isolation PASS 13/0;
 `audit_artifact --profile full-native` PASS errors=0 `nro_bytes=13516856
 mapped=0x1162000 rela=638 relr_entries=984 relr_targets=32735`; `nm -u` 0.
 **NOT DEPLOYED on hardware.**
 
-**Tests/audits and OFF.** New `test_overlay2_generated.py` 9 tests and 4
-staging transform tests; full Python discovery **92 OK** (56 targeted overlay2
+**Tests/audits and OFF.** New `test_overlay2_generated.py` 10 tests and 6
+staging transform tests; full Python discovery **95 OK** (59 targeted overlay2
 tests). New `overlay2_consumer_host_test` compiles generated pose/particle data
 with real staged `overlay2_6DCA10.c` and pinned `pose_interpolation.c`:
 **RESULT PASS checks=473 failures=0** (all 13 pose triples, steps
@@ -103,7 +107,7 @@ After non-restarting readiness (`ready --no-reboot --timeout 180`; never
 restart under D-79; stop/report if safe readiness cannot be established and no
 console access is assumed), run exactly one bounded hardware validation of the
 new ON artifact `out/native/build-m04a-ov2-s23a/sssvnx-native.nro`
-(`F6BF7762...4319`, build `m04a-ov2-20261215-s23`, unchanged) from isolated
+(`DA835166...D73A`, build `m04a-ov2-20261215-s23`, unchanged) from isolated
 `/switch/sssvnx-hil/`, args `--seconds=60 --stall-seconds=30`, timeout 90 s,
 `--no-restore`, no input/ROM/save; expect overlay-2 linked/load/entry
 (`SSSV_NATIVE overlay=2 linked=native`, `OVERLAY_FRAME enter id=2`) and first

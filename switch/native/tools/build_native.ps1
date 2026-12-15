@@ -147,6 +147,10 @@ if ($EarlyBootDiagnostic -and -not $Diagnostic) {
 }
 $configureArgs += "-DSSSVNX_NATIVE_LINK_GAME=$($(if ($LinkGame) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_OVERLAY2_LINKED=$($(if ($Overlay2Linked) { 'ON' } else { 'OFF' }))"
+if ([string]::IsNullOrWhiteSpace($Overlay2DataGroups)) {
+    $Overlay2DataGroups = 'all'
+}
+$Overlay2DataGroups = $Overlay2DataGroups.Trim()
 $configureArgs += "-DSSSVNX_OVERLAY2_DATA_GROUPS=$Overlay2DataGroups"
 if ($Overlay2Linked -and -not $LinkGame) {
     throw "Overlay2Linked requires LinkGame (SSSVNX_NATIVE_OVERLAY2_LINKED needs the game archive)"

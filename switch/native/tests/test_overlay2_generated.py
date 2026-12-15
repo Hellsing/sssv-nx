@@ -252,18 +252,19 @@ class Overlay2RealDataTest(unittest.TestCase):
             m2, p2 = self.generate(Path(td) / "b")
             self.assertEqual(m1["counts"]["symbols_by_group"],
                              {"gorilla": 20, "pose": 56,
-                              "independent": 31, "particles": 4})
-            self.assertEqual(m1["counts"]["aliases"], 1)
+                              "independent": 32, "particles": 4})
+            self.assertEqual(m1["counts"]["aliases"], 0)
             self.assertEqual(m1["counts"]["total_symbols"], 112)
-            self.assertEqual(len(m1["symbols"]), 111)
+            self.assertEqual(len(m1["symbols"]), 112)
             self.assertEqual(len(m1["files"]), 21)
             self.assertNotIn("D_803A231C_7B39CC", m1["symbols"])
             self.assertNotIn("D_803A231C_7B39CC", m1["aliases"])
             self.assertIn("D_803A5590_7B6C40", m1["symbols"])
-            alias = m1["aliases"]["D_803A5330_7B69E0"]
-            self.assertEqual(alias["target"], "D_803A52E8_7B6998")
-            self.assertEqual(alias["delta"], 0x48)
-            self.assertEqual(alias["size"], 2)
+            self.assertEqual(m1["symbols"]["D_803A52E8_7B6998"]["dims"], [18])
+            self.assertEqual(m1["symbols"]["D_803A52E8_7B6998"]["size"], 72)
+            self.assertEqual(m1["symbols"]["D_803A5330_7B69E0"]["size"], 2)
+            self.assertEqual(
+                m1["symbols"]["D_803A5330_7B69E0"]["source_offset"], 0x60)
             self.assertEqual(p1.read_text(encoding="utf-8"),
                              p2.read_text(encoding="utf-8"))
             for name in m1["files"]:
@@ -295,8 +296,8 @@ class Overlay2RealDataTest(unittest.TestCase):
 
             m3, _ = self.generate(Path(td) / "g3",
                                   groups="gorilla,pose,independent")
-            self.assertEqual(len(m3["symbols"]), 107)
-            self.assertEqual(len(m3["aliases"]), 1)
+            self.assertEqual(len(m3["symbols"]), 108)
+            self.assertEqual(len(m3["aliases"]), 0)
             self.assertIn("D_803A5590_7B6C40", m3["symbols"])
             self.assertNotIn("D_803A1BB0_7B3260", m3["symbols"])
 
@@ -311,9 +312,9 @@ class Overlay2RealDataTest(unittest.TestCase):
             self.assertNotIn("struct076", gorilla)
             ind = (Path(td) / "sssvnx_independent_707310.c").read_text(
                 encoding="utf-8")
-            self.assertIn("s32 D_803A52E8_7B6998[20]", ind)
-            self.assertIn(".set D_803A5330_7B69E0, "
-                          "D_803A52E8_7B6998 + 0x48", ind)
+            self.assertIn("s32 D_803A52E8_7B6998[18]", ind)
+            self.assertIn("s16 D_803A5330_7B69E0 = 0;", ind)
+            self.assertNotIn("__asm__", ind)
             particle = (Path(td) / "sssvnx_particle_data.c").read_text(
                 encoding="utf-8")
             self.assertIn("struct099 D_803A20C0_7B3770[136]", particle)
@@ -349,6 +350,25 @@ class Overlay2RealDataTest(unittest.TestCase):
             self.assertIn("unknown group", proc.stderr)
 
 
+class ModelBuilderAlignmentGuardTest(unittest.TestCase):
+    def test_misaligned_symbol_offset_fails_closed(self):
+        mod = load_tool("gen_overlay2_guard", "gen_overlay2_data.py")
+        regions = {
+            "2CB20": {
+                "raw": bytes(16),
+                "labels": {"D_80151424": 4},
+                "label_order": ["D_80151424"],
+                "directives": [],
+            },
+        }
+        builder = mod.ModelBuilder(regions)
+        builder.add_symbol("2CB20", "D_80151424", "s16", [], offset=4, align=4)
+        with self.assertRaises(ValueError):
+            builder.add_chunk(
+                "sssvnx_independent_2CB20.c", "bad_align", "2CB20", 1, 16,
+                "independent", ["D_80151424"])
+
+
 class Overlay2ExtendedWiringTest(unittest.TestCase):
     def test_cmake_references_overlay2_generator_and_sources(self):
         text = CMAKE.read_text(encoding="utf-8", errors="replace")
@@ -365,6 +385,7 @@ class Overlay2ExtendedWiringTest(unittest.TestCase):
             "asm/data/sssv/animals/rabbit.data.s",
             "src.us/overlay2_7312E0.c",
             "src.us/overlay2_6DCA10.c",
+            "src.us/overlay2_707310.c",
             "src.us/sssv/animals/rabbit.c",
             "src.us/sssv/animals/scorpion.c",
         )
@@ -378,6 +399,7 @@ class Overlay2ExtendedWiringTest(unittest.TestCase):
         for token in ("transform_gorilla_pose_decls",
                       "transform_rabbit_pose_decls",
                       "transform_scorpion_pose_decls",
+                      "transform_707310_d52e8_tail",
                       "transform_6dca10_particle_alias",
                       "overlay2_code_files"):
             with self.subTest(token=token):

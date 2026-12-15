@@ -291,6 +291,7 @@ if(SSSVNX_NATIVE_LINK_GAME)
         "${SSSVNX_SSSV_SRC}/src.us/data/7D2F50.c"
         "${SSSVNX_SSSV_SRC}/src.us/overlay2_7312E0.c"
         "${SSSVNX_SSSV_SRC}/src.us/overlay2_6DCA10.c"
+        "${SSSVNX_SSSV_SRC}/src.us/overlay2_707310.c"
         "${SSSVNX_SSSV_SRC}/src.us/sssv/animals/rabbit.c"
         "${SSSVNX_SSSV_SRC}/src.us/sssv/animals/scorpion.c"
         "${SSSVNX_ROM_PATH}"
@@ -322,10 +323,34 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             "staged declaration-compatible dan.h missing: "
             "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/dan.h")
     endif()
-    if(SSSVNX_NATIVE_OVERLAY2_LINKED AND SSSVNX_OVERLAY2_DATA_GROUPS STREQUAL "all")
-        foreach(_sssvnx_rel IN ITEMS
-                overlay2_7312E0.c overlay2_6DCA10.c
-                sssv/animals/rabbit.c sssv/animals/scorpion.c)
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        set(_sssvnx_overlay2_staged_fixes "")
+        string(STRIP "${SSSVNX_OVERLAY2_DATA_GROUPS}" _sssvnx_overlay2_group_spec)
+        if(_sssvnx_overlay2_group_spec STREQUAL "" OR
+           _sssvnx_overlay2_group_spec STREQUAL "all")
+            set(_sssvnx_overlay2_group_spec
+                "gorilla,pose,independent,particles")
+        endif()
+        string(REPLACE "," ";" _sssvnx_overlay2_group_list
+               "${_sssvnx_overlay2_group_spec}")
+        foreach(_sssvnx_group IN LISTS _sssvnx_overlay2_group_list)
+            string(STRIP "${_sssvnx_group}" _sssvnx_group)
+            if(_sssvnx_group STREQUAL "gorilla")
+                list(APPEND _sssvnx_overlay2_staged_fixes overlay2_7312E0.c)
+            elseif(_sssvnx_group STREQUAL "pose")
+                list(APPEND _sssvnx_overlay2_staged_fixes
+                     sssv/animals/rabbit.c sssv/animals/scorpion.c)
+            elseif(_sssvnx_group STREQUAL "particles")
+                list(APPEND _sssvnx_overlay2_staged_fixes overlay2_6DCA10.c)
+            elseif(_sssvnx_group STREQUAL "independent")
+                list(APPEND _sssvnx_overlay2_staged_fixes overlay2_707310.c)
+            else()
+                message(FATAL_ERROR
+                    "unknown SSSVNX_OVERLAY2_DATA_GROUPS entry: '${_sssvnx_group}'")
+            endif()
+        endforeach()
+        list(REMOVE_DUPLICATES _sssvnx_overlay2_staged_fixes)
+        foreach(_sssvnx_rel IN LISTS _sssvnx_overlay2_staged_fixes)
             if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
                 message(FATAL_ERROR
                     "staged overlay-2 declaration fix missing: "

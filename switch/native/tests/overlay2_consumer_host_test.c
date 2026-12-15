@@ -67,7 +67,7 @@ int guRandom(void) {
 
 s16 acos_deg_q8(s16 arg0) {
     s32 magnitude = arg0 < 0 ? -(s32)arg0 : (s32)arg0;
-    return (s16)(magnitude & 15);
+    return (s16)(magnitude % 181); /* spans 0..180, exercises clamp/index max */
 }
 
 static void fill_positions(LimbConfig positions[34]) {
@@ -136,8 +136,12 @@ static void ref_interp_bone(u16 src, u16 dst, s16 yawIndex, s16 pitchIndex,
     if (idx == 0) {
         idx = 1;
     }
-    angleBetween = acos_deg_q8(((((targetX * prevX) + (targetZ * prevZ) +
-                                  (targetY * prevY)) * 256) / idx));
+    {
+        s32 dot = (s32)targetX * prevX + (s32)targetZ * prevZ +
+                  (s32)targetY * prevY;
+        s32 scaled = (s32)((u32)dot * 256u); /* target -fwrapv semantics */
+        angleBetween = acos_deg_q8((s16)(scaled / idx));
+    }
     if (angleBetween == 180) {
         angleBetween = 179;
     }
@@ -353,8 +357,7 @@ static void test_particles(void) {
     result = create_particle_effect(5, 6, 7, 124, 1, 2, 3, 4, 0, 0, 0);
     particle = &D_803D6120.particles[1];
     check(result == 1, "create_particle_effect 0x7C returns 1");
-    check(particle->id == 25 || particle->id == 26,
-          "particle 0x7C remaps to 25/26");
+    check(particle->id == 25, "particle 0x7C remaps to 25");
     check(particle->unk18 == 38, "particle 0x7C unk18 from remapped record");
     check(particle->size == 16, "particle 0x7C default size from remapped record");
     check(particle->unk2E == 16, "particle 0x7C unk2E from remapped record");
@@ -370,7 +373,7 @@ static void test_particles(void) {
     check(particle->unk2E == 40, "particle_2 record1 unk2E");
     check(particle->primaryColor == 0xFE40U, "particle_2 record1 primary");
     check(particle->envColor == 0xF800U, "particle_2 record1 env");
-    check(particle->unk0 == (-4 << 16), "particle_2 negative x fixed");
+    check(particle->unk0 == -262144, "particle_2 negative x fixed");
 }
 
 int main(void) {

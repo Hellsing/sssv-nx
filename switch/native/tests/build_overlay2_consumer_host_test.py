@@ -38,8 +38,8 @@ CTYPES = {
     "struct099": "struct099",
 }
 
-# Host MSVC cannot assemble the GAS .set alias unit; the target compiler and
-# target object verifier cover independent_707310.c and the alias resolution.
+# Host MSVC builds the pose/particle/2CB20 units used by the harness; the
+# target compiler and target object verifier cover all 21 generated files.
 GENERATED_HOST_SOURCES = [
     "sssvnx_gorilla_data.c",
     "sssvnx_pose_707310.c",
@@ -165,8 +165,10 @@ def main(argv=None):
 
     batch = root / "build.bat"
     lines = ["@echo off", 'call "%s" >nul' % VCVARS]
-    lines.extend(commands)
-    lines.append("exit /b %ERRORLEVEL%")
+    for command in commands:
+        lines.append(command)
+        lines.append("if errorlevel 1 exit /b 1")
+    lines.append("exit /b 0")
     batch.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
     proc = subprocess.run(["cmd", "/c", str(batch)], cwd=str(REPO),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -616,6 +616,45 @@ def transform_scorpion_pose_decls(text):
     return text
 
 
+def transform_707310_d52e8_tail(text):
+    """Preserve the original N64 big-endian over-read of D52E8[18]/[19]."""
+    old_externs = (
+        "extern u8   D_803A52D0_7B6980;\n"
+        "extern s16  D_803A52D4_7B6984; // a struct in ESA?\n"
+        "extern s32  D_803A52E8_7B6998[];\n"
+        "extern s16  D_803A5330_7B69E0;")
+    new_externs = old_externs + (
+        "\n\n/* SSSV-NX N04: original N64 BE reads at D52E8[18]/[19] crossed into\n"
+        "   the following mutable s16 counter and zero padding. */\n"
+        "static s32 sssvnx_d52e8_word(s16 i) {\n"
+        "    if (i < 18) {\n"
+        "        return D_803A52E8_7B6998[i];\n"
+        "    }\n"
+        "    if (i == 18) {\n"
+        "        return (s32)((u32)(u16)D_803A5330_7B69E0 << 16);\n"
+        "    }\n"
+        "    return 0;\n"
+        "}")
+    if text.count(old_externs) != 1:
+        raise ValueError("overlay2_707310.c extern block count %d != 1" %
+                         text.count(old_externs))
+    text = text.replace(old_externs, new_externs, 1)
+    replacements = (
+        ("(D_803A52E8_7B6998[i*2] * arg0->unk40) >> 0xB,",
+         "(sssvnx_d52e8_word((s16)(i*2)) * arg0->unk40) >> 0xB,"),
+        ("(D_803A52E8_7B6998[i*2+1] * arg0->unk40) >> 0xB,",
+         "(sssvnx_d52e8_word((s16)(i*2+1)) * arg0->unk40) >> 0xB,"),
+    )
+    for old, new in replacements:
+        if text.count(old) != 1:
+            raise ValueError("overlay2_707310.c D52E8 access count %d != 1" %
+                             text.count(old))
+        text = text.replace(old, new, 1)
+    if "D_803A52E8_7B6998[i*2" in text:
+        raise ValueError("overlay2_707310.c still indexes D52E8 directly")
+    return text
+
+
 def transform_6dca10_particle_alias(text):
     """Replace the interior D_803A231C symbol with its typed struct099 field."""
     old_decl = ("// s16 D_803A231C_7B39CC = 0x26;\n"
@@ -647,10 +686,13 @@ def main():
     parser.add_argument("--overlay2-groups", default="all",
                         help="comma-separated overlay-2 data batches (default all)")
     args = parser.parse_args()
-    overlay2_groups = [g.strip() for g in args.overlay2_groups.split(",")
-                       if g.strip()]
-    if args.overlay2_groups.strip() == "all":
+    group_spec = args.overlay2_groups.strip()
+    if group_spec in ("", "all"):
         overlay2_groups = ["gorilla", "pose", "independent", "particles"]
+    else:
+        overlay2_groups = [g.strip() for g in group_spec.split(",")]
+        ensure(all(overlay2_groups),
+               "empty entry in --overlay2-groups")
     for group in overlay2_groups:
         ensure(group in ("gorilla", "pose", "independent", "particles"),
                "unknown overlay-2 data group: " + group)
@@ -1504,6 +1546,9 @@ def main():
                                transform_rabbit_pose_decls))
             transforms.append(("sssv/animals/scorpion.c",
                                transform_scorpion_pose_decls))
+        if "independent" in overlay2_groups:
+            transforms.append(("overlay2_707310.c",
+                               transform_707310_d52e8_tail))
         if "particles" in overlay2_groups:
             transforms.append(("overlay2_6DCA10.c",
                                transform_6dca10_particle_alias))

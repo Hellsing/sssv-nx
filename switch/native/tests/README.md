@@ -562,8 +562,10 @@ python -m unittest switch\native\tests\test_overlay2_generated.py switch\native\
 New `test_overlay2_generated.py` covers the strict multi-label assembly parser,
 YAML/ld metadata drift rejection, deterministic manifest/files, group batch
 isolation, typed generated sources and fail-closed ROM-hash/group errors;
-`test_overlay2_staging.py` adds the Gorilla/rabbit/scorpion pose declaration
-and particle interior-alias transform tests. Full Python discovery: **92 OK**.
+`test_overlay2_staging.py` adds the Gorilla/rabbit/scorpion pose declaration,
+D52E8/D5330 BE over-read helper, particle interior-alias transform tests, and
+stager CLI group-normalization/OFF-isolation checks. Full Python discovery:
+**95 OK** (59 targeted overlay2 tests).
 
 ```powershell
 python switch\native\tests\build_overlay2_consumer_host_test.py

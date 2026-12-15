@@ -91,7 +91,8 @@ u32 osSetIntMask(u32 mask) {
 /*   * the ROM bytes are copied unchanged (the image stays big-endian);       */
 /*   * exactly ONE completion message is posted per request, including a      */
 /*     failed one, so dma_read() can never block forever;                     */
-/*   * a failed read zeroes the destination and is counted as a run failure.  */
+/*   * a failed read performs no destination write and is counted as a run
+       failure (the rejected request's length is not a trusted capacity).    */
 /* The original core/dma.c receives into a four-byte s32, which is only safe  */
 /* because the N64 message word is 32 bits; the staged copy uses OSMesg.      */
 /* ------------------------------------------------------------------------- */

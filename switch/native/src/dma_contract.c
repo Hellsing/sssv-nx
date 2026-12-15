@@ -20,9 +20,10 @@ int sssv_dma_transfer(uint32_t dev_addr, void* destination, uint32_t bytes,
         if (failures != NULL) {
             ++*failures;
         }
-        if (destination != NULL && bytes != 0) {
-            memset(destination, 0, bytes);
-        }
+        /* The contract receives no destination capacity. `bytes` may be an
+           invalid/attacker-sized length, so a rejected request must not write
+           to the destination at all. The caller observes the failure through
+           the completion status and the failure counter. */
     } else if (bytes != 0) {
         memcpy(destination, rom + dev_addr, bytes);
     }

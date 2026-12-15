@@ -150,9 +150,9 @@ extern "C" int sssv_native_game_run_frame(void) {
         sssv_run_state_fail("game-scheduler");
         return 1;
     }
-    /* A rejected DMA read zeroes the destination; let it stop the run instead
-       of letting the game interpret zeroed segments as data. The DMA counter is
-       owned by the PI wrapper, not by rom_loader.c. */
+    /* A rejected DMA read performs no destination write; let it stop the run
+       instead of letting the game interpret stale/partial segments as data. The
+       DMA counter is owned by the PI wrapper, not by rom_loader.c. */
     if (sssv_native_dma_failures() != 0) {
         printf("SSSV_NATIVE_GAME failure reason=dma failures=%u\n",
                (unsigned)sssv_native_dma_failures());

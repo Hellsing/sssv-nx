@@ -3,8 +3,10 @@
  * completion and rejection rules can be proven on the host.
  *
  * Every call posts exactly one completion, including a rejected request. A
- * rejected read zeroes its destination and increments the caller's failure
- * counter; the device wrapper also records the shared run failure.
+ * rejected read performs no destination write and increments the caller's
+ * failure counter; the device wrapper also records the shared run failure.
+ * The contract has no destination-capacity parameter, so writing `bytes`
+ * zeros on rejection would itself be an unbounded overflow.
  */
 
 #pragma once

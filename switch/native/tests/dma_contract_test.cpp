@@ -1,7 +1,8 @@
 /*
- * Host regression for the PI-DMA contract. The reviewed defect was a private
- * rejection counter that the run failure path could not see. These checks pin
- * one completion per request, zeroing on rejection and observable failures.
+ * Host regression for the PI-DMA contract. Rejected requests post exactly one
+ * failure completion, increment the observable failure counter and perform no
+ * destination write (the request length is not a trusted destination
+ * capacity).
  */
 
 #include "../src/dma_contract.h"
@@ -58,8 +59,8 @@ int main() {
           "rejected read posts exactly one failure completion");
     Check(failures == 1, "rejected read increments the observable failure counter");
     for (size_t i = 0; i < 16; ++i) {
-        Check(destination[i] == 0, "rejected read zeroes the destination");
-        if (destination[i] != 0) {
+        Check(destination[i] == 0xAA, "rejected read leaves destination untouched");
+        if (destination[i] != 0xAA) {
             break;
         }
     }

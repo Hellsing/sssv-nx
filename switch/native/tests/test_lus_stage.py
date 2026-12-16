@@ -6,23 +6,30 @@ pinned base into a build-owned tree, applies the checked-in LF isolation patch
 (unconditionally) and optionally the checked-in LF shader-trace patch, verifies
 the exact patched files, and CMake compiles that staged tree.
 
-Two separate patches are required:
+Three separate patches are required:
 
 * lus-native-uam-isolation.patch targets only cmake/dependencies/switch.cmake
   and fixes the UAM rename list to cover the union of defined external symbols
   (including GNU unique type lowercase ``u``) and the actual private COMDAT
   ``.group`` signatures extracted from ``readelf --section-groups``, excluding
   public ``^_ZN3uam`` symbols. It must not use ``nm --defined-only -g``.
+* lus-native-render-fix.patch is mandatory in production and diagnostic builds:
+  it adds include/fast/n64_rdp.h and fixes prim-depth normalization/flush,
+  independent alpha computation vs blending, and dynamic blend_color.a alpha
+  compare across the interpreter, all four shader templates and backends.
 * lus-native-shader-trace.patch targets src/fast/backends/gfx_deko3d.cpp,
   src/fast/backends/gfx_sdl2.cpp and src/fast/interpreter.cpp and adds
   compile-time-gated, observation-only stderr markers, weak atomic snapshot
   stage hooks and a bounded first-job interpreter/backend step trace under
-  SSSVNX_NATIVE_SHADER_TRACE; production builds compile the markers out.
+  SSSVNX_NATIVE_SHADER_TRACE; production builds compile the markers out. Its
+  diff is stacked on top of the render-fix production tree.
 
 These tests are host-only and do not require the pinned checkout or a console.
 """
 
+import hashlib
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -31,6 +38,7 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
 PATCH_DIR = REPO / "switch" / "native" / "patches"
 ISOLATION_PATCH = PATCH_DIR / "lus-native-uam-isolation.patch"
+RENDER_PATCH = PATCH_DIR / "lus-native-render-fix.patch"
 TRACE_PATCH = PATCH_DIR / "lus-native-shader-trace.patch"
 
 sys.path.insert(0, str(TOOLS))
@@ -42,12 +50,35 @@ except ImportError:
 EXPECTED_ISOLATION_TARGETS = (
     "cmake/dependencies/switch.cmake",
 )
+EXPECTED_RENDER_TARGETS = (
+    "include/fast/backends/gfx_deko3d.h",
+    "include/fast/backends/gfx_direct3d_common.h",
+    "include/fast/backends/gfx_metal.h",
+    "include/fast/backends/gfx_opengl.h",
+    "include/fast/backends/gfx_rendering_api.h",
+    "include/fast/interpreter.h",
+    "include/fast/n64_rdp.h",
+    "src/fast/backends/gfx_deko3d.cpp",
+    "src/fast/backends/gfx_direct3d11.cpp",
+    "src/fast/backends/gfx_metal.cpp",
+    "src/fast/backends/gfx_opengl.cpp",
+    "src/fast/interpreter.cpp",
+    "src/fast/shaders/deko3d/default.shader.glsl",
+    "src/fast/shaders/directx/default.shader.hlsl",
+    "src/fast/shaders/metal/default.shader.metal",
+    "src/fast/shaders/opengl/default.shader.glsl",
+)
 EXPECTED_TRACE_TARGETS = (
     "src/fast/backends/gfx_deko3d.cpp",
     "src/fast/backends/gfx_sdl2.cpp",
     "src/fast/interpreter.cpp",
 )
-EXPECTED_TARGETS = EXPECTED_ISOLATION_TARGETS + EXPECTED_TRACE_TARGETS
+EXPECTED_PRODUCTION_TARGETS = tuple(dict.fromkeys(
+    EXPECTED_ISOLATION_TARGETS + EXPECTED_RENDER_TARGETS))
+EXPECTED_DIAGNOSTIC_TARGETS = tuple(dict.fromkeys(
+    EXPECTED_ISOLATION_TARGETS + EXPECTED_RENDER_TARGETS + EXPECTED_TRACE_TARGETS))
+# Compatibility name used by the legacy patch tests below.
+EXPECTED_TARGETS = EXPECTED_TRACE_TARGETS
 
 EXPECTED_MARKERS = (
     "worker_create_result",
@@ -103,21 +134,30 @@ class LusStageTests(unittest.TestCase):
             if line.startswith("+") and not line.startswith("+++")
         )
 
-    def test_module_and_both_patches_exist(self):
+    def test_module_and_all_patches_exist(self):
         self.assertIsNotNone(stage_lus, "stage_lus.py must exist")
         self._patch_bytes(ISOLATION_PATCH)
+        self._patch_bytes(RENDER_PATCH)
         self._patch_bytes(TRACE_PATCH)
 
     def test_stage_lus_separates_isolation_and_trace_targets(self):
         self.assertIsNotNone(stage_lus, "stage_lus.py must exist")
         self.assertEqual(stage_lus.ISOLATION_PATCH_TARGETS,
                          EXPECTED_ISOLATION_TARGETS)
+        self.assertEqual(stage_lus.RENDER_PATCH_TARGETS,
+                         EXPECTED_RENDER_TARGETS)
         self.assertEqual(stage_lus.TRACE_PATCH_TARGETS,
                          EXPECTED_TRACE_TARGETS)
+        isolated = set(stage_lus.ISOLATION_PATCH_TARGETS)
+        stacked = set(stage_lus.RENDER_PATCH_TARGETS) | set(
+            stage_lus.TRACE_PATCH_TARGETS)
+        self.assertFalse(isolated & stacked,
+                         "isolation targets must stay disjoint from render/trace")
 
     def test_patches_are_lf_only_and_target_only_expected_files(self):
         cases = (
             (ISOLATION_PATCH, EXPECTED_ISOLATION_TARGETS),
+            (RENDER_PATCH, EXPECTED_RENDER_TARGETS),
             (TRACE_PATCH, EXPECTED_TRACE_TARGETS),
         )
         for path, expected_targets in cases:
@@ -216,6 +256,7 @@ class LusStageTests(unittest.TestCase):
         self.assertIsNotNone(stage_lus, "stage_lus.py must exist")
         cases = (
             (ISOLATION_PATCH, EXPECTED_ISOLATION_TARGETS),
+            (RENDER_PATCH, EXPECTED_RENDER_TARGETS),
             (TRACE_PATCH, EXPECTED_TRACE_TARGETS),
         )
         for path, expected_targets in cases:
@@ -246,10 +287,50 @@ class LusStageTests(unittest.TestCase):
     def test_expected_patched_hashes_cover_exact_targets(self):
         self.assertIsNotNone(stage_lus, "stage_lus.py must exist")
         self.assertEqual(set(stage_lus.EXPECTED_PATCHED_SHA256),
-                         set(EXPECTED_TARGETS))
-        for digest in stage_lus.EXPECTED_PATCHED_SHA256.values():
+                         set(EXPECTED_PRODUCTION_TARGETS))
+        self.assertEqual(set(stage_lus.EXPECTED_DIAGNOSTIC_PATCHED_SHA256),
+                         set(EXPECTED_DIAGNOSTIC_TARGETS))
+        for digest in list(stage_lus.EXPECTED_PATCHED_SHA256.values()) + list(
+                stage_lus.EXPECTED_DIAGNOSTIC_PATCHED_SHA256.values()):
             self.assertEqual(len(digest), 64)
             int(digest, 16)
+        # The trace patch modifies two overlapping files; diagnostic hashes
+        # must differ from production for those files.
+        for rel in ("src/fast/backends/gfx_deko3d.cpp",
+                    "src/fast/interpreter.cpp"):
+            self.assertNotEqual(
+                stage_lus.EXPECTED_PATCHED_SHA256[rel],
+                stage_lus.EXPECTED_DIAGNOSTIC_PATCHED_SHA256[rel])
+
+    def test_cmake_patch_paths_and_hashes_match_checked_in_files(self):
+        cmake = (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
+            encoding="utf-8")
+        for var, path in (("SSSVNX_LUS_ISOLATION_PATCH_SHA256", ISOLATION_PATCH),
+                          ("SSSVNX_LUS_RENDER_PATCH_SHA256", RENDER_PATCH),
+                          ("SSSVNX_LUS_TRACE_PATCH_SHA256", TRACE_PATCH)):
+            match = re.search(
+                r'set\(' + var + r'\s+"([0-9A-Fa-f]{64})"\)', cmake)
+            self.assertIsNotNone(match, f"missing {var} in CMakeLists.txt")
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(match.group(1).lower(), actual, var)
+        self.assertIn('--render-patch "${SSSVNX_LUS_RENDER_PATCH}"', cmake)
+        self.assertIn(
+            '--expected-render-sha256 "${SSSVNX_LUS_RENDER_PATCH_SHA256}"', cmake)
+        self.assertIn('"${SSSVNX_LUS_RENDER_PATCH}"', cmake)
+
+    def test_normalize_patch_target_line_endings_only_touches_targets(self):
+        self.assertIsNotNone(stage_lus, "stage_lus.py must exist")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp)
+            target = repo / "src" / "template.glsl"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"a\r\nb\rc\n")
+            other = repo / "other.txt"
+            other.write_bytes(b"keep\r\n")
+            stage_lus.normalize_patch_target_line_endings(
+                str(repo), [{"targets": ("src/template.glsl",)}])
+            self.assertEqual(target.read_bytes(), b"a\nb\nc\n")
+            self.assertEqual(other.read_bytes(), b"keep\r\n")
 
 
 if __name__ == "__main__":

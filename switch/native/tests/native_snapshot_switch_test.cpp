@@ -101,6 +101,7 @@ void ResetScenario() {
     g_create_fail = false;
     g_start_fail = false;
     g_wait_timeout = false;
+    g_wait_timeout_rc = 0xEA01u;
     g_create_calls = 0;
     g_start_calls = 0;
     g_close_calls = 0;
@@ -175,7 +176,11 @@ Result threadClose(Thread*) {
     return 0;
 }
 
-Result svcWaitSynchronization(s32*, const int*, s32, u64) {
+Result svcWaitSynchronization(s32*, const int* handles, s32 count,
+                              u64 timeout) {
+    Check(handles != nullptr && handles[0] == 7 && count == 1 &&
+              timeout == 2000000000ULL,
+          "stop waits on observer handle with bounded timeout");
     if (g_wait_timeout) return g_wait_timeout_rc;
     std::thread worker;
     {
@@ -482,6 +487,7 @@ void TestFinalFlushFailureWithCoreZero() {
               s.observer_done == 1 && s.core_rc == 0 &&
               s.records >= 2u &&
               s.first_record_state == SSSV_SNAP_FIRST_RECORD_OK &&
+              s.failed_operation == SSSV_SNAP_OPERATION_CLOSE &&
               s.first_failure_rc == 0x1007u &&
               s.first_failure_op == SSSV_DIAG_FS_OP_FILE_FLUSH &&
               s.last_failure_rc == 0x1007u &&
@@ -583,6 +589,26 @@ void TestJoinTimeoutAndBusyRestart() {
               s.join_state == SSSV_SNAP_JOIN_COMPLETED &&
               g_close_calls == 1 && g_fs.file_close_calls == 1,
           "joined completion recorded after timeout recovery");
+
+    /* A non-timeout wait error is classified separately but still returns -1
+       and leaves the observer handle armed until a later successful join. */
+    ResetScenario();
+    Check(sssv_native_snapshot_start("B", "R") == 0,
+          "wait-error scenario starts");
+    Check(WaitStatus(HasFirstRecord), "wait-error scenario first record");
+    g_wait_timeout = true;
+    g_wait_timeout_rc = 0x1234u;
+    Check(sssv_native_snapshot_stop() == -1,
+          "non-timeout wait error returns -1");
+    Check(sssv_snap_status_read(&s) == 1 &&
+              s.join_state == SSSV_SNAP_JOIN_ERROR,
+          "non-timeout wait error join state recorded");
+    g_wait_timeout = false;
+    WakeSleep();
+    Check(sssv_native_snapshot_stop() == 0 &&
+              sssv_snap_status_read(&s) == 1 &&
+              s.join_state == SSSV_SNAP_JOIN_COMPLETED,
+          "wait-error recovery joins observer");
 }
 
 }  // namespace

@@ -76,9 +76,11 @@ struct LineBuilder {
     char* data;
     size_t capacity;
     size_t len;
+    bool truncated;
 
     void appendf(const char* fmt, ...) {
         if (len >= capacity) {
+            truncated = true;
             return;
         }
         va_list args;
@@ -86,12 +88,14 @@ struct LineBuilder {
         const int n = std::vsnprintf(data + len, capacity - len, fmt, args);
         va_end(args);
         if (n <= 0) {
+            truncated = true;
             return;
         }
         const size_t add = static_cast<size_t>(n);
         if (add >= capacity - len) {
             len = capacity - 1;
             data[len] = '\0';
+            truncated = true;
         } else {
             len += add;
         }
@@ -404,6 +408,7 @@ const char* join_name(uint32_t state) {
         case SSSV_SNAP_JOIN_NONE: return "none";
         case SSSV_SNAP_JOIN_COMPLETED: return "completed";
         case SSSV_SNAP_JOIN_TIMEOUT: return "timeout";
+        case SSSV_SNAP_JOIN_ERROR: return "error";
         default: return "unknown";
     }
 }
@@ -658,14 +663,16 @@ void sssv_snap_status_note_record_success(uint32_t records) {
 
 void sssv_snap_status_note_record_failure(uint32_t records,
                                           uint32_t final_record) {
-    (void)final_record;
     g_status_shadow[SF_RECORDS] = records;
     if (records == 0u) {
         g_status_shadow[SF_FIRST_RECORD_STATE] =
             SSSV_SNAP_FIRST_RECORD_FAILED;
     }
     if (g_status_shadow[SF_FAILED_OPERATION] == 0u) {
-        g_status_shadow[SF_FAILED_OPERATION] = g_status_shadow[SF_OPERATION];
+        g_status_shadow[SF_FAILED_OPERATION] =
+            final_record != 0u
+                ? static_cast<uint32_t>(SSSV_SNAP_OPERATION_FINAL_RECORD)
+                : g_status_shadow[SF_OPERATION];
     }
     publish_status();
 }
@@ -678,8 +685,14 @@ void sssv_snap_status_note_limit(void) {
 void sssv_snap_status_note_done(int core_rc) {
     g_status_shadow[SF_OBSERVER_DONE] = 1u;
     g_status_shadow[SF_CORE_RC] = static_cast<uint32_t>(core_rc);
-    if (core_rc != 0 && g_status_shadow[SF_FAILED_OPERATION] == 0u) {
-        g_status_shadow[SF_FAILED_OPERATION] = g_status_shadow[SF_OPERATION];
+    if (g_status_shadow[SF_FAILED_OPERATION] == 0u) {
+        if (core_rc != 0) {
+            g_status_shadow[SF_FAILED_OPERATION] =
+                g_status_shadow[SF_OPERATION];
+        } else if (g_status_shadow[SF_FINAL_FLUSH_RC] != 0u) {
+            g_status_shadow[SF_FAILED_OPERATION] =
+                static_cast<uint32_t>(SSSV_SNAP_OPERATION_CLOSE);
+        }
     }
     publish_status();
 }
@@ -852,9 +865,16 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
         const uint64_t hold_ns =
             now_ns >= generation_since_ns ? now_ns - generation_since_ns : 0;
         char line[kLineMax];
-        LineBuilder out{line, sizeof(line), 0};
+        LineBuilder out{line, sizeof(line), 0, false};
         format_snapshot_line(&out, &cap, now_ns, hold_ns, stalled, stopped);
-        if (out.len == 0 || out.len >= sizeof(line)) {
+        const uint32_t record_operation =
+            stopped ? SSSV_SNAP_OPERATION_FINAL_RECORD
+                    : (records == 0 ? SSSV_SNAP_OPERATION_FIRST_RECORD
+                                    : SSSV_SNAP_OPERATION_LATER_RECORD);
+        if (out.len == 0 || out.len >= sizeof(line) || out.truncated ||
+            line[out.len - 1] != '\n') {
+            sssv_snap_status_note_operation(record_operation);
+            sssv_snap_status_note_record_failure(records, stopped ? 1u : 0u);
             return -1;
         }
         if (records >= cfg.max_records ||
@@ -864,10 +884,7 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
             sssv_snap_status_note_limit();
             return 0;
         }
-        sssv_snap_status_note_operation(
-            stopped ? SSSV_SNAP_OPERATION_FINAL_RECORD
-                    : (records == 0 ? SSSV_SNAP_OPERATION_FIRST_RECORD
-                                    : SSSV_SNAP_OPERATION_LATER_RECORD));
+        sssv_snap_status_note_operation(record_operation);
         if (sink->write_line(sink->user, line, out.len) != 0) {
             sssv_snap_status_note_record_failure(records, stopped ? 1u : 0u);
             return -1;

@@ -82,9 +82,9 @@ void ObserveSnapshotStartupStatus() {
             const bool resolved =
                 status.startup_state == SSSV_SNAP_STARTUP_FAILED ||
                 status.observer_done != 0u ||
-                status.first_record_state != SSSV_SNAP_FIRST_RECORD_PENDING ||
-                status.open_state == SSSV_SNAP_OPEN_FAILED_STORE ||
-                status.open_state == SSSV_SNAP_OPEN_FAILED_HEADER;
+                status.limit_hit != 0u ||
+                (status.open_state == SSSV_SNAP_OPEN_HEADER &&
+                 status.first_record_state == SSSV_SNAP_FIRST_RECORD_OK);
             if (resolved) {
                 ReportSnapshotStatus("startup", true);
                 return;

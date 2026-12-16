@@ -978,6 +978,55 @@ void TestStatusReporting() {
     char tiny[8];
     Check(sssv_snap_status_format(&status, tiny, sizeof(tiny)) == 0,
           "status formatter rejects truncated output");
+    Check(sssv_snap_status_read(nullptr) == 0,
+          "status read rejects null output");
+    SssvSnapStatus synthetic{};
+    synthetic.version = 1;
+    synthetic.core_rc = 0;
+    synthetic.first_failure_rc = 0x1004u;
+    synthetic.first_failure_op = 5u;
+    synthetic.last_failure_rc = 0x1007u;
+    synthetic.last_failure_op = 6u;
+    synthetic.final_flush_rc = 0x1007u;
+    char raw_line[512];
+    Check(sssv_snap_status_format(&synthetic, raw_line, sizeof(raw_line)) == 1 &&
+              Contains(raw_line, "first_failure_rc=0x00001004") &&
+              Contains(raw_line, "first_failure_op=5") &&
+              Contains(raw_line, "last_failure_rc=0x00001007") &&
+              Contains(raw_line, "final_flush_rc=0x00001007"),
+          "status formatter includes raw failure and flush fields");
+
+    /* Stopped line as the very first record failure (records == 0). */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink stop_first_fake;
+    stop_first_fake.write_fail_after = 0;
+    SssvSnapSink stop_first_sink = MakeSink(&stop_first_fake);
+    int stop_first_rc = 0;
+    RunStopped(&cfg, "b", "r", "/p", &stop_first_fake, &stop_first_rc);
+    Check(stop_first_rc == -3 && stop_first_fake.closes == 1 &&
+              sssv_snap_status_read(&status) == 1 &&
+              status.records == 0u &&
+              status.first_record_state == SSSV_SNAP_FIRST_RECORD_FAILED &&
+              status.failed_operation == SSSV_SNAP_OPERATION_FINAL_RECORD,
+          "status identifies stopped-line failure before any record");
+
+    /* Byte cap smaller than the first line: core 0, limit hit, no records
+       and no false record failure. */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink byte_fake;
+    SssvSnapConfig byte_cfg = FastConfig();
+    byte_cfg.max_bytes = 60;
+    int byte_rc = 0;
+    RunStopped(&byte_cfg, "b", "r", "/p", &byte_fake, &byte_rc);
+    Check(byte_rc == 0 && byte_fake.closes == 1 &&
+              sssv_snap_status_read(&status) == 1 &&
+              status.observer_done == 1u && status.core_rc == 0 &&
+              status.limit_hit == 1u && status.records == 0u &&
+              status.first_record_state == SSSV_SNAP_FIRST_RECORD_PENDING &&
+              status.first_failure_rc == 0u,
+          "status reports byte cap before first record without false failure");
 
     /* Final stopped-line failure keeps final-record operation and count. */
     sssv_snap_reset();

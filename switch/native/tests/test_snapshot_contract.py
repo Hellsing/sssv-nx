@@ -118,7 +118,7 @@ class SnapshotContractTest(unittest.TestCase):
             guards = diagnostic_guard_map(text)
             for index, line in enumerate(text.splitlines()):
                 if any(token in line for token in (
-                        "native_snapshot.h", "sssv_snap_",
+                        "native_snapshot.h", "sssv_snap_", "sssv_native_snapshot_",
                         "sssv_native_diag_guest_state",
                         "sssv_native_diag_lus_stage")):
                     self.assertTrue(guards[index],
@@ -154,6 +154,7 @@ class SnapshotContractTest(unittest.TestCase):
             for token in ("stdout", "stderr", "nxlink", "NetLogWrite",
                           "StartNetLog", "socketInitialize"):
                 self.assertNotIn(token, text, name)
+            self.assertNotIn("std::mutex", text, name)
             self.assertNotRegex(text, r"(?<![A-Za-z0-9_])malloc\s*\(")
             self.assertNotRegex(text, r"(?<![A-Za-z0-9_])calloc\s*\(")
             self.assertNotRegex(text, r"(?<![A-Za-z0-9_])realloc\s*\(")

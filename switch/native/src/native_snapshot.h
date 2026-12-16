@@ -233,7 +233,8 @@ typedef enum SssvSnapStatusFirstRecord {
 typedef enum SssvSnapStatusJoin {
     SSSV_SNAP_JOIN_NONE = 0,
     SSSV_SNAP_JOIN_COMPLETED = 1,
-    SSSV_SNAP_JOIN_TIMEOUT = 2
+    SSSV_SNAP_JOIN_TIMEOUT = 2,
+    SSSV_SNAP_JOIN_ERROR = 3
 } SssvSnapStatusJoin;
 
 typedef struct SssvSnapStatus {
@@ -261,7 +262,8 @@ typedef struct SssvSnapStatus {
 } SssvSnapStatus;
 
 /* Status writers.  Called only before the observer starts, by the observer
-   thread itself, or after a confirmed join (join_state). */
+   thread itself, or (for note_join, a separate lock-free atomic) by the main
+   thread after a wait result: completed, timed out, or wait error. */
 void sssv_snap_status_reset(void);
 void sssv_snap_status_note_startup(uint32_t state, int rc);
 void sssv_snap_status_note_entered(void);

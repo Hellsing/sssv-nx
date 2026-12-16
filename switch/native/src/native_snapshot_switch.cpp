@@ -26,9 +26,13 @@ int g_started = 0;
 uint32_t g_sink_close_calls = 0;
 
 void PublishStoreFailure(uint32_t last_rc, uint32_t last_op) {
-    sssv_snap_status_note_store_failure(
-        g_store.first_failure_rc, static_cast<uint32_t>(g_store.first_failure_op),
-        last_rc, last_op);
+    uint32_t first_rc = g_store.first_failure_rc;
+    uint32_t first_op = static_cast<uint32_t>(g_store.first_failure_op);
+    if (first_rc == 0u && last_rc != 0u) {
+        first_rc = last_rc;
+        first_op = last_op;
+    }
+    sssv_snap_status_note_store_failure(first_rc, first_op, last_rc, last_op);
 }
 
 int SnapshotOpen(void* user, const char* path, const char* header, size_t header_len) {
@@ -181,6 +185,7 @@ extern "C" int sssv_native_snapshot_stop(void) {
         sssv_snap_status_note_join(SSSV_SNAP_JOIN_COMPLETED);
         return 0;
     }
-    sssv_snap_status_note_join(SSSV_SNAP_JOIN_TIMEOUT);
+    sssv_snap_status_note_join(rc == 0xEA01u ? SSSV_SNAP_JOIN_TIMEOUT
+                                             : SSSV_SNAP_JOIN_ERROR);
     return -1;
 }

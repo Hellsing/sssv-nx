@@ -615,6 +615,35 @@ class ObserverTest(unittest.TestCase):
         self.assertNotEqual(stage["outcome"], "captured")
         self.assertFalse(stage["sceneVerified"])
 
+    def test_trademark_capture_survives_frame_window_advance_within_scene(self):
+        base = live_text(scene(1, src=1, state=0), presented(13))
+        self.set_text(base)
+        def advance(_label):
+            for frame in range(14, 100):
+                self.append_fresh(presented(frame))
+        client = FakeClient(outcome="write", on_capture=advance)
+        observer = self.make_observer()
+        observer(client, base, 4600.0, True)
+        self.assertEqual(len(client.calls), 1)
+        stage = self.read_record()["stages"]["trademark"]
+        self.assertEqual(stage["outcome"], "captured")
+        self.assertTrue(stage["sceneVerified"])
+        self.assertTrue(stage["capture"]["sceneVerified"])
+
+    def test_trademark_scene_transition_during_capture_invalidates(self):
+        base = live_text(scene(1, src=1, state=0), presented(13))
+        self.set_text(base)
+        def transition(_label):
+            self.append_fresh(scene(261, src=1, state=0, overlay_state=4,
+                                    timer=260))
+        client = FakeClient(outcome="write", on_capture=transition)
+        observer = self.make_observer()
+        observer(client, base, 4600.0, True)
+        stage = self.read_record()["stages"]["trademark"]
+        self.assertEqual(stage["outcome"], "transitioned-during-capture")
+        self.assertTrue(stage["transitionedDuringCapture"])
+        self.assertFalse(stage["sceneVerified"])
+
     def test_capture_errors_do_not_retry_and_timeout_is_restored(self):
         for outcome in ("error", "guard", "oserror"):
             with self.subTest(outcome=outcome):

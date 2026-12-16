@@ -1147,6 +1147,51 @@ int main() {
             Check(!r.ok && std::strstr(r.diag.message, "not 0 or 1") != nullptr,
                   "an invalid flip value is rejected");
         }
+        {
+            /* State-5 first logo pop-in frame (overlay1_6384F0.c case 5):
+               width 256, height 128, scale_y 4 => sy = 128/4*1024 = 0x8000.
+               Sprite2D scale is an unsigned 16-bit fixed value; 0x8000 is
+               positive 32.0 and must translate with the RDP delta saturated
+               to s16 32767 (matching the MIT RT64 reference). */
+            InitSprite(16, 16, 16, G_IM_FMT_RGBA, G_IM_SIZ_16b);
+            Gfx packets[4];
+            std::memset(packets, 0, sizeof(packets));
+            (void)sssvnx_test_sprite_commands(packets, &g_descriptor,
+                                              21845, 32768, 0, 0, 0, 0);
+            List list;
+            list.GfxPackets(packets, 3);
+            AppendEnd(&list);
+            const Result r = Translate(list, Microcode::SPRITE2D);
+            Check(r.ok, "unsigned SCALEFLIP scale 0x8000 (32.0) is accepted");
+            if (r.ok) {
+                const std::vector<Piece> pieces =
+                    ParsePieces(PacketsOf(r.translated));
+                Check(pieces.size() == 1,
+                      "scale 0x8000 produces one visible sprite band");
+                if (pieces.size() == 1) {
+                    Check(pieces[0].r.dsdx == 21845 &&
+                              pieces[0].r.dtdy == 32767,
+                          "scale 0x8000 saturates the TEXRECT delta to s16");
+                }
+            } else {
+                PrintDiag(r, "scale-0x8000");
+            }
+        }
+        {
+            /* Exact state-5 first-frame logo values from
+               overlay1_6384F0.c: scale_x 8+4=12, scale_y 2+2=4 with a
+               256x128 subimage. Both SCALEFLIP values are 21845/32768. */
+            InitSprite(256, 128, 256, G_IM_FMT_RGBA, G_IM_SIZ_16b);
+            Gfx packets[4];
+            std::memset(packets, 0, sizeof(packets));
+            (void)sssvnx_test_sprite_commands(packets, &g_descriptor,
+                                              21845, 32768, 0, 0, 616, 372);
+            List list;
+            list.GfxPackets(packets, 3);
+            AppendEnd(&list);
+            const Result r = Translate(list, Microcode::SPRITE2D);
+            Check(r.ok, "state-5 first logo sprite translates");
+        }
     }
 
     /* --- 13. exact expansion fields for a small sprite -------------------- */

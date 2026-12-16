@@ -87,6 +87,11 @@ unsigned int sssvnx_test_emit_lookat(SssvnxLookAtPacket* out, void* storage,
         return 0;
     }
     ctx->usedHilites = index;
+#if defined(SSSVNX_TEST_LEGACY_PRODUCER) && SSSVNX_TEST_LEGACY_PRODUCER
+    /* Controlled RED control: compile the corrected path as the historical
+       masked producer so the regression can be shown to fail. */
+    legacy_masked = 1;
+#endif
     p = packets;
     if (!legacy_masked) {
         /* Exact staged ssvv/hilites.c statements. */

@@ -6,11 +6,17 @@
  *   -> real gfx_token.c registry (sssvnx_gfx_token_from_ptr / resolve)
  *   -> production gfx_translate.cpp (ResolveToken + F3DGfx emission)
  * and checks the full-width host pointer survives, LOOKATX/Y resolve to
- * .l[0]/.l[1], the 16-byte Light source stays valid and unchanged, two
- * contexts stay distinguishable, and legitimate low-address/token behavior is
- * preserved. A controlled legacy masked-pointer producer proves the same
- * contract detects the historical defect (without dereferencing it).
+ * .l[0]/.l[1] (including a nonzero usedHilites index), the 16-byte Light
+ * source stays valid and unchanged, two contexts stay distinguishable, and
+ * legitimate low-address/token behavior is preserved. A controlled legacy
+ * masked-pointer producer proves the same contract detects the historical
+ * defect (without dereferencing the truncated result).
  */
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include "lookat_pointer_producer.h"
 
@@ -19,8 +25,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <vector>
 
 extern "C" {
 void sssvnx_gfx_token_init(void);
@@ -54,6 +60,57 @@ constexpr uint32_t kLookAtXWord = (kGbiMovememOpcode << 24) |
 constexpr uint32_t kLookAtYWord = (kGbiMovememOpcode << 24) |
                                   (kLookAtYIndex << 16) | kLength;
 
+/* Deterministic real host storage above 4 GiB. VirtualAlloc uses a high
+   address hint on the Windows/MSVC host; the low16 = 0x2340 placement keeps
+   the historical mask's low value nonzero and away from 0x1FFFFFF0 (+16 =
+   0x20000000 dynamic-token boundary) so the legacy control is well-defined. */
+struct HostBlock {
+    static constexpr size_t kSize = 0x40000;
+    static constexpr size_t kContextOffset = 0x12340;
+    unsigned char* base = nullptr;
+
+    bool Allocate(uintptr_t hint) {
+#ifdef _WIN32
+        for (int attempt = 0; attempt < 32 && base == nullptr; ++attempt) {
+            uintptr_t candidate =
+                hint + static_cast<uintptr_t>(attempt) * 0x100000ULL;
+            void* p = VirtualAlloc(reinterpret_cast<void*>(candidate), kSize,
+                                   MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (p == nullptr) {
+                continue;
+            }
+            if (reinterpret_cast<uintptr_t>(p) > 0xFFFFFFFFULL) {
+                base = static_cast<unsigned char*>(p);
+            } else {
+                VirtualFree(p, 0, MEM_RELEASE);
+            }
+        }
+#else
+        void* p = std::aligned_alloc(16, kSize);
+        if (p != nullptr && reinterpret_cast<uintptr_t>(p) > 0xFFFFFFFFULL) {
+            base = static_cast<unsigned char*>(p);
+        } else if (p != nullptr) {
+            std::free(p);
+        }
+#endif
+        return base != nullptr;
+    }
+
+    unsigned char* context() const { return base + kContextOffset; }
+
+    ~HostBlock() {
+#ifdef _WIN32
+        if (base != nullptr) {
+            VirtualFree(base, 0, MEM_RELEASE);
+        }
+#else
+        if (base != nullptr) {
+            std::free(base);
+        }
+#endif
+    }
+};
+
 /* Real token registry resolver and production acceptance table. */
 void* ResolveReal(void* /*user*/, uint32_t token) {
     return sssvnx_gfx_resolve(token);
@@ -78,7 +135,7 @@ alignas(16) uint64_t g_arena[4096];
 
 Translation TranslatePackets(const SssvnxLookAtPacket* packets,
                              unsigned int count) {
-    uint32_t source[16];
+    uint32_t source[16] = {};
     if (count == 0 || count > 6) {
         return Translation{};
     }
@@ -88,7 +145,8 @@ Translation TranslatePackets(const SssvnxLookAtPacket* packets,
     }
     source[2 * count] = 0xB8000000u; /* G_ENDDL */
     source[2 * count + 1] = 0;
-    const size_t bytes = static_cast<size_t>(2 * count + 1) * 8;
+    const size_t bytes =
+        (static_cast<size_t>(count) + 1) * sizeof(uint64_t);
 
     TokenResolver resolver{};
     resolver.user = nullptr;
@@ -119,14 +177,15 @@ bool ContractHolds(const SssvnxLookAtPacket* packets, unsigned int count,
     if (packets[0].w0 != kLookAtXWord || packets[1].w0 != kLookAtYWord) {
         return false;
     }
-    if (reinterpret_cast<uintptr_t>(light0) <= 0xFFFFFFFFULL ||
-        reinterpret_cast<uintptr_t>(light1) <= 0xFFFFFFFFULL) {
-        return false;
-    }
     if (sssvnx_gfx_resolve(packets[0].w1) != light0 ||
         sssvnx_gfx_resolve(packets[1].w1) != light1) {
         return false;
     }
+    unsigned char before0[16];
+    unsigned char before1[16];
+    sssvnx_test_lookat_bytes(storage, index, 0, before0);
+    sssvnx_test_lookat_bytes(storage, index, 1, before1);
+
     const Translation translated = TranslatePackets(packets, count);
     if (!translated.ok || translated.list.word_count != 6) {
         return false;
@@ -137,16 +196,12 @@ bool ContractHolds(const SssvnxLookAtPacket* packets, unsigned int count,
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(light1))) {
         return false;
     }
-    unsigned char from_light0[16];
-    unsigned char from_light1[16];
-    std::memcpy(from_light0, light0, sizeof(from_light0));
-    std::memcpy(from_light1, light1, sizeof(from_light1));
-    unsigned char expected0[16];
-    unsigned char expected1[16];
-    sssvnx_test_lookat_bytes(storage, index, 0, expected0);
-    sssvnx_test_lookat_bytes(storage, index, 1, expected1);
-    return std::memcmp(from_light0, expected0, 12) == 0 &&
-           std::memcmp(from_light1, expected1, 12) == 0;
+    unsigned char after0[16];
+    unsigned char after1[16];
+    std::memcpy(after0, sssvnx_gfx_resolve(packets[0].w1), sizeof(after0));
+    std::memcpy(after1, sssvnx_gfx_resolve(packets[1].w1), sizeof(after1));
+    return std::memcmp(before0, after0, sizeof(before0)) == 0 &&
+           std::memcmp(before1, after1, sizeof(before1)) == 0;
 }
 
 }  // namespace
@@ -154,13 +209,25 @@ bool ContractHolds(const SssvnxLookAtPacket* packets, unsigned int count,
 int main() {
     Check(sssvnx_test_lookat_light_size() == 16,
           "staged Light element is 16 bytes (consumer copies 12 bytes)");
+    Check(sssvnx_test_lookat_context_size() <=
+              HostBlock::kSize - HostBlock::kContextOffset,
+          "context storage fits inside each host allocation");
 
-    /* Two independent real host allocations, separated by >64 KiB so each
-       gets its own dynamic token range like the game's alternating contexts. */
-    std::vector<unsigned char> storage_a(0x40000);
-    std::vector<unsigned char> storage_b(0x40000);
-    void* ctx_a = storage_a.data();
-    void* ctx_b = storage_b.data();
+    /* Two independent real host allocations above 4 GiB, separated by
+       >64 KiB so each gets its own dynamic token range like the game's
+       alternating FrameContexts. */
+    HostBlock block_a;
+    HostBlock block_b;
+    const bool allocated = block_a.Allocate(0x0000000200000000ULL) &&
+                           block_b.Allocate(0x0000000300000000ULL);
+    Check(allocated, "two deterministic >4 GiB host allocations succeed");
+    if (!allocated) {
+        std::printf("RESULT: %s checks=%d failures=%d\n", "FAIL", g_checks,
+                    g_failures);
+        return 1;
+    }
+    void* ctx_a = block_a.context();
+    void* ctx_b = block_b.context();
     sssvnx_test_lookat_context_init(ctx_a, 0x11u);
     sssvnx_test_lookat_context_init(ctx_b, 0x5Au);
 
@@ -168,12 +235,18 @@ int main() {
     const void* a1 = sssvnx_test_lookat_light(ctx_a, 0, 1);
     const void* b0 = sssvnx_test_lookat_light(ctx_b, 0, 0);
     const void* b1 = sssvnx_test_lookat_light(ctx_b, 0, 1);
+    const void* a3_0 = sssvnx_test_lookat_light(ctx_a, 3, 0);
+    const void* a3_1 = sssvnx_test_lookat_light(ctx_a, 3, 1);
 
-    Check(a0 != nullptr && a1 != nullptr && b0 != nullptr && b1 != nullptr,
+    Check(a0 != nullptr && a1 != nullptr && b0 != nullptr && b1 != nullptr &&
+              a3_0 != nullptr && a3_1 != nullptr,
           "both LookAt contexts expose valid host light addresses");
     Check((static_cast<const unsigned char*>(a1) -
            static_cast<const unsigned char*>(a0)) == 16,
           "LookAt.l[1] is exactly 16 bytes after LookAt.l[0]");
+    Check((static_cast<const unsigned char*>(a3_0) -
+           static_cast<const unsigned char*>(a0)) == 3 * 32,
+          "LookAt stride is 32 bytes for a nonzero usedHilites index");
     Check(reinterpret_cast<uintptr_t>(a0) % 8 == 0 &&
               reinterpret_cast<uintptr_t>(b0) % 8 == 0,
           "LookAt Light elements are at least 8-byte aligned");
@@ -182,6 +255,12 @@ int main() {
           "real host LookAt pointers are full-width (>4 GiB)");
     Check(a0 != b0 && a1 != b1,
           "the two independent contexts have distinct light addresses");
+    {
+        const uintptr_t masked_x =
+            reinterpret_cast<uintptr_t>(a0) & 0x1FFFFFFFULL;
+        Check(masked_x != 0 && masked_x + 16 != 0x20000000ULL,
+              "host placement gives a well-defined legacy masked operand");
+    }
 
     sssvnx_gfx_token_init();
 
@@ -199,9 +278,8 @@ int main() {
           "LOOKATX w1 is a project dynamic token, not a truncated pointer");
     Check(token_a1 == token_a0 + 16u,
           "LOOKATY token carries the +16 byte interior Light offset");
-    Check(sssvnx_test_tokenize_ptr(a0) == token_a0 &&
-              sssvnx_test_tokenize_ptr(a0) == token_a0,
-          "re-tokenizing an existing host pointer returns the same token");
+    Check(sssvnx_test_tokenize_ptr(a0) == token_a0,
+          "re-tokenizing the existing l[0] host pointer returns the same token");
     Check(sssvnx_test_tokenize_ptr(a1) == token_a1,
           "LOOKATY pointer maps to the same interior token on re-tokenize");
     Check(sssvnx_gfx_resolve(token_a0) == a0 &&
@@ -235,15 +313,43 @@ int main() {
                   static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a1)),
               "translated LOOKATY operand is the full-width l[1] host pointer");
     }
-    std::memcpy(after_a0, sssvnx_gfx_resolve(token_a0), sizeof(after_a0));
-    std::memcpy(after_a1, sssvnx_gfx_resolve(token_a1), sizeof(after_a1));
-    sssvnx_test_lookat_bytes(ctx_a, 0, 0, before_a0);
-    sssvnx_test_lookat_bytes(ctx_a, 0, 1, before_a1);
-    Check(std::memcmp(before_a0, after_a0, 12) == 0 &&
-              std::memcmp(before_a1, after_a1, 12) == 0,
-          "resolved source memory stays valid and its first 12 bytes unchanged");
+    void* resolved_a0 = sssvnx_gfx_resolve(token_a0);
+    void* resolved_a1 = sssvnx_gfx_resolve(token_a1);
+    bool unchanged = false;
+    if (resolved_a0 == a0 && resolved_a1 == a1) {
+        std::memcpy(after_a0, resolved_a0, sizeof(after_a0));
+        std::memcpy(after_a1, resolved_a1, sizeof(after_a1));
+        unchanged =
+            std::memcmp(before_a0, after_a0, sizeof(before_a0)) == 0 &&
+            std::memcmp(before_a1, after_a1, sizeof(before_a1)) == 0;
+    }
+    Check(resolved_a0 != nullptr && resolved_a1 != nullptr,
+          "resolved LookAt source pointers remain accessible");
+    Check(unchanged,
+          "resolved source memory stays valid with all 16 bytes unchanged");
     Check(ContractHolds(a_packets, a_count, ctx_a, 0),
           "corrected LookAt path satisfies the producer-to-consumer contract");
+
+    /* Nonzero usedHilites index: exercises LookAt stride and l[1] offset. */
+    SssvnxLookAtPacket a3_packets[2] = {};
+    const unsigned int a3_count =
+        sssvnx_test_emit_lookat(a3_packets, ctx_a, 3, 0);
+    Check(a3_count == 2 && a3_packets[0].w0 == kLookAtXWord &&
+              a3_packets[1].w0 == kLookAtYWord,
+          "nonzero index emits the same LOOKATX/Y encoding");
+    Check(sssvnx_gfx_resolve(a3_packets[0].w1) == a3_0 &&
+              sssvnx_gfx_resolve(a3_packets[1].w1) == a3_1 &&
+              a3_packets[1].w1 == a3_packets[0].w1 + 16u,
+          "nonzero index resolves to lookAts[3].l[0]/l[1] with +16 token");
+    const Translation ta3 = TranslatePackets(a3_packets, a3_count);
+    Check(ta3.ok && ta3.list.word_count == 6 &&
+              ta3.list.words[1] ==
+                  static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a3_0)) &&
+              ta3.list.words[3] ==
+                  static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a3_1)),
+          "nonzero index translates to its own full-width Light pointers");
+    Check(ContractHolds(a3_packets, a3_count, ctx_a, 3),
+          "nonzero index satisfies the producer-to-consumer contract");
 
     /* Second independent context: distinguishable tokens and operands. */
     SssvnxLookAtPacket b_packets[2] = {};
@@ -267,7 +373,7 @@ int main() {
           "second context satisfies the producer-to-consumer contract");
     Check(sssvnx_gfx_resolve(a_packets[0].w1) == a0 &&
               sssvnx_gfx_resolve(a_packets[1].w1) == a1,
-          "registering the second context leaves the first context intact");
+          "registering other contexts leaves the first context intact");
 
     /* Existing project tokens are not retokenized; legitimate low host
        pointers remain accepted (representation-only round trip, no deref). */
@@ -287,6 +393,18 @@ int main() {
               "a legitimate low host pointer is interned, not rejected");
         Check(sssvnx_gfx_resolve(low_token) == low,
               "a legitimate low token round-trips to its exact value");
+        SssvnxLookAtPacket low_packets[2] = {
+            {kLookAtXWord, low_token},
+            {kLookAtYWord, low_token + 16u},
+        };
+        const Translation low_translated = TranslatePackets(low_packets, 2);
+        Check(low_translated.ok && low_translated.list.word_count == 6 &&
+                  low_translated.list.words[1] ==
+                      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(low)) &&
+                  low_translated.list.words[3] ==
+                      static_cast<uint64_t>(
+                          reinterpret_cast<uintptr_t>(low) + 16u),
+              "legitimate low-address tokens translate to exact low pointers");
     }
     Check(sssvnx_gfx_token_from_ptr_exact(a0) == token_a0,
           "exact interning reuses the existing dynamic range");
@@ -299,20 +417,30 @@ int main() {
     Check(legacy_count == 2 && legacy[0].w0 == kLookAtXWord &&
               legacy[1].w0 == kLookAtYWord,
           "legacy masked producer keeps the command encoding");
-    Check(sssvnx_gfx_resolve(legacy[0].w1) != a0 &&
-              sssvnx_gfx_resolve(legacy[1].w1) != a1,
+    void* legacy_x = sssvnx_gfx_resolve(legacy[0].w1);
+    void* legacy_y = sssvnx_gfx_resolve(legacy[1].w1);
+    Check(legacy_x != nullptr && legacy_y != nullptr &&
+              legacy_x != a0 && legacy_y != a1,
           "regression detects historical mask: operands are not live Lights");
-    Check(reinterpret_cast<uintptr_t>(sssvnx_gfx_resolve(legacy[0].w1)) <=
-                  0x1FFFFFFFULL &&
-              reinterpret_cast<uintptr_t>(sssvnx_gfx_resolve(legacy[1].w1)) <=
-                  0x1FFFFFFFULL,
+    const uintptr_t legacy_x_value = reinterpret_cast<uintptr_t>(legacy_x);
+    const uintptr_t legacy_y_value = reinterpret_cast<uintptr_t>(legacy_y);
+    Check(legacy_x_value <= 0x1FFFFFFFULL &&
+              legacy_y_value <= 0x1FFFFFFFULL &&
+              legacy_y_value == legacy_x_value + 16u,
           "historical 0x1FFFFFFF mask truncates host pointers to low addresses");
     const Translation tl = TranslatePackets(legacy, legacy_count);
     Check(tl.ok && tl.list.word_count == 6 &&
+              tl.list.words[0] == static_cast<uint64_t>(kLookAtXWord) &&
+              tl.list.words[2] == static_cast<uint64_t>(kLookAtYWord) &&
+              tl.list.words[1] == static_cast<uint64_t>(legacy_x_value) &&
+              tl.list.words[3] == static_cast<uint64_t>(legacy_y_value) &&
               tl.list.words[1] !=
                   static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a0)) &&
-              tl.list.words[1] <= 0x1FFFFFFFULL,
-          "translator exposes the legacy truncated operand, proving detection");
+              tl.list.words[3] !=
+                  static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a1)) &&
+              tl.list.words[1] <= 0x1FFFFFFFULL &&
+              tl.list.words[3] <= 0x1FFFFFFFULL,
+          "translator exposes legacy truncated LOOKATX/Y operands, proving detection");
     Check(!ContractHolds(legacy, legacy_count, ctx_a, 0),
           "the LookAt contract fails for the historical masked producer");
 

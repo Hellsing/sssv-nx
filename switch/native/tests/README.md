@@ -207,7 +207,8 @@ host MSVC layout of `Gpopmtx`'s mixed bitfields differs from the target ABI, so
 the fixture compacts each macro slot's `w0/w1`; `abi_game_contract.c` asserts the
 target layout (`sizeof(Gfx) == 8`, `sizeof(uSprite) == 32`, field offsets).
 
-Expected results (session 27 current; earlier baselines below):
+Expected results (19 original suites plus Session 30's focused LookAt suite;
+earlier baselines below):
 
 ```
 RESULT: PASS checks=173 failures=0     # gfx_translate_test (session 27: 68 -> 173)
@@ -229,7 +230,7 @@ RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=80  failures=0     # text_compat_test (session 26 registry refresh)
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
-RESULT: PASS checks=35  failures=0     # lookat_pointer_path_test (session 30)
+RESULT: PASS checks=45  failures=0     # lookat_pointer_path_test (session 30)
 RESULT: PASS checks=295 failures=0     # mtx_layout_host_test canary and ASan (session 27)
 RESULT: PASS mode=canary checks=71 failures=0  # pos_layout_host_test (session 26)
 RESULT: PASS mode=asan   checks=71 failures=0  # pos_layout_host_test (session 26)
@@ -245,9 +246,12 @@ Python: `test_lus_stage.py` + `test_uam_isolation.py` -> Ran 15 tests ... OK
 `python -m unittest discover -s switch\native\tests -p "test_*.py"`:
 **129 tests OK** (session 29 adds 4 `test_kseg_pointer_staging.py` tests on
 top of session 28's 124). HIL offline:
-**91 tests OK**; `switch_hil.py self-check`: **31/31**. Nineteen native host
-suites total **1,664 checks, 0 failures** (session 26 was 1,559; session 27
-replaced `gfx_translate_test`'s 68 with 173 checks).
+**91 tests OK**; `switch_hil.py self-check`: **31/31**. Nineteen existing
+native host suites total **1,664 checks, 0 failures** (session 26 was 1,559;
+session 27 replaced `gfx_translate_test`'s 68 with 173 checks). Session 30
+adds the focused 20th suite `lookat_pointer_path_test` **45/0** (and a
+`--legacy-producer` RED control `RESULT: FAIL checks=45 failures=15`);
+including it, 20 suites total **1,709 checks, 0 failures**.
 
 Session 18 added the staged libultraship shader-trace checks; session 19
 splits the contract into the mandatory `lus-native-uam-isolation.patch`
@@ -770,23 +774,35 @@ discovery: **129 tests OK**; HIL offline **91 tests OK**.
 python switch\native\tests\build_lookat_pointer_host_test.py
 ```
 
-`build_lookat_pointer_host_test.py` stages a fresh pinned tree and compiles
-`switch/native/tests/lookat_pointer_producer.c` as C against the staged 2.0I
-GBI headers with the production `sssvnx_gbi_compat.h` force-included, then
-links the real `gfx_token.c` registry, `run_state.c` and production
-`gfx_translate.cpp` with `lookat_pointer_path_test.cpp`. Expected:
-`RESULT: PASS checks=35 failures=0` (plus two expected
-`SSSV_NATIVE_WARN token_low_pointer` lines from the synthetic low-address
-round-trip and the controlled legacy masked-pointer control). It proves:
-full-width native `&lookAts[i].l[0]`/`.l[1]` pointers survive the real
-`gSPLookAtX/Y` -> `SSSVNX_GFX_ADDR` -> `sssvnx_gfx_token_from_ptr` ->
-`ResolveToken` -> `F3DGfx` path; opcode/index/length (`0x03`, `0x84`/`0x82`,
-`0x10`) are preserved; the translated operand is the full 64-bit Light
-address; 16-byte `Light` source memory stays valid/unchanged for the 12-byte
-consumer copy; two independent contexts stay distinguishable; existing
-dynamic/KSEG tokens are not retokenized; legitimate low host pointers still
-round-trip; and the historical `(s32)&... & 0x1FFFFFFF` producer is detected
-as a truncated low address (never dereferenced). The 19 existing host suites
-were re-run at **1,664/0**; Python discovery **129 tests OK**; HIL offline
-**91 tests OK**; self-check **31/31**. Evidence:
+`build_lookat_pointer_host_test.py` validates both pinned checkouts
+(`mkst/sssv` and `libultraship-nx` HEAD plus clean tracked state), stages a
+fresh pinned tree, asserts the exact corrected staged `hilites.c` statements
+(and no `0x1FFFFFFF`), and compiles `switch/native/tests/lookat_pointer_producer.c`
+as C against the staged 2.0I GBI headers with the production
+`sssvnx_gbi_compat.h` force-included, then links the real `gfx_token.c`
+registry, `run_state.c` and production `gfx_translate.cpp` with
+`lookat_pointer_path_test.cpp`. Expected:
+`RESULT: PASS checks=45 failures=0` (with expected
+`SSSV_NATIVE_WARN token_low_pointer` line(s) from the synthetic low-address
+round-trip and the controlled legacy masked-pointer control; the host
+contexts are deterministic >4 GiB allocations with low16 `0x2340` so the
+legacy mask is well-defined). It proves: full-width native
+`&lookAts[i].l[0]`/`.l[1]` pointers survive the real `gSPLookAtX/Y` ->
+`SSSVNX_GFX_ADDR` -> `sssvnx_gfx_token_from_ptr` -> `ResolveToken` ->
+`F3DGfx` path; opcode/index/length (`0x03`, `0x84`/`0x82`, `0x10`) are
+preserved; the translated operand is the full 64-bit Light address
+(index 0 and nonzero index 3); 16-byte `Light` source memory is read back
+unchanged after translation (for the pinned 12-byte F3DGfx consumer copy; the
+Fast3D consumer itself is not linked into this host proof); two independent
+contexts stay distinguishable; existing dynamic/KSEG tokens are not
+retokenized; legitimate low host pointers still round-trip and translate
+without dereference; and the historical `(s32)&... & 0x1FFFFFFF` producer is
+detected as a truncated low address (never dereferenced). A controlled RED
+run is reproducible with
+`python switch\native\tests\build_lookat_pointer_host_test.py --legacy-producer`
+(compiles the corrected fixture path as the old masked producer):
+`RESULT: FAIL checks=45 failures=15`, exit 1, recorded at
+`out/native/evidence/session30/lookat-pointer-host-test-red.txt`. The 19
+existing host suites were re-run at **1,664/0**; Python discovery **129 tests
+OK**; HIL offline **91 tests OK**; self-check **31/31**. Evidence:
 `out/native/evidence/session30/`.

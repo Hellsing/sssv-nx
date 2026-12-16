@@ -282,6 +282,34 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                         "src.us/sssv/collist2.c",
                         "src.us/sssv/collision.c"):
                 self.assertNotIn(rel, prod_overlay)
+            # The production base code list records the guarded collision.c
+            # exactly once (no duplicate from diagnostic or legacy additions).
+            self.assertEqual(
+                prod_manifest["code_files"].count("src.us/sssv/collision.c"),
+                1)
+
+            # Default staging (no overlay2/diagnostic flags) must still carry
+            # the unconditional deleted-entity guard and the manifest entry.
+            default_stage = root / "default"
+            proc = run_stage([], default_stage)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            default_collision = (default_stage / "src.us" / "sssv" /
+                                 "collision.c")
+            self.assertTrue(
+                default_collision.is_file(),
+                "default staging must include the guarded collision.c")
+            default_text = default_collision.read_text(
+                encoding="utf-8", errors="replace")
+            self.assertIn(
+                "SSSV-NX N08 deleted-entity collision-cell guard", default_text)
+            self.assertIn(
+                "if (arg0->collisionGridCells[0] == 0x7FFF) {", default_text)
+            self.assertNotIn("sssv_native_diag_guest_checkpoint", default_text)
+            default_manifest = json.loads(
+                (default_stage / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                default_manifest["code_files"].count(
+                    "src.us/sssv/collision.c"), 1)
 
 
 if __name__ == "__main__":

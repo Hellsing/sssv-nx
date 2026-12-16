@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Build and run the deleted-entity collision-grid sentinel regression.
 
-This is a production-path host test for the Overlay-2 frame-562 root cause:
-after INTRO script 33 executes opcode 0x13 and deletes its own DOG entity,
-the caller continues to the movement/collision path. The US 1.0 source omits
-the EU 1.1 0x7FFF guard in check_collision_against_animals_6C8C7C, so the
-deleted entity's collisionGridCells[0] sentinel is used as an index into the
-40-entry gCollisionGridHeads array.
+This is a focused production-path host regression for the Overlay-2 frame-562
+root cause: after INTRO script 33 executes opcode 0x13 and deletes its own DOG
+entity, the post-script movement/collision consumer reaches
+check_collision_against_animals_6C8C7C with the deleted entity. The US 1.0
+source omits the EU 1.1 0x7FFF guard in that function, so the deleted entity's
+collisionGridCells[0] sentinel is used as an index into the 40-entry
+gCollisionGridHeads array.
 
 The harness stages a fresh pinned source tree, decodes the actual locally
 extracted INTRO command and animal sections through the production
@@ -17,6 +18,13 @@ WSL GCC AddressSanitizer + UndefinedBehaviorSanitizer. Only unrelated external
 game dependencies that are not reached on this path are left unresolved or
 provided as small test containers; see deleted_collision_guard_host_test.c.
 
+Scope: the test proves the guarded collision-lookup contract after the real
+interpreter/delete path; the uninstrumented post-return caller chain
+(resolve_movement_and_collision / func_8030E208_71F8B8) is established by the
+source audit, not compiled here. The script starts from the Session-34 mid-script
+state (base 33, count 9) and the decoded animal section supplies fixture fields
+rather than the full spawn/command setup.
+
 The extracted INTRO section bytes are read from local Session-25 evidence at
 out/native/evidence/session25/payloads/ and copied into the untracked test
 build directory; no ROM-derived bytes are embedded in tracked source.
@@ -26,9 +34,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -113,7 +123,14 @@ def main(argv=None) -> int:
     if (not root.is_relative_to(tests_root)) or root == tests_root:
         raise SystemExit("root must be a strict child of out/native/tests/")
     if root.exists():
-        shutil.rmtree(root)
+        for attempt in range(5):
+            try:
+                shutil.rmtree(root)
+                break
+            except OSError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.2)
     root.mkdir(parents=True)
     stage = root / "stage"
     proc = subprocess.run(
@@ -125,6 +142,21 @@ def main(argv=None) -> int:
     if proc.returncode != 0:
         print(proc.stdout)
         return proc.returncode
+
+    def staged_or_pinned(rel: str) -> Path:
+        staged = stage / "src.us" / rel
+        if staged.is_file():
+            text = staged.read_text(encoding="utf-8", errors="replace")
+            if "sssv_native_diag_guest_checkpoint" in text:
+                raise SystemExit(
+                    "diagnostic staging leaked into the host regression: " +
+                    rel)
+            return staged
+        return sssv / "src.us" / rel
+
+    overlay725_src = staged_or_pinned("overlay2_725D10.c")
+    overlay6d_src = staged_or_pinned("overlay2_6D9330.c")
+    collist2_src = staged_or_pinned("sssv/collist2.c")
 
     staged_collision = stage / "src.us" / "sssv" / "collision.c"
     pinned_collision = sssv / "src.us" / "sssv" / "collision.c"
@@ -159,13 +191,19 @@ def main(argv=None) -> int:
         encoding="utf-8", newline="\n")
 
     build_sh = work / "build.sh"
+    q = shlex.quote
     build_sh.write_text(
         "#!/usr/bin/env bash\n"
         "set -euo pipefail\n"
-        "cd %s\n"
-        "root=%s\n"
-        "pin=%s\n"
-        "stage=%s\n"
+        "root=" + q(wsl_path(REPO)) + "\n"
+        "pin=" + q(wsl_path(sssv)) + "\n"
+        "stage=" + q(wsl_path(stage)) + "\n"
+        "collision=" + q(wsl_path(collision_src)) + "\n"
+        "ov725=" + q(wsl_path(overlay725_src)) + "\n"
+        "ov6d=" + q(wsl_path(overlay6d_src)) + "\n"
+        "collist2=" + q(wsl_path(collist2_src)) + "\n"
+        "work=" + q(wsl_path(work)) + "\n"
+        "cd \"$work\"\n"
         "inc=(-I\"$root/switch/native/compat\"\n"
         "     -I\"$stage/include\"\n"
         "     -I\"$stage/include/2.0I\"\n"
@@ -182,27 +220,39 @@ def main(argv=None) -> int:
         "rm -rf obj && mkdir obj\n"
         "cc() { gcc \"${flags[@]}\" \"${defs[@]}\" \"${inc[@]}\" -c \"$1\" -o \"$2\"; }\n"
         "cc \"$root/switch/native/tests/deleted_collision_guard_host_test.c\" obj/test.o\n"
-        "cc \"$PWD/intro_data.c\" obj/intro_data.o\n"
-        "cc \"%s\" obj/collision.o\n"
-        "cc \"$pin/src.us/overlay2_725D10.c\" obj/overlay2_725D10.o\n"
-        "cc \"$pin/src.us/overlay2_6D9330.c\" obj/overlay2_6D9330.o\n"
-        "cc \"$pin/src.us/sssv/collist2.c\" obj/collist2.o\n"
+        "cc \"$work/intro_data.c\" obj/intro_data.o\n"
+        "cc \"$collision\" obj/collision.o\n"
+        "cc \"$ov725\" obj/overlay2_725D10.o\n"
+        "cc \"$ov6d\" obj/overlay2_6D9330.o\n"
+        "cc \"$collist2\" obj/collist2.o\n"
         "cc \"$root/switch/native/src/level_compat.c\" obj/level_compat.o\n"
         "gcc \"${flags[@]}\" -no-pie -Wl,--gc-sections \\\n"
         "    -Wl,--unresolved-symbols=ignore-all obj/*.o -o test.exe\n"
         "ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \\\n"
-        "    ./test.exe\n"
-        % (wsl_path(work), wsl_path(REPO), wsl_path(sssv), wsl_path(stage),
-           wsl_path(collision_src)),
+        "    ./test.exe\n",
         encoding="utf-8", newline="\n")
 
-    proc = subprocess.run(["wsl", "-e", "bash", wsl_path(build_sh)],
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8", errors="replace",
-                          timeout=300)
-    print(proc.stdout.rstrip())
-    red_signature = ("index 32767 out of bounds" in proc.stdout or
-                     "AddressSanitizer" in proc.stdout)
+    try:
+        proc = subprocess.run(["wsl", "-e", "bash", wsl_path(build_sh)],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding="utf-8", errors="replace",
+                              timeout=300)
+        output = proc.stdout
+    except subprocess.TimeoutExpired as exc:
+        raw = exc.stdout or ""
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
+        print(raw.rstrip())
+        print("HOST_TEST_TIMEOUT: exceeded 300 s")
+        return 1
+    print(output.rstrip())
+    ubsan_signature = (
+        "collision.c:862" in output and
+        "index 32767 out of bounds for type 'CollisionNode [40]'" in output)
+    asan_signature = (
+        "AddressSanitizer: global-buffer-overflow" in output and
+        "gCollisionGridHeads" in output)
+    red_signature = ubsan_signature or asan_signature
     if args.legacy_pinned:
         if proc.returncode != 0 and red_signature:
             print("NEGATIVE_CONTROL: PASS (pinned US 1.0 source triggers "
@@ -210,7 +260,7 @@ def main(argv=None) -> int:
             return 0
         print("NEGATIVE_CONTROL: FAIL (expected sanitizer failure did not occur)")
         return 1
-    if proc.returncode != 0 or "RESULT: PASS" not in proc.stdout:
+    if proc.returncode != 0 or "RESULT: PASS" not in output:
         return 1
     return 0
 

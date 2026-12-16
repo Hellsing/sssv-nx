@@ -1,21 +1,23 @@
 /*
  * Host regression: deleted-entity collision-grid sentinel in the INTRO script.
  *
- * Compiles the real staged include/structs.h and full production translation
- * units:
+ * Compiles the real staged include/structs.h and production translation units:
  *   - switch/native/src/level_compat.c (production level command/can decoder),
- *   - pinned overlay2_725D10.c (run_entity_script, execute_entity_command,
- *     evaluate_entity_condition, get/set_game_state),
- *   - pinned overlay2_6D9330.c (func_802C83CC_6D9A7C deletion),
- *   - pinned ssv/collist2.c (register/update/remove collision grid),
- *   - staged (or pinned for the RED control) ssv/collision.c
+ *   - staged or pinned overlay2_725D10.c (run_entity_script,
+ *     execute_entity_command, evaluate_entity_condition, get/set_game_state),
+ *   - staged or pinned overlay2_6D9330.c (func_802C83CC_6D9A7C deletion),
+ *   - staged or pinned ssv/collist2.c (register/update/remove collision grid),
+ *   - staged ssv/collision.c (or pinned for the RED control)
  *     (check_collision_against_animals_6C8C7C).
  *
  * The test decodes the actual locally extracted INTRO command section
  * (425 commands) and the actual INTRO animal section through the production
- * decoder, initializes the first DOG entry, runs the real script interpreter
- * starting at script base 33 / relative count 9 (commands 42, 43, 44), and then
- * exercises the real collision-grid lookup on the deleted animal.
+ * decoder. The animal section supplies fixture field checks; the script is
+ * loaded from the Session-34 mid-script state (base 33 / relative count 9,
+ * global commands 42, 43, 44) rather than replaying spawn setup from count 0.
+ * It runs the real interpreter and deletion, then directly calls the real
+ * collision-grid lookup on the deleted animal. The uninstrumented
+ * post-return caller chain is established by source audit, not compiled here.
  *
  * Unrelated external game symbols not reached by this path are left unresolved
  * for the linker (--unresolved-symbols=ignore-all); the only test-provided
@@ -239,8 +241,10 @@ int main(void) {
     check(rc == 0 && hit == 0,
           "live DOG collision lookup returns no collision");
 
-    /* Prepare the scheduler state exactly as func_80309F38 does before calling
-       run_entity_script: script base 33, relative count 9 -> global 42. */
+    /* Injected mid-script state matching the Session-34 snapshot: script base
+       33, relative count 9 -> global 42, with waypointMode already 0 and the
+       slot holding 100 (global 43 will decrement it). The real loader installs
+       count 0; commands 33-41 are intentionally not replayed here. */
     set_game_state((Animal *)&dog, (s16)0x7FC8, 100);
     slot_before = get_game_state((Animal *)&dog, 0x7FC8);
     check(slot_before == 100, "state slot 0x7FC8 initializes to 100");
@@ -288,9 +292,12 @@ int main(void) {
               dog.collisionGridNodes[1].animal == NULL,
           "deleted DOG collision nodes are cleared");
 
-    /* The first post-script movement/collision consumer calls this real
-       function with the deleted DOG. On US 1.0 code its cell0 is 0x7FFF and
-       the function reads gCollisionGridHeads[0x7FFF] (out of bounds). */
+    /* The source-audited post-script movement/collision consumer
+       (func_802A935C_6BAA0C -> resolve_movement_and_collision ->
+       func_8030E208_71F8B8) calls this real function with the deleted DOG.
+       The host test calls it directly after the real script/deletion step.
+       On US 1.0 code its cell0 is 0x7FFF and the function reads
+       gCollisionGridHeads[0x7FFF] (out of bounds). */
     cell0 = dog.collisionGridCells[0];
     check(cell0 == 0x7FFF,
           "deleted DOG cell0 is the 0x7FFF sentinel before lookup");

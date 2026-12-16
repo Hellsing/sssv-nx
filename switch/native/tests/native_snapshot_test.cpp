@@ -856,6 +856,224 @@ void TestContractBasicsAndHooks() {
           "header sanitizes build/run injection characters");
 }
 
+void WaitStatus(const std::function<bool(const SssvSnapStatus&)>& pred,
+                int timeout_ms = 3000) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    SssvSnapStatus status{};
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (sssv_snap_status_read(&status) && pred(status)) {
+            return;
+        }
+        SleepMs(1);
+    }
+}
+
+void TestStatusReporting() {
+    /* Invalid configuration: core -1, no open/close, config operation. */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    Check(sssv_snap_observer_run(nullptr, nullptr, "b", "r", "/p") == -1,
+          "status invalid config returns -1");
+    SssvSnapStatus status{};
+    Check(sssv_snap_status_read(&status) == 1, "status readable after reset");
+    Check(status.version == 1 && status.observer_done == 1 &&
+              status.core_rc == -1 &&
+              status.failed_operation == SSSV_SNAP_OPERATION_CONFIG &&
+              status.records == 0 && status.open_state == SSSV_SNAP_OPEN_PENDING,
+          "status records invalid configuration result");
+    Check(sssv_snap_status_format(&status, nullptr, 0) == 0,
+          "status format rejects null output");
+
+    /* Open failure: core -2, operation open, no records/close. */
+    FakeSink open_fake;
+    open_fake.open_rc = 9;
+    SssvSnapSink open_sink = MakeSink(&open_fake);
+    SssvSnapConfig cfg = FastConfig();
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    Check(sssv_snap_observer_run(&open_sink, &cfg, "b", "r", "/p") == -2,
+          "status open failure returns -2");
+    Check(sssv_snap_status_read(&status) == 1 && status.observer_done == 1 &&
+              status.core_rc == -2 &&
+              status.failed_operation == SSSV_SNAP_OPERATION_OPEN &&
+              status.first_record_state == SSSV_SNAP_FIRST_RECORD_PENDING &&
+              status.records == 0u,
+          "status separates observer open completion");
+
+    /* First and later line failures. */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink first_fake;
+    first_fake.write_fail_after = 0;
+    SssvSnapSink first_sink = MakeSink(&first_fake);
+    Check(sssv_snap_observer_run(&first_sink, &cfg, "b", "r", "/p") == -3,
+          "status first line failure returns -3");
+    Check(sssv_snap_status_read(&status) == 1 &&
+              status.first_record_state == SSSV_SNAP_FIRST_RECORD_FAILED &&
+              status.records == 0u &&
+              status.failed_operation == SSSV_SNAP_OPERATION_FIRST_RECORD &&
+              status.core_rc == -3,
+          "status distinguishes first line failure");
+
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink later_fake;
+    later_fake.write_fail_after = 1;
+    SssvSnapSink later_sink = MakeSink(&later_fake);
+    int later_rc = 0;
+    std::thread later_thread([&] {
+        later_rc = sssv_snap_observer_run(&later_sink, &cfg, "b", "r", "/p");
+    });
+    WaitStatus([](const SssvSnapStatus& s) {
+        return s.observer_done != 0u && s.core_rc == -3;
+    });
+    later_thread.join();
+    Check(later_rc == -3, "status later line failure returns -3");
+    Check(sssv_snap_status_read(&status) == 1 &&
+              status.first_record_state == SSSV_SNAP_FIRST_RECORD_OK &&
+              status.records == 1u &&
+              status.failed_operation == SSSV_SNAP_OPERATION_LATER_RECORD &&
+              status.core_rc == -3,
+          "status preserves first successful record on later failure");
+
+    /* A successful first record is visible while the observer is running. */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink live_fake;
+    SssvSnapSink live_sink = MakeSink(&live_fake);
+    SssvSnapConfig live_cfg = FastConfig();
+    live_cfg.heartbeat_ms = 100000;
+    live_cfg.stall_threshold_ms = 100000;
+    live_cfg.stall_repeat_ms = 100000;
+    int live_rc = 0;
+    std::thread live_thread([&] {
+        live_rc = sssv_snap_observer_run(&live_sink, &live_cfg, "b", "r", "/p");
+    });
+    WaitStatus([](const SssvSnapStatus& s) {
+        return s.first_record_state == SSSV_SNAP_FIRST_RECORD_OK &&
+               s.records >= 1u;
+    });
+    SssvSnapStatus live_status{};
+    Check(sssv_snap_status_read(&live_status) == 1 &&
+              live_status.observer_entered == 0u &&
+              live_status.observer_done == 0u &&
+              live_status.first_record_state == SSSV_SNAP_FIRST_RECORD_OK &&
+              live_status.records >= 1u,
+          "successful first record visible before observer exit");
+    StopAndJoin(live_thread);
+    Check(live_rc == 0 &&
+              sssv_snap_status_read(&status) == 1 &&
+              status.observer_done == 1u && status.core_rc == 0 &&
+              status.records >= 2u &&
+              status.first_record_state == SSSV_SNAP_FIRST_RECORD_OK,
+          "status reports clean observer completion and record count");
+    char formatted[512];
+    Check(sssv_snap_status_format(&status, formatted, sizeof(formatted)) == 1 &&
+              Contains(formatted, "done=1") &&
+              Contains(formatted, "core_rc=0") &&
+              Contains(formatted, "first=ok") &&
+              Contains(formatted, "records="),
+          "status formatter includes lifecycle and record fields");
+    char tiny[8];
+    Check(sssv_snap_status_format(&status, tiny, sizeof(tiny)) == 0,
+          "status formatter rejects truncated output");
+
+    /* Final stopped-line failure keeps final-record operation and count. */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink stop_fake;
+    SssvSnapSink stop_sink = MakeSink(&stop_fake);
+    SssvSnapConfig slow = FastConfig();
+    slow.heartbeat_ms = 100000;
+    slow.stall_threshold_ms = 100000;
+    slow.stall_repeat_ms = 100000;
+    int stop_rc = 0;
+    std::thread stop_thread([&] {
+        stop_rc = sssv_snap_observer_run(&stop_sink, &slow, "b", "r", "/p");
+    });
+    WaitWrites(stop_fake, 1);
+    {
+        std::lock_guard<std::mutex> lock(stop_fake.mu);
+        stop_fake.write_fail_after = 1;
+    }
+    StopAndJoin(stop_thread);
+    Check(stop_rc == -3 &&
+              sssv_snap_status_read(&status) == 1 &&
+              status.records == 1u && status.core_rc == -3 &&
+              status.failed_operation == SSSV_SNAP_OPERATION_FINAL_RECORD,
+          "status identifies final stopped-line failure");
+
+    /* Record cap sets limit_hit, still completes rc 0 and closes once. */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink cap_fake;
+    SssvSnapSink cap_sink = MakeSink(&cap_fake);
+    SssvSnapConfig cap_cfg = FastConfig();
+    cap_cfg.sample_interval_ms = 1;
+    cap_cfg.min_write_interval_ms = 1;
+    cap_cfg.heartbeat_ms = 1;
+    cap_cfg.max_records = 1;
+    int cap_rc = 0;
+    std::thread cap_thread([&] {
+        cap_rc = sssv_snap_observer_run(&cap_sink, &cap_cfg, "b", "r", "/p");
+    });
+    WaitStatus([](const SssvSnapStatus& s) { return s.limit_hit == 1u; });
+    StopAndJoin(cap_thread);
+    Check(cap_rc == 0 &&
+              sssv_snap_status_read(&status) == 1 &&
+              status.limit_hit == 1u && status.records == 1u &&
+              status.core_rc == 0 && cap_fake.closes == 1 &&
+              !Contains(Join(cap_fake.lines), "stopped=1"),
+          "status reports record cap and single close");
+
+    /* Coherent reads during concurrent publication. */
+    sssv_snap_reset();
+    sssv_snap_status_reset();
+    FakeSink race_fake;
+    SssvSnapSink race_sink = MakeSink(&race_fake);
+    SssvSnapConfig race_cfg = FastConfig();
+    race_cfg.sample_interval_ms = 1;
+    race_cfg.min_write_interval_ms = 1;
+    race_cfg.heartbeat_ms = 1;
+    race_cfg.max_records = 64;
+    int race_rc = 0;
+    std::thread race_thread([&] {
+        race_rc = sssv_snap_observer_run(&race_sink, &race_cfg, "b", "r", "/p");
+    });
+    std::atomic<bool> stop_reader{false};
+    bool coherent = true;
+    std::thread reader([&] {
+        uint64_t last_records = 0;
+        while (!stop_reader.load()) {
+            SssvSnapStatus s{};
+            if (sssv_snap_status_read(&s) != 1) {
+                coherent = false;
+                break;
+            }
+            if (s.records < last_records) coherent = false;
+            if (s.first_record_state > 2u || s.open_state > 4u ||
+                s.operation > 8u || s.failed_operation > 8u) {
+                coherent = false;
+            }
+            if (s.first_record_state == SSSV_SNAP_FIRST_RECORD_OK &&
+                s.records == 0u) {
+                coherent = false;
+            }
+            if (s.first_failure_rc != 0u && s.first_failure_op == 0u) {
+                coherent = false;
+            }
+            last_records = s.records;
+        }
+    });
+    SleepMs(15);
+    StopAndJoin(race_thread);
+    stop_reader.store(true);
+    reader.join();
+    Check(race_rc == 0 && coherent,
+          "status snapshot reads remain coherent during publication");
+}
+
 }  // namespace
 
 /* Platform time hooks used by native_snapshot.cpp (host implementation). */
@@ -875,6 +1093,7 @@ int main() {
     TestBoundedOutput();
     TestCoherentConcurrentPublication();
     TestContractBasicsAndHooks();
+    TestStatusReporting();
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -267,6 +267,147 @@ void reset_slot(Slot& slot) {
     }
 }
 
+/* Lock-free coherent status storage.  All fields are 32-bit atomics guarded by
+   a single-writer seqlock; the observer thread (or its sink callbacks) is the
+   only writer while the observer is live. */
+static_assert(std::atomic<uint32_t>::is_always_lock_free,
+              "snapshot status requires lock-free 32-bit atomics");
+
+enum StatusField {
+    SF_VERSION = 0,
+    SF_STARTUP_STATE,
+    SF_STARTUP_RC,
+    SF_OBSERVER_ENTERED,
+    SF_OBSERVER_DONE,
+    SF_CORE_RC,
+    SF_OPERATION,
+    SF_FAILED_OPERATION,
+    SF_OPEN_STATE,
+    SF_HEADER_WRITTEN,
+    SF_FIRST_RECORD_STATE,
+    SF_RECORDS,
+    SF_LIMIT_HIT,
+    SF_FIRST_FAILURE_RC,
+    SF_FIRST_FAILURE_OP,
+    SF_LAST_FAILURE_RC,
+    SF_LAST_FAILURE_OP,
+    SF_FINAL_FLUSH_RC,
+    SF_STORE_CLOSED,
+    SF_SINK_CLOSE_CALLS,
+    SF_COUNT
+};
+
+struct StatusStorage {
+    std::atomic<uint32_t> seq;
+    std::atomic<uint32_t> field[SF_COUNT];
+    StatusStorage() : seq(0) {
+        for (int i = 0; i < SF_COUNT; ++i) {
+            field[i].store(0, std::memory_order_relaxed);
+        }
+    }
+};
+
+StatusStorage g_status;
+uint32_t g_status_shadow[SF_COUNT];
+std::atomic<uint32_t> g_status_join{SSSV_SNAP_JOIN_NONE};
+
+void publish_status() {
+    const uint32_t seq = g_status.seq.load(std::memory_order_relaxed);
+    g_status.seq.store(seq + 1u, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    for (int i = 0; i < SF_COUNT; ++i) {
+        g_status.field[i].store(g_status_shadow[i], std::memory_order_relaxed);
+    }
+    g_status.seq.store(seq + 2u, std::memory_order_release);
+}
+
+void reset_status_fields() {
+    for (int i = 0; i < SF_COUNT; ++i) {
+        g_status_shadow[i] = 0;
+    }
+    g_status_shadow[SF_VERSION] = 1u;
+    g_status_join.store(SSSV_SNAP_JOIN_NONE, std::memory_order_release);
+    publish_status();
+}
+
+SssvSnapStatus* status_struct_from_fields(const uint32_t* f, SssvSnapStatus* out) {
+    out->version = f[SF_VERSION];
+    out->startup_state = f[SF_STARTUP_STATE];
+    out->startup_rc = static_cast<int32_t>(f[SF_STARTUP_RC]);
+    out->observer_entered = f[SF_OBSERVER_ENTERED];
+    out->observer_done = f[SF_OBSERVER_DONE];
+    out->core_rc = static_cast<int32_t>(f[SF_CORE_RC]);
+    out->operation = f[SF_OPERATION];
+    out->failed_operation = f[SF_FAILED_OPERATION];
+    out->open_state = f[SF_OPEN_STATE];
+    out->header_written = f[SF_HEADER_WRITTEN];
+    out->first_record_state = f[SF_FIRST_RECORD_STATE];
+    out->records = f[SF_RECORDS];
+    out->limit_hit = f[SF_LIMIT_HIT];
+    out->first_failure_rc = f[SF_FIRST_FAILURE_RC];
+    out->first_failure_op = f[SF_FIRST_FAILURE_OP];
+    out->last_failure_rc = f[SF_LAST_FAILURE_RC];
+    out->last_failure_op = f[SF_LAST_FAILURE_OP];
+    out->final_flush_rc = f[SF_FINAL_FLUSH_RC];
+    out->store_closed = f[SF_STORE_CLOSED];
+    out->sink_close_calls = f[SF_SINK_CLOSE_CALLS];
+    return out;
+}
+
+const char* startup_state_name(uint32_t state) {
+    switch (state) {
+        case SSSV_SNAP_STARTUP_IDLE: return "idle";
+        case SSSV_SNAP_STARTUP_STARTING: return "starting";
+        case SSSV_SNAP_STARTUP_STARTED: return "started";
+        case SSSV_SNAP_STARTUP_FAILED: return "failed";
+        default: return "unknown";
+    }
+}
+
+const char* operation_name(uint32_t op) {
+    switch (op) {
+        case SSSV_SNAP_OPERATION_NONE: return "none";
+        case SSSV_SNAP_OPERATION_CONFIG: return "config";
+        case SSSV_SNAP_OPERATION_OPEN: return "open";
+        case SSSV_SNAP_OPERATION_HEADER: return "header";
+        case SSSV_SNAP_OPERATION_FIRST_RECORD: return "first_record";
+        case SSSV_SNAP_OPERATION_LATER_RECORD: return "later_record";
+        case SSSV_SNAP_OPERATION_FINAL_RECORD: return "final_record";
+        case SSSV_SNAP_OPERATION_CLOSE: return "close";
+        case SSSV_SNAP_OPERATION_DONE: return "done";
+        default: return "unknown";
+    }
+}
+
+const char* open_state_name(uint32_t state) {
+    switch (state) {
+        case SSSV_SNAP_OPEN_PENDING: return "pending";
+        case SSSV_SNAP_OPEN_STORE: return "store";
+        case SSSV_SNAP_OPEN_HEADER: return "header";
+        case SSSV_SNAP_OPEN_FAILED_STORE: return "failed_store";
+        case SSSV_SNAP_OPEN_FAILED_HEADER: return "failed_header";
+        default: return "unknown";
+    }
+}
+
+const char* first_record_name(uint32_t state) {
+    switch (state) {
+        case SSSV_SNAP_FIRST_RECORD_PENDING: return "pending";
+        case SSSV_SNAP_FIRST_RECORD_OK: return "ok";
+        case SSSV_SNAP_FIRST_RECORD_FAILED: return "failed";
+        default: return "unknown";
+    }
+}
+
+const char* join_name(uint32_t state) {
+    switch (state) {
+        case SSSV_SNAP_JOIN_NONE: return "none";
+        case SSSV_SNAP_JOIN_COMPLETED: return "completed";
+        case SSSV_SNAP_JOIN_TIMEOUT: return "timeout";
+        default: return "unknown";
+    }
+}
+
 }  // namespace
 
 extern "C" {
@@ -452,6 +593,165 @@ uint32_t sssv_snap_stage_count(void) {
     return SSSV_SNAP_STAGE_COUNT;
 }
 
+void sssv_snap_status_reset(void) {
+    reset_status_fields();
+}
+
+void sssv_snap_status_note_startup(uint32_t state, int rc) {
+    g_status_shadow[SF_STARTUP_STATE] = state;
+    g_status_shadow[SF_STARTUP_RC] = static_cast<uint32_t>(rc);
+    publish_status();
+}
+
+void sssv_snap_status_note_entered(void) {
+    g_status_shadow[SF_OBSERVER_ENTERED] = 1u;
+    publish_status();
+}
+
+void sssv_snap_status_note_operation(uint32_t operation) {
+    g_status_shadow[SF_OPERATION] = operation;
+    publish_status();
+}
+
+void sssv_snap_status_note_open(uint32_t open_state, uint32_t header_written) {
+    g_status_shadow[SF_OPEN_STATE] = open_state;
+    g_status_shadow[SF_HEADER_WRITTEN] = header_written;
+    publish_status();
+}
+
+void sssv_snap_status_note_store_failure(uint32_t first_rc, uint32_t first_op,
+                                         uint32_t last_rc, uint32_t last_op) {
+    if (first_rc != 0u && g_status_shadow[SF_FIRST_FAILURE_RC] == 0u) {
+        g_status_shadow[SF_FIRST_FAILURE_RC] = first_rc;
+        g_status_shadow[SF_FIRST_FAILURE_OP] = first_op;
+    }
+    if (last_rc != 0u || last_op != 0u) {
+        g_status_shadow[SF_LAST_FAILURE_RC] = last_rc;
+        g_status_shadow[SF_LAST_FAILURE_OP] = last_op;
+    }
+    publish_status();
+}
+
+void sssv_snap_status_note_store_close(uint32_t final_flush_rc,
+                                       uint32_t first_rc, uint32_t first_op,
+                                       uint32_t store_closed,
+                                       uint32_t sink_close_calls) {
+    if (first_rc != 0u && g_status_shadow[SF_FIRST_FAILURE_RC] == 0u) {
+        g_status_shadow[SF_FIRST_FAILURE_RC] = first_rc;
+        g_status_shadow[SF_FIRST_FAILURE_OP] = first_op;
+    }
+    g_status_shadow[SF_FINAL_FLUSH_RC] = final_flush_rc;
+    g_status_shadow[SF_STORE_CLOSED] = store_closed;
+    g_status_shadow[SF_SINK_CLOSE_CALLS] = sink_close_calls;
+    publish_status();
+}
+
+void sssv_snap_status_note_record_success(uint32_t records) {
+    g_status_shadow[SF_RECORDS] = records;
+    if (records > 0u &&
+        g_status_shadow[SF_FIRST_RECORD_STATE] ==
+            SSSV_SNAP_FIRST_RECORD_PENDING) {
+        g_status_shadow[SF_FIRST_RECORD_STATE] = SSSV_SNAP_FIRST_RECORD_OK;
+    }
+    publish_status();
+}
+
+void sssv_snap_status_note_record_failure(uint32_t records,
+                                          uint32_t final_record) {
+    (void)final_record;
+    g_status_shadow[SF_RECORDS] = records;
+    if (records == 0u) {
+        g_status_shadow[SF_FIRST_RECORD_STATE] =
+            SSSV_SNAP_FIRST_RECORD_FAILED;
+    }
+    if (g_status_shadow[SF_FAILED_OPERATION] == 0u) {
+        g_status_shadow[SF_FAILED_OPERATION] = g_status_shadow[SF_OPERATION];
+    }
+    publish_status();
+}
+
+void sssv_snap_status_note_limit(void) {
+    g_status_shadow[SF_LIMIT_HIT] = 1u;
+    publish_status();
+}
+
+void sssv_snap_status_note_done(int core_rc) {
+    g_status_shadow[SF_OBSERVER_DONE] = 1u;
+    g_status_shadow[SF_CORE_RC] = static_cast<uint32_t>(core_rc);
+    if (core_rc != 0 && g_status_shadow[SF_FAILED_OPERATION] == 0u) {
+        g_status_shadow[SF_FAILED_OPERATION] = g_status_shadow[SF_OPERATION];
+    }
+    publish_status();
+}
+
+void sssv_snap_status_note_join(uint32_t join_state) {
+    g_status_join.store(join_state, std::memory_order_release);
+}
+
+int sssv_snap_status_read(SssvSnapStatus* out) {
+    if (out == nullptr) {
+        return 0;
+    }
+    uint32_t fields[SF_COUNT];
+    for (int attempt = 0; attempt < 4096; ++attempt) {
+        if ((attempt & 63) == 63) {
+            std::this_thread::yield();
+        }
+        const uint32_t seq1 = g_status.seq.load(std::memory_order_acquire);
+        if ((seq1 & 1u) != 0u) {
+            continue;
+        }
+        for (int i = 0; i < SF_COUNT; ++i) {
+            fields[i] = g_status.field[i].load(std::memory_order_relaxed);
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const uint32_t seq2 = g_status.seq.load(std::memory_order_acquire);
+        if (seq1 != seq2) {
+            continue;
+        }
+        status_struct_from_fields(fields, out);
+        out->join_state = g_status_join.load(std::memory_order_acquire);
+        return 1;
+    }
+    return 0;
+}
+
+int sssv_snap_status_format(const SssvSnapStatus* status, char* out,
+                            size_t capacity) {
+    if (status == nullptr || out == nullptr || capacity == 0u) {
+        return 0;
+    }
+    const int n = std::snprintf(
+        out, capacity,
+        "v=%u startup=%s startup_rc=%d entered=%u done=%u core_rc=%d "
+        "op=%s failed_op=%s open=%s header=%u first=%s records=%u limit=%u "
+        "first_failure_rc=0x%08X first_failure_op=%u "
+        "last_failure_rc=0x%08X last_failure_op=%u "
+        "final_flush_rc=0x%08X closed=%u closes=%u join=%s",
+        (unsigned)status->version,
+        startup_state_name(status->startup_state),
+        (int)status->startup_rc,
+        (unsigned)status->observer_entered,
+        (unsigned)status->observer_done,
+        (int)status->core_rc,
+        operation_name(status->operation),
+        operation_name(status->failed_operation),
+        open_state_name(status->open_state),
+        (unsigned)status->header_written,
+        first_record_name(status->first_record_state),
+        (unsigned)status->records,
+        (unsigned)status->limit_hit,
+        (unsigned)status->first_failure_rc,
+        (unsigned)status->first_failure_op,
+        (unsigned)status->last_failure_rc,
+        (unsigned)status->last_failure_op,
+        (unsigned)status->final_flush_rc,
+        (unsigned)status->store_closed,
+        (unsigned)status->sink_close_calls,
+        join_name(status->join_state));
+    return n > 0 && static_cast<size_t>(n) < capacity ? 1 : 0;
+}
+
 void sssv_snap_reset(void) {
     for (int i = 0; i < kOwnerCount; ++i) {
         reset_slot(g_slots[i]);
@@ -483,8 +783,10 @@ void sssv_snap_default_config(SssvSnapConfig* out) {
 int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* config,
                            const char* build_id, const char* run_id,
                            const char* path) {
+    sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_CONFIG);
     if (sink == nullptr || sink->open == nullptr || sink->write_line == nullptr ||
         sink->close == nullptr || path == nullptr || path[0] == '\0') {
+        sssv_snap_status_note_done(-1);
         return -1;
     }
     SssvSnapConfig cfg;
@@ -518,13 +820,17 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
                                        "SSSV-SNAP v1\nBUILD=%s\nRUN=%s\nPATH=%s\n",
                                        build, run, safe_path);
     if (header_n <= 0 || static_cast<size_t>(header_n) >= sizeof(header)) {
+        sssv_snap_status_note_done(-1);
         return -1;
     }
     const size_t header_len = static_cast<size_t>(header_n);
     if (header_len > static_cast<size_t>(cfg.max_bytes)) {
+        sssv_snap_status_note_done(-1);
         return -1;
     }
+    sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_OPEN);
     if (sink->open(sink->user, path, header, header_len) != 0) {
+        sssv_snap_status_note_done(-2);
         return -2;
     }
     size_t bytes = header_len;
@@ -555,9 +861,15 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
             bytes > static_cast<size_t>(cfg.max_bytes) ||
             out.len > static_cast<size_t>(cfg.max_bytes) - bytes) {
             limit_hit = true;
+            sssv_snap_status_note_limit();
             return 0;
         }
+        sssv_snap_status_note_operation(
+            stopped ? SSSV_SNAP_OPERATION_FINAL_RECORD
+                    : (records == 0 ? SSSV_SNAP_OPERATION_FIRST_RECORD
+                                    : SSSV_SNAP_OPERATION_LATER_RECORD));
         if (sink->write_line(sink->user, line, out.len) != 0) {
+            sssv_snap_status_note_record_failure(records, stopped ? 1u : 0u);
             return -1;
         }
         bytes += out.len;
@@ -565,6 +877,7 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
         have_written = true;
         last_write_ns = now_ns;
         last_written_generation = cap.generation;
+        sssv_snap_status_note_record_success(records);
         return 0;
     };
 
@@ -583,8 +896,11 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
                 stop_main_age_ns >=
                     static_cast<uint64_t>(cfg.stall_threshold_ms) * 1000000ULL;
             const int stop_rc = emit(now_ns, true, stop_stalled);
+            sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_CLOSE);
             sink->close(sink->user);
-            return stop_rc == 0 ? 0 : -3;
+            const int final_rc = stop_rc == 0 ? 0 : -3;
+            sssv_snap_status_note_done(final_rc);
+            return final_rc;
         }
         const uint64_t now_ns = sssv_snapshot_tick_ns();
         const Capture cap = capture_all(now_ns);
@@ -615,7 +931,9 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
                             static_cast<uint64_t>(cfg.stall_repeat_ms) * 1000000ULL);
         if (!have_written || due_heartbeat || due_change || due_stall) {
             if (emit(now_ns, false, stalled) != 0) {
+                sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_CLOSE);
                 sink->close(sink->user);
+                sssv_snap_status_note_done(-3);
                 return -3;
             }
             if (stalled) {

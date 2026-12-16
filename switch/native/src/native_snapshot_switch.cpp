@@ -23,20 +23,45 @@ constexpr const char* kSnapshotPath = "/switch/sssvnx-game/native-snapshot.log";
 SssvDiagStore g_store;
 Thread g_thread;
 int g_started = 0;
+uint32_t g_sink_close_calls = 0;
+
+void PublishStoreFailure(uint32_t last_rc, uint32_t last_op) {
+    sssv_snap_status_note_store_failure(
+        g_store.first_failure_rc, static_cast<uint32_t>(g_store.first_failure_op),
+        last_rc, last_op);
+}
 
 int SnapshotOpen(void* user, const char* path, const char* header, size_t header_len) {
     if (user != &g_store || path == nullptr ||
         std::strcmp(path, kSnapshotPath) != 0 || header == nullptr) {
         return -1;
     }
+    sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_OPEN);
     sssv_diag_store_init(&g_store, sssv_switch_diag_fs_ops(), kSnapshotPath, nullptr);
-    if (sssv_diag_store_open(&g_store, 1) != 0u) {
+    const SssvDiagFsResult open_rc = sssv_diag_store_open(&g_store, 1);
+    if (open_rc != 0u) {
+        sssv_snap_status_note_open(SSSV_SNAP_OPEN_FAILED_STORE, 0u);
+        PublishStoreFailure(open_rc, static_cast<uint32_t>(g_store.last_failure_op));
         return -1;
     }
-    if (sssv_diag_store_write(&g_store, header, header_len) != 0u) {
+    sssv_snap_status_note_open(SSSV_SNAP_OPEN_STORE, 0u);
+    sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_HEADER);
+    const SssvDiagFsResult header_rc = sssv_diag_store_write(&g_store, header, header_len);
+    if (header_rc != 0u) {
+        sssv_snap_status_note_open(SSSV_SNAP_OPEN_FAILED_HEADER, 0u);
+        PublishStoreFailure(header_rc, static_cast<uint32_t>(g_store.last_failure_op));
         sssv_diag_store_close(&g_store);
+        const uint32_t flush_rc = static_cast<uint32_t>(g_store.last_flush_rc);
+        if (flush_rc != 0u) {
+            PublishStoreFailure(flush_rc, static_cast<uint32_t>(g_store.last_failure_op));
+        }
+        sssv_snap_status_note_store_close(
+            flush_rc, g_store.first_failure_rc,
+            static_cast<uint32_t>(g_store.first_failure_op), 1u,
+            g_sink_close_calls);
         return -1;
     }
+    sssv_snap_status_note_open(SSSV_SNAP_OPEN_HEADER, 1u);
     return 0;
 }
 
@@ -44,12 +69,27 @@ int SnapshotWriteLine(void* user, const char* line, size_t len) {
     if (user != &g_store || line == nullptr || len == 0u) {
         return -1;
     }
-    return sssv_diag_store_write(&g_store, line, len) == 0u ? 0 : -1;
+    const SssvDiagFsResult rc = sssv_diag_store_write(&g_store, line, len);
+    if (rc != 0u) {
+        PublishStoreFailure(rc, static_cast<uint32_t>(g_store.last_failure_op));
+        return -1;
+    }
+    return 0;
 }
 
 void SnapshotClose(void* user) {
     if (user == &g_store) {
+        sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_CLOSE);
         sssv_diag_store_close(&g_store);
+        ++g_sink_close_calls;
+        const uint32_t flush_rc = static_cast<uint32_t>(g_store.last_flush_rc);
+        if (flush_rc != 0u) {
+            PublishStoreFailure(flush_rc, static_cast<uint32_t>(g_store.last_failure_op));
+        }
+        sssv_snap_status_note_store_close(
+            flush_rc, g_store.first_failure_rc,
+            static_cast<uint32_t>(g_store.first_failure_op), 1u,
+            g_sink_close_calls);
     }
 }
 
@@ -61,6 +101,7 @@ SssvSnapSink g_sink = {
 };
 
 void ObserverThreadEntry(void* /*arg*/) {
+    sssv_snap_status_note_entered();
     SssvSnapConfig config;
     sssv_snap_default_config(&config);
     char build[65];
@@ -95,8 +136,11 @@ extern "C" void sssv_snapshot_sleep_ms(uint32_t ms) {
 
 extern "C" int sssv_native_snapshot_start(const char* build_id, const char* run_id) {
     if (g_started) {
-        return 0;
+        return -3;
     }
+    sssv_snap_status_reset();
+    sssv_snap_status_note_startup(SSSV_SNAP_STARTUP_STARTING, 0);
+    g_sink_close_calls = 0;
     std::snprintf(g_build_id, sizeof(g_build_id), "%s",
                   build_id != nullptr ? build_id : "unknown");
     std::snprintf(g_run_id, sizeof(g_run_id), "%s",
@@ -105,10 +149,15 @@ extern "C" int sssv_native_snapshot_start(const char* build_id, const char* run_
     Result rc = threadCreate(&g_thread, ObserverThreadEntry, nullptr, nullptr,
                              0x10000, 0x38, -2);
     if (R_FAILED(rc)) {
+        sssv_snap_status_note_startup(SSSV_SNAP_STARTUP_FAILED, -1);
         return -1;
     }
+    /* Publish startup success before the thread can become the status writer;
+       a failed threadStart is corrected before returning to the caller. */
+    sssv_snap_status_note_startup(SSSV_SNAP_STARTUP_STARTED, 0);
     rc = threadStart(&g_thread);
     if (R_FAILED(rc)) {
+        sssv_snap_status_note_startup(SSSV_SNAP_STARTUP_FAILED, -2);
         (void)threadClose(&g_thread);
         return -2;
     }
@@ -116,9 +165,9 @@ extern "C" int sssv_native_snapshot_start(const char* build_id, const char* run_
     return 0;
 }
 
-extern "C" void sssv_native_snapshot_stop(void) {
+extern "C" int sssv_native_snapshot_stop(void) {
     if (!g_started) {
-        return;
+        return 0;
     }
     sssv_snap_observer_request_stop();
     s32 index = 0;
@@ -129,5 +178,9 @@ extern "C" void sssv_native_snapshot_stop(void) {
            still be writing to g_store, so keep g_started set and refuse a
            conflicting restart instead of overwriting its handle/store. */
         g_started = 0;
+        sssv_snap_status_note_join(SSSV_SNAP_JOIN_COMPLETED);
+        return 0;
     }
+    sssv_snap_status_note_join(SSSV_SNAP_JOIN_TIMEOUT);
+    return -1;
 }

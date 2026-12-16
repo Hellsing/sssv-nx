@@ -55,6 +55,50 @@ void UpdateDiagFacts(SssvRunFacts& facts) {
     facts.diag_first = sssv_run_state_diag_first();
 }
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+void ReportSnapshotStatus(const char* label, bool force) {
+    SssvSnapStatus status;
+    if (sssv_snap_status_read(&status) == 0) {
+        return;
+    }
+    char line[384];
+    if (sssv_snap_status_format(&status, line, sizeof(line)) == 0) {
+        return;
+    }
+    static char last_line[384] = "";
+    if (!force && strcmp(last_line, line) == 0) {
+        return;
+    }
+    snprintf(last_line, sizeof(last_line), "%s", line);
+    printf("SSSV_NATIVE_SNAPSHOT_STATUS at=%s %s\n", label, line);
+    fflush(stdout);
+}
+
+void ObserveSnapshotStartupStatus() {
+    const auto deadline = Clock::now() + std::chrono::milliseconds(500);
+    for (;;) {
+        SssvSnapStatus status;
+        if (sssv_snap_status_read(&status) != 0) {
+            const bool resolved =
+                status.startup_state == SSSV_SNAP_STARTUP_FAILED ||
+                status.observer_done != 0u ||
+                status.first_record_state != SSSV_SNAP_FIRST_RECORD_PENDING ||
+                status.open_state == SSSV_SNAP_OPEN_FAILED_STORE ||
+                status.open_state == SSSV_SNAP_OPEN_FAILED_HEADER;
+            if (resolved) {
+                ReportSnapshotStatus("startup", true);
+                return;
+            }
+        }
+        if (Clock::now() >= deadline) {
+            ReportSnapshotStatus("startup-timeout", true);
+            return;
+        }
+        svcSleepThread(1000000ULL);
+    }
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -158,6 +202,11 @@ int main(int argc, char** argv) {
         fflush(stdout);
         sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
                           SSSV_SNAP_PHASE_POINT, nullptr);
+        if (snap_rc == 0) {
+            ObserveSnapshotStartupStatus();
+        } else {
+            ReportSnapshotStatus("startup", true);
+        }
     }
 #endif
 
@@ -274,6 +323,7 @@ int main(int argc, char** argv) {
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
                 sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
                                   SSSV_SNAP_PHASE_RETURN, nullptr);
+                ReportSnapshotStatus("progress", false);
 #endif
             }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
@@ -374,7 +424,12 @@ int main(int argc, char** argv) {
     }
     fflush(stdout);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-    sssv_native_snapshot_stop();
+    {
+        const int snapshot_stop_rc = sssv_native_snapshot_stop();
+        ReportSnapshotStatus(snapshot_stop_rc == 0 ? "shutdown"
+                                                    : "shutdown-timeout",
+                             true);
+    }
 #endif
     /* Platform teardown performs no diagnostic writes, so it cannot invalidate
        the already-final verdict. */

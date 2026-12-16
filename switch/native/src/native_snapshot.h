@@ -188,9 +188,104 @@ void sssv_native_diag_guest_state(unsigned int source, unsigned int event,
 
 /* Switch backend lifecycle (compiled only into diagnostic builds). */
 int sssv_native_snapshot_start(const char* build_id, const char* run_id);
-void sssv_native_snapshot_stop(void);
+/* Returns 0 when the observer joined (or was not started), -1 on join timeout.
+   A timeout keeps the backend armed and refuses a conflicting restart. */
+int sssv_native_snapshot_stop(void);
 const char* sssv_native_snapshot_build_id(void);
 const char* sssv_native_snapshot_run_id(void);
+
+/* Diagnostic-only lock-free observer status.  The observer/store path is the
+   single writer; the main thread only reads snapshots and reports changes
+   through its own logging. */
+typedef enum SssvSnapStatusStartup {
+    SSSV_SNAP_STARTUP_IDLE = 0,
+    SSSV_SNAP_STARTUP_STARTING = 1,
+    SSSV_SNAP_STARTUP_STARTED = 2,
+    SSSV_SNAP_STARTUP_FAILED = 3
+} SssvSnapStatusStartup;
+
+typedef enum SssvSnapStatusOperation {
+    SSSV_SNAP_OPERATION_NONE = 0,
+    SSSV_SNAP_OPERATION_CONFIG = 1,
+    SSSV_SNAP_OPERATION_OPEN = 2,
+    SSSV_SNAP_OPERATION_HEADER = 3,
+    SSSV_SNAP_OPERATION_FIRST_RECORD = 4,
+    SSSV_SNAP_OPERATION_LATER_RECORD = 5,
+    SSSV_SNAP_OPERATION_FINAL_RECORD = 6,
+    SSSV_SNAP_OPERATION_CLOSE = 7,
+    SSSV_SNAP_OPERATION_DONE = 8
+} SssvSnapStatusOperation;
+
+typedef enum SssvSnapStatusOpen {
+    SSSV_SNAP_OPEN_PENDING = 0,
+    SSSV_SNAP_OPEN_STORE = 1,
+    SSSV_SNAP_OPEN_HEADER = 2,
+    SSSV_SNAP_OPEN_FAILED_STORE = 3,
+    SSSV_SNAP_OPEN_FAILED_HEADER = 4
+} SssvSnapStatusOpen;
+
+typedef enum SssvSnapStatusFirstRecord {
+    SSSV_SNAP_FIRST_RECORD_PENDING = 0,
+    SSSV_SNAP_FIRST_RECORD_OK = 1,
+    SSSV_SNAP_FIRST_RECORD_FAILED = 2
+} SssvSnapStatusFirstRecord;
+
+typedef enum SssvSnapStatusJoin {
+    SSSV_SNAP_JOIN_NONE = 0,
+    SSSV_SNAP_JOIN_COMPLETED = 1,
+    SSSV_SNAP_JOIN_TIMEOUT = 2
+} SssvSnapStatusJoin;
+
+typedef struct SssvSnapStatus {
+    uint32_t version;
+    uint32_t startup_state;
+    int32_t startup_rc;
+    uint32_t observer_entered;
+    uint32_t observer_done;
+    int32_t core_rc;
+    uint32_t operation;
+    uint32_t failed_operation;
+    uint32_t open_state;
+    uint32_t header_written;
+    uint32_t first_record_state;
+    uint32_t records;
+    uint32_t limit_hit;
+    uint32_t first_failure_rc;
+    uint32_t first_failure_op;
+    uint32_t last_failure_rc;
+    uint32_t last_failure_op;
+    uint32_t final_flush_rc;
+    uint32_t store_closed;
+    uint32_t sink_close_calls;
+    uint32_t join_state;
+} SssvSnapStatus;
+
+/* Status writers.  Called only before the observer starts, by the observer
+   thread itself, or after a confirmed join (join_state). */
+void sssv_snap_status_reset(void);
+void sssv_snap_status_note_startup(uint32_t state, int rc);
+void sssv_snap_status_note_entered(void);
+void sssv_snap_status_note_operation(uint32_t operation);
+void sssv_snap_status_note_open(uint32_t open_state, uint32_t header_written);
+void sssv_snap_status_note_store_failure(uint32_t first_rc, uint32_t first_op,
+                                         uint32_t last_rc, uint32_t last_op);
+void sssv_snap_status_note_store_close(uint32_t final_flush_rc,
+                                       uint32_t first_rc, uint32_t first_op,
+                                       uint32_t store_closed,
+                                       uint32_t sink_close_calls);
+void sssv_snap_status_note_record_success(uint32_t records);
+void sssv_snap_status_note_record_failure(uint32_t records,
+                                          uint32_t final_record);
+void sssv_snap_status_note_limit(void);
+void sssv_snap_status_note_done(int core_rc);
+void sssv_snap_status_note_join(uint32_t join_state);
+
+/* Coherent lock-free read of the current status.  Returns 1 on success. */
+int sssv_snap_status_read(SssvSnapStatus* out);
+/* Formats one status line (without a prefix or newline).  Returns 1 on
+   success.  Uses no I/O; the caller owns all logging. */
+int sssv_snap_status_format(const SssvSnapStatus* status, char* out,
+                            size_t capacity);
 
 #ifdef __cplusplus
 }

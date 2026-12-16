@@ -241,7 +241,8 @@ RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=80  failures=0     # text_compat_test (session 26 registry refresh)
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
 RESULT: PASS checks=45  failures=0     # lookat_pointer_path_test (session 30)
-RESULT: PASS checks=93  failures=0     # native_snapshot_test (session 31)
+RESULT: PASS checks=110 failures=0     # native_snapshot_test (session 33 status report)
+RESULT: PASS checks=68  failures=0     # native_snapshot_switch_test (session 33 adapter/status, WSL ASan/UBSan)
 RESULT: PASS checks=295 failures=0     # mtx_layout_host_test canary and ASan (session 27)
 RESULT: PASS mode=canary checks=71 failures=0  # pos_layout_host_test (session 26)
 RESULT: PASS mode=asan   checks=71 failures=0  # pos_layout_host_test (session 26)
@@ -266,7 +267,11 @@ adds the focused 20th suite `lookat_pointer_path_test` **45/0** (and a
 including it, 20 suites total **1,709 checks, 0 failures**. Session 31 adds
 the diagnostic observer suite `native_snapshot_test` **93/0**; the 21-suite
 total is **1,802 checks, 0 failures** (diagnostic-only core; not linked into
-production builds).
+production builds). Session 33 extends that suite with the observer status
+report to **110/0**, adds the WSL ASan/UBSan adapter/status proof
+`native_snapshot_switch_test` **68/0**, and keeps the supplied 13-case
+observer probe passing; 21 MSVC suites total **1,819 checks, 0 failures**
+(plus the separate 68-check adapter test).
 
 Session 18 added the staged libultraship shader-trace checks; session 19
 splits the contract into the mandatory `lus-native-uam-isolation.patch`
@@ -841,6 +846,34 @@ project diag/logging/run-state sources with fake nxlink/game-controller ops:
 Connected positive control forwards exact text, Lost stops writes, single
 project socket/nxlink owner). Full native Python discovery: **138 tests OK**;
 HIL offline **92 tests OK**.
+
+## Session 33 observer status report and adapter proof
+
+The diagnostic-only observer now publishes a coherent lock-free `SssvSnapStatus`
+(seqlock over 32-bit atomics) separating thread startup, core completion,
+open/header/first-record/later/final-line/flush outcomes, raw store
+`first_failure_rc/op`, successful record count and final join state. The
+observer never writes stdout/startup_diag; main reports change-only
+`SSSV_NATIVE_SNAPSHOT_STATUS at=startup|progress|shutdown ...` lines after a
+bounded 500 ms startup observation, at the existing 10 s progress checkpoint
+and after stop. `native_snapshot_test` now covers prompt first-record
+visibility before join, -1/-2/-3/final-line/cap/flush/coherence status cases:
+`RESULT: PASS checks=110 failures=0` (MSVC and WSL GCC ASan/UBSan). The new
+adapter proof links the real core, `native_snapshot_switch.cpp`,
+`platform_diag_store.c` and `platform_diag_store_switch.c` against the
+test-only fake `switch.h`:
+
+```bash
+bash switch/native/tests/run_native_snapshot_switch_test.sh "$PWD" "$PWD/out/native/evidence/session33/adapter-status-test"
+```
+
+Expected `RESULT: PASS checks=68 failures=0`; it covers success, raw open/
+header/first/later/final-line failure, final-flush failure with core rc=0,
+record cap/single close, threadCreate/threadStart separation, join timeout and
+busy restart refusal. `test_snapshot_contract.py` (7 tests) adds the main
+reporting guard/change-only contract. The supplied package probe
+`probe/run.sh` still reports all 13 baseline cases PASS against the changed
+adapter/core.
 
 ## Session 31 GU compatibility host correction
 

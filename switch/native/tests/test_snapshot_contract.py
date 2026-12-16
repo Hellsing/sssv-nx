@@ -269,6 +269,52 @@ class SnapshotContractTest(unittest.TestCase):
         self.assertIn("unsigned int phase, long long v0,", added)
         self.assertIn("long long v1) __attribute__((weak));", added)
 
+    def test_snapshot_status_reporting_is_guarded_and_change_only_in_main(self):
+        main = (SRC / "native_main.cpp").read_text(encoding="utf-8")
+        guards = diagnostic_guard_map(main)
+        lines = main.splitlines()
+        for index, line in enumerate(lines):
+            if ("ReportSnapshotStatus" in line or
+                    "ObserveSnapshotStartupStatus" in line or
+                    "sssv_snap_status" in line):
+                self.assertTrue(guards[index],
+                                "native_main.cpp:%d unguarded status: %s" %
+                                (index + 1, line.strip()))
+        self.assertIn('SSSV_NATIVE_SNAPSHOT_STATUS at=%s %s', main)
+        self.assertIn('ReportSnapshotStatus("progress", false);', main)
+        self.assertIn('"shutdown"', main)
+        self.assertIn('"startup-timeout"', main)
+        # The startup observation is bounded and never joins the observer.
+        self.assertIn("std::chrono::milliseconds(500)", main)
+        self.assertIn("svcSleepThread(1000000ULL)", main)
+        self.assertNotIn("svcWaitSynchronization", main)
+        # Progress status reporting lives inside the 10 s report block, not
+        # in the per-frame game path.
+        progress_line = next(i for i, line in enumerate(lines)
+                             if 'ReportSnapshotStatus("progress"' in line)
+        window = "\n".join(lines[max(0, progress_line - 40):progress_line])
+        self.assertIn(">= 10", window)
+        self.assertIn("SSSV_NATIVE_PROGRESS", window)
+        game_glue = (SRC / "game_glue.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("SNAPSHOT_STATUS", game_glue)
+        self.assertNotIn("ReportSnapshotStatus", game_glue)
+        # Header/status API and adapter wiring stay diagnostic-only.
+        header = (SRC / "native_snapshot.h").read_text(encoding="utf-8")
+        self.assertIn("SssvSnapStatus", header)
+        self.assertIn("sssv_snap_status_read", header)
+        self.assertIn("sssv_snap_status_format", header)
+        switch = (SRC / "native_snapshot_switch.cpp").read_text(encoding="utf-8")
+        self.assertIn("sssv_snap_status_note_store_failure", switch)
+        self.assertIn("sssv_snap_status_note_store_close", switch)
+        self.assertIn("sssv_snap_status_note_join", switch)
+        # OFF builds compile none of these translation units (existing CMake
+        # guard is pinned in test_snapshot_files_and_diagnostic_only_cmake_wiring).
+        self.assertIn("if(SSSVNX_NATIVE_DIAGNOSTIC)\n    target_sources(sssvnx-native PRIVATE\n"
+                      "        src/native_snapshot.cpp\n        src/native_snapshot_switch.cpp\n"
+                      "    )\nendif()",
+                      (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
+                          encoding="utf-8"))
+
     def test_guest_hook_is_staged_only_under_diagnostic_cli_gate(self):
         stage = (TOOLS / "stage_game_sources.py").read_text(encoding="utf-8")
         self.assertIn("def transform_thread6_diag", stage)

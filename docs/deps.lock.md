@@ -354,11 +354,11 @@ checkouts are **out-of-tree** and never committed.
 |---|---|
 | Game source | `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (`master`), CC0-1.0 (`LICENSE.md`) |
 | Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
-| Switch host | `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` (branch `switch`), MIT (`LICENSE`) |
+| Switch host (SDK fork) | `Hellsing/libultraship-nx` `ad84bf648740424c1d9a254ad49aaee419015ea1` (branch `switch`), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
 | Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
 | Display-list/framebuffer reference | `paulodiasred/BM64Switch` `41ae3937a72963cc666fb9661bf82d9d7efe88a6`; no root licence at the pin - reference only |
 | Behaviour reference (optional improvements only) | `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort` `7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; no root licence at the pin; it is a fork of `SSSV_Recomp` (recompilation), **not** a source port |
-| Local checkouts | `C:\Users\laris\OneDrive\Dokumente\sssv-native\{sssv,libultraship-nx,shipwright,pcport}` (untracked) |
+| Local checkouts | `C:\Users\laris\OneDrive\Dokumente\sssv-native\{sssv,libultraship-nx-fork,libultraship-nx,shipwright,pcport}` (untracked). SDK fork checkout: origin `Hellsing/libultraship-nx`, upstream `MintCarasique/libultraship-nx`, branch `switch`, clean at the pin. `libultraship-nx` remains the unmodified upstream reference checkout. |
 
 `mkst/sssv` carries the original game C plus its own copy of the SGI SDK
 headers and a MIPS `lib/libultra_rom.a`. The ARM64 link cannot use that
@@ -410,12 +410,40 @@ static `Gfx` initializers, which is not a constant for a 64-bit PIE. They are
 the N05 display-list address-token work; the native link measures the count at
 configure time and fails closed.
 
-**Toolchain additions recorded this session:** `-D_POSIX_C_SOURCE=200809L
--D_GNU_SOURCE` in the toolchain (spdlog), `switch/native/compat/annex_k.h`
-force-included for libzip, `switch/compat/dlfcn.h` extended with
-`Dl_info`/`dladdr`, `_getentropy_r` in `platform_switch.c` (libnx `randomGet`),
-`__SWITCH__` stated once for the whole tree, and `POSITION_INDEPENDENT_CODE ON`
-for prism (its CMake replaces `CMAKE_CXX_FLAGS` and drops `-fPIE`).
+**SDK-owned Switch compatibility (session 40).** The former consumer-side
+workarounds now live in the SDK fork (`cmake/switch_compat.cmake`,
+`cmake/compat/annex_k.h`, `cmake/dependencies/switch.cmake`,
+`cmake/dependencies/git-patch.cmake`, `cmake/dependencies/normalize_patch.py`,
+`.gitattributes`, `src/CMakeLists.txt`): portlibs/libnx include and link roots,
+POSIX/GNU feature macros, Annex K shim for libzip, Horizon
+`clonefile`/`FICLONERANGE` overrides, safe LF-deterministic canonical patch
+application without destructive resets, `__SWITCH__` guard for `FileDropMgr`
+`dlfcn` usage, SDL2 parent include propagation, GLAD/nx linkage and prism PIC.
+SSSV-NX no longer stages libultraship or ImGui or applies SDK patches.
+`_getentropy_r` in `platform_switch.c` (libnx `randomGet`) remains
+project-owned platform glue. Details: `docs/nintendo-switch.md` in
+`..\sssv-native\libultraship-nx-fork`.
+
+### 10.3a SDK fork migration (2026-12-16)
+
+- SDK repository: `https://github.com/Hellsing/libultraship-nx` (branch `switch`).
+- Upstream base: `MintCarasique/libultraship-nx` `switch` at
+  `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`.
+- SSSV-NX pinned SDK commit: `ad84bf648740424c1d9a254ad49aaee419015ea1`
+  (local commit, **not yet pushed**; a fresh remote clone cannot reproduce
+  this pin until publication is authorized).
+- Fork commit series (oldest to newest): UAM symbol/COMDAT isolation;
+  OpenGL template LF normalization; Fast3D prim-depth/alpha corrections;
+  generic optional renderer diagnostics; generic Switch build/dependency
+  compatibility; standalone SDK regression suite/docs; SDL2 include and
+  devkitPro link-root propagation to SDK consumers.
+- SSSV-NX consumes the fork directly from a clean checkout verified by
+  `switch/native/pins.cmake`; no patch application and no source-tree staging
+  by the consumer. Generic tests moved to the SDK (`tests/README.md`); SSSV-NX
+  retains consumer integration tests (`test_sdk_consumer.py`,
+  `test_snapshot_contract.py`, `test_uam_isolation.py` link-level baseline
+  negative controls).
+- Migration evidence: `out/native/evidence/session40/`.
 
 ### 10.4 Verification commands used 2026-12-13
 

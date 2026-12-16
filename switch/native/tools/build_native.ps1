@@ -4,7 +4,7 @@
     environment.
 
 .DESCRIPTION
-    The native route depends on three separate tool families that the default
+    The native route depends on separate tool families that the default
     Windows PATH does not compose correctly:
 
       * Git for Windows  - byte-preserving `git cat-file`, pin verification.
@@ -13,14 +13,14 @@
                            and reports every CRLF worktree file as modified.
       * CMake + Ninja    - installed under the Visual Studio BuildTools CMake
                            extensions; neither is on the default PATH.
-      * devkitPro MSYS2  - GNU sh/awk/grep used by libultraship's uam symbol
-                           rename step. The default PATH has no sh/awk at all and
-                           a non-GNU Embarcadero grep, which silently produces an
-                           empty rename file.
+      * Python 3         - used by game staging tools and by the SDK's
+                           portable UAM symbol rename script.
+      * devkitA64 tools  - cross compiler/binutils and NRO tools.
 
-    This script composes that PATH for the configure and Ninja processes,
-    records the resolved tools, and runs CMake. It does not install anything
-    and does not modify any pinned checkout.
+    The SDK owns its Switch build compatibility (no MSYS2 sh/awk/grep shell
+    pipeline is used). This script composes the PATH for the configure and
+    Ninja processes, records the resolved tools, and runs CMake. It does not
+    install anything and does not modify any pinned checkout.
 
 .EXAMPLE
     pwsh switch/native/tools/build_native.ps1 -Fresh -BuildDir out/native/build-n03
@@ -32,14 +32,11 @@ param(
     [switch]$NoConfigure,
     [switch]$NoBuild,
     [switch]$ProbeTools,
-    [string]$Seed = '',
     [string]$Target = '',
     [switch]$LinkGame,
     [switch]$Overlay2Linked,
     [string]$Overlay2DataGroups = 'all',
     [string]$GameStageDir = '',
-    [string]$LusStageDir = '',
-    [string]$ImGuiStageDir = '',
     [switch]$Diagnostic,
     [switch]$EarlyBootDiagnostic,
     [string]$BuildId = '',
@@ -53,25 +50,23 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $vsCmake = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake'
 $gitCmd = 'C:\Program Files\Git\cmd'
-$msys2Bin = 'C:\devkitPro\msys2\usr\bin'
 $dkpTools = 'C:\devkitPro\tools\bin'
 $dkpBin = 'C:\devkitPro\devkitA64\bin'
 
-foreach ($p in @($vsCmake, $gitCmd, $msys2Bin, $dkpTools, $dkpBin)) {
+foreach ($p in @($vsCmake, $gitCmd, $dkpTools, $dkpBin)) {
     if (-not (Test-Path $p)) { throw "required tool directory missing: $p" }
 }
 
 $env:DEVKITPRO = 'C:/devkitPro'
-# Git for Windows first (autocrlf-aware), then CMake/Ninja, then the GNU shell
-# tools, then the devkitPro host tools and cross binutils.
+# Git for Windows first (autocrlf-aware), then CMake/Ninja, then devkitPro.
 $env:PATH = @($gitCmd, (Join-Path $vsCmake 'CMake\bin'), (Join-Path $vsCmake 'Ninja'),
-    $msys2Bin, $dkpTools, $dkpBin, $env:PATH) -join ';'
+    $dkpTools, $dkpBin, $env:PATH) -join ';'
 
 $cmake = Join-Path $vsCmake 'CMake\bin\cmake.exe'
 $ninja = Join-Path $vsCmake 'Ninja\ninja.exe'
 
 function Resolve-Tools {
-    $rows = foreach ($n in 'git', 'cmake', 'ninja', 'sh', 'awk', 'grep') {
+    $rows = foreach ($n in 'git', 'cmake', 'ninja', 'python') {
         $c = Get-Command $n -ErrorAction SilentlyContinue
         [pscustomobject]@{ tool = $n; path = if ($c) { $c.Source } else { 'NOT FOUND' } }
     }
@@ -81,17 +76,16 @@ function Resolve-Tools {
 $tools = Resolve-Tools
 Write-Host '--- resolved tools (configure/Ninja PATH) ---'
 $tools | ForEach-Object { Write-Host ("{0,-6} {1}" -f $_.tool, $_.path) }
-foreach ($n in 'sh', 'awk', 'grep') {
-    $row = $tools | Where-Object { $_.tool -eq $n }
-    if ($row.path -eq 'NOT FOUND' -or $row.path -notlike "$msys2Bin*") {
-        throw "$n does not resolve to $msys2Bin (got: $($row.path))"
-    }
+foreach ($row in $tools) {
+    if ($row.path -eq 'NOT FOUND') { throw "$($row.tool) not found on configured PATH" }
 }
 
 if ($ProbeTools) {
-    Write-Host '--- sh -c resolution (the shape libultraship uses for uam) ---'
-    & sh -c 'command -v sh; command -v awk; command -v grep; sh --version 2>/dev/null | head -1; awk --version | head -1; grep --version | head -1'
-    if ($LASTEXITCODE -ne 0) { throw "sh probe failed ($LASTEXITCODE)" }
+    Write-Host '--- tool versions ---'
+    & git --version
+    & cmake --version | Select-Object -First 1
+    & ninja --version
+    & python --version
 }
 
 $buildPath = if ([System.IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $repo $BuildDir }
@@ -112,8 +106,6 @@ function Resolve-StageDir {
     return $full
 }
 $gameStagePath = Resolve-StageDir $GameStageDir '-GameStageDir'
-$lusStagePath = Resolve-StageDir $LusStageDir '-LusStageDir'
-$imguiStagePath = Resolve-StageDir $ImGuiStageDir '-ImGuiStageDir'
 if ($Fresh -and (Test-Path $buildPath)) {
     Write-Host "removing build directory $buildPath"
     Remove-Item -Recurse -Force $buildPath
@@ -139,7 +131,6 @@ $configureArgs = @(
     '-DSSSVNX_BUILD_NATIVE=ON',
     '-DSSSVNX_NATIVE_LUS=ON'
 )
-if ($Seed) { $configureArgs += "-DSSSVNX_IMGUI_SEED=$Seed" }
 # Always state the mode: relying on a cached value makes the same command line
 # mean different things in different build directories.
 if ($EarlyBootDiagnostic -and -not $Diagnostic) {
@@ -155,12 +146,11 @@ $configureArgs += "-DSSSVNX_OVERLAY2_DATA_GROUPS=$Overlay2DataGroups"
 if ($Overlay2Linked -and -not $LinkGame) {
     throw "Overlay2Linked requires LinkGame (SSSVNX_NATIVE_OVERLAY2_LINKED needs the game archive)"
 }
-# Cross-builds must isolate all three staging trees before the first configure:
-# stage_game_sources.py removes/recreates its stage and the other stagers are
-# shared by default, so a fresh build directory alone is not isolation.
+# Cross-builds must isolate the game staging tree before the first configure:
+# stage_game_sources.py removes/recreates its stage, so a fresh build directory
+# alone is not isolation. The SDK is consumed directly from its pinned clean
+# checkout and is never staged/modified by the consumer.
 if ($gameStagePath) { $configureArgs += "-DSSSVNX_GAME_STAGE_DIR=$($gameStagePath.Replace('\', '/'))" }
-if ($lusStagePath) { $configureArgs += "-DSSSVNX_LUS_STAGE_DIR=$($lusStagePath.Replace('\', '/'))" }
-if ($imguiStagePath) { $configureArgs += "-DSSSVNX_IMGUI_STAGE_DIR=$($imguiStagePath.Replace('\', '/'))" }
 $configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=$($(if ($EarlyBootDiagnostic) { 'ON' } else { 'OFF' }))"
 if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {

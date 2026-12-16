@@ -1,14 +1,14 @@
-"""Static contract for the Session-31 diagnostic snapshot observer.
+"""Static contract for the diagnostic snapshot observer and SDK diagnostics bridge.
 
 Pins the separation between the dedicated snapshot file/store and the startup
-diagnostic log, the diagnostic-only build wiring, the staged LUS patch's
-numeric stage codes against native_snapshot.h, and the HIL allowlist/capture
-wiring. Host-only; no pinned checkout or console is required.
+diagnostic log, the diagnostic-only build wiring, the consumer bridge mapping
+from the SDK's generic render diagnostics to numeric snapshot stage codes, and
+the HIL allowlist/capture wiring. Host-only; no pinned checkout or console is
+required.
 """
 
 from __future__ import annotations
 
-import hashlib
 import pathlib
 import re
 import sys
@@ -16,16 +16,11 @@ import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 SRC = REPO / "switch" / "native" / "src"
-PATCH = REPO / "switch" / "native" / "patches" / "lus-native-shader-trace.patch"
 TOOLS = REPO / "switch" / "native" / "tools"
 HIL = REPO / "tools" / "hil"
 
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(HIL))
-try:
-    import stage_lus  # noqa: E402
-except ImportError:
-    stage_lus = None
 try:
     import hil_switch  # noqa: E402
 except ImportError:
@@ -57,18 +52,6 @@ def diagnostic_guard_map(text: str) -> list[bool]:
     return result
 
 
-def patch_added_by_file(text: str) -> dict[str, str]:
-    sections: dict[str, list[str]] = {}
-    current = None
-    for line in text.splitlines():
-        if line.startswith("+++ b/"):
-            current = line[6:]
-            sections.setdefault(current, [])
-        elif current is not None and line.startswith("+") and not line.startswith("+++"):
-            sections[current].append(line[1:])
-    return {name: "\n".join(lines) for name, lines in sections.items()}
-
-
 def guest_diag_signature(text: str) -> str:
     match = re.search(r"sssv_native_diag_guest_state\s*\(", text)
     if not match:
@@ -94,33 +77,35 @@ class SnapshotContractTest(unittest.TestCase):
         self.assertIn(
             "if(SSSVNX_NATIVE_DIAGNOSTIC)\n    target_sources(sssvnx-native PRIVATE\n"
             "        src/native_snapshot.cpp\n        src/native_snapshot_switch.cpp\n"
+            "        src/lus_diag_bridge.cpp\n"
             "    )\nendif()", cmake)
         self.assertIn('SSSVNX_NATIVE_DIAGNOSTIC=1', cmake)
         self.assertIn(
             "    if(SSSVNX_NATIVE_DIAGNOSTIC)\n"
-            "        list(APPEND _sssvnx_lus_stage_args\n"
-            '            --trace-patch "${SSSVNX_LUS_TRACE_PATCH}"\n'
-            '            --expected-trace-sha256 "${SSSVNX_LUS_TRACE_PATCH_SHA256}")\n'
-            "    endif()", cmake)
-        self.assertIn(
-            "    if(SSSVNX_NATIVE_DIAGNOSTIC)\n"
-            "        target_compile_definitions(libultraship PRIVATE "
-            "SSSVNX_NATIVE_SHADER_TRACE=1)\n"
-            "    endif()", cmake)
+            "        set(_sssvnx_lus_diagnostics \"ON\")\n"
+            "    else()\n"
+            "        set(_sssvnx_lus_diagnostics \"OFF\")\n"
+            "    endif()\n"
+            "    set(LUS_ENABLE_RENDER_DIAGNOSTICS \"${_sssvnx_lus_diagnostics}\" CACHE BOOL\n"
+            "        \"SSSV native: generic renderer diagnostic hooks follow SSSVNX_NATIVE_DIAGNOSTIC\" FORCE)",
+            cmake)
+        self.assertNotIn("SSSVNX_NATIVE_SHADER_TRACE", cmake)
+        self.assertNotIn("stage_lus", cmake)
         # Production path still calls the direct renderer API.
         submit = (SRC / "gfx_submit.cpp").read_text(encoding="utf-8")
         self.assertIn("#else\n        window->DrawAndRunGraphicsCommands(", submit)
 
     def test_production_hooks_are_under_diagnostic_guard(self):
         for name in ("game_glue.cpp", "gfx_bridge.c", "gfx_submit.cpp",
-                     "libultra_compat.c", "native_main.cpp"):
+                     "libultra_compat.c", "native_main.cpp", "lus_platform.cpp"):
             text = (SRC / name).read_text(encoding="utf-8")
             guards = diagnostic_guard_map(text)
             for index, line in enumerate(text.splitlines()):
                 if any(token in line for token in (
                         "native_snapshot.h", "sssv_snap_", "sssv_native_snapshot_",
                         "sssv_native_diag_guest_state",
-                        "sssv_native_diag_lus_stage")):
+                        "sssv_native_diag_lus_stage", "lus_diag_bridge.h",
+                        "sssv_native_lus_diag_")):
                     self.assertTrue(guards[index],
                                     "%s:%d unguarded: %s" %
                                     (name, index + 1, line.strip()))
@@ -192,21 +177,8 @@ class SnapshotContractTest(unittest.TestCase):
         self.assertIn("test_snapshot_capture_preserves_header_beyond_64k",
                       test_recovery)
 
-    def test_lus_trace_patch_hash_and_snapshot_stage_codes(self):
-        data = PATCH.read_bytes()
-        self.assertNotIn(b"\r", data)
-        digest = hashlib.sha256(data).hexdigest()
-        cmake = (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
-            encoding="utf-8")
-        match = re.search(
-            r'set\(SSSVNX_LUS_TRACE_PATCH_SHA256\s+"([0-9A-Fa-f]{64})"\)', cmake)
-        self.assertIsNotNone(match)
-        self.assertEqual(digest.lower(), match.group(1).lower())
-        self.assertIsNotNone(stage_lus)
-        self.assertEqual(stage_lus.TRACE_PATCH_TARGETS,
-                         ("src/fast/backends/gfx_deko3d.cpp",
-                          "src/fast/backends/gfx_sdl2.cpp",
-                          "src/fast/interpreter.cpp"))
+    def test_render_diag_bridge_and_snapshot_stage_codes(self):
+        bridge = (SRC / "lus_diag_bridge.cpp").read_text(encoding="utf-8")
         header = (SRC / "native_snapshot.h").read_text(encoding="utf-8")
         names = {}
         for name, value in re.findall(
@@ -240,42 +212,50 @@ class SnapshotContractTest(unittest.TestCase):
         self.assertEqual(names["LUS_SDL_SWAP_BEGIN"], 121)
         self.assertEqual(names["LUS_SDL_PACING"], 122)
         self.assertEqual(names["LUS_SDL_PACING_SLEEP"], 123)
-        text = data.decode("utf-8")
-        added = "\n".join(line for line in text.splitlines()
-                          if line.startswith("+") and not line.startswith("+++"))
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE", added)
-        self.assertIn("sssv_native_diag_lus_stage", added)
-        defined = set(names.values())
-        for owner, stage in re.findall(
-                r"SSSV_NATIVE_SNAP_STAGE\(\s*(\d+)\s*,\s*(\d+)\s*,", added):
-            self.assertIn(int(owner), (0, 6))
-            self.assertIn(int(stage), defined)
-        sections = patch_added_by_file(text)
-        deko = sections["src/fast/backends/gfx_deko3d.cpp"]
-        sdl2 = sections["src/fast/backends/gfx_sdl2.cpp"]
-        interp = sections["src/fast/interpreter.cpp"]
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 99, 1, lenFloats, numTris)", deko)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 95, 1, frameIndex, swapSlot)", deko)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 101, 1, 0, 0)", deko)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 102, 1, 0, 0)", deko)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 103, 1, frameIndex, 0)", deko)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(6, 111, 1, 0, 0)", deko)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(6, 112, 1,", deko)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 120, 1, 0, 0)", sdl2)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 123, 1, left, 0)", sdl2)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 80, 1, 0, 0)", interp)
-        self.assertIn("SSSV_NATIVE_SNAP_STAGE(0, 82, 2, 0, 0)", interp)
-        # Hooks stay compile-time gated behind the diagnostic trace macro.
-        self.assertIn("#if defined(SSSVNX_NATIVE_SHADER_TRACE)", added)
+        # The consumer bridge maps every generic SDK stage to its snapshot slot
+        # and owner; the SDK header defines the generic stage names.
+        sdk_header = (REPO.parent / "sssv-native" / "libultraship-nx-fork"
+                      / "include" / "fast" / "render_diagnostics.h")
+        if sdk_header.is_file():
+            sdk_text = sdk_header.read_text(encoding="utf-8")
+            generic_stages = []
+            in_enum = False
+            for line in sdk_text.splitlines():
+                if "enum class RenderDiagStage" in line:
+                    in_enum = True
+                    continue
+                if in_enum and "};" in line:
+                    break
+                if in_enum:
+                    match = re.match(r"\s*([A-Za-z0-9_]+)\s*=", line)
+                    if match and match.group(1) != "None":
+                        generic_stages.append(match.group(1))
+            self.assertGreater(len(generic_stages), 20)
+            for stage_name in generic_stages:
+                self.assertIn(f"RenderDiagStage::{stage_name}", bridge)
+        self.assertIn("Fast::SetRenderDiagnostics", bridge)
+        self.assertIn("Fast::SetRenderDiagChannelEnabled", bridge)
+        self.assertIn("sssv_native_diag_lus_stage", bridge)
+        self.assertIn("SSSV_NATIVE_SHADER_TRACE", bridge)
+        self.assertIn("SSSV_NATIVE_INTERP_TRACE", bridge)
+        self.assertIn("SSSV_NATIVE_DK_TRACE", bridge)
+        self.assertEqual(
+            bridge.count("SSSV_SNAP_OWNER_LUS_SHADER"),
+            3,
+            "only shader worker idle/compile/publish stages use the shader owner")
+        mappings = re.findall(
+            r"\*out = \{ (SSSV_SNAP_OWNER_[A-Z_]+), (SSSV_SNAP_STAGE_[A-Z0-9_]+) \};",
+            bridge)
+        self.assertEqual(len(mappings), 28)
+        for owner, stage in mappings:
+            self.assertIn(owner, ("SSSV_SNAP_OWNER_MAIN", "SSSV_SNAP_OWNER_LUS_SHADER"))
+            stage_name = stage[len("SSSV_SNAP_STAGE_"):]
+            self.assertIn(stage_name, names)
+        self.assertIn("#if defined(SSSVNX_NATIVE_DIAGNOSTIC)", bridge)
         for forbidden in ("mCv.wait_for", "fopen(", "ofstream", "svcSleepThread",
                           "std::thread", "abort(", "exit("):
-            self.assertNotIn(forbidden, added)
-        # Weak declaration signature in the patch matches the header.
-        self.assertIn(
-            "extern \"C\" void sssv_native_diag_lus_stage(unsigned int owner, "
-            "unsigned int stage,", added)
-        self.assertIn("unsigned int phase, long long v0,", added)
-        self.assertIn("long long v1) __attribute__((weak));", added)
+            self.assertNotIn(forbidden, bridge)
+        self.assertNotIn("__attribute__((weak))", bridge)
 
     def test_snapshot_status_reporting_is_guarded_and_change_only_in_main(self):
         main = (SRC / "native_main.cpp").read_text(encoding="utf-8")
@@ -319,6 +299,7 @@ class SnapshotContractTest(unittest.TestCase):
         # guard is pinned in test_snapshot_files_and_diagnostic_only_cmake_wiring).
         self.assertIn("if(SSSVNX_NATIVE_DIAGNOSTIC)\n    target_sources(sssvnx-native PRIVATE\n"
                       "        src/native_snapshot.cpp\n        src/native_snapshot_switch.cpp\n"
+                      "        src/lus_diag_bridge.cpp\n"
                       "    )\nendif()",
                       (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
                           encoding="utf-8"))

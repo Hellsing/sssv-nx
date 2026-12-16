@@ -33,6 +33,10 @@
 #include <fast/Fast3dWindow.h>
 #include <libultraship/controller/controldeck/ControlDeck.h>
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include "lus_diag_bridge.h"
+#endif
+
 extern "C" {
 #include "platform.h"
 #include "startup_diag.h"
@@ -58,6 +62,9 @@ int FailInit(void) {
 
 extern "C" int sssv_native_lus_init(void) {
     sssv_diag_record(SSSV_DIAG_LUS_INIT_ENTER, 0, 0);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_native_lus_diag_register();
+#endif
     if (g_context != nullptr) {
         sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, g_init_ok ? 0 : 1, 0);
         return g_init_ok ? 0 : 1;
@@ -153,6 +160,9 @@ extern "C" int sssv_native_lus_init(void) {
 
 extern "C" void sssv_native_lus_shutdown(void) {
     sssv_diag_record(SSSV_DIAG_LUS_SHUTDOWN_ENTER, 0, 0);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_native_lus_diag_unregister();
+#endif
     if (g_context != nullptr) {
         g_context.reset();
     }

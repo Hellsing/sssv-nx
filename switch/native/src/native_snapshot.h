@@ -37,8 +37,9 @@ typedef enum SssvSnapPhase {
     SSSV_SNAP_PHASE_RETURN = 2
 } SssvSnapPhase;
 
-/* Numeric values are part of the diagnostic-only LUS patch contract (see
-   lus-native-shader-trace.patch and test_snapshot_contract.py). */
+/* Numeric values are part of the diagnostic snapshot contract consumed by the
+   consumer SDK render-diagnostics bridge (see lus_diag_bridge.cpp and
+   test_sdk_consumer.py). */
 typedef enum SssvSnapStage {
     SSSV_SNAP_STAGE_NONE = 0,
     SSSV_SNAP_STAGE_MAIN_LOOP_TOP = 1,
@@ -182,8 +183,8 @@ int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* confi
                            const char* path);
 void sssv_snap_default_config(SssvSnapConfig* out);
 
-/* Weak diagnostic hook used by the staged libultraship trace patch; keeps the
-   LUS call sites trivial and lets platform-only builds omit the snapshot core. */
+/* Diagnostic hook called by the consumer SDK render-diagnostics bridge
+   (lus_diag_bridge.cpp); keeps the snapshot core independent of the SDK. */
 void sssv_native_diag_lus_stage(unsigned int owner, unsigned int stage,
                                 unsigned int phase, long long v0, long long v1);
 

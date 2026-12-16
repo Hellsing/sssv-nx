@@ -4,7 +4,9 @@ cmake_minimum_required(VERSION 3.24)
 # SSSV native source route (production route since ADR 0004 / D-73)
 #
 # This target compiles the original game C from the pinned mkst/sssv checkout
-# for AArch64 Horizon OS and hosts it on MintCarasique/libultraship-nx.
+# for AArch64 Horizon OS and hosts it on the Hellsing/libultraship-nx SDK fork
+# (descendant of MintCarasique/libultraship-nx). The SDK is consumed at an exact
+# clean commit; no SDK source patches or source-tree staging are applied here.
 #
 # What is deliberately NOT here:
 #   * no generated Recompile game code, no RecompiledFuncs, no patches.bin
@@ -23,8 +25,8 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 set(SSSVNX_SSSV_SRC "${CMAKE_CURRENT_LIST_DIR}/../../../sssv-native/sssv" CACHE PATH
     "Pinned mkst/sssv checkout (out-of-tree)")
-set(SSSVNX_LIBULTRASHIP_SRC "${CMAKE_CURRENT_LIST_DIR}/../../../sssv-native/libultraship-nx" CACHE PATH
-    "Pinned MintCarasique/libultraship-nx checkout (out-of-tree)")
+set(SSSVNX_LIBULTRASHIP_SRC "${CMAKE_CURRENT_LIST_DIR}/../../../sssv-native/libultraship-nx-fork" CACHE PATH
+    "Pinned Hellsing/libultraship-nx SDK fork checkout (out-of-tree)")
 
 set(SSSVNX_NATIVE_LUS ON CACHE BOOL
     "Host the native route on libultraship-nx (Context, Fast3D/deko3d, ControlDeck, audio, config, ImGui)")
@@ -778,6 +780,7 @@ if(SSSVNX_NATIVE_DIAGNOSTIC)
     target_sources(sssvnx-native PRIVATE
         src/native_snapshot.cpp
         src/native_snapshot_switch.cpp
+        src/lus_diag_bridge.cpp
     )
 endif()
 
@@ -831,232 +834,29 @@ if(SSSVNX_NATIVE_LUS)
         message(FATAL_ERROR "SSSVNX_LIBULTRASHIP_SRC is not a libultraship checkout: ${SSSVNX_LIBULTRASHIP_SRC}")
     endif()
 
-    # -------------------------------------------------------------------------
-    # Build-tool resolution guard.
-    #
-    # libultraship's Switch dependency file (cmake/dependencies/switch.cmake)
-    # renames uam's private Mesa symbols with a shell pipeline:
-    #     sh -c "nm ... | awk ... | grep ... | awk ... > uam_rename.txt"
-    # On this host a non-GNU grep (Embarcadero) is earlier on the default PATH
-    # and sh/awk are absent entirely, so the pipeline silently produces an empty
-    # rename file and objcopy then leaves the private symbols unrenamed. The
-    # resolve step is only correct with the devkitPro MSYS2 coreutils.
-    #
-    # This guard is scoped to the native build: it checks the configure
-    # environment and prints the exact tools the build will use. The same PATH
-    # must be present for the Ninja process (switch/native/tools/build_native.ps1
-    # does that and is the recorded evidence path).
-    # -------------------------------------------------------------------------
-    set(SSSVNX_MSYS2_BIN "${DEVKITPRO}/msys2/usr/bin")
-    find_package(Git REQUIRED)
-    option(SSSVNX_REQUIRE_MSYS2_TOOLS
-        "Fail configure unless sh/awk/grep resolve to the devkitPro MSYS2 tools" ON)
-    set(_sssvnx_missing_tools "")
-    foreach(_tool IN ITEMS sh awk grep)
-        unset(SSSVNX_${_tool}_EXECUTABLE CACHE)
-        find_program(SSSVNX_${_tool}_EXECUTABLE NAMES ${_tool} NO_CMAKE_FIND_ROOT_PATH)
-        if(NOT SSSVNX_${_tool}_EXECUTABLE)
-            string(APPEND _sssvnx_missing_tools " ${_tool}(not-found)")
-        else()
-            file(TO_CMAKE_PATH "${SSSVNX_${_tool}_EXECUTABLE}" _tool_cmake)
-            string(FIND "${_tool_cmake}" "${SSSVNX_MSYS2_BIN}/" _tool_pos)
-            if(NOT _tool_pos EQUAL 0)
-                string(APPEND _sssvnx_missing_tools
-                    " ${_tool}(${SSSVNX_${_tool}_EXECUTABLE})")
-            endif()
-        endif()
-    endforeach()
-    if(_sssvnx_missing_tools AND SSSVNX_REQUIRE_MSYS2_TOOLS)
-        message(FATAL_ERROR
-            "The native build needs GNU sh, awk and grep from "
-            "${SSSVNX_MSYS2_BIN}.\n"
-            "Not resolved there:${_sssvnx_missing_tools}\n"
-            "Run the configure through switch/native/tools/build_native.ps1, or "
-            "prepend ${SSSVNX_MSYS2_BIN} to PATH yourself. Set "
-            "-DSSSVNX_REQUIRE_MSYS2_TOOLS=OFF only for a deliberate probe.")
-    endif()
-    message(STATUS "SSSV native: sh=${SSSVNX_sh_EXECUTABLE}")
-    message(STATUS "SSSV native: awk=${SSSVNX_awk_EXECUTABLE}")
-    message(STATUS "SSSV native: grep=${SSSVNX_grep_EXECUTABLE}")
-
-    # -------------------------------------------------------------------------
-    # ImGui staging (see tools/stage_imgui.py).
-    #
-    # libultraship declares ImGui as FetchContent with PATCH_COMMAND running
-    # git-patch.cmake on cmake/dependencies/patches/imgui-fixes-and-config.patch.
-    # On Windows with core.autocrlf=true that patch is CRLF in the worktree while
-    # the pinned ImGui tree is LF, so git apply fails on all four files and the
-    # helper's reset path discards the checkout before failing again.
-    #
-    # The staging step extracts the canonical patch from the Git object database
-    # (published SHA-256 dbfc9d14...), checks out ImGui at the pinned commit in a
-    # disposable build-owned directory, applies the patch explicitly and verifies
-    # the result. FETCHCONTENT_SOURCE_DIR_IMGUI then makes libultraship use it
-    # without running its own patch step. Neither pinned checkout is modified.
-    # -------------------------------------------------------------------------
-    option(SSSVNX_STAGE_IMGUI
-        "Stage the pinned ImGui with the canonical libultraship patch before configuring it" ON)
-    set(SSSVNX_IMGUI_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/imgui-staged"
-        CACHE PATH "Build-owned directory holding the staged ImGui source")
-    set(SSSVNX_IMGUI_SEED "" CACHE PATH
-        "Optional existing ImGui clone to hardlink the staged clone from (avoids a network fetch)")
-    if(SSSVNX_STAGE_IMGUI)
-        set(_sssvnx_stage_args
-            --git "${GIT_EXECUTABLE}"
-            --lus "${SSSVNX_LIBULTRASHIP_SRC}"
-            --stage "${SSSVNX_IMGUI_STAGE_DIR}"
-            --lus-pin "${SSSVNX_LUS_PIN}")
-        if(SSSVNX_IMGUI_SEED)
-            list(APPEND _sssvnx_stage_args --seed "${SSSVNX_IMGUI_SEED}")
-        endif()
-        execute_process(
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_imgui.py"
-                    ${_sssvnx_stage_args}
-            RESULT_VARIABLE _sssvnx_stage_rc
-            OUTPUT_VARIABLE _sssvnx_stage_out
-            ERROR_VARIABLE _sssvnx_stage_err
-        )
-        if(NOT _sssvnx_stage_rc EQUAL 0)
-            message(FATAL_ERROR "ImGui staging failed (rc=${_sssvnx_stage_rc}):\n"
-                "${_sssvnx_stage_out}\n${_sssvnx_stage_err}")
-        endif()
-        string(STRIP "${_sssvnx_stage_out}" _sssvnx_stage_out)
-        message(STATUS "${_sssvnx_stage_out}")
-        set(FETCHCONTENT_SOURCE_DIR_IMGUI "${SSSVNX_IMGUI_STAGE_DIR}/imgui-src"
-            CACHE PATH "Pinned ImGui source staged with the canonical patch" FORCE)
-    endif()
-
-    # -------------------------------------------------------------------------
-    # libultraship staging (see tools/stage_lus.py).
-    #
-    # Three checked-in LF patches are applied to a disposable local clone at
-    # the exact pin; the pinned checkout is never modified:
-    #   * lus-native-uam-isolation.patch is mandatory in every build: it fixes
-    #     UAM's private symbol and COMDAT group-signature rename list so UAM
-    #     definitions cannot collide with linked libEGL members.
-    #   * lus-native-render-fix.patch is mandatory in every build: prim-depth
-    #     normalization/flush, independent alpha-vs-blend state, dynamic
-    #     blend_color.a alpha-threshold uniform across all four backends/templates.
-    #   * lus-native-shader-trace.patch is diagnostic-only: it adds bounded
-    #     compile-time-gated shader/prism/cache/UAM/DKSH/GPU stderr markers on
-    #     top of the render-fix tree.
-    # Production and diagnostic builds use separate default staging directories
-    # so the production and diagnostic-trace trees never share state.
-    # -------------------------------------------------------------------------
-    if(SSSVNX_NATIVE_DIAGNOSTIC)
-        set(_sssvnx_lus_stage_default
-            "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/lus-staged-diag")
-    else()
-        set(_sssvnx_lus_stage_default
-            "${CMAKE_CURRENT_LIST_DIR}/../../out/native/deps/lus-staged-prod")
-    endif()
-    set(SSSVNX_LUS_STAGE_DIR "${_sssvnx_lus_stage_default}"
-        CACHE PATH "Build-owned directory holding the staged libultraship source")
-    set(SSSVNX_LUS_ISOLATION_PATCH
-        "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-uam-isolation.patch")
-    set(SSSVNX_LUS_ISOLATION_PATCH_SHA256
-        "8C4952E9B5EF19E56F84270690FFA7DDBEA65FCBCDD7059BF3790A95D0D997E7")
-    set(SSSVNX_LUS_RENDER_PATCH
-        "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-render-fix.patch")
-    set(SSSVNX_LUS_RENDER_PATCH_SHA256
-        "48BD62F2D84BF7387ABB2F18AE0EC3B3152C5C87D464618A50028A9165089EF9")
-    set(SSSVNX_LUS_TRACE_PATCH
-        "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-shader-trace.patch")
-    set(SSSVNX_LUS_TRACE_PATCH_SHA256
-        "63F0E639C1A06ED88EA00A553EE484B81D5B8C653D108C11D2571E5EA54BC7B3")
-    set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LIBULTRASHIP_SRC}")
-    set(_sssvnx_lus_stage_args
-        --git "${GIT_EXECUTABLE}"
-        --lus "${SSSVNX_LIBULTRASHIP_SRC}"
-        --stage "${SSSVNX_LUS_STAGE_DIR}"
-        --lus-pin "${SSSVNX_LUS_PIN}"
-        --isolation-patch "${SSSVNX_LUS_ISOLATION_PATCH}"
-        --expected-isolation-sha256 "${SSSVNX_LUS_ISOLATION_PATCH_SHA256}"
-        --render-patch "${SSSVNX_LUS_RENDER_PATCH}"
-        --expected-render-sha256 "${SSSVNX_LUS_RENDER_PATCH_SHA256}")
-    if(SSSVNX_NATIVE_DIAGNOSTIC)
-        list(APPEND _sssvnx_lus_stage_args
-            --trace-patch "${SSSVNX_LUS_TRACE_PATCH}"
-            --expected-trace-sha256 "${SSSVNX_LUS_TRACE_PATCH_SHA256}")
-    endif()
-    execute_process(
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
-                ${_sssvnx_lus_stage_args}
-        RESULT_VARIABLE _sssvnx_lus_stage_rc
-        OUTPUT_VARIABLE _sssvnx_lus_stage_out
-        ERROR_VARIABLE _sssvnx_lus_stage_err
-    )
-    if(NOT _sssvnx_lus_stage_rc EQUAL 0)
-        message(FATAL_ERROR "libultraship staging failed (rc=${_sssvnx_lus_stage_rc}):\n"
-            "${_sssvnx_lus_stage_out}\n${_sssvnx_lus_stage_err}")
-    endif()
-    string(STRIP "${_sssvnx_lus_stage_out}" _sssvnx_lus_stage_out)
-    message(STATUS "${_sssvnx_lus_stage_out}")
-    set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LUS_STAGE_DIR}/libultraship-src")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
-        "${SSSVNX_LUS_ISOLATION_PATCH}"
-        "${SSSVNX_LUS_RENDER_PATCH}"
-        "${SSSVNX_LUS_TRACE_PATCH}")
-
     # Fast3D backend selection, ControlDeck, config/CVars, audio, ImGui and the
     # DKSH cache are libultraship's. Scripting/MPQ stay off; they need
     # TCC/StormLib and dlopen-style loading the port does not use.
     #
-    # Two host headers are needed by libultraship's own sources and are supplied
-    # by project include paths, not by its CMake:
-    #   * switch-sdl2 ships <SDL2/SDL.h>, but the imported SDL2::SDL2 target only
-    #     contributes <prefix>/include/SDL2, so the parent <prefix>/include must
-    #     be searched as well.
-    #   * src/fast/interpreter.cpp includes <dlfcn.h> unconditionally even though
-    #     it never calls dlopen; Horizon has no dynamic loader, so the existing
-    #     project shim in switch/compat/dlfcn.h is used (same one the legacy
-    #     Recompile target uses).
-    # Both are directory-scoped so they apply only to the dependency subtree
-    # added below, and neither modifies the pinned checkout.
-    include_directories(
-        "${DEVKITPRO}/portlibs/switch/include"
-        "${DEVKITPRO}/libnx/include"
-        "${CMAKE_CURRENT_LIST_DIR}/../compat"
-    )
-    # libultraship links libdeko3d and the portlibs by bare name; both live under
-    # the devkitPro prefixes. Scoped to this subtree.
-    link_directories(
-        "${DEVKITPRO}/libnx/lib"
-        "${DEVKITPRO}/portlibs/switch/lib"
-    )
+    # The SDK checkout is verified at its exact clean commit above. It owns the
+    # generic Switch build compatibility (portlibs/libnx include and link roots,
+    # POSIX/GNU macros, Annex K shim, clonefile detection overrides, SDL2/GLAD/
+    # nx linkage, prism PIC, safe canonical patch application and UAM symbol
+    # isolation). SSSV-NX applies no SDK patches and does not stage/modify the
+    # SDK source tree.
     set(ENABLE_SCRIPTING OFF CACHE BOOL "" FORCE)
     set(INCLUDE_MPQ_SUPPORT OFF CACHE BOOL "" FORCE)
-    # libzip (fetched by libultraship) uses memcpy_s unconditionally; newlib on
-    # Horizon has no Annex K. Force-include the bounds-checked shim for the
-    # whole dependency tree created below.
-    # Cross-compiled check_function_exists passes any implicitly-declared
-    # symbol because the try-compile links nothing. clonefile is macOS-only.
-    set(HAVE_CLONEFILE 0 CACHE INTERNAL "clonefile is not available on Horizon" FORCE)
-    set(HAVE_FICLONERANGE 0 CACHE INTERNAL "FICLONERANGE is not available on Horizon" FORCE)
-    add_compile_options(-include "${CMAKE_CURRENT_LIST_DIR}/compat/annex_k.h")
-    add_subdirectory("${SSSVNX_LUS_EFFECTIVE_SRC}" lus EXCLUDE_FROM_ALL)
     if(SSSVNX_NATIVE_DIAGNOSTIC)
-        target_compile_definitions(libultraship PRIVATE SSSVNX_NATIVE_SHADER_TRACE=1)
+        set(_sssvnx_lus_diagnostics "ON")
+    else()
+        set(_sssvnx_lus_diagnostics "OFF")
     endif()
-
-    # prism's own CMakeLists does set(CMAKE_CXX_FLAGS "-Wno-narrowing"), which
-    # replaces the toolchain's flags for its directory and drops -fPIE. Non-PIC
-    # C++ emits const objects with relocations into .rodata, and libnx's
-    # `-z text` then rejects the link with "read-only segment has dynamic
-    # relocations". Restore position independence on that target only.
-    if(TARGET prism)
-        set_target_properties(prism PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    endif()
+    set(LUS_ENABLE_RENDER_DIAGNOSTICS "${_sssvnx_lus_diagnostics}" CACHE BOOL
+        "SSSV native: generic renderer diagnostic hooks follow SSSVNX_NATIVE_DIAGNOSTIC" FORCE)
+    add_subdirectory("${SSSVNX_LIBULTRASHIP_SRC}" lus EXCLUDE_FROM_ALL)
     target_sources(sssvnx-native PRIVATE src/lus_platform.cpp src/controller_bridge.cpp)
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_WITH_LIBULTRASHIP=1)
     target_link_libraries(sssvnx-native PRIVATE libultraship)
-    # libultraship always defines ENABLE_OPENGL outside iOS. Fast3dWindow then
-    # constructs GfxRenderingAPIOGL even on Switch (the default window backend is
-    # FAST3D_SDL_DEKO3D, so the GL path is not taken), and ImGui's OpenGL3 backend
-    # also references the loader. switch-glad supplies those symbols and links
-    # cleanly under libnx's `-z text`.
-    target_link_libraries(sssvnx-native PRIVATE glad)
     # libultraship also defines osVirtualToPhysical (os_vm.cpp) with a 64-bit
     # return. The game's SDK header types it u32, and the project wrapper must
     # stay the fail-closed implementation. Rename libultraship's copy so exactly

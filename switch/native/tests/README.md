@@ -273,21 +273,18 @@ report to **114/0**, adds the WSL ASan/UBSan adapter/status proof
 observer probe passing; 21 MSVC suites total **1,819 checks, 0 failures**
 (plus the separate 86-check adapter test).
 
-Session 18 added the staged libultraship shader-trace checks; session 19
-splits the contract into the mandatory `lus-native-uam-isolation.patch`
-(`cmake/dependencies/switch.cmake` only) and diagnostic-only
-`lus-native-shader-trace.patch` (session 29 targets
-`src/fast/backends/gfx_deko3d.cpp` and `src/fast/interpreter.cpp`, adding the
-bounded first-overlay-2-job interpreter/backend step trace),
-and adds `audit_uam_isolation.py` real-object tests that FAIL on the
-drawtrace/prodcheck baselines and PASS on the shadertrace candidate. Isolation
-covers the union of defined external symbols (including GNU unique lowercase
-`u`) and private COMDAT `.group` signatures from `readelf --section-groups`,
-preserving public `_ZN3uam` APIs. Session 39 adds the mandatory
-`lus-native-render-fix.patch` (primitives/alpha/shader semantics, 16 targets);
-the trace patch is a stacked diff on the render-patched interpreter/backend
-files, and `stage_lus.py` verifies per-profile exact hashes for all patched
-files (production 17 files, diagnostic 18 files).
+Session 40 migrated all SDK-owned changes out of SSSV-NX into the
+`Hellsing/libultraship-nx` SDK fork (`switch` branch). SSSV-NX now consumes the
+SDK directly at an exact clean commit (`switch/native/pins.cmake`) with no
+SDK patches applied, no SDK staging clone and no consumer-side SDK build
+workarounds. The generic regression suite (real-Prism Fast3D render semantics
+with pre-fix fixture negative control, UAM rename/isolation audits, safe
+git-patch tests, generic render-diagnostics enabled/disabled tests, and
+source-contract checks) lives in the SDK's `tests/` directory and runs without
+SSSV-NX or game data. Consumer-side tests kept here verify the exact fork pin,
+retired staging/patch paths, the diagnostic bridge from SDK generic stages to
+SSSV snapshot slots/stderr prefixes, and link-level UAM isolation negative
+controls (`audit_uam_isolation.py` against historical build artifacts).
 
 Session 12 adds `control_core_test` (42 checks) and the Python validator suite
 `test_audit_artifact.py` (21 tests: synthetic malformed NRO/ELF fixtures,
@@ -505,17 +502,17 @@ append permission with 0x307202):
 | 2 | The sequence mirrors pinned `Fast3dWindow::DrawAndRunGraphicsCommands` order: mouse StartFrame, Gui::StartDraw, Interpreter::StartFrame, Interpreter::Run, Gui::EndDraw, Interpreter::EndFrame |
 | 3 | Each of the six operations is bracketed by its enter/return trace marker in exact order |
 
-`test_lus_stage.py` + `test_uam_isolation.py` (session 19; extended session 39; 14 stage tests + 3 audit tests):
+`test_sdk_consumer.py` + `test_snapshot_contract.py` + `test_uam_isolation.py` (session 40; consumer integration):
 
 | # | Guarantee |
 |---|---|
-| 1 | `stage_lus.py`, `lus-native-uam-isolation.patch`, `lus-native-render-fix.patch` and `lus-native-shader-trace.patch` exist |
-| 2 | Each patch is LF-only and targets only its expected files (`switch.cmake`; 16 render targets; stacked trace targets); target tuples match stage_lus and isolation stays disjoint |
-| 3 | Isolation uses `nm --defined-only` without `-g`, covers lowercase GNU unique `u/v/w`, reads actual COMDAT `.group` signatures with `readelf --section-groups`, keeps `grep -v '^_ZN3uam'` and `objcopy --redefine-syms` |
-| 4 | Isolation contains no shader-trace code; trace contains all bounded worker/cache/prism/DKSH/first-draw/GPU markers and the compile-time `SSSVNX_NATIVE_SHADER_TRACE` guard, with no unsafe wait/SD write/thread/abort/exit |
-| 5 | Patch hash/CR rejection and target parsing are fail-closed; staging dir stays inside repo `out/`; production and diagnostic expected patched hashes cover exact targets; pinned CRLF target normalization is limited to patch targets; CMake patch hashes match checked-in files |
-| 6 | Real-object audit CLI help advertises `--build-dir`, `--bin-dir`, `--expect-trace` |
-| 7 | Real drawtrace baseline fails audit with `result=FAIL`; prodcheck baseline fails with trace off; shadertrace candidate passes with trace on |
+| 1 | SSSV-NX pins `Hellsing/libultraship-nx` `switch` at an exact clean commit descending from upstream base `90af8e5`; fork remotes match origin/upstream roles |
+| 2 | No active SDK patch/staging files or CMake stages remain; SDK is consumed by direct `add_subdirectory`; retired consumer workarounds (Annex K, clonefile overrides, MSYS2 tool guard, prism PIC, glad include/link) are absent |
+| 3 | `LUS_ENABLE_RENDER_DIAGNOSTICS` follows `SSSVNX_NATIVE_DIAGNOSTIC`; `lus_diag_bridge.cpp` is compiled only in diagnostic builds and maps all generic SDK stages to SSSV snapshot slots/owners and the three trace prefixes without SDK-side game knowledge |
+| 4 | `lus_platform.cpp` registers/unregisters callbacks under the diagnostic guard; `gfx_submit.cpp` toggles first-overlay-2-job tracing through the bridge (no weak SDK hook) |
+| 5 | Snapshot stage numeric codes, HIL capture allowlist and observer contracts remain unchanged |
+| 6 | Real-object link audit CLI still exposes `--build-dir`, `--bin-dir`, `--expect-trace`; historical drawtrace/prodcheck baselines FAIL and shadertrace PASSES |
+| 7 | Generic SDK-side tests live in the SDK fork and run without SSSV-NX, ROM or game assets |
 
 `native_policy_test` (session 14; RED 281 checks / 12 failures before implementation):
 
@@ -993,14 +990,15 @@ HIL offline **128 tests OK**; self-check 31/31. Corrected candidate
 `out/native/build-m04a-cmd77-s36` (`m04a-cmd77-20261216-s36`) built/audited,
 NOT DEPLOYED; evidence `out/native/evidence/session36/`.
 
-## Session 39 glyph-width and LUS render-semantics regression
+## Session 39/40 glyph-width and migrated SDK render-semantics regression
+
+Consumer-specific glyph test remains here; render semantics, generic UAM audit,
+git-patch safety and diagnostics tests moved to the SDK fork (`tests/README.md`
+in `..\sssv-native\libultraship-nx-fork`; run `python tests/run_render_semantics_host_test.py`,
+`python tests/run_render_diagnostics_test.py`, `python -m unittest discover -s tests/tools` there).
 
 ```powershell
 python -m unittest switch\native\tests\test_glyph_widths.py
-python -m unittest switch\native\tests\test_lus_render_patch.py
-python -m unittest switch\native\tests\test_lus_stage.py
-python switch\native\tests\build_lus_render_fix_host_test.py
-python switch\native\tests\build_lus_render_fix_host_test.py --legacy-pinned
 ```
 
 - `test_glyph_widths.py` (6 tests, synthetic fixtures no ROM bytes): generator
@@ -1008,21 +1006,9 @@ python switch\native\tests\build_lus_render_fix_host_test.py --legacy-pinned
   checks, verifies optional ROM slice equality and SHA-256, rejects malformed /
   truncated inputs without writing output, and pins removal of the zero
   `D_80154370` stub plus staging/CMake wiring.
-- `test_lus_render_patch.py` (8 tests): LF-only 16-target render patch, pure
-  `include/fast/n64_rdp.h` prim-depth/alpha-threshold/derivation markers,
-  interpreter flush/order and shader-key invariants, backend uniform/blend
-  plumbing, and template dynamic thresholds without hard-coded 8/256 cutoffs.
-- `build_lus_render_fix_host_test.py` stages pinned libultraship through
-  `stage_lus.py`, compiles the real patched `n64_rdp.h` and processes the real
-  patched deko3d/OpenGL/DirectX/Metal templates with the real Prism processor
-  under WSL GCC ASan+UBSan. GREEN `RESULT: PASS checks=253 failures=0`; RED
-  baseline commit `634aec5` misses generator/patch (unit failures=19 errors=2;
-  host rc=1); `--legacy-pinned` negative control reproduces pinned opaque
-  fallback / hard-coded 8/256 and 0.19 deficiencies (`NEGATIVE_CONTROL: PASS
-  checks=7 failures=0`).
-- Coverage includes transparent nonzero-RGB texels, opaque/intermediate alpha,
-  AC_THRESHOLD with blending disabled, AC_NONE, TEX_EDGE-only, threshold-0
-  TEX_EDGE, XLU translucency, prim-depth far mapping/`gl_FragDepth`, discard
-  ordering before color/depth stores, and state transitions/repeated shader
-  generation determinism. Host has no deko3d GPU execution; physical pixel
-  comparison is recorded separately in `out/native/evidence/session39/`.
+- Migrated SDK harness (fork): compiles real `include/fast/n64_rdp.h` and
+  processes the real deko3d/OpenGL/DirectX/Metal templates with real Prism
+  under WSL GCC ASan+UBSan, `RESULT: PASS checks=253 failures=0`, plus a
+  pre-fix fixture negative control `NEGATIVE_CONTROL: PASS checks=7 failures=0`.
+  Host has no deko3d GPU execution; physical pixel comparison is recorded
+  separately in `out/native/evidence/session39/`.

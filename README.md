@@ -33,12 +33,14 @@ ROM-derived files are committed to this repository; the build stages the pinned 
 ## Requirements
 
 - Windows with PowerShell and the devkitPro toolchain installed at `C:\devkitPro` (devkitA64,
-  libnx, `nacptool`, `elf2nro`, `nxlink`, MSYS2 GNU tools).
+  libnx, `nacptool`, `elf2nro`, `nxlink`).
 - CMake + Ninja from Visual Studio BuildTools (the build helper composes the PATH).
 - Your own US 1.0 ROM at `rom/SpaceStation Silicon Valley (USA).z64` (gitignored; XXH3-64
   `912a068aadb0d0c5`). See [`rom/README.md`](rom/README.md).
 - Pinned out-of-tree checkouts `..\sssv-native\sssv` (`mkst/sssv`) and
-  `..\sssv-native\libultraship-nx`; pin verification runs at configure time.
+  `..\sssv-native\libultraship-nx-fork` (`Hellsing/libultraship-nx` SDK fork, branch `switch`);
+  pin verification runs at configure time. The SDK is consumed at an exact clean commit; no SDK
+  patches are applied during the build.
 
 ## Build and verify
 
@@ -49,10 +51,7 @@ pwsh switch/native/tools/build_native.ps1 -Fresh `
   -BuildDir out/native/build-sssv-nx `
   -BuildId sssv-nx-20261216 `
   -LinkGame -Overlay2Linked `
-  -GameStageDir out/native/staged/sssv-sssv-nx `
-  -LusStageDir out/native/deps/lus-staged-sssv-nx `
-  -ImGuiStageDir out/native/deps/imgui-staged-sssv-nx `
-  -Seed out/native/deps/imgui-staged/imgui-src
+  -GameStageDir out/native/staged/sssv-sssv-nx
 ```
 
 The build produces the native game NRO `out/native/build-sssv-nx/sssv-nx.nro`, alongside the ELF

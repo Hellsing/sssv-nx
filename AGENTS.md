@@ -4,7 +4,7 @@ Operational contract for any agent session working in this repository.
 
 ## What this project is
 
-**sssv-nx** — a native Nintendo Switch port of *Space Station Silicon Valley* (N64, US 1.0). Since ADR 0004 the production path compiles the original game C from the pinned `mkst/sssv` checkout for ARM64 Horizon OS and hosts it on `MintCarasique/libultraship-nx`; the earlier Recompile artifact is retained as a frozen legacy target and regression oracle. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
+**sssv-nx** — a native Nintendo Switch port of *Space Station Silicon Valley* (N64, US 1.0). Since ADR 0004 the production path compiles the original game C from the pinned `mkst/sssv` checkout for ARM64 Horizon OS and hosts it on the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultraship-nx`, consumed at an exact clean commit); the earlier Recompile artifact is retained as a frozen legacy target and regression oracle. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
 **Current milestone, state, last task and the single next action live in
 [`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md).** Do not duplicate

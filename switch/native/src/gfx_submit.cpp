@@ -41,6 +41,7 @@
 #include "sssvnx_scene_observe.h"
 #include "startup_diag.h"
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include "lus_diag_bridge.h"
 #include "native_snapshot.h"
 #endif
 
@@ -49,11 +50,7 @@ extern "C" {
 }
 
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
-static std::atomic<int> g_sssvDiagInterpTrace{0};
 static std::atomic<int> g_sssvDiagInterpTraceFirstJob{1};
-extern "C" int sssv_native_diag_interp_trace_enabled(void) {
-    return g_sssvDiagInterpTrace.load();
-}
 #endif
 
 namespace {
@@ -335,7 +332,7 @@ int RenderJob(const SssvNativeGfxJob& job) {
     const bool trace_first_overlay2 =
         diag_overlay2_job && g_sssvDiagInterpTraceFirstJob.exchange(0) != 0;
     if (trace_first_overlay2) {
-        g_sssvDiagInterpTrace.store(1);
+        sssv_native_lus_diag_set_trace_enabled(true);
     }
 #endif
     const bool frame_ready =
@@ -348,7 +345,7 @@ int RenderJob(const SssvNativeGfxJob& job) {
 #endif
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     if (trace_first_overlay2) {
-        g_sssvDiagInterpTrace.store(0);
+        sssv_native_lus_diag_set_trace_enabled(false);
     }
     if (diag_overlay2_job) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN seq=%u ok=%d\n",

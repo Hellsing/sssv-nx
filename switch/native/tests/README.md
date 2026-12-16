@@ -844,8 +844,9 @@ default config and header sanitization. Expected:
 `RESULT: PASS checks=93 failures=0`. `test_snapshot_contract.py` pins
 diagnostic guards on all production hooks, no stdout/nxlink/heap allocation
 in snapshot code, HIL read-only allowlisting plus the 300000-byte snapshot
-capture budget, consumer generic-diagnostics bridge stage/owner mappings, pinned SDK pin/clean checkout and guest
-declaration signature equality. `crash_log_gate_test.cpp` links the real
+capture budget, consumer generic-diagnostics bridge stage/owner mappings and guest
+declaration signature equality (the pinned SDK pin/clean checkout check lives in
+`test_sdk_consumer.py`). `crash_log_gate_test.cpp` links the real
 project diag/logging/run-state sources with fake nxlink/game-controller ops:
 `RESULT: PASS checks=10 failures=0` (NotStarted gate drops crash output,
 Connected positive control forwards exact text, Lost stops writes, single

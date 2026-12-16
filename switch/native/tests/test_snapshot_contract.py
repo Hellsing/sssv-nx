@@ -3,8 +3,8 @@
 Pins the separation between the dedicated snapshot file/store and the startup
 diagnostic log, the diagnostic-only build wiring, the consumer bridge mapping
 from the SDK's generic render diagnostics to numeric snapshot stage codes, and
-the HIL allowlist/capture wiring. Host-only; no pinned checkout or console is
-required.
+the HIL allowlist/capture wiring. Host-only; requires the local SDK fork
+checkout for bridge stage coverage and no console.
 """
 
 from __future__ import annotations

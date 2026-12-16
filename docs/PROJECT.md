@@ -4,13 +4,13 @@
 
 Produce a native Nintendo Switch `.nro` that runs *Space Station Silicon Valley* (N64, US 1.0)
 from the original game C compiled for ARM64 Horizon OS (ADR 0004), hosted on
-`MintCarasique/libultraship-nx` with Fast3D/deko3d presentation. The user supplies their own US
+the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultraship-nx`) with Fast3D/deko3d presentation. The user supplies their own US
 1.0 ROM at runtime. No game code or ROM-derived data is committed in this tree.
 
 ## In scope
 
 - The `switch/native/` build root: staged compilation of the pinned `mkst/sssv` source and the
-  pinned `libultraship-nx` host runtime, plus the native platform/compat layer under
+  pinned `Hellsing/libultraship-nx` SDK fork, plus the native platform/compat layer under
   `switch/native/src` and `switch/native/compat`.
 - Entrypoint/lifecycle, guest threads and scheduler, input, ROM loading/verification, save
   handling, rendering submission and durable diagnostics on Horizon OS.
@@ -84,6 +84,6 @@ See `docs/adr/0004-native-source-port.md` and `docs/m04a/native-source-route.md`
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
 | Native game pin | `mkst/sssv` `1ed404c` |
-| Native host pin | `libultraship-nx` `90af8e5` |
+| Native host pin | `Hellsing/libultraship-nx` `switch` fork at exact pin in `switch/native/pins.cmake` (upstream base `90af8e5`) |
 | Legacy upstream pin | `a4dbfe4` |
 | Legacy RT64 pin | `9166076` (Cellenseres fork, **not** upstream; frozen) |

@@ -149,6 +149,12 @@ Final verdicts and remaining residual findings are recorded in
 - **Publication not authorized:** all 19 SDK fork commits are local; no push, remote change,
   release or milestone closure was performed. A fresh checkout cannot fetch pin `ebc73baf...`
   until owner authorizes publication (or supplies a bundle/patch).
+- **Residual integration coupling:** SSSV-NX still applies 11 `os*` -> `lus_os*` compile
+  definitions to the `libultraship` target (`switch/native/CMakeLists.txt`) to keep libultra
+  service names from colliding with the game compat layer. This is a documented consumer build
+  contract, not an SDK source edit; moving it into an SDK option remains future cleanup.
+- **POSIX SDK build/test NOT PERFORMED:** the final tree makes the test runner and devkitA64
+  toolchain suffix host-aware, but only Windows/WSL execution was verified in session 40.
 - GPU shader execution/readback was not performed; host tests process templates structurally
   with real Prism and test real combiner-generation matrices. Fast3D still has no per-pixel
   coverage buffer, non-blended `CVG_X_ALPHA` keeps the legacy 0.19 approximation, and the

@@ -97,6 +97,18 @@ class CollisionGuardStagingTest(unittest.TestCase):
             self.stager_text)
         self.assertIn('"src.us/sssv/collision.c"', self.stager_text)
 
+    def test_cmake_requires_the_staged_guarded_collision_source(self):
+        cmake = (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
+            encoding="utf-8", errors="replace")
+        start = cmake.index(
+            "if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)")
+        diag = cmake.index(
+            "if(SSSVNX_NATIVE_DIAGNOSTIC AND SSSVNX_NATIVE_OVERLAY2_LINKED)",
+            start)
+        production_list = cmake[start:diag]
+        self.assertIn("sssv/collision.c", production_list)
+        self.assertIn("staged patched source missing", production_list)
+
 
 if __name__ == "__main__":
     unittest.main()

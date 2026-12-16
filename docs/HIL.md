@@ -1593,3 +1593,29 @@ continuous). Locked retrieval then recovered the S34 snapshot (64,325 B SHA
 no stalled/stopped) and diag (5,337 B SHA `1C7A5EF1...4460`, 91 records,
 ends `OVERLAY2_GFX_PRESENT_SEQ=268`); the last guest checkpoint was
 `guest.script/return` in frame 562 after a DOG entity script command 0x13.
+
+### 11.17 Session 36 production in-window observer and baseline run (2026-12-16)
+
+The production baseline `m04a-prod-baseline-20261216-s36` (NRO
+`8B6F93F54CA518B44B188B8241FB551A7C080839F1B68EE7468A6AE15812EB5C`,
+DIAGNOSTIC=OFF) was run once as `nxlink-20261216-163433-puil` via the guarded
+multi-stage adapter (`tools/hil/production_run.py` + `observe_production.py`),
+which reuses the existing `nxlink_runner.run_nxlink` conditional callback,
+exclusive `hil.device_lock`, `SwitchClient.save_screenshot(force=False)`
+safeguards, run identity, timeout clamping and input cleanup without changing
+the generic runner or accepting post-exit screenshots. The run completed
+PASS/`APP_EXIT=clean` in 66.56 s host time (60 s window, 2,791 presented
+frames, 0 failed, no crash/fatal, no restart); on-card SHA matched. In-window
+captures: trademark 173,290 B `9EF35451...018D` (frame 14), post-562
+`CH 0` card 32,311 B `AC94DC72...556E`, post-transition newscaster broadcast
+89,933 B `15ED6A84...BA2F`. The `overlay2_intro` stage was NOT triggered
+because early title overlay `load=1` preceded the level-36 overlay `load=0`
+and the first predicate treated that as the post-intro transition; fixed with
+RED/GREEN host tests in `a02cde8` and replay of this run's log, but NOT
+redeployed (one bounded deployment only). Visual correctness remains NOT
+VERIFIED (partial observations only; overlay-2 DMA intro and PRESS START
+title not captured; no human panel observation; counters are not pixel proof).
+The console was restored non-restartingly via CLI `netloader --restore`
+(`recovery-20261216-163631-8tpq`, state `netloader-ready`, screen `home`,
+`inputCleared=true`, uptime 179,827 s continuous from 179,704 s; no restart).
+Evidence under `out/native/evidence/session36/`.

@@ -951,3 +951,40 @@ all audits and one bounded hardware run (`nxlink-20261216-155557-ox92`):
 60 s `RESULT: PASS`/`APP_EXIT=clean` with 2,411 game frames, progress through
 `elapsed=50`, overlay load=1 and no frame-562 stall; see
 `out/native/evidence/session35/`.
+
+
+## Session 36 CmdType77 little-endian bitfield staging
+
+```powershell
+python switch\native\tests\build_cmd77_layout_host_test.py
+python switch\native\tests\build_cmd77_layout_host_test.py --legacy-cmd77 `
+  --root out\native\tests\cmd77_layout_host_negative
+python -m unittest switch\native\tests\test_cmd77_staging.py
+python -m unittest discover -s switch\native\tests -p "test_*.py"
+```
+
+Pinned `CmdType77` byte6/byte7 declarations are IDO big-endian layouts (verified
+against original ROM MIPS assembly at `execute_entity_command` ROM 0x727AB8
+cases 0x4D/0x4E/0x4F and the pinned IDO 5.3 probe). On little-endian AArch64
+GCC/Clang the first declared field occupies the low bits, so the staged copy
+reverses each one-byte declaration list (`pad7:1, unk6:1, unk5:1, s8 unk0:5`;
+`unk5:3, unk0:5`) while preserving size 8, alignment 1, offsets, signedness and
+the raw production decoder payload bytes. `transform_cmd77_little_endian` is
+exact-anchor and fails closed on missing/duplicate/drift input; the ABI contract
+asserts the layout and requires a little-endian target; `CmdType89` is separate
+and untouched. Host regression stages fresh pinned source, decodes the local
+Session-25 INTRO command section through production `level_compat.c`, compiles
+staged `include/structs.h` and the real `overlay2_725D10.c`
+`execute_entity_command` with WSL GCC ASan+UBSan, intercepts only the external
+camera consumers to record their exact arguments, and exhaustively sweeps all
+256 byte6/256 byte7 values (sign extension, special `0xF` -> -3/+5, false
+special controls) for types 0x4D/0x4E/0x4F plus the seven real INTRO 0x4E
+indices 235/300/324/387/390/393/397. Expected RED `8d44a22`: `RESULT: FAIL
+checks=21398 failures=3862`; GREEN: `RESULT: PASS checks=21398 failures=0`;
+`--legacy-cmd77` negative control FAIL 3863. `test_cmd77_staging.py` (5 tests)
+covers exact transform/drift, stager wiring, ABI needles, full pinned stage and
+devkitA64 target compiler object bytes (`F8 78 87 25`/`08 FF 00 15`) plus
+getter disassembly. Session-36 full native Python discovery: **158 tests OK**;
+HIL offline **128 tests OK**; self-check 31/31. Corrected candidate
+`out/native/build-m04a-cmd77-s36` (`m04a-cmd77-20261216-s36`) built/audited,
+NOT DEPLOYED; evidence `out/native/evidence/session36/`.

@@ -398,13 +398,19 @@ class ProductionObserver:
             if rec["line_index"] > trigger_index:
                 return "transitioned", rec["line"], lines
         if stage_name == "trademark":
-            if not trademark.eligible(fresh, self.run_id):
-                return "scene-invalid", None, lines
             if records:
+                # The authoritative scene remains overlay-1 state 0 (no spin)
+                # after the trigger frame; the 11..48 window is a trigger
+                # gate, not the whole visible trademark display (it remains
+                # on screen until the state-0 fade/transition around frame
+                # 248..261). A later scene marker is already rejected above.
                 latest = records[-1]
                 if not (_is_trademark_scene(latest) and
                         latest["line_index"] < trigger_index):
                     return "scene-invalid", latest["line"], lines
+                return "ok", None, lines
+            if not trademark.eligible(fresh, self.run_id):
+                return "scene-invalid", None, lines
             return "ok", None, lines
         if not records or records[-1]["line_index"] != trigger_index:
             return "scene-invalid", None, lines
@@ -627,10 +633,16 @@ class ProductionObserver:
                 "terminationLine": detail,
                 "sceneVerified": False,
             })
-        elif status in ("transitioned", "scene-invalid", "mismatch"):
+        elif status == "transitioned":
             stage.update({
                 "outcome": "transitioned-during-capture",
                 "transitionedDuringCapture": True,
+                "transitionLine": detail,
+                "sceneVerified": False,
+            })
+        elif status in ("scene-invalid", "mismatch"):
+            stage.update({
+                "outcome": "scene-invalid-during-capture",
                 "transitionLine": detail,
                 "sceneVerified": False,
             })

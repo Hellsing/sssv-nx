@@ -726,12 +726,13 @@ bool ExpandSprite(Context& ctx, std::vector<uint64_t>& out, int16_t px, int16_t 
                             "Sprite2D horizontal texture coordinate %d overflows s16",
                             uls_base);
             }
-            int16_t dsdx16 = 0;
-            int16_t dtdy16 = 0;
-            if (!ClampS16(dsdx, &dsdx16) || !ClampS16(dtdy, &dtdy16)) {
-                return Fail(ctx, list, source_offset, kGbiSprite2DDraw, 0,
-                            "Sprite2D scale %d/%d overflows the TEXRECT delta", sx, sy);
-            }
+            /* SCALEFLIP carries an unsigned 16-bit fixed scale (1..65535).
+               The RDP TEXRECT delta itself is signed s16, so values above
+               0x7FFF saturate exactly like the MIT RT64 Sprite2D reference
+               (clampS16): the game's first state-5 logo frame encodes
+               scale_y = 0x8000 (32.0) with a 4-pixel destination span. */
+            int16_t dsdx16 = dsdx > 32767 ? 32767 : (dsdx < -32768 ? -32768 : (int16_t)dsdx);
+            int16_t dtdy16 = dtdy > 32767 ? 32767 : (dtdy < -32768 ? -32768 : (int16_t)dtdy);
             if (!EmitTexRect(ctx, out, clip_x_left, clip_y_top, clip_x_right, clip_y_bottom,
                              0u, uls, ult, dsdx16, dtdy16, list, source_offset)) {
                 return false;
@@ -856,7 +857,10 @@ bool HandleSprite2DScaleFlip(Context& ctx, uint32_t w0, uint32_t w1, const void*
                     "G_SPRITE2D_SCALEFLIP flip values %u/%u are not 0 or 1", flip_x,
                     flip_y);
     }
-    if (sx == 0 || sy == 0 || sx > 0x7FFFu || sy > 0x7FFFu) {
+    /* Sprite2D scale is an unsigned 16-bit fixed value (the MIT RT64
+       reference stores it as uint16 with a minimum of 1); 0x8000 (32.0) is
+       produced by the game's first state-5 logo pop-in frame. */
+    if (sx == 0 || sy == 0) {
         return Fail(ctx, list, source_offset, kGbiSprite2DScaleFlip, w1,
                     "G_SPRITE2D_SCALEFLIP scale %u/%u is not a positive s5.10 value", sx,
                     sy);

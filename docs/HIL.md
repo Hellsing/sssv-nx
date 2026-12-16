@@ -1555,7 +1555,7 @@ frame 562 between the entry hook (staged line 46; pinned
 frame end). No deko3d wait appears in the final samples; last-shader-valid is
 not causal (S30 printed `PROGRESS elapsed=30` after the same program pair).
 
-**Observer status report (host-only).** Diagnostic-only commit `9f998eddc173dc2de9024896d5872ed9ea81bf9a` adds a coherent
+**Observer status report (host-only).** Diagnostic-only commits `9f998ed` + `e080328` add a coherent
 lock-free `SssvSnapStatus` (seqlock over 32-bit atomics), raw
 `SssvDiagStore.first_failure_rc/op` preservation, open/header/first-record/
 later/final-line/final-flush tracking, successful record count, single-close
@@ -1563,8 +1563,8 @@ count and join timeout/busy refusal; main reports change-only
 `SSSV_NATIVE_SNAPSHOT_STATUS at=startup|progress|shutdown ...` after a bounded
 500 ms startup observation, at the 10 s progress checkpoint and after stop.
 Observer code still writes no stdout/startup_diag and adds no socket, mutex,
-heap or per-frame I/O. Tests: `native_snapshot_test` 110/0 (MSVC and WSL GCC
-ASan/UBSan), new adapter/status proof `native_snapshot_switch_test` 68/0,
+heap or per-frame I/O. Tests: `native_snapshot_test` 114/0 (MSVC and WSL GCC
+ASan/UBSan), new adapter/status proof `native_snapshot_switch_test` 86/0,
 contract 7/7, native Python 139 OK, supplied 13-case probe 13/13 before and
 after, target syntax-only diag/OFF rc 0. **NOT deployed or hardware-tested.**
 No new target run: no reproducible defect was identified and the status

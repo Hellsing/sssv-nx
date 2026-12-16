@@ -3152,13 +3152,13 @@ is inside `func_80294E50_6A6500` frame 562 between the entry hook (staged
 hook (pinned 329/341/359 event 1 or frame end). No deko3d wait appears; the
 last valid shader is not causal (`S30` printed `PROGRESS 30` afterwards).
 
-Commit `9f998eddc173dc2de9024896d5872ed9ea81bf9a` implements the host-tested observer status report:
+Commits `9f998ed` + `e080328` implement the host-tested observer status report:
 coherent lock-free `SssvSnapStatus` with raw store `first_failure_rc/op`,
 final-flush rc captured at close, record/close counts, join timeout/busy
 refusal, prompt first-record publication and main change-only
 `SSSV_NATIVE_SNAPSHOT_STATUS` lines at a bounded 500 ms startup observation,
 10 s progress and shutdown. Observer code still writes no stdout/startup_diag
 and adds no socket/mutex/heap/per-frame I/O. Host evidence:
-`native_snapshot_test` 110/0 (MSVC + WSL GCC ASan/UBSan), new adapter/status
-test 68/0, contract 7/7, native Python 139 OK, supplied probe 13/13 before and
+`native_snapshot_test` 114/0 (MSVC + WSL GCC ASan/UBSan), new adapter/status
+test 86/0, contract 7/7, native Python 139 OK, supplied probe 13/13 before and
 after, target syntax-only diag/OFF rc 0. Not deployed; no new target run.

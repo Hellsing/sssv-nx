@@ -18,7 +18,7 @@ snapshot and diag immediately after verified non-restarting closure, and
 localized the R55 stall to thread7 inside overlay2 frame 562 entry-to-exit at
 level 36 DMA_INTRO while main advanced without presentation. R58 is resolved.
 Session 33 also implemented and host-tested the diagnostic-only lock-free
-observer status report (commit `9f998eddc173dc2de9024896d5872ed9ea81bf9a`), not yet deployed or
+observer status report (commits `9f998ed` + `e080328`), not yet deployed or
 hardware-validated. No new target run occurred. N08 open; R55/R56 open;
 R47-R53/R56 remain open as recorded; separate GU correction `41426ff` remains
 host-only and absent from the frozen S31 artifact.
@@ -79,7 +79,7 @@ inside `func_80294E50_6A6500` frame 562 between entry hook (staged
 (pinned 329/341/359 event1 or frame end); `core/thread6.c:267-302` checked; no
 deko wait; last valid shader not causal (S30 printed PROGRESS 30 after same).
 
-**Observer status report (host-only, commit `9f998eddc173dc2de9024896d5872ed9ea81bf9a`).** Diagnostic-only
+**Observer status report (host-only, commits `9f998ed` + `e080328`).** Diagnostic-only
 `SssvSnapStatus` (seqlock over 32-bit atomics) reuses `SssvDiagStore` raw
 `first_failure_rc/op`, preserves first failure through close, captures final
 flush rc even with core rc 0, tracks open/header/first/later/final/flush
@@ -88,8 +88,8 @@ refusal and prompt first-record visibility; main logs change-only
 `SSSV_NATIVE_SNAPSHOT_STATUS at=startup|progress|shutdown ...` at a bounded
 500 ms startup observation, 10 s progress and shutdown. Observer never writes
 stdout/startup_diag; no new socket/mutex/heap/per-frame I/O. Tests:
-`native_snapshot_test` 110/0 (MSVC + WSL GCC ASan/UBSan), new
-`native_snapshot_switch_test` 68/0 (WSL ASan/UBSan), contract 7/7, native
+`native_snapshot_test` 114/0 (MSVC + WSL GCC ASan/UBSan), new
+`native_snapshot_switch_test` 86/0 (WSL ASan/UBSan), contract 7/7, native
 Python 139 OK, supplied 13-case probe 13/13 before and after, target syntax
 diag/OFF rc 0. NOT deployed/hardware-validated.
 

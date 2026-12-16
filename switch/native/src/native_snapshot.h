@@ -109,7 +109,16 @@ typedef enum SssvSnapStage {
     SSSV_SNAP_STAGE_LUS_SDL_SWAP_BEGIN = 121,
     SSSV_SNAP_STAGE_LUS_SDL_PACING = 122,
     SSSV_SNAP_STAGE_LUS_SDL_PACING_SLEEP = 123,
-    SSSV_SNAP_STAGE_COUNT = 124
+    /* Staged guest checkpoint stages (diagnostic-only game source hooks). */
+    SSSV_SNAP_STAGE_GUEST_FRAME_STAGE = 130,
+    SSSV_SNAP_STAGE_GUEST_SCRIPT = 131,
+    SSSV_SNAP_STAGE_GUEST_ENTITY = 132,
+    SSSV_SNAP_STAGE_GUEST_COLLISION = 133,
+    SSSV_SNAP_STAGE_GUEST_PARTICLE = 134,
+    SSSV_SNAP_STAGE_GUEST_PROGRESS = 135,
+    SSSV_SNAP_STAGE_GUEST_SYNC = 136,
+    SSSV_SNAP_STAGE_GUEST_THREAD7_SYNC = 137,
+    SSSV_SNAP_STAGE_COUNT = 138
 } SssvSnapStage;
 
 typedef struct SssvSnapValues {
@@ -185,6 +194,15 @@ void sssv_native_diag_guest_state(unsigned int source, unsigned int event,
                                   int c0426, int c042a, int init_state,
                                   int input_mode, int attract,
                                   int level_progress);
+
+/* Staged guest checkpoint (diagnostic-only game source hooks). Stage 136
+   (GUEST_SYNC) publishes to the guest control slot; every other stage
+   publishes to the guest frame slot. Values v0..v7 are emitted in order. */
+void sssv_native_diag_guest_checkpoint(unsigned int stage, unsigned int phase,
+                                       unsigned long long loop,
+                                       long long v0, long long v1, long long v2,
+                                       long long v3, long long v4, long long v5,
+                                       long long v6, long long v7);
 
 /* Switch backend lifecycle (compiled only into diagnostic builds). */
 int sssv_native_snapshot_start(const char* build_id, const char* run_id);

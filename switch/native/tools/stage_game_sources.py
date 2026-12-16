@@ -12,7 +12,10 @@ What it does
                           little-endian { u16 fraction; s16 h; } anonymous struct
                           so h aliases the high 16 bits; FracIntHelper reorders
                           the physical h fields to unk2,unk0,unk6,unk4 so the
-                          named halves alias the same bits of the two s32 words
+                          named halves alias the same bits of the two s32 words;
+                          CmdType61.unk7 swaps its two 4-bit declarations so
+                          unk0 stays the high nibble of the serialized operation
+                          byte on little-endian AArch64
      * functions.us.h     submit_graphics_task data_ptr becomes uintptr_t;
                           get_sound_by_object_and_id takes uintptr_t
      * PR/os.h            OS_K0_TO_PHYSICAL no longer narrows a host pointer
@@ -1874,6 +1877,488 @@ def transform_tortoise_kseg_pointers(text):
     return text
 
 
+def insert_after_once(text, anchor, code, label):
+    return _replace_count(text, anchor, anchor + code, 1, label)
+
+
+def insert_before_once(text, anchor, code, label):
+    return _replace_count(text, anchor, code + anchor, 1, label)
+
+
+def _guest_diag_include(text, label):
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    return _replace_count(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n'
+        '#if %s\n'
+        '#include "sssvnx_guest_diag.h"\n'
+        '#endif\n' % guard,
+        1,
+        label + " guest diagnostic include",
+    )
+
+
+def transform_overlay2_script_diag(text):
+    """Instrument the staged Overlay-2 script interpreter and progress writes.
+
+    Diagnostic-only; every injected call is under SSSVNX_NATIVE_DIAGNOSTIC.
+    Captures entity identity/type, command index, command type, raw command
+    payload words (opcode/relevant operands), iteration count and a per-loop
+    ordinal. Exact anchors fail closed on pinned drift.
+    """
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "overlay2_725D10.c")
+    text = _replace_count(
+        text,
+        "    case ST_SET_LEVEL_PROGRESS:\n"
+        "        gLevelProgress = arg2;\n"
+        "        break;\n",
+        "    case ST_SET_LEVEL_PROGRESS:\n"
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_PROGRESS, 0u,\n"
+        "            (unsigned long long)(unsigned int)arg2,\n"
+        "            1, (long long)arg1, (long long)arg2,\n"
+        "            (long long)gLevelProgress, 0, 0, 0, 0);\n"
+        "#endif\n"
+        "        gLevelProgress = arg2;\n"
+        "        break;\n" % guard,
+        1,
+        "overlay2 script progress write diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "void run_entity_script(Entity *arg0) {\n"
+        "    s8 temp_v0;\n",
+        "void run_entity_script(Entity *arg0) {\n"
+        "    s8 temp_v0;\n"
+        "#if %s\n"
+        "    unsigned long long sssvDiagScriptStep = 0ull;\n"
+        "    sssv_native_diag_guest_checkpoint(\n"
+        "        SSSV_DIAG_STAGE_GUEST_SCRIPT, 1u, 0ull,\n"
+        "        sssv_diag_ptr(arg0),\n"
+        "        (long long)(arg0->unk16C != NULL ? arg0->unk16C->objectType : -1),\n"
+        "        (long long)arg0->commands.unk19C.count,\n"
+        "        (long long)arg0->commands.unk19C.payload.type,\n"
+        "        sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd),\n"
+        "        sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd + 4),\n"
+        "        (long long)(arg0->commands.unk1A8 != NULL ?\n"
+        "            (long long)(((uintptr_t)arg0->commands.unk1A8 -\n"
+        "                         (uintptr_t)D_803E4D40) / sizeof(CmdWrapper)) : -1),\n"
+        "        (long long)(arg0->commands.unk1A8 != NULL));\n"
+        "#endif\n" % guard,
+        1,
+        "overlay2 run_entity_script entry diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "    do {\n"
+        "        // get_next_command?\n"
+        "        temp_v0 = execute_entity_command(arg0);\n",
+        "    do {\n"
+        "        // get_next_command?\n"
+        "#if %s\n"
+        "        ++sssvDiagScriptStep;\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_SCRIPT, 0u, sssvDiagScriptStep,\n"
+        "            sssv_diag_ptr(arg0),\n"
+        "            (long long)(arg0->unk16C != NULL ? arg0->unk16C->objectType : -1),\n"
+        "            (long long)arg0->commands.unk19C.count,\n"
+        "            (long long)arg0->commands.unk19C.payload.type,\n"
+        "            sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd),\n"
+        "            sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd + 4),\n"
+        "            (long long)(arg0->commands.unk1A8 != NULL ?\n"
+        "                (long long)(((uintptr_t)arg0->commands.unk1A8 -\n"
+        "                             (uintptr_t)D_803E4D40) / sizeof(CmdWrapper)) : -1),\n"
+        "            (long long)(arg0->commands.unk1A8 != NULL));\n"
+        "#endif\n"
+        "        temp_v0 = execute_entity_command(arg0);\n" % guard,
+        1,
+        "overlay2 run_entity_script loop diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "    } while (temp_v0 == 69);\n"
+        "}\n",
+        "    } while (temp_v0 == 69);\n"
+        "#if %s\n"
+        "    sssv_native_diag_guest_checkpoint(\n"
+        "        SSSV_DIAG_STAGE_GUEST_SCRIPT, 2u, sssvDiagScriptStep,\n"
+        "        sssv_diag_ptr(arg0),\n"
+        "        (long long)(arg0->unk16C != NULL ? arg0->unk16C->objectType : -1),\n"
+        "        (long long)arg0->commands.unk19C.count,\n"
+        "        (long long)arg0->commands.unk19C.payload.type,\n"
+        "        sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd),\n"
+        "        sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd + 4),\n"
+        "        (long long)(arg0->commands.unk1A8 != NULL ?\n"
+        "            (long long)(((uintptr_t)arg0->commands.unk1A8 -\n"
+        "                         (uintptr_t)D_803E4D40) / sizeof(CmdWrapper)) : -1),\n"
+        "        (long long)(arg0->commands.unk1A8 != NULL));\n"
+        "#endif\n"
+        "}\n" % guard,
+        1,
+        "overlay2 run_entity_script return diagnostic",
+    )
+    return text
+
+
+def transform_animal_update_diag(text):
+    """Instrument the staged Overlay-2 animal update loop (diagnostic only)."""
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "overlay2_6D9AF0.c")
+    text = _replace_count(
+        text,
+        "void func_802C8878_6D9F28(void) {\n"
+        "    u16 i;\n"
+        "    Animal *a;\n",
+        "void func_802C8878_6D9F28(void) {\n"
+        "    u16 i;\n"
+        "    Animal *a;\n"
+        "#if %s\n"
+        "    unsigned long long sssvDiagAnimalIter = 0ull;\n"
+        "#endif\n" % guard,
+        1,
+        "animal update diagnostic counter",
+    )
+    text = _replace_count(
+        text,
+        "    for (i = 0; i < gNumAnimalsInLevel; i++) {\n"
+        "        if ((gAnimalState.animals[i].animal != NULL) &&\n",
+        "    for (i = 0; i < gNumAnimalsInLevel; i++) {\n"
+        "#if %s\n"
+        "        {\n"
+        "            Animal2 *sssvDiagSlot = &gAnimalState.animals[i];\n"
+        "            long long sssvDiagType = sssvDiagSlot->unk0 != NULL ?\n"
+        "                (long long)sssvDiagSlot->unk0->animalType : -1;\n"
+        "            long long sssvDiagMode = sssvDiagSlot->animal != NULL ?\n"
+        "                (long long)sssvDiagSlot->animal->movementMode : -1;\n"
+        "            long long sssvDiagUnk4A = sssvDiagSlot->animal != NULL ?\n"
+        "                (long long)sssvDiagSlot->animal->unk4A : -1;\n"
+        "            sssv_native_diag_guest_checkpoint(\n"
+        "                SSSV_DIAG_STAGE_GUEST_ENTITY, 0u, sssvDiagAnimalIter++,\n"
+        "                1, (long long)i, (long long)gNumAnimalsInLevel,\n"
+        "                sssv_diag_ptr(sssvDiagSlot->animal), sssvDiagType,\n"
+        "                sssvDiagMode, sssvDiagUnk4A, 0);\n"
+        "        }\n"
+        "#endif\n"
+        "        if ((gAnimalState.animals[i].animal != NULL) &&\n" % guard,
+        1,
+        "animal update loop head diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "                    // check animal health, update score etc\n"
+        "                    func_80328520_739BD0();\n",
+        "#if %s\n"
+        "                    sssv_native_diag_guest_checkpoint(\n"
+        "                        SSSV_DIAG_STAGE_GUEST_ENTITY, 0u, sssvDiagAnimalIter,\n"
+        "                        2, (long long)i, (long long)gNumAnimalsInLevel,\n"
+        "                        sssv_diag_ptr(gAnimalState.animals[i].animal),\n"
+        "                        0, 0, 0, 0);\n"
+        "#endif\n"
+        "                    // check animal health, update score etc\n"
+        "                    func_80328520_739BD0();\n" % guard,
+        1,
+        "animal update script-kill check diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "                switch (gAnimalState.animals[i].unk0->animalType) {\n",
+        "#if %s\n"
+        "                sssv_native_diag_guest_checkpoint(\n"
+        "                    SSSV_DIAG_STAGE_GUEST_ENTITY, 0u, sssvDiagAnimalIter,\n"
+        "                    3, (long long)i, (long long)gNumAnimalsInLevel,\n"
+        "                    sssv_diag_ptr(gAnimalState.animals[i].animal),\n"
+        "                    (long long)gAnimalState.animals[i].unk0->animalType,\n"
+        "                    0, 0, 0);\n"
+        "#endif\n"
+        "                switch (gAnimalState.animals[i].unk0->animalType) {\n" % guard,
+        1,
+        "animal update behavior-switch diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "                update_entity_collision_grid((Entity*)D_803D5530);\n",
+        "#if %s\n"
+        "                sssv_native_diag_guest_checkpoint(\n"
+        "                    SSSV_DIAG_STAGE_GUEST_ENTITY, 0u, sssvDiagAnimalIter,\n"
+        "                    4, (long long)i, (long long)gNumAnimalsInLevel,\n"
+        "                    sssv_diag_ptr(gAnimalState.animals[i].animal),\n"
+        "                    0, 0, 0, 0);\n"
+        "#endif\n"
+        "                update_entity_collision_grid((Entity*)D_803D5530);\n" % guard,
+        1,
+        "animal update collision-grid diagnostic",
+    )
+    return text
+
+
+def transform_collist2_diag(text):
+    """Instrument the staged Overlay-2 collision update list traversal."""
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "sssv/collist2.c")
+    text = _replace_count(
+        text,
+        "void func_802DA7F0_6EBEA0(void) {\n"
+        "    void (*func)(void *);\n"
+        "    Entity *e;\n"
+        "    Entity *tmp;\n",
+        "void func_802DA7F0_6EBEA0(void) {\n"
+        "    void (*func)(void *);\n"
+        "    Entity *e;\n"
+        "    Entity *tmp;\n"
+        "#if %s\n"
+        "    unsigned long long sssvDiagCollIter = 0ull;\n"
+        "#endif\n" % guard,
+        1,
+        "collist2 diagnostic counter",
+    )
+    for list_id, anchor in (
+        (1, "    e = D_803DA2F0;\n    while (e != NULL) {\n"),
+        (2, "    e = D_803DA2F4;\n    while (e != NULL) {\n"),
+    ):
+        marker = (
+            anchor
+            + "#if %s\n" % guard
+            + "        ++sssvDiagCollIter;\n"
+            + "        sssv_native_diag_guest_checkpoint(\n"
+            + "            SSSV_DIAG_STAGE_GUEST_COLLISION, 0u, sssvDiagCollIter,\n"
+            + "            %d, (long long)e->collisionUpdateListId,\n" % list_id
+            + "            sssv_diag_ptr(e),\n"
+            + "            (long long)(e->unk16C != NULL ? e->unk16C->objectType : -1),\n"
+            + "            (long long)(e->unk16C != NULL && e->unk16C->updateCallback != NULL ? 1 : 0),\n"
+            + "            (long long)e->unk26C,\n"
+            + "            (long long)(e->commands.unk1A8 != NULL),\n"
+            + "            (long long)e->commands.unk19C.count);\n"
+            + "#endif\n"
+        )
+        text = _replace_count(text, anchor, marker, 1,
+                              "collist2 list %d head diagnostic" % list_id)
+    text = _replace_count(
+        text,
+        "        func_802FB270_70C920(e);\n",
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_COLLISION, 0u, sssvDiagCollIter,\n"
+        "            3, (long long)e->collisionUpdateListId, sssv_diag_ptr(e),\n"
+        "            (long long)(e->unk16C != NULL ? e->unk16C->objectType : -1),\n"
+        "            (long long)(e->commands.unk1A8 != NULL),\n"
+        "            (long long)e->commands.unk19C.count, 0, 0);\n"
+        "#endif\n"
+        "        func_802FB270_70C920(e);\n" % guard,
+        2,
+        "collist2 entity update call diagnostic",
+    )
+    return text
+
+
+def transform_collision_diag(text):
+    """Instrument the staged Overlay-2 collision pair traversal."""
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "sssv/collision.c")
+    old = (
+        "    s32 var_s3;\n"
+        "    s32 var_s4;\n"
+        "\n"
+        "    for (i = 0; i < 40; i++) {\n"
+        "        for (sp130 = gCollisionGridHeads[i].next; sp130 != NULL; sp130 = sp130->next) {\n"
+        "            for (sp12C = sp130->next; sp12C != NULL; sp12C = sp12C->next) {\n"
+    )
+    new = (
+        "    s32 var_s3;\n"
+        "    s32 var_s4;\n"
+        "#if %s\n"
+        "    unsigned long long sssvDiagCollisionIter = 0ull;\n"
+        "#endif\n"
+        "\n"
+        "    for (i = 0; i < 40; i++) {\n"
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_COLLISION, 0u, sssvDiagCollisionIter,\n"
+        "            10, (long long)i, 0, 0, 0, 0, 0, 0);\n"
+        "#endif\n"
+        "        for (sp130 = gCollisionGridHeads[i].next; sp130 != NULL; sp130 = sp130->next) {\n"
+        "#if %s\n"
+        "            ++sssvDiagCollisionIter;\n"
+        "            sssv_native_diag_guest_checkpoint(\n"
+        "                SSSV_DIAG_STAGE_GUEST_COLLISION, 0u, sssvDiagCollisionIter,\n"
+        "                11, (long long)i, sssv_diag_ptr(sp130),\n"
+        "                sssv_diag_ptr(sp130->animal),\n"
+        "                (long long)(sp130->animal != NULL && sp130->animal->unk16C != NULL ? sp130->animal->unk16C->objectType : -1),\n"
+        "                0, 0, 0);\n"
+        "#endif\n"
+        "            for (sp12C = sp130->next; sp12C != NULL; sp12C = sp12C->next) {\n"
+        "#if %s\n"
+        "                if (sssvDiagCollisionIter <= 512ull || (sssvDiagCollisionIter & 63ull) == 0ull) {\n"
+        "                    sssv_native_diag_guest_checkpoint(\n"
+        "                        SSSV_DIAG_STAGE_GUEST_COLLISION, 0u, sssvDiagCollisionIter,\n"
+        "                        12, (long long)i, sssv_diag_ptr(sp130),\n"
+        "                        sssv_diag_ptr(sp12C),\n"
+        "                        (long long)(sp12C->animal != NULL && sp12C->animal->unk16C != NULL ? sp12C->animal->unk16C->objectType : -1),\n"
+        "                        0, 0, 0);\n"
+        "                }\n"
+        "                ++sssvDiagCollisionIter;\n"
+        "#endif\n" % (guard, guard, guard, guard)
+    )
+    return _replace_count(text, old, new, 1, "collision pair traversal diagnostic")
+
+
+def transform_particle_diag(text):
+    """Instrument staged Overlay-2 particle update/render loops."""
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "overlay2_6DCA10.c")
+    text = _replace_count(
+        text,
+        "    for (sp7E2 = 0; sp7E2 < 0xFF; sp7E2++) {\n"
+        "\n"
+        "        if (var_s1->unk36 != 0) {\n",
+        "    for (sp7E2 = 0; sp7E2 < 0xFF; sp7E2++) {\n"
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_PARTICLE, 0u, sp7E2,\n"
+        "            1, (long long)sp7E2, sssv_diag_ptr(var_s1),\n"
+        "            (long long)var_s1->unk18, (long long)var_s1->unk36,\n"
+        "            (long long)var_s1->id, (long long)D_803D6120.used, 0);\n"
+        "#endif\n"
+        "\n"
+        "        if (var_s1->unk36 != 0) {\n" % guard,
+        1,
+        "particle draw loop diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "    s16 i;\n"
+        "\n"
+        "    advance_random_seed();\n",
+        "    s16 i;\n"
+        "#if %s\n"
+        "    sssv_native_diag_guest_checkpoint(\n"
+        "        SSSV_DIAG_STAGE_GUEST_PARTICLE, 1u, 0ull,\n"
+        "        0, (long long)D_803F2D50.unk1C, (long long)D_803F2D50.unk1E,\n"
+        "        (long long)D_803D6120.used, 0, 0, 0, 0);\n"
+        "#endif\n"
+        "\n"
+        "    advance_random_seed();\n" % guard,
+        1,
+        "particle update entry diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "        for (i = 0; i < D_803F2D50.unk1C; i++) {\n"
+        "            // get camera location? get viewport?\n",
+        "        for (i = 0; i < D_803F2D50.unk1C; i++) {\n"
+        "#if %s\n"
+        "            sssv_native_diag_guest_checkpoint(\n"
+        "                SSSV_DIAG_STAGE_GUEST_PARTICLE, 0u, (unsigned long long)i,\n"
+        "                2, (long long)i, (long long)D_803F2D50.unk1C,\n"
+        "                (long long)D_803F2D50.unk1E, 0, 0, 0, 0);\n"
+        "#endif\n"
+        "            // get camera location? get viewport?\n" % guard,
+        1,
+        "particle update loop A diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "        for (i = 0; i < D_803F2D50.unk1E; i++) {\n"
+        "            func_80343720_754DD0(&sp7A, &sp78, &sp76);\n",
+        "        for (i = 0; i < D_803F2D50.unk1E; i++) {\n"
+        "#if %s\n"
+        "            sssv_native_diag_guest_checkpoint(\n"
+        "                SSSV_DIAG_STAGE_GUEST_PARTICLE, 0u, (unsigned long long)i,\n"
+        "                3, (long long)i, (long long)D_803F2D50.unk1C,\n"
+        "                (long long)D_803F2D50.unk1E, 0, 0, 0, 0);\n"
+        "#endif\n"
+        "            func_80343720_754DD0(&sp7A, &sp78, &sp76);\n" % guard,
+        1,
+        "particle update loop B diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "    while ((D_803D6120.particles[D_803D6120.used].unk1A == 1) || ((D_803D6120.particles[D_803D6120.used].unk38 & 2) && (D_803D6120.particles[D_803D6120.used].unk18 != 0))) {\n"
+        "        D_803D6120.used++;\n",
+        "    while ((D_803D6120.particles[D_803D6120.used].unk1A == 1) || ((D_803D6120.particles[D_803D6120.used].unk38 & 2) && (D_803D6120.particles[D_803D6120.used].unk18 != 0))) {\n"
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_PARTICLE, 0u,\n"
+        "            (unsigned long long)D_803D6120.used,\n"
+        "            4, (long long)id, (long long)D_803D6120.used,\n"
+        "            (long long)D_803D6120.particles[D_803D6120.used].unk1A,\n"
+        "            (long long)D_803D6120.particles[D_803D6120.used].unk38,\n"
+        "            0, 0, 0);\n"
+        "#endif\n"
+        "        D_803D6120.used++;\n" % guard,
+        2,
+        "particle slot spin diagnostic",
+    )
+    return text
+
+
+def transform_707310_diag(text):
+    """Instrument script execution from the staged entity update seam."""
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "overlay2_707310.c")
+    text = _replace_count(
+        text,
+        "    if (arg0->commands.unk1A8 != NULL) {\n"
+        "        run_entity_script(arg0);\n"
+        "    }\n",
+        "    if (arg0->commands.unk1A8 != NULL) {\n"
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_ENTITY, 1u, 0ull,\n"
+        "            sssv_diag_ptr(arg0),\n"
+        "            (long long)(arg0->unk16C != NULL ? arg0->unk16C->objectType : -1),\n"
+        "            (long long)arg0->commands.unk19C.count,\n"
+        "            (long long)arg0->commands.unk19C.payload.type,\n"
+        "            sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd),\n"
+        "            sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd + 4),\n"
+        "            0, 0);\n"
+        "#endif\n"
+        "        run_entity_script(arg0);\n"
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_ENTITY, 2u, 0ull,\n"
+        "            sssv_diag_ptr(arg0),\n"
+        "            (long long)(arg0->unk16C != NULL ? arg0->unk16C->objectType : -1),\n"
+        "            (long long)arg0->commands.unk19C.count,\n"
+        "            (long long)arg0->commands.unk19C.payload.type,\n"
+        "            sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd),\n"
+        "            sssv_diag_u32le((const unsigned char *)&arg0->commands.unk19C.payload.cmd + 4),\n"
+        "            0, 0);\n"
+        "#endif\n"
+        "    }\n" % (guard, guard),
+        1,
+        "707310 entity script seam diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "            load_commands_into_object(arg0, &D_803E4D40[arg0->cmdIndex - 1], 0);\n"
+        "            run_entity_script(arg0);\n",
+        "#if %s\n"
+        "            sssv_native_diag_guest_checkpoint(\n"
+        "                SSSV_DIAG_STAGE_GUEST_ENTITY, 1u, 0ull,\n"
+        "                sssv_diag_ptr(arg0),\n"
+        "                (long long)(arg0->unk16C != NULL ? arg0->unk16C->objectType : -1),\n"
+        "                (long long)arg0->cmdIndex, 0, 0, 0, 0, 0);\n"
+        "#endif\n"
+        "            load_commands_into_object(arg0, &D_803E4D40[arg0->cmdIndex - 1], 0);\n"
+        "            run_entity_script(arg0);\n"
+        "#if %s\n"
+        "            sssv_native_diag_guest_checkpoint(\n"
+        "                SSSV_DIAG_STAGE_GUEST_ENTITY, 2u, 0ull,\n"
+        "                sssv_diag_ptr(arg0),\n"
+        "                (long long)(arg0->unk16C != NULL ? arg0->unk16C->objectType : -1),\n"
+        "                (long long)arg0->commands.unk19C.count,\n"
+        "                (long long)arg0->commands.unk19C.payload.type,\n"
+        "                0, 0, 0, 0);\n"
+        "#endif\n" % (guard, guard),
+        1,
+        "707310 run_commands script diagnostic",
+    )
+    return text
+
+
 def transform_overlay2_frame_diag(text):
     """Inject diagnostics-only frame/reload markers into the Overlay 2 callee.
 
@@ -2075,6 +2560,99 @@ def transform_overlay2_frame_diag(text):
         1,
         "overlay2 frame-exit diagnostic",
     )
+    text = _guest_diag_include(text, "overlay2_6A6500.c")
+
+    def frame_marker(tag):
+        return (
+            "#if %s\n"
+            "        sssv_native_diag_guest_checkpoint(\n"
+            "            SSSV_DIAG_STAGE_GUEST_FRAME, 0u,\n"
+            "            (unsigned long long)sssvDiagOverlay2Frame, %d,\n"
+            "            (long long)gNumAnimalsInLevel, (long long)gLevelProgress,\n"
+            "            (long long)gOverlayState, (long long)D_803C0426,\n"
+            "            (long long)gAttractModeState, (long long)gInputMode,\n"
+            "            (long long)D_801E9EB8.used);\n"
+            "#endif\n" % (guard, tag)
+        )
+
+    # Markers are inserted around every significant frame section/call. If
+    # one callee blocks, the last marker identifies the exact call and the
+    # captured game state at entry. Tags are stable ordinals for analysis.
+    frame_points = (
+        (1, "    if (D_80152E98 == 1) {\n", "before"),
+        (2, "    if ((gCameraUiState == 3) || (gCameraUiState == 4)){\n", "before"),
+        (3, "    if (gLevelProgress & LEVEL_PROGRESS_FLAG_64) {\n", "before"),
+        (4, "    if (gOverlayMenuState.unk0 != 0) {\n", "before"),
+        (5, "        gScreenHeight = 240;\n", "after"),
+        (6, "        update_fog_transition();\n", "before"),
+        (7, "        gSPDisplayList(gOpaqueDL++, D_01003498_3CD68);\n", "before"),
+        (8, "        func_8032F950_741000();\n", "before"),
+        (9, "        if (gWaterAnimState.unk20F == 0) {\n", "before"),
+        (10, "        func_802B4D20_6C63D0();\n", "before"),
+        (11, "        func_802B4D20_6C63D0();\n", "after"),
+        (12, "        func_802DA7F0_6EBEA0();\n", "before"),
+        (13, "        func_802DA7F0_6EBEA0();\n", "after"),
+        (14, "        func_802D6738_6E7DE8();\n", "before"),
+        (15, "        func_802D6738_6E7DE8();\n", "after"),
+        (16, "        func_802CB394_6DCA44(gDisplayListContext);\n", "before"),
+        (17, "        func_802CB394_6DCA44(gDisplayListContext);\n", "after"),
+        (18, "        func_802DE950_6F0000();\n", "before"),
+        (19, "        func_802DE950_6F0000();\n", "after"),
+        (20, "        func_802C8878_6D9F28();\n", "before"),
+        (21, "        func_802C8878_6D9F28();\n", "after"),
+        (22, "        func_802E072C_6F1DDC(0);\n", "before"),
+        (23, "        func_802E072C_6F1DDC(0);\n", "after"),
+        (24, "        func_8029F7D4_6B0E84(gDisplayListContext, &D_801E9EB8);\n", "before"),
+        (25, "        func_8029F7D4_6B0E84(gDisplayListContext, &D_801E9EB8);\n", "after"),
+        (26, "            draw_visible_world_cell_opaque_pass(gDisplayListContext);\n", "before"),
+        (27, "            draw_visible_world_cell_opaque_pass(gDisplayListContext);\n", "after"),
+        (28, "        func_80297628_6A8CD8(D_803C0740, gDisplayListContext);\n", "before"),
+        (29, "        func_80297628_6A8CD8(D_803C0740, gDisplayListContext);\n", "after"),
+        (30, "            func_802D5AD8_6E7188(0, 1);\n", "before"),
+        (31, "            func_802D5AD8_6E7188(0, 1);\n", "after"),
+        (32, "        draw_visible_world_cell_translucent_pass(gDisplayListContext);\n", "before"),
+        (33, "        draw_visible_world_cell_translucent_pass(gDisplayListContext);\n", "after"),
+        (34, "            func_802D5AD8_6E7188(1, 8);\n", "before"),
+        (35, "            func_802D5AD8_6E7188(1, 8);\n", "after"),
+        (36, "        func_8029BB94_6AD244();\n", "before"),
+        (37, "        func_8029BB94_6AD244();\n", "after"),
+        (38, "        func_803572F0_7689A0(); // check health?\n", "before"),
+        (39, "        func_803572F0_7689A0(); // check health?\n", "after"),
+        (40, "        func_80357480_768B30(); // check if level failed\n", "before"),
+        (41, "        func_80357480_768B30(); // check if level failed\n", "after"),
+        (42, "        func_80357438_768AE8(); // load game(?) after delay?\n", "before"),
+        (43, "        func_80357438_768AE8(); // load game(?) after delay?\n", "after"),
+        (44, "        display_trails();\n", "before"),
+        (45, "        display_trails();\n", "after"),
+        (46, "        func_802FF25C_71090C();\n", "before"),
+        (47, "        func_802FF25C_71090C();\n", "after"),
+        (48, "        func_80299140_6AA7F0();\n", "before"),
+        (49, "        func_80299140_6AA7F0();\n", "after"),
+        (50, "        if (gOverlayMenuState.unk27 != 0) {\n", "before"),
+        (51, "        if (gSpeakerUpdatesThisFrame == 0) {\n", "before"),
+        (52, "        if (D_803C0426 != 0) {\n", "before"),
+        (53, "        if (gInputMode == INPUT_MODE_DISABLED) {\n", "before"),
+        (54, "        update_rumble(0);\n", "before"),
+        (55, "    check_cheats(gControllerInput);\n", "before"),
+        (56, "    perform_screen_transition();\n", "after"),
+        (57, "        render_terminal_background_frame();\n", "before"),
+        (58, "        func_8038F414_7A0AC4();\n", "before"),
+        (59, "        func_8038FF68_7A1618();\n", "before"),
+        (60, "            func_80398630_7A9CE0();\n", "before"),
+        (61, "        func_8038FD74_7A1424();\n", "before"),
+        (62, "        func_80397840_7A8EF0();\n", "before"),
+        (63, "        func_80397840_7A8EF0();\n", "after"),
+        (64, "        func_802FA6D8_70BD88();\n", "before"),
+        (65, "        func_802FA6D8_70BD88();\n", "after"),
+    )
+    for tag, anchor, where in frame_points:
+        marker = frame_marker(tag)
+        if where == "before":
+            text = insert_before_once(text, anchor, marker,
+                                      "overlay2 frame point %d" % tag)
+        else:
+            text = insert_after_once(text, anchor, marker,
+                                     "overlay2 frame point %d" % tag)
     return text
 
 
@@ -2152,6 +2730,96 @@ def transform_thread6_diag(text):
         "#endif\n" % (guard, guard),
         1,
         "thread6 load_overlay diagnostic",
+    )
+    text = _guest_diag_include(text, "core/thread6.c")
+
+    def sync_marker(stage_macro, tag, loop_expr):
+        return (
+            "#if %s\n"
+            "        sssv_native_diag_guest_checkpoint(\n"
+            "            %s, 0u, (unsigned long long)(%s), %d,\n"
+            "            (long long)D_80152EBC, (long long)D_80204292,\n"
+            "            (long long)D_80152E9C, (long long)gOverlayState,\n"
+            "            (long long)D_80152E90, (long long)gControllerConnected,\n"
+            "            (long long)D_80152E98);\n"
+            "#endif\n" % (guard, stage_macro, loop_expr, tag)
+        )
+
+    text = insert_before_once(
+        text,
+        "                osSendMesg(&D_80291060, D_80291054, OS_MESG_BLOCK);\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_SYNC", 1, "sssvDiagThread6Loop"),
+        "thread6 send enter diagnostic",
+    )
+    text = insert_after_once(
+        text,
+        "                osSendMesg(&D_80291060, D_80291054, OS_MESG_BLOCK);\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_SYNC", 2, "sssvDiagThread6Loop"),
+        "thread6 send return diagnostic",
+    )
+    text = insert_before_once(
+        text,
+        "                osRecvMesg(&D_80291078, D_80291054, OS_MESG_BLOCK);\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_SYNC", 3, "sssvDiagThread6Loop"),
+        "thread6 recv enter diagnostic",
+    )
+    text = insert_after_once(
+        text,
+        "                osRecvMesg(&D_80291078, D_80291054, OS_MESG_BLOCK);\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_SYNC", 4, "sssvDiagThread6Loop"),
+        "thread6 recv return diagnostic",
+    )
+    text = _replace_count(
+        text,
+        "void thread7(void) {\n"
+        "    FrameContext *temp_a0;\n"
+        "    s16 i;\n",
+        "void thread7(void) {\n"
+        "    FrameContext *temp_a0;\n"
+        "    s16 i;\n"
+        "#if %s\n"
+        "    unsigned long long sssvDiagThread7Loop = 0ull;\n"
+        "#endif\n" % guard,
+        1,
+        "thread7 diagnostic loop counter",
+    )
+    text = insert_before_once(
+        text,
+        "        osRecvMesg(&D_80291060, D_80291054, OS_MESG_BLOCK);\n",
+        "#if %s\n"
+        "        ++sssvDiagThread7Loop;\n"
+        "#endif\n" % guard
+        + sync_marker("SSSV_DIAG_STAGE_GUEST_THREAD7_SYNC", 1,
+                      "sssvDiagThread7Loop"),
+        "thread7 recv enter diagnostic",
+    )
+    text = insert_after_once(
+        text,
+        "        osRecvMesg(&D_80291060, D_80291054, OS_MESG_BLOCK);\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_THREAD7_SYNC", 2,
+                    "sssvDiagThread7Loop"),
+        "thread7 recv return diagnostic",
+    )
+    text = insert_before_once(
+        text,
+        "        osWritebackDCacheAll();\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_THREAD7_SYNC", 3,
+                    "sssvDiagThread7Loop"),
+        "thread7 frame return diagnostic",
+    )
+    text = insert_before_once(
+        text,
+        "        osSendMesg(&D_80291078, D_80291054, OS_MESG_BLOCK);\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_THREAD7_SYNC", 4,
+                    "sssvDiagThread7Loop"),
+        "thread7 send enter diagnostic",
+    )
+    text = insert_after_once(
+        text,
+        "        osSendMesg(&D_80291078, D_80291054, OS_MESG_BLOCK);\n",
+        sync_marker("SSSV_DIAG_STAGE_GUEST_THREAD7_SYNC", 5,
+                    "sssvDiagThread7Loop"),
+        "thread7 send return diagnostic",
     )
     return text
 
@@ -3471,6 +4139,41 @@ def main():
             if proc.stdout.strip():
                 print(proc.stdout.strip())
             standalone_files.append("src/" + out_name)
+
+    if args.diagnostic and args.overlay2_linked:
+        # Deep diagnostic-only overlays for the frame-562 investigation. The
+        # files with existing production transforms are patched in place after
+        # those transforms; the remaining files get a diagnostic staged copy.
+        # Every transform uses exact anchors and fails closed on drift. The
+        # diagnostic helper header is copied only into diagnostic staging so
+        # production staging contains no diagnostic-only files.
+        diag_header = os.path.join(args.repo, "switch", "native", "compat",
+                                   "sssvnx_guest_diag.h")
+        ensure(os.path.exists(diag_header),
+               "missing project header " + diag_header)
+        shutil.copyfile(diag_header,
+                        os.path.join(stage, "include", "sssvnx_guest_diag.h"))
+        for rel, transform in (
+            ("overlay2_725D10.c", transform_overlay2_script_diag),
+            ("overlay2_6D9AF0.c", transform_animal_update_diag),
+            ("sssv/collist2.c", transform_collist2_diag),
+            ("sssv/collision.c", transform_collision_diag),
+        ):
+            stage_transformed(rel, transform)
+            overlay2_code_files.append("src.us/" + rel)
+        for rel, transform in (
+            ("overlay2_6DCA10.c", transform_particle_diag),
+            ("overlay2_707310.c", transform_707310_diag),
+        ):
+            staged_rel = os.path.join(code_dir, rel)
+            ensure(os.path.exists(staged_rel),
+                   "diagnostic staging requires the production-staged file " +
+                   rel + " (select the matching overlay-2 data group)")
+            patch_staged_text(rel, transform)
+            overlay2_code_files.append("src.us/" + rel)
+        # Diagnostic overlays may patch files already staged by the production
+        # overlay-2 transforms; keep the manifest list unique and ordered.
+        overlay2_code_files = list(dict.fromkeys(overlay2_code_files))
 
     manifest = {
         "pin": head,

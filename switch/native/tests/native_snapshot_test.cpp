@@ -566,8 +566,9 @@ void TestBoundedOutput() {
         std::string("SSSV-SNAP v1\nBUILD=") + kBuild + "\nRUN=" + kRun +
         "\nPATH=" + kPath + "\n";
     sssv_snap_reset();
+    SssvSnapValues measure_values = Values(1, 0, 7, 0);
     sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
-                      SSSV_SNAP_PHASE_POINT, &Values(1, 0, 7, 0));
+                      SSSV_SNAP_PHASE_POINT, &measure_values);
     FakeSink measure;
     int mrc = 0;
     RunStopped(&cfg, kBuild, kRun, kPath, &measure, &mrc);
@@ -576,8 +577,9 @@ void TestBoundedOutput() {
     if (!measure.lines.empty()) {
         const uint32_t line_len = static_cast<uint32_t>(measure.lines[0].size());
         sssv_snap_reset();
+        SssvSnapValues short_values = Values(1, 0, 7, 0);
         sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
-                          SSSV_SNAP_PHASE_POINT, &Values(1, 0, 7, 0));
+                          SSSV_SNAP_PHASE_POINT, &short_values);
         FakeSink short_fake;
         SssvSnapConfig short_cfg = FastConfig();
         short_cfg.max_bytes = static_cast<uint32_t>(header.size()) + line_len - 1;
@@ -588,8 +590,9 @@ void TestBoundedOutput() {
               "line rejected when one byte over budget");
 
         sssv_snap_reset();
+        SssvSnapValues exact_values = Values(1, 0, 7, 0);
         sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
-                          SSSV_SNAP_PHASE_POINT, &Values(1, 0, 7, 0));
+                          SSSV_SNAP_PHASE_POINT, &exact_values);
         FakeSink exact_fake;
         SssvSnapConfig exact_cfg = FastConfig();
         exact_cfg.max_bytes = static_cast<uint32_t>(header.size()) + line_len;
@@ -617,8 +620,9 @@ void TestBoundedOutput() {
     });
     Check(WaitOpen(byte_fake), "byte-bound observer opens sink");
     for (uint64_t i = 1; i <= 30; ++i) {
+        SssvSnapValues loop_values = Values(i, i, static_cast<int64_t>(i), 0);
         sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
-                          SSSV_SNAP_PHASE_POINT, &Values(i, i, static_cast<int64_t>(i), 0));
+                          SSSV_SNAP_PHASE_POINT, &loop_values);
         SleepMs(2);
     }
     StopAndJoin(byte_observer);
@@ -738,7 +742,7 @@ void TestContractBasicsAndHooks() {
           "empty path returns -1");
     Check(invalid.opens == 0 && invalid.closes == 0, "invalid args never open sink");
 
-    Check(sssv_snap_stage_count() == 124, "stage count pinned");
+    Check(sssv_snap_stage_count() == 138, "stage count pinned");
     Check(std::strcmp(sssv_snap_stage_name(0), "none") == 0,
           "stage NONE name");
     bool all_stage_names = true;
@@ -754,6 +758,7 @@ void TestContractBasicsAndHooks() {
     check_stages(90, 103);
     check_stages(110, 116);
     check_stages(120, 123);
+    check_stages(130, 137);
     Check(all_stage_names, "every defined stage code has a name");
     bool all_owner_names = true;
     for (uint32_t owner = 0; owner < SSSV_SNAP_OWNER_COUNT; ++owner) {
@@ -765,9 +770,45 @@ void TestContractBasicsAndHooks() {
           "owner names cover known owners and reject unknown");
 
     /* publish_job preserves loop; LUS main hook preserves loop/job. */
+    /* Staged guest checkpoint: guestf for frame/script/entity/etc and guestc
+       for GUEST_SYNC; v0..v7 and loop are emitted in order. */
     sssv_snap_reset();
+    sssv_native_diag_guest_checkpoint(SSSV_SNAP_STAGE_GUEST_SCRIPT, 0u, 123ull,
+                                      10, 20, 30, 40, 50, 60, 70, 80);
+    FakeSink checkpoint_frame_fake;
+    int checkpoint_frame_rc = 0;
+    RunStopped(&cfg, "b", "r", "/p", &checkpoint_frame_fake,
+               &checkpoint_frame_rc);
+    Check(checkpoint_frame_rc == 0 && checkpoint_frame_fake.lines.size() == 1,
+          "guest checkpoint frame capture produced one stopped line");
+    if (!checkpoint_frame_fake.lines.empty()) {
+        const std::string guest =
+            OwnerSegment(checkpoint_frame_fake.lines[0], "guestf");
+        Check(Contains(guest, "guest.script/point") &&
+                  Contains(guest, "loop=123") &&
+                  Contains(guest, "v=10,20,30,40,50,60,70,80"),
+              "guest frame checkpoint maps stage/loop/v0..v7");
+    }
+    sssv_snap_reset();
+    sssv_native_diag_guest_checkpoint(SSSV_SNAP_STAGE_GUEST_SYNC, 1u, 9ull,
+                                      1, 2, 3, 4, 5, 6, 7, 8);
+    FakeSink checkpoint_ctrl_fake;
+    int checkpoint_ctrl_rc = 0;
+    RunStopped(&cfg, "b", "r", "/p", &checkpoint_ctrl_fake, &checkpoint_ctrl_rc);
+    Check(checkpoint_ctrl_rc == 0 && checkpoint_ctrl_fake.lines.size() == 1,
+          "guest checkpoint ctrl capture produced one stopped line");
+    if (!checkpoint_ctrl_fake.lines.empty()) {
+        const std::string ctrl =
+            OwnerSegment(checkpoint_ctrl_fake.lines[0], "guestc");
+        Check(Contains(ctrl, "guest.sync/enter") && Contains(ctrl, "loop=9") &&
+                  Contains(ctrl, "v=1,2,3,4,5,6,7,8"),
+              "guest ctrl checkpoint maps to guestc with enter phase");
+    }
+
+    sssv_snap_reset();
+    SssvSnapValues job_values = Values(9, 1, 0, 0);
     sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
-                      SSSV_SNAP_PHASE_POINT, &Values(9, 1, 0, 0));
+                      SSSV_SNAP_PHASE_POINT, &job_values);
     sssv_snap_publish_job(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_TASK,
                           SSSV_SNAP_PHASE_POINT, 12, 3, 4);
     sssv_native_diag_lus_stage(SSSV_SNAP_OWNER_LUS_SHADER, 112, 1, 55, 768);
@@ -795,8 +836,9 @@ void TestContractBasicsAndHooks() {
     }
 
     sssv_snap_reset();
+    SssvSnapValues lus_values = Values(9, 12, 0, 0);
     sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
-                      SSSV_SNAP_PHASE_POINT, &Values(9, 12, 0, 0));
+                      SSSV_SNAP_PHASE_POINT, &lus_values);
     sssv_native_diag_lus_stage(SSSV_SNAP_OWNER_MAIN, 80, 1, 3, 4);
     FakeSink lus_fake;
     RunStopped(&cfg, "b", "r", "/p", &lus_fake, &hook_rc);

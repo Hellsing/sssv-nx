@@ -48,6 +48,7 @@ std::atomic<uint64_t> g_generation{0};
 std::atomic<uint64_t> g_presented{0};
 std::atomic<uint64_t> g_sched_done{0};
 std::atomic<uint64_t> g_sched_fail{0};
+std::atomic<uint64_t> g_guest_frame_current{0};
 std::atomic<int> g_observer_stop{0};
 
 struct OwnerView {
@@ -562,6 +563,14 @@ const char* sssv_snap_stage_name(uint32_t stage) {
         case SSSV_SNAP_STAGE_GUEST_INTRO_EXIT: return "guest.intro_exit";
         case SSSV_SNAP_STAGE_GUEST_CTRL_LOOP: return "guest.ctrl_loop";
         case SSSV_SNAP_STAGE_GUEST_OVERLAY_LOAD: return "guest.overlay_load";
+        case SSSV_SNAP_STAGE_GUEST_FRAME_STAGE: return "guest.frame_stage";
+        case SSSV_SNAP_STAGE_GUEST_SCRIPT: return "guest.script";
+        case SSSV_SNAP_STAGE_GUEST_ENTITY: return "guest.entity";
+        case SSSV_SNAP_STAGE_GUEST_COLLISION: return "guest.collision";
+        case SSSV_SNAP_STAGE_GUEST_PARTICLE: return "guest.particle";
+        case SSSV_SNAP_STAGE_GUEST_PROGRESS: return "guest.progress";
+        case SSSV_SNAP_STAGE_GUEST_SYNC: return "guest.sync";
+        case SSSV_SNAP_STAGE_GUEST_THREAD7_SYNC: return "guest.thread7_sync";
         case SSSV_SNAP_STAGE_LUS_INTERP_STARTFRAME: return "lus.interp_startframe";
         case SSSV_SNAP_STAGE_LUS_INTERP_RUN: return "lus.interp_run";
         case SSSV_SNAP_STAGE_LUS_INTERP_ENDFRAME: return "lus.interp_endframe";
@@ -773,6 +782,7 @@ void sssv_snap_reset(void) {
     g_presented.store(0, std::memory_order_release);
     g_sched_done.store(0, std::memory_order_release);
     g_sched_fail.store(0, std::memory_order_release);
+    g_guest_frame_current.store(0, std::memory_order_release);
     g_observer_stop.store(0, std::memory_order_release);
 }
 
@@ -990,6 +1000,35 @@ void sssv_native_diag_lus_stage(unsigned int owner, unsigned int stage,
                       &values);
 }
 
+void sssv_native_diag_guest_checkpoint(unsigned int stage, unsigned int phase,
+                                       unsigned long long loop,
+                                       long long v0, long long v1, long long v2,
+                                       long long v3, long long v4, long long v5,
+                                       long long v6, long long v7) {
+    SssvSnapValues values;
+    std::memset(&values, 0, sizeof(values));
+    values.loop_count = loop;
+    /* Interior checkpoints carry the latest guest overlay-2 frame ordinal in
+       the job field so the loop field stays free for iteration/step counts. */
+    values.job_sequence =
+        g_guest_frame_current.load(std::memory_order_acquire);
+    values.v[0] = v0;
+    values.v[1] = v1;
+    values.v[2] = v2;
+    values.v[3] = v3;
+    values.v[4] = v4;
+    values.v[5] = v5;
+    values.v[6] = v6;
+    values.v[7] = v7;
+    const SssvSnapOwner owner =
+        stage == SSSV_SNAP_STAGE_GUEST_SYNC ? SSSV_SNAP_OWNER_GUEST_CTRL
+                                            : SSSV_SNAP_OWNER_GUEST_FRAME;
+    const uint32_t pub_phase = phase == 1u ? SSSV_SNAP_PHASE_ENTER
+                                           : phase == 2u ? SSSV_SNAP_PHASE_RETURN
+                                                         : SSSV_SNAP_PHASE_POINT;
+    sssv_snap_publish(owner, stage, pub_phase, &values);
+}
+
 void sssv_native_diag_guest_state(unsigned int source, unsigned int event,
                                   unsigned int frame, int level,
                                   int overlay_state, int overlay_id, int e98,
@@ -1014,6 +1053,9 @@ void sssv_native_diag_guest_state(unsigned int source, unsigned int event,
     values.v[12] = level_progress;
     const SssvSnapOwner owner =
         source == 2 ? SSSV_SNAP_OWNER_GUEST_CTRL : SSSV_SNAP_OWNER_GUEST_FRAME;
+    if (source == 1u && frame != 0u) {
+        g_guest_frame_current.store(frame, std::memory_order_release);
+    }
     if (frame == 0) {
         /* Thread6 overlay transitions pass no loop ordinal; preserve the last
            observed loop count instead of resetting it to zero. */

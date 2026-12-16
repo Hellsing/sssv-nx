@@ -180,6 +180,45 @@ class StagePredicateTest(unittest.TestCase):
                                for i in range(30)]), RUN_ID))
 
 
+class EarlyOverlayOrderingTest(unittest.TestCase):
+    def test_early_title_overlay_load1_does_not_hide_overlay2_intro(self):
+        # Production startup logs overlay load=1 (overlay1/title) before the
+        # level-36 overlay load=0. The later overlay0 intro must still trigger,
+        # and title_screen must use the load=1 that occurs after overlay0.
+        early1 = OVERLAY1
+        base = [early1, *intro_prefix(progress(10, 784, 418))]
+        stages = op.detect_stages(live_text(*base), RUN_ID)
+        self.assertIn("overlay2_intro", stages)
+        self.assertEqual(stages["overlay2_intro"]["triggerLine"],
+                         progress(10, 784, 418))
+        # The post-explanation load=1 is the one that starts the title/intro
+        # overlay after the DMA intro.
+        base2 = [early1, *intro_prefix(
+            progress(10, 784, 418), progress(20, 1779, 718),
+            progress(30, 2779, 1018), OVERLAY1,
+            *[presented(1524 + i, rects=60) for i in range(25)])]
+        stages = op.detect_stages(live_text(*base2), RUN_ID)
+        self.assertIn("title_screen", stages)
+        self.assertEqual(stages["title_screen"]["overlayLoadLineIndex"], 8)
+
+    def test_actual_production_run_log_triggered_overlay2_intro(self):
+        log = (Path(__file__).resolve().parents[2] / "out" / "hil" / "runs" /
+               "nxlink-20261216-163433-puil" / "nxlink.stdout.log")
+        if not log.is_file():
+            self.skipTest("production baseline hardware log not present")
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        run_id = "nxlink-20261216-163433-puil"
+        idx = next(i for i, line in enumerate(lines)
+                   if line.startswith("SSSV_NATIVE_PROGRESS elapsed=10 "))
+        prefix = "\n".join(lines[:idx + 1]) + "\n"
+        stages = op.detect_stages(prefix, run_id)
+        self.assertIn("overlay2_intro", stages)
+        self.assertEqual(stages["overlay2_intro"]["triggerLine"],
+                         "SSSV_NATIVE_PROGRESS elapsed=10 frames=784 game_frames=418")
+        self.assertTrue(any(line.startswith("SSSV_NATIVE_OVERLAY load=1 ")
+                            for line in lines[:idx + 1]))
+
+
 class ObserverTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

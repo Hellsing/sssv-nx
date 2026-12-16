@@ -1,4 +1,10 @@
-"""Console-free tests for the multi-stage production in-window observer."""
+"""Console-free tests for the multi-stage production in-window observer.
+
+The stages are driven by the production read-only scene marker
+``SSSV_NATIVE_SCENE_PRESENTED`` emitted only after the renderer returned from
+the presentation path. Sprite counts, overlay load lines, and progress lines
+are never accepted as scene identity.
+"""
 
 from __future__ import annotations
 
@@ -17,8 +23,13 @@ import observe_production as op
 import production_run as pr
 
 RUN_ID = "nxlink-20261216-170000-test"
-PRIOR_STDOUT = (Path(__file__).resolve().parents[2] / "out" / "hil" / "runs" /
-                "nxlink-20261216-155557-ox92" / "nxlink.stdout.log")
+REPO = Path(__file__).resolve().parents[2]
+SESSION35_STDOUT = REPO / "out" / "hil" / "runs" / \
+    "nxlink-20261216-155557-ox92" / "nxlink.stdout.log"
+SESSION36_STDOUT = REPO / "out" / "hil" / "runs" / \
+    "nxlink-20261216-163433-puil" / "nxlink.stdout.log"
+SESSION36_OBSERVER = REPO / "out" / "hil" / "runs" / \
+    "nxlink-20261216-163433-puil" / "observer.json"
 
 
 def presented(frame: int, seq: int | None = None, draws: int = 1,
@@ -29,9 +40,49 @@ def presented(frame: int, seq: int | None = None, draws: int = 1,
             f"draws={draws} rects={rects} arena_peak=784")
 
 
+def sprite_list(frame: int, seq: int | None = None, draws: int = 1,
+                rects: int = 38) -> str:
+    if seq is None:
+        seq = frame - 1
+    return (f"SSSV_NATIVE_GFX_SPRITE_LIST seq={seq} draws={draws} "
+            f"rects={rects} arena_peak=784")
+
+
 def progress(elapsed: int, frames: int, game_frames: int) -> str:
     return (f"SSSV_NATIVE_PROGRESS elapsed={elapsed} frames={frames} "
             f"game_frames={game_frames}")
+
+
+def scene(frame: int, seq: int | None = None, src: int = 1, state: int = 0,
+          overlay_state: int = 1, ctrl: int = 1, tcnt: int = 0,
+          pwin: int = 0, pdrawn: int = 0, spin: int = 0, nidx: int = 0,
+          timer: int = 0, level: int = 0, overlay_id: int = 0,
+          sprogress: int = 0, input_mode: int = 0, attract: int = 0,
+          camui: int = 0, menu0: int = 0, init: int = 0, c0426: int = 0) -> str:
+    if seq is None:
+        seq = frame - 1
+    return (f"SSSV_NATIVE_SCENE_PRESENTED frame={frame} seq={seq} src={src} "
+            f"state={state} overlay_state={overlay_state} ctrl={ctrl} "
+            f"tcnt={tcnt} pwin={pwin} pdrawn={pdrawn} spin={spin} "
+            f"nidx={nidx} timer={timer} level={level} overlay_id={overlay_id} "
+            f"progress={sprogress} input_mode={input_mode} attract={attract} "
+            f"camui={camui} menu0={menu0} init={init} c0426={c0426}")
+
+
+def overlay2_scene(frame: int, level: int = 36, overlay_state: int = 2,
+                   overlay_id: int = 0) -> str:
+    return scene(frame, src=2, state=0, overlay_state=overlay_state,
+                 ctrl=0, level=level, overlay_id=overlay_id, attract=10)
+
+
+def title_scene(frame: int, tcnt: int = 0, ctrl: int = 1, pwin: int | None = None,
+                pdrawn: int | None = None) -> str:
+    if pwin is None:
+        pwin = 1 if tcnt < 1800 else 0
+    if pdrawn is None:
+        pdrawn = 1 if (pwin and ctrl) else 0
+    return scene(frame, src=1, state=3, overlay_state=1, ctrl=ctrl,
+                 tcnt=tcnt, pwin=pwin, pdrawn=pdrawn, attract=0)
 
 
 OVERLAY0 = "SSSV_NATIVE_OVERLAY load=0 state=linked entry=2"
@@ -44,19 +95,16 @@ def live_text(*lines: str, run_id: str = RUN_ID) -> str:
     return "\n".join(("RUN_ID=" + run_id, *lines)) + "\n"
 
 
-def intro_prefix(*extra: str) -> list[str]:
-    return [OVERLAY0, LEVEL_ENTER, LEVEL_RETURN, *extra]
-
-
 TITLE_LINES = [presented(f) for f in range(11, 49)]  # frame 11..48 (38 rects)
 
 
 class FakeClient:
     """Minimal SwitchClient surface used by the observer, no console access."""
 
-    def __init__(self, outcome="ok", timeout=15.0):
+    def __init__(self, outcome="ok", timeout=15.0, on_capture=None):
         self.timeout = timeout
         self.outcome = outcome
+        self.on_capture = on_capture
         self.calls = []
         self.seen_timeouts = []
 
@@ -79,6 +127,8 @@ class FakeClient:
             data = bytes.fromhex(
                 "ffd8ffc000110800f0014003012200021101031101ffd9")
             path.write_bytes(data)
+            if self.on_capture is not None:
+                self.on_capture(label)
             return {"path": str(path), "bytes": len(data),
                     "sha256": hashlib.sha256(data).hexdigest().upper(),
                     "capturedUtc": "2026-12-16T17:00:00Z"}
@@ -94,6 +144,12 @@ class StagePredicateTest(unittest.TestCase):
         self.assertEqual(stages["trademark"]["triggerLine"],
                          presented(11))
         self.assertEqual(stages["trademark"]["triggerLineIndex"], 1)
+        # With authoritative scene markers present, a conflicting scene
+        # invalidates the trademark predicate.
+        self.assertNotIn("trademark", op.detect_stages(
+            live_text(scene(1, src=1, state=2), presented(11)), RUN_ID))
+        self.assertIn("trademark", op.detect_stages(
+            live_text(scene(1, src=1, state=0), presented(11)), RUN_ID))
         # A live poll at frame 48 is still eligible and reports the latest
         # complete presented line.
         stages = op.detect_stages(live_text(*TITLE_LINES), RUN_ID)
@@ -109,119 +165,190 @@ class StagePredicateTest(unittest.TestCase):
         self.assertNotIn("trademark", op.detect_stages(
             live_text(presented(11), run_id="other"), RUN_ID))
 
-    def test_overlay2_intro_requires_boundary_and_progress(self):
-        base = intro_prefix(progress(10, 643, 381))
+    def test_overlay2_intro_requires_presented_scene_marker(self):
+        # Legacy boundary/progress markers alone cannot establish scene state.
+        legacy = live_text(OVERLAY0, LEVEL_ENTER, LEVEL_RETURN,
+                           progress(10, 643, 381))
+        self.assertNotIn("overlay2_intro", op.detect_stages(legacy, RUN_ID))
+        # Initial overlay-1 load/scene before overlay-2 must not invalidate it.
+        base = [OVERLAY1, scene(1, src=1, state=0), OVERLAY0, LEVEL_ENTER,
+                LEVEL_RETURN, progress(10, 643, 381),
+                overlay2_scene(262)]
         stages = op.detect_stages(live_text(*base), RUN_ID)
         self.assertIn("overlay2_intro", stages)
-        self.assertEqual(stages["overlay2_intro"]["triggerLine"],
-                         progress(10, 643, 381))
-        self.assertEqual(stages["overlay2_intro"]["triggerLineIndex"],
-                         1 + len(base) - 1)
-        # Missing level return, missing progress, zero game_frames, or
-        # already transitioned to overlay 1 must not trigger.
+        stage = stages["overlay2_intro"]
+        self.assertEqual(stage["triggerLine"], overlay2_scene(262))
+        self.assertEqual(stage["triggerLineIndex"], 1 + len(base) - 1)
+        self.assertEqual(stage["triggerFrame"], 262)
+        self.assertEqual(stage["triggerSeq"], 261)
+        self.assertEqual(stage["scene"]["src"], 2)
+        self.assertEqual(stage["scene"]["level"], 36)
+        self.assertEqual(stage["scene"]["overlay_id"], 0)
+        # Wrong level or overlay id is not the intro scene.
         self.assertNotIn("overlay2_intro", op.detect_stages(
-            live_text(OVERLAY0, LEVEL_ENTER, progress(10, 643, 381)), RUN_ID))
+            live_text(overlay2_scene(262, level=1)), RUN_ID))
         self.assertNotIn("overlay2_intro", op.detect_stages(
-            live_text(*intro_prefix(progress(9, 643, 381))), RUN_ID))
+            live_text(overlay2_scene(262, overlay_id=1)), RUN_ID))
+        # Terminal marker closes the stage.
         self.assertNotIn("overlay2_intro", op.detect_stages(
-            live_text(*intro_prefix(progress(10, 643, 0))), RUN_ID))
-        self.assertNotIn("overlay2_intro", op.detect_stages(
-            live_text(*intro_prefix(progress(10, 643, 381), OVERLAY1)), RUN_ID))
-        # Terminal markers close the stage.
-        self.assertNotIn("overlay2_intro", op.detect_stages(
-            live_text(*intro_prefix(progress(10, 643, 381)),
-                      "SSSV_NATIVE_APP_EXIT status=clean"), RUN_ID))
-
-    def test_post_562_requires_progress_30_after_intro_state(self):
-        base = intro_prefix(progress(10, 643, 381), progress(20, 1634, 681),
-                            progress(30, 2631, 981))
-        stages = op.detect_stages(live_text(*base), RUN_ID)
-        self.assertIn("post_562", stages)
-        self.assertEqual(stages["post_562"]["triggerLine"],
-                         progress(30, 2631, 981))
-        self.assertNotIn("post_562", op.detect_stages(
-            live_text(*intro_prefix(progress(10, 643, 381),
-                                    progress(20, 1634, 681))), RUN_ID))
-        self.assertNotIn("post_562", op.detect_stages(
-            live_text(OVERLAY0, progress(10, 643, 381),
-                      progress(20, 1634, 681), progress(30, 2631, 981)),
+            live_text(overlay2_scene(262), "SSSV_NATIVE_APP_EXIT status=clean"),
             RUN_ID))
-        self.assertNotIn("post_562", op.detect_stages(
-            live_text(*intro_prefix(progress(10, 643, 381),
-                                    progress(20, 1634, 681),
-                                    progress(30, 2631, 0))), RUN_ID))
-        # Both progress 30 and the post-intro transition line are fine; the
-        # trigger line remains the progress 30 marker.
-        stages = op.detect_stages(live_text(
-            *intro_prefix(progress(10, 643, 381), progress(20, 1634, 681),
-                          progress(30, 2631, 981), OVERLAY1)), RUN_ID)
-        self.assertIn("post_562", stages)
-        self.assertEqual(stages["post_562"]["triggerLine"],
-                         progress(30, 2631, 981))
+        # Partial scene line does not trigger.
+        self.assertNotIn("overlay2_intro", op.detect_stages(
+            live_text(overlay2_scene(262)[:40]), RUN_ID))
 
-    def test_title_screen_requires_load1_and_post_transition_sprites(self):
-        base = intro_prefix(progress(10, 643, 381), progress(20, 1634, 681),
-                            progress(30, 2631, 981), OVERLAY1)
-        sprites = [presented(1524 + i, rects=56) for i in range(24)]
-        self.assertNotIn("title_screen", op.detect_stages(
-            live_text(*base, *sprites), RUN_ID))
-        stages = op.detect_stages(
-            live_text(*base, *sprites, presented(1548, rects=56)), RUN_ID)
+    def test_post_intro_requires_overlay2_then_presented_overlay1_scene(self):
+        ev = [scene(1, src=1, state=0), OVERLAY0, LEVEL_RETURN,
+              overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
+        stages = op.detect_stages(live_text(*ev), RUN_ID)
+        self.assertIn("post_intro", stages)
+        stage = stages["post_intro"]
+        self.assertEqual(stage["triggerLine"], scene(1020, src=1, state=1,
+                                                     attract=10))
+        self.assertEqual(stage["triggerLineIndex"], 1 + len(ev) - 1)
+        self.assertEqual(stage["overlay2ProofFrame"], 262)
+        self.assertEqual(stage["scene"]["state"], 1)
+        # Historical elapsed>=30 progress alone is not scene evidence, even
+        # with overlay/level/progress markers and newscaster sprite frames.
+        legacy = [OVERLAY0, LEVEL_RETURN, progress(10, 784, 418),
+                  progress(20, 1779, 718), progress(30, 2779, 1018),
+                  OVERLAY1, *[presented(1525 + i, rects=60) for i in range(40)]]
+        stages = op.detect_stages(live_text(*legacy), RUN_ID)
+        for name in ("post_intro", "title_screen", "press_start",
+                     "newscaster", "overlay2_intro"):
+            self.assertNotIn(name, stages)
+        # Overlay-1 scene before any overlay-2 intro is not post_intro.
+        self.assertNotIn("post_intro", op.detect_stages(
+            live_text(scene(1, src=1, state=0),
+                      scene(500, src=1, state=1)), RUN_ID))
+        # Loading state 6 is not a post-intro content scene.
+        self.assertNotIn("post_intro", op.detect_stages(
+            live_text(overlay2_scene(262),
+                      scene(1020, src=1, state=6, attract=10)), RUN_ID))
+
+    def test_title_predicate_is_authoritative_scene_not_sprite_heuristic(self):
+        base = [OVERLAY1, scene(1, src=1, state=0), OVERLAY0, LEVEL_RETURN,
+                overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
+        # Newscaster with many large sprite draws must never satisfy title.
+        newscaster = [scene(1525, src=1, state=2, attract=0, nidx=1,
+                            timer=100)]
+        many = [presented(1525 + i, rects=60) for i in range(40)]
+        stages = op.detect_stages(live_text(*base, *newscaster, *many), RUN_ID)
+        self.assertNotIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+        # Old-style post-load1 sprite burst with no scene marker fails closed.
+        no_scene = [OVERLAY0, LEVEL_RETURN, OVERLAY1,
+                    *[presented(1525 + i, rects=60) for i in range(40)]]
+        stages = op.detect_stages(live_text(*no_scene), RUN_ID)
+        self.assertNotIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+        # Logo pop-in / pre-logo / spin states are not title.
+        for logo in (
+                scene(1500, src=1, state=5, attract=0),
+                scene(1500, src=1, state=6, attract=0),
+                scene(1500, src=1, state=2, spin=1, attract=0),
+                scene(1500, src=1, state=8, attract=0)):
+            stages = op.detect_stages(
+                live_text(*base, logo, *[presented(1500 + i, rects=60)
+                                         for i in range(30)]), RUN_ID)
+            self.assertNotIn("title_screen", stages, logo)
+            self.assertNotIn("press_start", stages, logo)
+        # Actual title screen (scene 3, no logo spin) is authoritative.
+        title = title_scene(4700, tcnt=0, ctrl=1, pwin=1, pdrawn=1)
+        stages = op.detect_stages(live_text(*base, title), RUN_ID)
         self.assertIn("title_screen", stages)
-        self.assertEqual(stages["title_screen"]["triggerLine"],
-                         presented(1548, rects=56))
-        # Legal/trademark 38-rect sprites before load=1 do not count, nor do
-        # malformed post-transition lines.
+        self.assertIn("press_start", stages)
+        self.assertEqual(stages["title_screen"]["triggerLine"], title)
+        self.assertEqual(stages["title_screen"]["triggerFrame"], 4700)
+        self.assertEqual(stages["title_screen"]["triggerSeq"], 4699)
+        self.assertEqual(stages["title_screen"]["scene"]["state"], 3)
+        # Spin during scene 3 still invalidates the title predicate.
         self.assertNotIn("title_screen", op.detect_stages(
-            live_text(*intro_prefix(), *[presented(f, rects=38)
-                                         for f in range(11, 259)],
-                      *[presented(1524 + i, rects=56) for i in range(6)]),
-            RUN_ID))
-        self.assertNotIn("title_screen", op.detect_stages(
-            live_text(*base, *[presented(1524 + i, rects=38)
-                               for i in range(30)]), RUN_ID))
-        self.assertNotIn("title_screen", op.detect_stages(
-            live_text(*base, *[presented(1524 + i, rects=56, draws=2)
-                               for i in range(30)]), RUN_ID))
+            live_text(*base, scene(4700, src=1, state=3, spin=1,
+                                   tcnt=0, pwin=1, pdrawn=1)), RUN_ID))
 
-
-class EarlyOverlayOrderingTest(unittest.TestCase):
-    def test_early_title_overlay_load1_does_not_hide_overlay2_intro(self):
-        # Production startup logs overlay load=1 (overlay1/title) before the
-        # level-36 overlay load=0. The later overlay0 intro must still trigger,
-        # and title_screen must use the load=1 that occurs after overlay0.
-        early1 = OVERLAY1
-        base = [early1, *intro_prefix(progress(10, 784, 418))]
-        stages = op.detect_stages(live_text(*base), RUN_ID)
-        self.assertIn("overlay2_intro", stages)
-        self.assertEqual(stages["overlay2_intro"]["triggerLine"],
-                         progress(10, 784, 418))
-        # The post-explanation load=1 is the one that starts the title/intro
-        # overlay after the DMA intro.
-        base2 = [early1, *intro_prefix(
-            progress(10, 784, 418), progress(20, 1779, 718),
-            progress(30, 2779, 1018), OVERLAY1,
-            *[presented(1524 + i, rects=60) for i in range(25)])]
-        stages = op.detect_stages(live_text(*base2), RUN_ID)
+    def test_title_and_press_start_are_distinct_and_controller_gated(self):
+        base = [overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
+        # Title with PRESS START drawn.
+        drawn = title_scene(4700, tcnt=0, ctrl=1, pwin=1, pdrawn=1)
+        stages = op.detect_stages(live_text(*base, drawn), RUN_ID)
         self.assertIn("title_screen", stages)
-        self.assertEqual(stages["title_screen"]["overlayLoadLineIndex"], 8)
+        self.assertIn("press_start", stages)
+        self.assertEqual(stages["press_start"]["triggerLine"], drawn)
+        self.assertEqual(stages["press_start"]["scene"]["pwin"], 1)
+        self.assertEqual(stages["press_start"]["scene"]["pdrawn"], 1)
+        self.assertEqual(stages["press_start"]["scene"]["ctrl"], 1)
+        # Actual title state with timer >=1800: title remains, PRESS START is
+        # neither eligible nor drawn.
+        late = title_scene(6500, tcnt=1800, ctrl=1, pwin=0, pdrawn=0)
+        stages = op.detect_stages(live_text(*base, late), RUN_ID)
+        self.assertIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+        self.assertEqual(stages["title_screen"]["scene"]["tcnt"], 1800)
+        self.assertEqual(stages["title_screen"]["scene"]["pwin"], 0)
+        # Disconnected controller: title is real, but PRESS START is not
+        # eligible/drawn and must never be reported as a verified frame.
+        disconnected = title_scene(4700, tcnt=0, ctrl=0, pwin=1, pdrawn=0)
+        stages = op.detect_stages(live_text(*base, disconnected), RUN_ID)
+        self.assertIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+        self.assertEqual(stages["title_screen"]["scene"]["ctrl"], 0)
+        self.assertEqual(stages["title_screen"]["scene"]["pdrawn"], 0)
+        # Inconsistent marker claiming pr_ess drawn without controller is not
+        # accepted as verified.
+        fake = title_scene(4700, tcnt=0, ctrl=0, pwin=1, pdrawn=1)
+        stages = op.detect_stages(live_text(*base, fake), RUN_ID)
+        self.assertNotIn("press_start", stages)
 
-    def test_actual_production_run_log_triggered_overlay2_intro(self):
-        log = (Path(__file__).resolve().parents[2] / "out" / "hil" / "runs" /
-               "nxlink-20261216-163433-puil" / "nxlink.stdout.log")
-        if not log.is_file():
-            self.skipTest("production baseline hardware log not present")
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-        run_id = "nxlink-20261216-163433-puil"
-        idx = next(i for i, line in enumerate(lines)
-                   if line.startswith("SSSV_NATIVE_PROGRESS elapsed=10 "))
-        prefix = "\n".join(lines[:idx + 1]) + "\n"
-        stages = op.detect_stages(prefix, run_id)
-        self.assertIn("overlay2_intro", stages)
-        self.assertEqual(stages["overlay2_intro"]["triggerLine"],
-                         "SSSV_NATIVE_PROGRESS elapsed=10 frames=784 game_frames=418")
-        self.assertTrue(any(line.startswith("SSSV_NATIVE_OVERLAY load=1 ")
-                            for line in lines[:idx + 1]))
+    def test_duplicate_stale_malformed_and_unpresented_records(self):
+        base = [overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
+        title = title_scene(4700, tcnt=0, ctrl=1, pwin=1, pdrawn=1)
+        # Duplicate identical scene records are one piece of evidence, not two.
+        stages = op.detect_stages(live_text(*base, title, title, title), RUN_ID)
+        self.assertIn("title_screen", stages)
+        self.assertEqual(stages["title_screen"]["triggerLineIndex"],
+                         1 + len(base))
+        # Stale (lower seq/frame) newscaster record after title cannot regress
+        # the latest scene or create a new transition.
+        stale = scene(100, src=1, state=2, attract=0)
+        stages = op.detect_stages(live_text(*base, title, stale), RUN_ID)
+        self.assertIn("title_screen", stages)
+        self.assertIn("press_start", stages)
+        self.assertNotIn("newscaster", stages)
+        # Duplicate/stale sprite frames cannot stand in for title evidence.
+        dup = [OVERLAY0, LEVEL_RETURN, OVERLAY1] + \
+            [presented(1550, rects=60)] * 40
+        self.assertNotIn("title_screen", op.detect_stages(live_text(*dup),
+                                                          RUN_ID))
+        # SPRITE_LIST is pre-presentation and never satisfies any stage.
+        lists = [OVERLAY0, LEVEL_RETURN, OVERLAY1] + \
+            [sprite_list(1550 + i, rects=60) for i in range(40)]
+        stages = op.detect_stages(live_text(*lists), RUN_ID)
+        for name in ("trademark", "overlay2_intro", "post_intro", "title_screen",
+                     "press_start", "newscaster"):
+            self.assertNotIn(name, stages)
+        # A submitted-but-unpresented scene line is not a presented marker.
+        submit_line = "SSSV_NATIVE_SCENE_SUBMIT " + title.split(" ", 1)[1]
+        stages = op.detect_stages(live_text(*base, submit_line), RUN_ID)
+        self.assertNotIn("title_screen", stages)
+        # A malformed complete scene marker fails scene stages closed.
+        bad = title.replace("state=3", "state=x")
+        stages = op.detect_stages(live_text(*base, bad), RUN_ID)
+        self.assertNotIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+
+    def test_run_identity_required_in_callback_text(self):
+        body = (scene(1, src=1, state=0), presented(11), overlay2_scene(262))
+        for text, run in (
+                ("\n".join(body) + "\n", RUN_ID),  # missing RUN_ID
+                (live_text(*body, run_id="wrong"), RUN_ID),
+                ("RUN_ID=" + RUN_ID + "\nRUN_ID=" + RUN_ID + "\n" +
+                 "\n".join(body) + "\n", RUN_ID),
+                (live_text(*body), "other-run"),
+                (live_text(*body)[:-1], RUN_ID)):  # partial last line? ok
+            stages = op.detect_stages(text, run)
+            self.assertNotIn("overlay2_intro", stages)
+            self.assertNotIn("title_screen", stages)
 
 
 class ObserverTest(unittest.TestCase):
@@ -239,6 +366,10 @@ class ObserverTest(unittest.TestCase):
     def set_text(self, text: str):
         self.text = text
         self.stdout.write_text(text, encoding="utf-8")
+
+    def append_fresh(self, line: str):
+        with self.stdout.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
 
     def make_observer(self, timeout_s=90):
         return op.ProductionObserver(
@@ -270,50 +401,96 @@ class ObserverTest(unittest.TestCase):
         self.assertEqual(stage["capture"]["width"], 320)
         self.assertEqual(stage["capture"]["height"], 240)
         self.assertTrue(stage["capture"]["sha256"])
+        self.assertTrue(stage["capture"]["localVerified"])
+        self.assertTrue(stage["capture"]["sceneVerified"])
         self.assertEqual(stage["outcome"], "captured")
 
     def test_multi_stage_one_capture_per_callback_and_all_records(self):
         client = FakeClient(outcome="write")
         observer = self.make_observer()
-        # 1. title stage
+        # 1. trademark stage (legacy exact predicate, no scene markers yet)
         observer(client, self.text, 1000.0, True)
         self.assertEqual([c["label"] for c in client.calls], ["trademark"])
         # 2. overlay2 intro stage
-        self.set_text(live_text(*intro_prefix(progress(10, 643, 381))))
+        self.set_text(live_text(
+            scene(1, src=1, state=0), OVERLAY0, LEVEL_RETURN,
+            overlay2_scene(262)))
         observer(client, self.text, 10000.0, True)
         self.assertEqual([c["label"] for c in client.calls],
                          ["trademark", "overlay2_intro"])
-        # 3. post-562 stage
-        self.set_text(live_text(*intro_prefix(
-            progress(10, 643, 381), progress(20, 1634, 681),
-            progress(30, 2631, 981))))
+        # 3. post-intro stage after overlay2 completion
+        self.set_text(live_text(
+            scene(1, src=1, state=0), OVERLAY0, LEVEL_RETURN,
+            overlay2_scene(262), scene(1020, src=1, state=1, attract=10)))
         observer(client, self.text, 30000.0, True)
         self.assertEqual([c["label"] for c in client.calls],
-                         ["trademark", "overlay2_intro", "post_562"])
-        # 4. title screen stage after overlay load=1 and 25 sprite frames
+                         ["trademark", "overlay2_intro", "post_intro"])
+        # 4. newscaster broadcast
         self.set_text(live_text(
-            *intro_prefix(progress(10, 643, 381), progress(20, 1634, 681),
-                          progress(30, 2631, 981), OVERLAY1,
-                          *[presented(1524 + i, rects=56) for i in range(25)])))
-        observer(client, self.text, 35000.0, True)
+            scene(1, src=1, state=0), OVERLAY0, LEVEL_RETURN,
+            overlay2_scene(262), scene(1020, src=1, state=1, attract=10),
+            scene(1525, src=1, state=2, attract=0, nidx=1, timer=100)))
+        observer(client, self.text, 38000.0, True)
         self.assertEqual([c["label"] for c in client.calls],
-                         ["trademark", "overlay2_intro", "post_562",
-                          "title_screen"])
+                         ["trademark", "overlay2_intro", "post_intro",
+                          "newscaster"])
+        # 5/6. actual title and PRESS START (two separate one-shot captures)
+        self.set_text(live_text(
+            scene(1, src=1, state=0), OVERLAY0, LEVEL_RETURN,
+            overlay2_scene(262), scene(1020, src=1, state=1, attract=10),
+            scene(1525, src=1, state=2, attract=0),
+            title_scene(4700, tcnt=0, ctrl=1, pwin=1, pdrawn=1)))
+        observer(client, self.text, 84000.0, True)
+        self.assertEqual([c["label"] for c in client.calls],
+                         ["trademark", "overlay2_intro", "post_intro",
+                          "newscaster", "title_screen"])
+        observer(client, self.text, 84500.0, True)
+        self.assertEqual([c["label"] for c in client.calls],
+                         ["trademark", "overlay2_intro", "post_intro",
+                          "newscaster", "title_screen", "press_start"])
         self.assertTrue(all(not c["force"] for c in client.calls))
         self.assertEqual(client.timeout, 15.0)
         record = self.read_record()
-        for name in ("trademark", "overlay2_intro", "post_562",
-                     "title_screen"):
-            self.assertEqual(record["stages"][name]["outcome"], "captured")
-            self.assertTrue(record["stages"][name]["capture"]["sha256"])
-        self.assertEqual(record["stages"]["overlay2_intro"]["triggerLine"],
-                         progress(10, 643, 381))
-        self.assertEqual(record["stages"]["post_562"]["triggerLine"],
-                         progress(30, 2631, 981))
-        self.assertEqual(record["stages"]["title_screen"]["triggerFrame"], 1548)
+        for name in op.STAGES:
+            stage = record["stages"][name]
+            self.assertEqual(stage["outcome"], "captured", name)
+            self.assertTrue(stage["sceneVerified"], name)
+            self.assertTrue(stage["capture"]["sha256"], name)
+            self.assertTrue(stage["capture"]["localVerified"], name)
+            self.assertTrue(stage["capture"]["sceneVerified"], name)
+        self.assertEqual(record["stages"]["overlay2_intro"]["triggerFrame"], 262)
+        self.assertEqual(record["stages"]["post_intro"]["triggerFrame"], 1020)
+        self.assertEqual(record["stages"]["newscaster"]["triggerFrame"], 1525)
+        self.assertEqual(record["stages"]["title_screen"]["triggerFrame"], 4700)
+        self.assertEqual(record["stages"]["press_start"]["triggerFrame"], 4700)
+        self.assertEqual(record["stages"]["press_start"]["scene"]["pdrawn"], 1)
+
+    def test_disconnected_controller_never_yields_verified_press_start(self):
+        disconnected = title_scene(4700, tcnt=0, ctrl=0, pwin=1, pdrawn=0)
+        text = live_text(overlay2_scene(262),
+                         scene(1020, src=1, state=1, attract=10),
+                         disconnected)
+        self.set_text(text)
+        client = FakeClient(outcome="write")
+        observer = self.make_observer()
+        observer(client, text, 84000.0, True)
+        # title_screen matches and may capture; press_start must not fire.
+        labels = [c["label"] for c in client.calls]
+        self.assertIn("title_screen", labels)
+        self.assertNotIn("press_start", labels)
+        observer(client, text, 84500.0, True)
+        self.assertEqual([c["label"] for c in client.calls], labels)
+        record = self.read_record()
+        self.assertFalse(record["stages"]["press_start"]["fired"])
+        self.assertEqual(record["stages"]["press_start"]["outcome"],
+                         "not-triggered")
+        # A synthetic callback text with only disconnected title cannot start
+        # press_start either.
+        self.assertNotIn("press_start", op.detect_stages(text, RUN_ID))
 
     def test_fresh_log_termination_and_transition_prevent_capture(self):
-        # Title stage: fresh log has terminal marker, callback text stale.
+        # Title/trademark stage: fresh log has terminal marker, callback text
+        # stale.
         client = FakeClient(outcome="write")
         observer = self.make_observer()
         self.stdout.write_text(
@@ -324,33 +501,100 @@ class ObserverTest(unittest.TestCase):
         self.assertEqual(stage["outcome"], "terminated-before-capture")
         self.assertTrue(stage["terminatedBeforeCapture"])
 
-        # Overlay2 intro stage: fresh log already transitioned to overlay 1.
-        self.set_text(live_text(
-            *intro_prefix(progress(10, 643, 381), OVERLAY1)))
+        # Title scene: fresh log already transitioned to another scene.
+        base = [overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
+        title_text = live_text(*base, title_scene(4700))
+        self.set_text(title_text)
         client = FakeClient(outcome="write")
         observer = self.make_observer()
-        live = live_text(*intro_prefix(progress(10, 643, 381)))
-        # stdout already contains OVERLAY1 from set_text above
-        observer(client, live, 11000.0, True)
+        self.stdout.write_text(
+            live_text(*base, title_scene(4700),
+                      scene(4701, src=1, state=2, attract=0)) + "",
+            encoding="utf-8")
+        # Callback text is the earlier prefix; fresh log has a later scene.
+        observer(client, title_text, 84000.0, True)
         self.assertEqual(client.calls, [])
-        stage = self.read_record()["stages"]["overlay2_intro"]
+        stage = self.read_record()["stages"]["title_screen"]
         self.assertEqual(stage["outcome"], "transitioned-before-capture")
         self.assertTrue(stage["transitionedBeforeCapture"])
-        self.assertFalse(stage["terminatedBeforeCapture"])
+        self.assertFalse(stage["sceneVerified"])
 
-    def test_early_overlay_load1_in_fresh_log_does_not_block_intro_capture(self):
-        # Live stdout/fresh log both contain the early title overlay load=1
-        # before the level-36 overlay0 sequence. That early line must not be
-        # treated as the post-intro transition that cancels overlay2_intro.
-        text = live_text(OVERLAY1, *intro_prefix(progress(10, 784, 418)))
+    def test_fresh_log_identity_invalid_fails_closed(self):
+        title_text = live_text(overlay2_scene(262),
+                               scene(1020, src=1, state=1, attract=10),
+                               title_scene(4700))
+        bad_fresh = (
+            "\n".join(title_text.splitlines()) + "\n",  # placeholder replaced
+        )
+        bad_texts = [
+            "\n".join(title_text.splitlines()[1:]) + "\n",  # missing RUN_ID
+            title_text.replace("RUN_ID=" + RUN_ID, "RUN_ID=wrong", 1),
+            title_text.replace("RUN_ID=" + RUN_ID,
+                               "RUN_ID=" + RUN_ID + "\nRUN_ID=" + RUN_ID, 1),
+            "",
+            "RUN_ID=" + RUN_ID,  # partial/no newline -> no stage
+        ]
+        del bad_fresh
+        for bad in bad_texts:
+            with self.subTest(bad=bad[:40]):
+                self.set_text(title_text)
+                # callback text triggers title; fresh log is broken
+                self.stdout.write_text(bad, encoding="utf-8")
+                client = FakeClient(outcome="write")
+                observer = self.make_observer()
+                observer(client, title_text, 84000.0, True)
+                self.assertEqual(client.calls, [])
+                stage = self.read_record()["stages"]["title_screen"]
+                self.assertTrue(stage["fired"])
+                self.assertIn(stage["outcome"],
+                              ("fresh-log-identity-invalid",
+                               "fresh-log-mismatch",
+                               "scene-invalid-before-capture"))
+                self.assertFalse(stage["sceneVerified"])
+
+    def test_capture_overlapping_transition_or_termination_not_verified(self):
+        base = [overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
+        text = live_text(*base, title_scene(4700))
+        for label, addition, expected in (
+                ("transition",
+                 scene(4701, src=1, state=2, attract=0),
+                 "transitioned-during-capture"),
+                ("termination", "SSSV_NATIVE_APP_EXIT status=clean",
+                 "terminated-during-capture")):
+            with self.subTest(label=label):
+                self.set_text(text)
+                def on_capture(_label, addition=addition):
+                    self.append_fresh(addition)
+                client = FakeClient(outcome="write", on_capture=on_capture)
+                observer = self.make_observer()
+                observer(client, text, 84000.0, True)
+                self.assertEqual(len(client.calls), 1)
+                stage = self.read_record()["stages"]["title_screen"]
+                self.assertEqual(stage["outcome"], expected)
+                self.assertFalse(stage["sceneVerified"])
+                self.assertTrue(stage["capture"]["localVerified"])
+                self.assertFalse(stage["capture"]["sceneVerified"])
+                if label == "transition":
+                    self.assertTrue(stage["transitionedDuringCapture"])
+                else:
+                    self.assertTrue(stage["terminatedDuringCapture"])
+
+    def test_valid_jpeg_is_not_a_verified_scene_without_scene_evidence(self):
+        # A valid JPEG returned for an unverified scene must not become
+        # outcome "captured".
+        base = [overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
+        text = live_text(*base, title_scene(4700))
         self.set_text(text)
+        # Fresh log has a malformed scene line after the trigger; scene
+        # validation must fail closed before any screenshot is requested.
+        self.append_fresh("SSSV_NATIVE_SCENE_PRESENTED frame=9999 seq=9998 broken")
         client = FakeClient(outcome="write")
         observer = self.make_observer()
-        observer(client, self.text, 10000.0, True)
-        self.assertEqual([c["label"] for c in client.calls], ["overlay2_intro"])
-        stage = self.read_record()["stages"]["overlay2_intro"]
-        self.assertEqual(stage["outcome"], "captured")
-        self.assertFalse(stage["transitionedBeforeCapture"])
+        observer(client, text, 84000.0, True)
+        self.assertEqual(client.calls, [])
+        stage = self.read_record()["stages"]["title_screen"]
+        self.assertNotEqual(stage["outcome"], "captured")
+        self.assertFalse(stage["sceneVerified"])
 
     def test_capture_errors_do_not_retry_and_timeout_is_restored(self):
         for outcome in ("error", "guard", "oserror"):
@@ -434,52 +678,92 @@ class ObserverFinalizeAndReplayTest(unittest.TestCase):
         self.assertTrue(record["finalTerminationLine"].startswith(
             "SSSV_NATIVE_APP_EXIT"))
 
-    def test_prior_session35_production_markers_drive_all_four_stages(self):
-        if not PRIOR_STDOUT.is_file():
-            self.skipTest("session-35 prior stdout not present")
-        lines = PRIOR_STDOUT.read_text(encoding="utf-8",
-                                       errors="replace").splitlines()
-        run_id = "nxlink-20261216-155557-ox92"
-        # Keep the production-visible portion before the terminal tail.
-        cut = len(lines)
-        for i, line in enumerate(lines):
-            if line.startswith(("SSSV_NATIVE_GFX_REPORT", "SSSV_NATIVE_PRECHECK",
-                                "SSSV_NATIVE_VERDICT", "SSSV_NATIVE_RESULT",
-                                "RESULT:", "APP_EXIT=",
-                                "SSSV_NATIVE_APP_EXIT")):
-                cut = i
-                break
-        visible = lines[:cut]
+    @staticmethod
+    def _sprite_presented_count_since_overlay1(lines: list[str]) -> int:
+        load1 = next((i for i, line in enumerate(lines)
+                      if line.startswith("SSSV_NATIVE_OVERLAY load=1 ")
+                      and i > 0 and any(
+                          x.startswith("SSSV_NATIVE_OVERLAY load=0 ")
+                          for x in lines[:i])), None)
+        if load1 is None:
+            return 0
+        count = 0
+        for line in lines[load1 + 1:]:
+            m = op.re.match(
+                r"SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=(\d+) seq=(\d+) "
+                r"draws=(\d+) rects=(\d+) arena_peak=(\d+)", line.strip())
+            if m and int(m.group(3)) == 1 and int(m.group(4)) >= 50:
+                count += 1
+        return count
+
+    def test_session36_newscaster_false_positive_is_negative_control(self):
+        if not SESSION36_STDOUT.is_file():
+            self.skipTest("Session 36 production stdout fixture not present")
+        log = SESSION36_STDOUT.read_text(encoding="utf-8", errors="replace")
+        run_id = "nxlink-20261216-163433-puil"
+        lines = log.splitlines()
+        self.assertNotIn("SSSV_NATIVE_SCENE_PRESENTED", log)
+        # The old heuristic fixture genuinely has >25 post-load1 sprite
+        # frames, so the old predicate would have (and did) fire.
+        self.assertGreaterEqual(
+            self._sprite_presented_count_since_overlay1(lines), 25)
+        # Replay the exact prefix ending at the old false-positive trigger
+        # line frame=1550 seq=1549.
+        idx = next(i for i, line in enumerate(lines)
+                   if line.startswith(
+                       "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=1550 "))
+        prefix = "\n".join(lines[:idx + 1]) + "\n"
+        stages = op.detect_stages(prefix, run_id)
+        for name in ("title_screen", "press_start", "newscaster",
+                     "post_intro", "overlay2_intro"):
+            self.assertNotIn(name, stages)
+        full_stages = op.detect_stages(log, run_id)
+        for name in op.SCENE_STAGES:
+            self.assertNotIn(name, full_stages)
+        # The historical observer artifact is the recorded false positive.
+        if SESSION36_OBSERVER.is_file():
+            rec = json.loads(SESSION36_OBSERVER.read_text(encoding="utf-8"))
+            self.assertEqual(rec["stages"]["title_screen"]["outcome"],
+                             "captured")
+            self.assertEqual(rec["stages"]["title_screen"]["triggerFrame"],
+                             1550)
+        # Feeding the old fixture to the hardened observer must not capture
+        # a title/press_start stage.
+        self.stdout.write_text(prefix, encoding="utf-8")
         client = FakeClient(outcome="write")
-        observer = op.ProductionObserver(
-            run_id, self.stdout, self.run_dir, timeout_s=90)
-        # Feed a live prefix ending at each stage's exact trigger line; the
-        # fresh log matches that prefix so no later stop/terminal line exists.
-        markers = [
-            ("trademark", next(i for i, l in enumerate(visible)
-                               if l.startswith(
-                                   "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=11 "))),
-            ("overlay2_intro", next(i for i, l in enumerate(visible)
-                                    if l.startswith(
-                                        "SSSV_NATIVE_PROGRESS elapsed=10 "))),
-            ("post_562", next(i for i, l in enumerate(visible)
-                              if l.startswith(
-                                  "SSSV_NATIVE_PROGRESS elapsed=30 "))),
-            ("title_screen", next(i for i, l in enumerate(visible)
-                                  if l.startswith(
-                                      "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=1549 "))),
-        ]
-        for name, idx in markers:
-            prefix = "\n".join(visible[:idx + 1]) + "\n"
-            self.text = prefix
-            self.stdout.write_text(prefix, encoding="utf-8")
-            observer(client, prefix, 1000.0 + idx * 10.0, True)
-            stage = observer.record["stages"][name]
-            self.assertTrue(stage["fired"], name)
-            self.assertEqual(stage["outcome"], "captured", name)
-        self.assertEqual([c["label"] for c in client.calls],
-                         ["trademark", "overlay2_intro", "post_562",
-                          "title_screen"])
+        observer = op.ProductionObserver(run_id, self.stdout, self.run_dir,
+                                         timeout_s=150)
+        observer(client, prefix, 44474.0, True)
+        labels = [c["label"] for c in client.calls]
+        self.assertNotIn("title_screen", labels)
+        self.assertNotIn("press_start", labels)
+
+    def test_session35_log_has_no_authoritative_scene_evidence(self):
+        if not SESSION35_STDOUT.is_file():
+            self.skipTest("Session 35 stdout fixture not present")
+        log = SESSION35_STDOUT.read_text(encoding="utf-8", errors="replace")
+        run_id = "nxlink-20261216-155557-ox92"
+        lines = log.splitlines()
+        self.assertNotIn("SSSV_NATIVE_SCENE_PRESENTED", log)
+        # Prepending a fresh authoritative newscaster scene marker must still
+        # not satisfy title; the historical log had >25 rects>=50 frames.
+        self.assertGreaterEqual(
+            self._sprite_presented_count_since_overlay1(lines), 25)
+        full_stages = op.detect_stages(log, run_id)
+        for name in op.SCENE_STAGES:
+            self.assertNotIn(name, full_stages)
+        # Construct a newscaster scene marker placed at the historical
+        # newscaster frame line; title must not trigger.
+        idx = next((i for i, line in enumerate(lines)
+                    if line.startswith(
+                        "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=1549 ")), None)
+        if idx is not None:
+            forged = "\n".join(
+                lines[:idx] + [scene(1549, src=1, state=2, attract=0)] +
+                lines[idx:]) + "\n"
+            stages = op.detect_stages(forged, run_id)
+            for name in op.SCENE_STAGES:
+                self.assertNotIn(name, stages)
 
 
 class ProductionRunValidationTest(unittest.TestCase):
@@ -501,9 +785,9 @@ class ProductionRunValidationTest(unittest.TestCase):
         base = dict(
             nro="artifact.nro", expected_sha256=self.sha,
             remote="/switch/sssvnx-hil/sssvnx-native-test.nro",
-            args="--seconds=60 --stall-seconds=30",
+            args="--seconds=120 --stall-seconds=30",
             log_path="/switch/sssvnx-game/native-diag.log",
-            timeout=90, run_id="nxlink-test-run")
+            timeout=150, run_id="nxlink-test-run")
         base.update(overrides)
         return Namespace(**base)
 
@@ -511,6 +795,10 @@ class ProductionRunValidationTest(unittest.TestCase):
         with mock.patch.object(pr.hil, "REPO_ROOT", self.repo), \
                 mock.patch.object(pr.hil, "RUNS_DIR", self.runs):
             return pr.validate_inputs(self.args(**overrides))
+
+    def test_default_window_covers_source_backed_boot_to_title(self):
+        self.assertIn("--seconds=120", pr.DEFAULT_ARGS)
+        self.assertGreaterEqual(pr.DEFAULT_TIMEOUT, 150)
 
     def test_validate_inputs_accepts_valid_and_rejects_unsafe_inputs(self):
         with mock.patch.object(pr.hil, "REPO_ROOT", self.repo), \
@@ -598,9 +886,7 @@ class ProductionRunValidationTest(unittest.TestCase):
         summary = json.loads(
             (self.runs / "nxlink-test-run" / "production-summary.json").read_text())
         self.assertEqual(summary["stagesCaptured"], [])
-        self.assertEqual(summary["missingStages"],
-                         ["trademark", "overlay2_intro", "post_562",
-                          "title_screen"])
+        self.assertEqual(summary["missingStages"], list(op.STAGES))
         self.assertFalse(summary["observerComplete"])
         # The observer was constructed with the run-scoped stdout log path.
         self.assertEqual(len(stdout_paths), 1)

@@ -55,18 +55,36 @@ no console deployment, migration or restart. Starting HEAD `62bf00e` clean.
     relr=984/32735; `nm -u` 0; parsed NACP name `sssv-nx`, author `Hellsing`, version
     `0.1.0-m04a`, icon 256x256 JPEG; old path/brand/ROM/NRO strings 0 in NRO/ELF; canonical
     `/switch/sssv-game` present; control stub NACP/icon verified.
-- **Hardware/migration:** NOT PERFORMED. No console interaction, no restart; old owner saves and
-  old folder remain untouched. Session 37 title/PRESS START limitations and open
-  R56/R59/R60/R61/R62/R63 are unchanged; no push/release/milestone closure.
+- **Hardware validation (performed after non-restarting ready `recovery-20261216-184506-2mnh`,
+  `ok=true`, `canTransfer=true`, `state=sphaira-visible`, uptime 187,543 s, no restart):**
+  uploaded verified ROM to `/switch/sssv-game/rom.z64` (`bytes=8388608`, XXH3
+  `912a068aadb0d0c5`, SHA-256 `B125BF0D...BA473`, on-card verified) and ran one bounded
+  `production_run.py` deployment `nxlink-20261216-s38-cleanup1` of the unchanged candidate to
+  `/switch/sssv-game/sssv-nx.nro` (on-card SHA matched), `--seconds=120 --stall-seconds=30`,
+  log `/switch/sssv-game/native-diag.log`: 128,648.13 ms, exit 0, **PASS**, `RESULT: PASS`,
+  `APP_EXIT=clean`, inputCleared=true, no timeout/crash/fatal, no restart; 5,751 presented
+  frames, 0 failed; stdout/diag old-root string count 0; ROM loaded 8,388,608 B `Silicon Valley`
+  country E, fresh `reset all data - 3..0`; observerComplete=true, finalLogIdentityValid=true,
+  anomalies=[]; all six scene stages verified: trademark frame1 `9EF35451...018D`, overlay2_intro
+  frame263 `9081B719...E40E`, post_intro frame1040 `AC94DC72...556E`, newscaster frame1476
+  `15ED6A84...BA2F`, **title_screen frame4165 state3 spin0 `FC070A32...4FC7`**, **press_start
+  frame4165 state3 ctrl1 pwin1 pdrawn1 `8CB3CA3A...141E`**; diag 3,698 B `2A5B220D...29F1`.
+  Non-restarting restore `recovery-20261216-184747-p455` returned `state=netloader-ready`,
+  `canTransfer=true`, `inputCleared=true`, uptime 187,703 s continuous (no restart). Owner-assisted
+  removal of stale legacy game NRO copies and human visual/N08 acceptance remain NOT VERIFIED
+  (HIL denies old root and exposes no delete/list; old saves untouched). Evidence under
+  `out/native/evidence/session38/` and raw run `out/hil/runs/nxlink-20261216-s38-cleanup1/`.
+  R56/R59/R60/R61/R62/R63 remain open; no push/release/milestone closure.
 
 ## Next action (one)
 
-With fresh owner authorization and the owner-assisted `/switch/sssv-game/` migration/cleanup
-from `docs/HIL.md` §5.2 completed (preserve old saves), deploy the fresh unchanged cleanup
-candidate `out/native/build-sssv-nx/sssv-nx.nro` once via `tools/hil/production_run.py` to
-canonical `/switch/sssv-game/sssv-nx.nro` with the canonical log path, verify on-card SHA,
-NACP/icon strings, new paths/logs and single-NRO policy, and keep hardware/visual/N08 acceptance
-claims unchanged; no restart under D-79; R56/R59/R60/R61/R62/R63 remain separate.
+Owner: review the six session-38 in-window captures in `out/hil/runs/nxlink-20261216-s38-cleanup1/`
+(including `title_screen-184658-331843.jpg` `FC070A32...4FC7` and
+`press_start-184700-220456.jpg` `8CB3CA3A...141E`) for visual/N08 acceptance, and remove stale
+legacy game NRO copies from the old console folder via a card reader/owner workflow (HIL denies
+the old root and exposes no delete/list; preserve old saves). The canonical candidate remains
+deployed at `/switch/sssv-game/sssv-nx.nro`; no restart under D-79; R56/R59/R60/R61/R62/R63 remain
+separate.
 
 ## Owner no-restart directive (binding)
 

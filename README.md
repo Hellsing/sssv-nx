@@ -124,7 +124,7 @@ Upload the verified ROM once (after the game folder exists; deploying the NRO cr
 python tools/hil/upload_game_data.py "rom/SpaceStation Silicon Valley (USA).z64"
 ```
 
-The HIL policy rejects the former `/switch/sssvnx-game/` root and any alternate `.nro` name under
+The HIL policy rejects the former `sssvnx-game` folder and any alternate `.nro` name under
 `/switch/sssv-game/`, keeps the game folder non-listable, and keeps ROM/save data write-only.
 **Hardware execution requires following D-79: never restart the console without a fresh explicit
 owner instruction.** See [`docs/HIL.md`](docs/HIL.md) for the console setup, safety model and the
@@ -167,5 +167,5 @@ this README.
   [`docs/licensing/position.md`](docs/licensing/position.md) §5.
 - Third-party components, patch notices and license texts are recorded in
   [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and `LICENSES/`. Entries in historical
-  records or legal patch notices that use the former project name `SSSVRecomp-NX` are
-  point-in-time evidence and are not current naming guidance.
+  records or legal patch notices that use the former project name are point-in-time evidence
+  and are not current naming guidance.

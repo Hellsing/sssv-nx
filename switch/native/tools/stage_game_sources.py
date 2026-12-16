@@ -15,7 +15,10 @@ What it does
                           named halves alias the same bits of the two s32 words;
                           CmdType61.unk7 swaps its two 4-bit declarations so
                           unk0 stays the high nibble of the serialized operation
-                          byte on little-endian AArch64
+                          byte on little-endian AArch64; CmdType77 reverses its
+                          byte6/byte7 bitfield declarations so the signed 5-bit
+                          byte6.unk0, flags/pad and unsigned 5-bit byte7.unk0
+                          keep their original big-endian N64 bit positions
      * functions.us.h     submit_graphics_task data_ptr becomes uintptr_t;
                           get_sound_by_object_and_id takes uintptr_t
      * PR/os.h            OS_K0_TO_PHYSICAL no longer narrows a host pointer
@@ -481,6 +484,72 @@ def transform_cmd61_little_endian(text):
     count = text.count(old)
     ensure(count == 1,
            "expected exactly one CmdType61 definition, found %d" % count)
+    return text.replace(old, new, 1)
+
+
+def transform_cmd77_little_endian(text):
+    """Preserve the CmdType77 N64 bitfield positions on little-endian.
+
+    The pinned mkst/sssv header declares byte 6 as
+      s8 unk0:5; u8 unk5:1; u8 unk6:1; u8 pad7:1;
+    and byte 7 as
+      u8 unk0:5; u8 unk5:3;
+    On the big-endian IDO/N64 target the first unk6 field occupies bits 7..3
+    (signed five-bit), unk5 bit 2, unk6 bit 1, pad7 bit 0; byte 7 has
+    unk0 in bits 7..3 and unk5 in bits 2..0. Verified against the original
+    ROM MIPS assembly for execute_entity_command cases 0x4D/0x4E/0x4F and
+    the pinned IDO 5.3 compiler output. On little-endian AArch64 GCC/Clang
+    the first declared field occupies the low bits instead. Reverse only the
+    declarations in each one-byte struct so the serialized wire bytes and the
+    named fields keep their original meaning, preserving size (8), alignment
+    (1), field offsets and every other byte. Require exactly one pinned block
+    so source drift fails closed.
+    """
+    old = (
+        "typedef struct {\n"
+        "  /* 0x0 */ u8 unk0;  // lbu a0,4(s0)\n"
+        "  /* 0x1 */ u8 unk1;  // lbu a1,5(s0)\n"
+        "  /* 0x2 */ u8 unk2;  // lbu a2,6(s0)\n"
+        "  /* 0x3 */ u8 unk3;  // lbu a3,7(s0)\n"
+        "  /* 0x4 */ u8 unk4;  // 8, 9\n"
+        "  /* 0x5 */ u8 unk5;\n"
+        "  /* 0x6 */ struct {\n"
+        "                s8  unk0 : 5;\n"
+        "                u8  unk5 : 1;\n"
+        "                u8  unk6 : 1;\n"
+        "                u8  pad7 : 1;\n"
+        "            } unk6;\n"
+        "  /* 0x7 */ struct {\n"
+        "                u8  unk0 : 5;\n"
+        "                u8  unk5 : 3;\n"
+        "            } unk7;\n"
+        "} CmdType77;"
+    )
+    new = (
+        "typedef struct {\n"
+        "  /* 0x0 */ u8 unk0;  // lbu a0,4(s0)\n"
+        "  /* 0x1 */ u8 unk1;  // lbu a1,5(s0)\n"
+        "  /* 0x2 */ u8 unk2;  // lbu a2,6(s0)\n"
+        "  /* 0x3 */ u8 unk3;  // lbu a3,7(s0)\n"
+        "  /* 0x4 */ u8 unk4;  // 8, 9\n"
+        "  /* 0x5 */ u8 unk5;\n"
+        "  /* 0x6 */ struct {\n"
+        "                u8  pad7 : 1;\n"
+        "                u8  unk6 : 1;\n"
+        "                u8  unk5 : 1;\n"
+        "                s8  unk0 : 5;\n"
+        "            } unk6;\n"
+        "  /* 0x7 */ struct {\n"
+        "                u8  unk5 : 3;\n"
+        "                u8  unk0 : 5;\n"
+        "            } unk7;\n"
+        "} CmdType77;"
+    )
+    ensure(new not in text,
+           "CmdType77 is already transformed or contains the native layout")
+    count = text.count(old)
+    ensure(count == 1,
+           "expected exactly one CmdType77 definition, found %d" % count)
     return text.replace(old, new, 1)
 
 
@@ -3282,6 +3351,7 @@ def main():
     structs = transform_pos_little_endian(structs)
     structs = transform_fracint_little_endian(structs)
     structs = transform_cmd61_little_endian(structs)
+    structs = transform_cmd77_little_endian(structs)
     structs = replace_once(
         structs,
         "/* 0x28 */ s32 object; // ptr?",

@@ -72,6 +72,25 @@ SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk4) == 4, "CmdType61.unk4 offset");
 SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk6) == 6, "CmdType61.unk6 offset");
 SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk7) == 7, "CmdType61.unk7 offset");
 
+/* CmdType77 camera/effect bitfields. The pinned header declares byte 6 as
+   s8 unk0:5, u8 unk5:1, u8 unk6:1, u8 pad7:1 and byte 7 as u8 unk0:5,
+   u8 unk5:3; on big-endian IDO the first field occupies the high bits, while
+   little-endian GCC/Clang allocates the first declared field in the low bits.
+   The staged little-endian declarations therefore reverse each one-byte
+   declaration order so the original N64 wire positions are preserved
+   (see transform_cmd77_little_endian). A big-endian target would invert the
+   meaning, so fail closed there. */
+#if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || \
+    __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "SSSV-NX staged CmdType77 bitfield layout requires a little-endian target"
+#endif
+SSSVNX_ABI_ASSERT(sizeof(CmdType77) == 8, "CmdType77 must be 8 bytes");
+SSSVNX_ABI_ASSERT(_Alignof(CmdType77) == 1, "CmdType77 alignment");
+SSSVNX_ABI_ASSERT(offsetof(CmdType77, unk0) == 0, "CmdType77.unk0 offset");
+SSSVNX_ABI_ASSERT(offsetof(CmdType77, unk5) == 5, "CmdType77.unk5 offset");
+SSSVNX_ABI_ASSERT(offsetof(CmdType77, unk6) == 6, "CmdType77.unk6 offset");
+SSSVNX_ABI_ASSERT(offsetof(CmdType77, unk7) == 7, "CmdType77.unk7 offset");
+
 /* OSScTask is written by the game into FrameContext.tasks[taskIdx]. The slot
    must be at least one full OSScTask and the stride must equal the slot. */
 SSSVNX_ABI_ASSERT(sizeof(OSScTask) == 0xA0,

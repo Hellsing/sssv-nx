@@ -372,8 +372,8 @@ static void test_decoder_and_consumer(void) {
            special_true, special_false16);
     check(special_true == 3u * 8u,
           "exactly b6 0x78..0x7F trigger special 0xF");
-    check(special_false16 == 3u * 8u,
-          "b6 0x0F/2F/4F/6F/8F/AF/CF/EF are not special on BE contract");
+    check(special_false16 == 0u,
+          "no non-0x78..0x7F byte is treated as special 0xF");
 }
 
 static void test_intro_commands(void) {

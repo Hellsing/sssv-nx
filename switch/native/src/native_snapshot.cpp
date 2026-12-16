@@ -1,0 +1,701 @@
+/*
+ * Diagnostic-only lock-free progress snapshots (M04A N08).
+ *
+ * One seqlock-protected slot per owning thread.  Every field in a slot is an
+ * atomic so concurrent reads are defined; the odd/even sequence brackets a
+ * coherent multi-field publication.  No mutexes, heap allocation or I/O occur
+ * on any publish path.  Only the dedicated observer thread writes its own
+ * file through an injected SssvSnapSink (the Switch backend binds a private
+ * SssvDiagStore); it never touches startup_diag or stdout.
+ */
+
+#include "native_snapshot.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+
+extern "C" {
+uint64_t sssv_snapshot_tick_ns(void);
+void sssv_snapshot_sleep_ms(uint32_t ms);
+}
+
+namespace {
+
+constexpr int kOwnerCount = SSSV_SNAP_OWNER_COUNT;
+constexpr int kValueCount = 16;
+constexpr size_t kLineMax = 4096;
+
+struct Slot {
+    std::atomic<uint64_t> seq{0};
+    std::atomic<uint32_t> seen{0};
+    std::atomic<uint32_t> stage{0};
+    std::atomic<uint32_t> phase{0};
+    std::atomic<uint64_t> tick_ns{0};
+    std::atomic<uint64_t> enter_ns{0};
+    std::atomic<uint64_t> return_ns{0};
+    std::atomic<uint64_t> slot_generation{0};
+    std::atomic<uint64_t> loop_count{0};
+    std::atomic<uint64_t> job_sequence{0};
+    std::atomic<int64_t> value[kValueCount];
+};
+
+Slot g_slots[kOwnerCount];
+std::atomic<uint64_t> g_generation{0};
+std::atomic<uint64_t> g_presented{0};
+std::atomic<uint64_t> g_sched_done{0};
+std::atomic<uint64_t> g_sched_fail{0};
+std::atomic<int> g_observer_stop{0};
+
+struct OwnerView {
+    bool seen;
+    bool readable;
+    uint32_t stage;
+    uint32_t phase;
+    uint64_t tick_ns;
+    uint64_t enter_ns;
+    uint64_t return_ns;
+    uint64_t slot_generation;
+    uint64_t loop_count;
+    uint64_t job_sequence;
+    int64_t value[kValueCount];
+};
+
+struct Capture {
+    uint64_t generation;
+    uint64_t presented;
+    uint64_t sched_done;
+    uint64_t sched_fail;
+    OwnerView owner[kOwnerCount];
+};
+
+struct LineBuilder {
+    char* data;
+    size_t capacity;
+    size_t len;
+
+    void appendf(const char* fmt, ...) {
+        if (len >= capacity) {
+            return;
+        }
+        va_list args;
+        va_start(args, fmt);
+        const int n = std::vsnprintf(data + len, capacity - len, fmt, args);
+        va_end(args);
+        if (n <= 0) {
+            return;
+        }
+        const size_t add = static_cast<size_t>(n);
+        if (add >= capacity - len) {
+            len = capacity - 1;
+            data[len] = '\0';
+        } else {
+            len += add;
+        }
+    }
+};
+
+void sanitize_into(char* out, size_t capacity, const char* in, size_t max_len) {
+    if (out == nullptr || capacity == 0) {
+        return;
+    }
+    if (max_len >= capacity) {
+        max_len = capacity - 1;
+    }
+    size_t n = 0;
+    if (in != nullptr) {
+        for (size_t i = 0; in[i] != '\0' && n < max_len; ++i) {
+            const unsigned char c = static_cast<unsigned char>(in[i]);
+            out[n++] = (c >= 0x20 && c <= 0x7E && c != '=') ? static_cast<char>(c) : '_';
+        }
+    }
+    out[n] = '\0';
+}
+
+const char* phase_name(uint32_t phase) {
+    switch (phase) {
+        case SSSV_SNAP_PHASE_ENTER:
+            return "enter";
+        case SSSV_SNAP_PHASE_RETURN:
+            return "return";
+        case SSSV_SNAP_PHASE_POINT:
+            return "point";
+        default:
+            return "unknown";
+    }
+}
+
+bool read_slot(const Slot& slot, OwnerView* out) {
+    std::memset(out, 0, sizeof(*out));
+    out->seen = false;
+    out->readable = false;
+    for (int attempt = 0; attempt < 4096; ++attempt) {
+        if ((attempt & 63) == 63) {
+            std::this_thread::yield();
+        }
+        const uint64_t seq1 = slot.seq.load(std::memory_order_acquire);
+        if ((seq1 & 1u) != 0) {
+            continue;
+        }
+        const uint32_t seen = slot.seen.load(std::memory_order_relaxed);
+        const uint32_t stage = slot.stage.load(std::memory_order_relaxed);
+        const uint32_t phase = slot.phase.load(std::memory_order_relaxed);
+        const uint64_t tick = slot.tick_ns.load(std::memory_order_relaxed);
+        const uint64_t enter = slot.enter_ns.load(std::memory_order_relaxed);
+        const uint64_t ret = slot.return_ns.load(std::memory_order_relaxed);
+        const uint64_t sgen = slot.slot_generation.load(std::memory_order_relaxed);
+        const uint64_t loop = slot.loop_count.load(std::memory_order_relaxed);
+        const uint64_t job = slot.job_sequence.load(std::memory_order_relaxed);
+        int64_t vals[kValueCount];
+        for (int i = 0; i < kValueCount; ++i) {
+            vals[i] = slot.value[i].load(std::memory_order_relaxed);
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const uint64_t seq2 = slot.seq.load(std::memory_order_acquire);
+        if (seq1 != seq2) {
+            continue;
+        }
+        out->seen = seen != 0;
+        out->readable = true;
+        out->stage = stage;
+        out->phase = phase;
+        out->tick_ns = tick;
+        out->enter_ns = enter;
+        out->return_ns = ret;
+        out->slot_generation = sgen;
+        out->loop_count = loop;
+        out->job_sequence = job;
+        for (int i = 0; i < kValueCount; ++i) {
+            out->value[i] = vals[i];
+        }
+        return true;
+    }
+    /* Extremely unlikely writer race; publish a coherent snapshot only when
+       possible.  A torn read is never dereferenced and never blocks. */
+    return false;
+}
+
+Capture capture_all(uint64_t now) {
+    (void)now;
+    Capture cap;
+    std::memset(&cap, 0, sizeof(cap));
+    for (int i = 0; i < kOwnerCount; ++i) {
+        read_slot(g_slots[i], &cap.owner[i]);
+    }
+    cap.generation = g_generation.load(std::memory_order_acquire);
+    cap.presented = g_presented.load(std::memory_order_acquire);
+    cap.sched_done = g_sched_done.load(std::memory_order_acquire);
+    cap.sched_fail = g_sched_fail.load(std::memory_order_acquire);
+    return cap;
+}
+
+uint64_t age_ms(uint64_t now_ns, uint64_t then_ns) {
+    if (then_ns == 0 || now_ns < then_ns) {
+        return 0;
+    }
+    return (now_ns - then_ns) / 1000000ULL;
+}
+
+void format_snapshot_line(LineBuilder* out, const Capture* cap, uint64_t now_ns,
+                          uint64_t hold_ns, bool stalled, bool stopped) {
+    out->appendf("SNAP tick=%llu gen=%llu pres=%llu sched_ok=%llu sched_fail=%llu "
+                 "hold_ms=%llu stalled=%d stopped=%d",
+                 static_cast<unsigned long long>(now_ns),
+                 static_cast<unsigned long long>(cap->generation),
+                 static_cast<unsigned long long>(cap->presented),
+                 static_cast<unsigned long long>(cap->sched_done),
+                 static_cast<unsigned long long>(cap->sched_fail),
+                 static_cast<unsigned long long>(hold_ns / 1000000ULL),
+                 stalled ? 1 : 0, stopped ? 1 : 0);
+    for (int i = 0; i < kOwnerCount; ++i) {
+        const OwnerView& o = cap->owner[i];
+        out->appendf(" | %s=", sssv_snap_owner_name(static_cast<uint32_t>(i)));
+        if (!o.readable) {
+            /* Writer tore through all read attempts; never pretend unseen. */
+            out->appendf("torn");
+            continue;
+        }
+        if (!o.seen) {
+            out->appendf("never");
+            continue;
+        }
+        out->appendf("%s/%s@%llu enter=%llu ret=%llu age_ms=%llu pgen=%llu loop=%llu job=%llu",
+                     sssv_snap_stage_name(o.stage), phase_name(o.phase),
+                     static_cast<unsigned long long>(o.tick_ns),
+                     static_cast<unsigned long long>(o.enter_ns),
+                     static_cast<unsigned long long>(o.return_ns),
+                     static_cast<unsigned long long>(age_ms(now_ns, o.tick_ns)),
+                     static_cast<unsigned long long>(o.slot_generation),
+                     static_cast<unsigned long long>(o.loop_count),
+                     static_cast<unsigned long long>(o.job_sequence));
+        int last = -1;
+        for (int v = 0; v < kValueCount; ++v) {
+            if (o.value[v] != 0) {
+                last = v;
+            }
+        }
+        if (i == SSSV_SNAP_OWNER_GUEST_FRAME || i == SSSV_SNAP_OWNER_GUEST_CTRL) {
+            last = 12;
+        }
+        if (last >= 0) {
+            out->appendf(" v=");
+            for (int v = 0; v <= last; ++v) {
+                out->appendf("%s%lld", v == 0 ? "" : ",",
+                             static_cast<long long>(o.value[v]));
+            }
+        }
+    }
+    out->appendf("\n");
+}
+
+void reset_slot(Slot& slot) {
+    slot.seq.store(0, std::memory_order_relaxed);
+    slot.seen.store(0, std::memory_order_relaxed);
+    slot.stage.store(0, std::memory_order_relaxed);
+    slot.phase.store(0, std::memory_order_relaxed);
+    slot.tick_ns.store(0, std::memory_order_relaxed);
+    slot.enter_ns.store(0, std::memory_order_relaxed);
+    slot.return_ns.store(0, std::memory_order_relaxed);
+    slot.slot_generation.store(0, std::memory_order_relaxed);
+    slot.loop_count.store(0, std::memory_order_relaxed);
+    slot.job_sequence.store(0, std::memory_order_relaxed);
+    for (int i = 0; i < kValueCount; ++i) {
+        slot.value[i].store(0, std::memory_order_relaxed);
+    }
+}
+
+}  // namespace
+
+extern "C" {
+
+void sssv_snap_publish(SssvSnapOwner owner, uint32_t stage, uint32_t phase,
+                       const SssvSnapValues* values) {
+    if (static_cast<int>(owner) < 0 || static_cast<int>(owner) >= kOwnerCount) {
+        return;
+    }
+    Slot& slot = g_slots[static_cast<int>(owner)];
+    const uint64_t seq = slot.seq.load(std::memory_order_relaxed);
+    slot.seq.store((seq & ~1ULL) + 1ULL, std::memory_order_relaxed);
+    /* Release fence orders the odd sequence store before every field store on
+       weakly ordered AArch64; the reader pairs it with an acquire load/fence. */
+    std::atomic_thread_fence(std::memory_order_release);
+    const uint64_t now = sssv_snapshot_tick_ns();
+    const uint32_t previous_stage = slot.stage.load(std::memory_order_relaxed);
+    const uint64_t previous_enter = slot.enter_ns.load(std::memory_order_relaxed);
+    if (phase == SSSV_SNAP_PHASE_ENTER) {
+        slot.enter_ns.store(now, std::memory_order_relaxed);
+        slot.return_ns.store(0, std::memory_order_relaxed);
+    } else if (phase == SSSV_SNAP_PHASE_RETURN) {
+        if (previous_stage != stage || previous_enter == 0) {
+            slot.enter_ns.store(now, std::memory_order_relaxed);
+        }
+        slot.return_ns.store(now, std::memory_order_relaxed);
+    } else {
+        slot.enter_ns.store(now, std::memory_order_relaxed);
+        slot.return_ns.store(0, std::memory_order_relaxed);
+    }
+    slot.tick_ns.store(now, std::memory_order_relaxed);
+    slot.stage.store(stage, std::memory_order_relaxed);
+    slot.phase.store(phase, std::memory_order_relaxed);
+    if (values != nullptr) {
+        slot.loop_count.store(values->loop_count, std::memory_order_relaxed);
+        slot.job_sequence.store(values->job_sequence, std::memory_order_relaxed);
+        for (int i = 0; i < kValueCount; ++i) {
+            slot.value[i].store(values->v[i], std::memory_order_relaxed);
+        }
+    } else {
+        /* A stage without values keeps loop/job but never shows scalars left
+           over from an unrelated earlier stage. */
+        for (int i = 0; i < kValueCount; ++i) {
+            slot.value[i].store(0, std::memory_order_relaxed);
+        }
+    }
+    const uint64_t generation =
+        g_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+    slot.slot_generation.store(generation, std::memory_order_relaxed);
+    slot.seen.store(1, std::memory_order_relaxed);
+    slot.seq.store((seq & ~1ULL) + 2ULL, std::memory_order_release);
+}
+
+void sssv_snap_publish_job(SssvSnapOwner owner, uint32_t stage, uint32_t phase,
+                           uint64_t job_sequence, int64_t v0, int64_t v1) {
+    if (static_cast<int>(owner) < 0 || static_cast<int>(owner) >= kOwnerCount) {
+        return;
+    }
+    SssvSnapValues values;
+    std::memset(&values, 0, sizeof(values));
+    values.loop_count =
+        g_slots[static_cast<int>(owner)].loop_count.load(std::memory_order_relaxed);
+    values.job_sequence = job_sequence;
+    values.v[0] = v0;
+    values.v[1] = v1;
+    sssv_snap_publish(owner, stage, phase, &values);
+}
+
+void sssv_snap_note_presented(void) {
+    g_presented.fetch_add(1, std::memory_order_acq_rel);
+    g_generation.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void sssv_snap_note_sched_done(int success) {
+    if (success) {
+        g_sched_done.fetch_add(1, std::memory_order_acq_rel);
+    } else {
+        g_sched_fail.fetch_add(1, std::memory_order_acq_rel);
+    }
+    g_generation.fetch_add(1, std::memory_order_acq_rel);
+}
+
+uint64_t sssv_snap_generation(void) {
+    return g_generation.load(std::memory_order_acquire);
+}
+
+uint64_t sssv_snap_presented_count(void) {
+    return g_presented.load(std::memory_order_acquire);
+}
+
+uint64_t sssv_snap_sched_done_count(void) {
+    return g_sched_done.load(std::memory_order_acquire);
+}
+
+const char* sssv_snap_owner_name(uint32_t owner) {
+    switch (owner) {
+        case SSSV_SNAP_OWNER_MAIN: return "main";
+        case SSSV_SNAP_OWNER_GFX_WORKER: return "gfxw";
+        case SSSV_SNAP_OWNER_SCHED_RETRACE: return "retrace";
+        case SSSV_SNAP_OWNER_SCHED_WORKER: return "schedw";
+        case SSSV_SNAP_OWNER_GUEST_FRAME: return "guestf";
+        case SSSV_SNAP_OWNER_GUEST_CTRL: return "guestc";
+        case SSSV_SNAP_OWNER_LUS_SHADER: return "shaderw";
+        default: return "unknown";
+    }
+}
+
+const char* sssv_snap_stage_name(uint32_t stage) {
+    switch (stage) {
+        case SSSV_SNAP_STAGE_NONE: return "none";
+        case SSSV_SNAP_STAGE_MAIN_LOOP_TOP: return "main.loop_top";
+        case SSSV_SNAP_STAGE_GAME_RUN_FRAME: return "main.game_run_frame";
+        case SSSV_SNAP_STAGE_GAME_RUN_FRAME_BODY: return "main.game_run_frame_body";
+        case SSSV_SNAP_STAGE_PROGRESS_PRINT: return "main.progress_print";
+        case SSSV_SNAP_STAGE_PROGRESS_FLUSH: return "main.progress_flush";
+        case SSSV_SNAP_STAGE_MAIN_SLEEP: return "main.sleep";
+        case SSSV_SNAP_STAGE_MAIN_STALL_CHECK: return "main.stall_check";
+        case SSSV_SNAP_STAGE_GFX_PUMP_WAIT: return "gfx.pump_wait";
+        case SSSV_SNAP_STAGE_GFX_PUMP_IDLE_EVENTS: return "gfx.pump_idle_events";
+        case SSSV_SNAP_STAGE_GFX_PUMP_IDLE_INPUT: return "gfx.pump_idle_input";
+        case SSSV_SNAP_STAGE_GFX_DEQUEUED: return "gfx.dequeued";
+        case SSSV_SNAP_STAGE_GFX_RENDER: return "gfx.render";
+        case SSSV_SNAP_STAGE_GFX_RENDER_EVENTS: return "gfx.render_events";
+        case SSSV_SNAP_STAGE_GFX_RENDER_INPUT: return "gfx.render_input";
+        case SSSV_SNAP_STAGE_GFX_JOB_FINISH: return "gfx.job_finish";
+        case SSSV_SNAP_STAGE_GFX_PRESENT: return "gfx.present";
+        case SSSV_SNAP_STAGE_GFX_TASK: return "gfx.task";
+        case SSSV_SNAP_STAGE_GFX_IDLE_WAIT: return "gfx.idle_wait";
+        case SSSV_SNAP_STAGE_GFX_TRANSLATE: return "gfx.translate";
+        case SSSV_SNAP_STAGE_GFX_JOB_RUN: return "gfx.job_run";
+        case SSSV_SNAP_STAGE_GFX_WORKER_RETURN: return "gfx.worker_return";
+        case SSSV_SNAP_STAGE_DRAW_MOUSE_START: return "draw.mouse_start";
+        case SSSV_SNAP_STAGE_DRAW_GUI_START: return "draw.gui_start";
+        case SSSV_SNAP_STAGE_DRAW_INTERP_START: return "draw.interp_start";
+        case SSSV_SNAP_STAGE_DRAW_INTERP_RUN: return "draw.interp_run";
+        case SSSV_SNAP_STAGE_DRAW_GUI_END: return "draw.gui_end";
+        case SSSV_SNAP_STAGE_DRAW_INTERP_END: return "draw.interp_end";
+        case SSSV_SNAP_STAGE_JOB_WAIT_IDLE: return "bridge.job_wait_idle";
+        case SSSV_SNAP_STAGE_JOB_WAIT_RESULT: return "bridge.job_wait_result";
+        case SSSV_SNAP_STAGE_JOB_WAIT_OWNER: return "bridge.job_wait_owner";
+        case SSSV_SNAP_STAGE_SCHED_RETRACE_SLEEP: return "sched.retrace_sleep";
+        case SSSV_SNAP_STAGE_SCHED_RETRACE_LOOP: return "sched.retrace_loop";
+        case SSSV_SNAP_STAGE_SCHED_WORKER_WAIT: return "sched.worker_wait";
+        case SSSV_SNAP_STAGE_SCHED_WORKER_SUBMIT: return "sched.worker_submit";
+        case SSSV_SNAP_STAGE_SCHED_WORKER_POST: return "sched.worker_post";
+        case SSSV_SNAP_STAGE_GUEST_OVERLAY_FRAME: return "guest.overlay_frame";
+        case SSSV_SNAP_STAGE_GUEST_INTRO_EXIT: return "guest.intro_exit";
+        case SSSV_SNAP_STAGE_GUEST_CTRL_LOOP: return "guest.ctrl_loop";
+        case SSSV_SNAP_STAGE_GUEST_OVERLAY_LOAD: return "guest.overlay_load";
+        case SSSV_SNAP_STAGE_LUS_INTERP_STARTFRAME: return "lus.interp_startframe";
+        case SSSV_SNAP_STAGE_LUS_INTERP_RUN: return "lus.interp_run";
+        case SSSV_SNAP_STAGE_LUS_INTERP_ENDFRAME: return "lus.interp_endframe";
+        case SSSV_SNAP_STAGE_LUS_DEKO_STARTFRAME: return "lus.deko_startframe";
+        case SSSV_SNAP_STAGE_LUS_DEKO_FENCE_WAIT: return "lus.deko_fence_wait";
+        case SSSV_SNAP_STAGE_LUS_DEKO_ACQUIRE: return "lus.deko_acquire";
+        case SSSV_SNAP_STAGE_LUS_DEKO_ENDFRAME: return "lus.deko_endframe";
+        case SSSV_SNAP_STAGE_LUS_DEKO_SUBMIT: return "lus.deko_submit";
+        case SSSV_SNAP_STAGE_LUS_DEKO_PRESENT: return "lus.deko_present";
+        case SSSV_SNAP_STAGE_LUS_DEKO_SIGNAL: return "lus.deko_signal";
+        case SSSV_SNAP_STAGE_LUS_DEKO_FLUSH: return "lus.deko_flush";
+        case SSSV_SNAP_STAGE_LUS_DEKO_FLUSH_WAIT: return "lus.deko_flush_wait";
+        case SSSV_SNAP_STAGE_LUS_DEKO_DRAW: return "lus.deko_draw";
+        case SSSV_SNAP_STAGE_LUS_DEKO_CHECK_QUEUE: return "lus.deko_check_queue";
+        case SSSV_SNAP_STAGE_LUS_DEKO_READBACK_WAIT: return "lus.deko_readback_wait";
+        case SSSV_SNAP_STAGE_LUS_DEKO_TEX_WRITE_WAIT: return "lus.deko_tex_write_wait";
+        case SSSV_SNAP_STAGE_LUS_DEKO_SCREENSHOT_WAIT: return "lus.deko_screenshot_wait";
+        case SSSV_SNAP_STAGE_LUS_SHADER_WAIT: return "lus.shader_wait";
+        case SSSV_SNAP_STAGE_LUS_SHADER_IDLE_WAIT: return "lus.shader_idle_wait";
+        case SSSV_SNAP_STAGE_LUS_SHADER_COMPILE: return "lus.shader_compile";
+        case SSSV_SNAP_STAGE_LUS_SHADER_PUBLISH: return "lus.shader_publish";
+        case SSSV_SNAP_STAGE_LUS_SHADER_PROGRAM_CREATE: return "lus.shader_program_create";
+        case SSSV_SNAP_STAGE_LUS_SHADER_GET: return "lus.shader_get";
+        case SSSV_SNAP_STAGE_LUS_SHADER_BUILD: return "lus.shader_build";
+        case SSSV_SNAP_STAGE_LUS_SDL_HANDLE_EVENTS: return "lus.sdl_handle_events";
+        case SSSV_SNAP_STAGE_LUS_SDL_SWAP_BEGIN: return "lus.sdl_swap_begin";
+        case SSSV_SNAP_STAGE_LUS_SDL_PACING: return "lus.sdl_pacing";
+        case SSSV_SNAP_STAGE_LUS_SDL_PACING_SLEEP: return "lus.sdl_pacing_sleep";
+        default: return "unknown";
+    }
+}
+
+uint32_t sssv_snap_stage_count(void) {
+    return SSSV_SNAP_STAGE_COUNT;
+}
+
+void sssv_snap_reset(void) {
+    for (int i = 0; i < kOwnerCount; ++i) {
+        reset_slot(g_slots[i]);
+    }
+    g_generation.store(0, std::memory_order_release);
+    g_presented.store(0, std::memory_order_release);
+    g_sched_done.store(0, std::memory_order_release);
+    g_sched_fail.store(0, std::memory_order_release);
+    g_observer_stop.store(0, std::memory_order_release);
+}
+
+void sssv_snap_observer_request_stop(void) {
+    g_observer_stop.store(1, std::memory_order_release);
+}
+
+void sssv_snap_default_config(SssvSnapConfig* out) {
+    if (out == nullptr) {
+        return;
+    }
+    out->sample_interval_ms = 200;
+    out->min_write_interval_ms = 250;
+    out->heartbeat_ms = 2000;
+    out->stall_threshold_ms = 1000;
+    out->stall_repeat_ms = 5000;
+    out->max_records = 512;
+    out->max_bytes = 262144;
+}
+
+int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* config,
+                           const char* build_id, const char* run_id,
+                           const char* path) {
+    if (sink == nullptr || sink->open == nullptr || sink->write_line == nullptr ||
+        sink->close == nullptr || path == nullptr || path[0] == '\0') {
+        return -1;
+    }
+    SssvSnapConfig cfg;
+    if (config != nullptr) {
+        cfg = *config;
+    } else {
+        sssv_snap_default_config(&cfg);
+    }
+    if (cfg.sample_interval_ms == 0) cfg.sample_interval_ms = 1;
+    if (cfg.min_write_interval_ms == 0) cfg.min_write_interval_ms = 1;
+    if (cfg.heartbeat_ms == 0) cfg.heartbeat_ms = cfg.min_write_interval_ms;
+    if (cfg.stall_threshold_ms == 0) cfg.stall_threshold_ms = 1;
+    if (cfg.stall_repeat_ms == 0) cfg.stall_repeat_ms = cfg.stall_threshold_ms;
+    if (cfg.max_records == 0) cfg.max_records = 1;
+    if (cfg.max_bytes == 0) cfg.max_bytes = 512;
+
+    char build[65];
+    char run[65];
+    char safe_path[129];
+    sanitize_into(build, sizeof(build), build_id != nullptr ? build_id : "unknown", 64);
+    sanitize_into(run, sizeof(run), run_id != nullptr ? run_id : "unset", 64);
+    sanitize_into(safe_path, sizeof(safe_path), path, 128);
+    if (build[0] == '\0') {
+        std::snprintf(build, sizeof(build), "unknown");
+    }
+    if (run[0] == '\0') {
+        std::snprintf(run, sizeof(run), "unset");
+    }
+    char header[512];
+    const int header_n = std::snprintf(header, sizeof(header),
+                                       "SSSV-SNAP v1\nBUILD=%s\nRUN=%s\nPATH=%s\n",
+                                       build, run, safe_path);
+    if (header_n <= 0 || static_cast<size_t>(header_n) >= sizeof(header)) {
+        return -1;
+    }
+    const size_t header_len = static_cast<size_t>(header_n);
+    if (header_len > static_cast<size_t>(cfg.max_bytes)) {
+        return -1;
+    }
+    if (sink->open(sink->user, path, header, header_len) != 0) {
+        return -2;
+    }
+    size_t bytes = header_len;
+    uint32_t records = 0;
+    bool have_written = false;
+    bool limit_hit = false;
+    bool stall_logged = false;
+    uint64_t last_write_ns = 0;
+    uint64_t last_written_generation = 0;
+    uint64_t last_stall_write_ns = 0;
+    uint64_t last_generation = 0;
+    uint64_t generation_since_ns = sssv_snapshot_tick_ns();
+
+    const auto emit = [&](uint64_t now_ns, bool stopped, bool stalled) -> int {
+        if (limit_hit) {
+            return 0;
+        }
+        const Capture cap = capture_all(now_ns);
+        const uint64_t hold_ns =
+            now_ns >= generation_since_ns ? now_ns - generation_since_ns : 0;
+        char line[kLineMax];
+        LineBuilder out{line, sizeof(line), 0};
+        format_snapshot_line(&out, &cap, now_ns, hold_ns, stalled, stopped);
+        if (out.len == 0 || out.len >= sizeof(line)) {
+            return -1;
+        }
+        if (records >= cfg.max_records ||
+            bytes > static_cast<size_t>(cfg.max_bytes) ||
+            out.len > static_cast<size_t>(cfg.max_bytes) - bytes) {
+            limit_hit = true;
+            return 0;
+        }
+        if (sink->write_line(sink->user, line, out.len) != 0) {
+            return -1;
+        }
+        bytes += out.len;
+        ++records;
+        have_written = true;
+        last_write_ns = now_ns;
+        last_written_generation = cap.generation;
+        return 0;
+    };
+
+    for (;;) {
+        if (g_observer_stop.load(std::memory_order_acquire) != 0) {
+            const uint64_t now_ns = sssv_snapshot_tick_ns();
+            const Capture cap = capture_all(now_ns);
+            const OwnerView& stop_main = cap.owner[SSSV_SNAP_OWNER_MAIN];
+            const uint64_t stop_main_age_ns =
+                stop_main.seen && stop_main.tick_ns != 0 &&
+                        now_ns >= stop_main.tick_ns
+                    ? now_ns - stop_main.tick_ns
+                    : 0;
+            (void)generation_since_ns;
+            const bool stop_stalled = stop_main.seen &&
+                stop_main_age_ns >=
+                    static_cast<uint64_t>(cfg.stall_threshold_ms) * 1000000ULL;
+            const int stop_rc = emit(now_ns, true, stop_stalled);
+            sink->close(sink->user);
+            return stop_rc == 0 ? 0 : -3;
+        }
+        const uint64_t now_ns = sssv_snapshot_tick_ns();
+        const Capture cap = capture_all(now_ns);
+        if (cap.generation != last_generation) {
+            last_generation = cap.generation;
+            generation_since_ns = now_ns;
+        }
+        const OwnerView& main_view = cap.owner[SSSV_SNAP_OWNER_MAIN];
+        const uint64_t main_age_ns =
+            main_view.seen && main_view.tick_ns != 0 && now_ns >= main_view.tick_ns
+                ? now_ns - main_view.tick_ns
+                : 0;
+        const bool stalled = main_view.seen &&
+            main_age_ns >= static_cast<uint64_t>(cfg.stall_threshold_ms) * 1000000ULL;
+        if (!stalled) {
+            stall_logged = false;
+        }
+        const bool changed = !have_written || cap.generation != last_written_generation;
+        const bool due_heartbeat =
+            have_written && now_ns - last_write_ns >=
+                static_cast<uint64_t>(cfg.heartbeat_ms) * 1000000ULL;
+        const bool due_change =
+            changed && now_ns - last_write_ns >=
+                static_cast<uint64_t>(cfg.min_write_interval_ms) * 1000000ULL;
+        const bool due_stall =
+            stalled && (!stall_logged ||
+                        now_ns - last_stall_write_ns >=
+                            static_cast<uint64_t>(cfg.stall_repeat_ms) * 1000000ULL);
+        if (!have_written || due_heartbeat || due_change || due_stall) {
+            if (emit(now_ns, false, stalled) != 0) {
+                sink->close(sink->user);
+                return -3;
+            }
+            if (stalled) {
+                stall_logged = true;
+                last_stall_write_ns = now_ns;
+            }
+        }
+        sssv_snapshot_sleep_ms(cfg.sample_interval_ms);
+    }
+}
+
+void sssv_native_diag_lus_stage(unsigned int owner, unsigned int stage,
+                                unsigned int phase, long long v0, long long v1) {
+    SssvSnapValues values;
+    std::memset(&values, 0, sizeof(values));
+    if (owner == SSSV_SNAP_OWNER_LUS_SHADER) {
+        values.v[0] = v0;
+        values.v[1] = v1;
+    } else if (owner == SSSV_SNAP_OWNER_MAIN ||
+               owner == SSSV_SNAP_OWNER_GFX_WORKER) {
+        /* Preserve the existing loop/job counters and all scalar slots set by
+           the owning project stage; LUS hooks only override v[0]/v[1]. */
+        const Slot& slot = g_slots[owner == SSSV_SNAP_OWNER_MAIN
+                                       ? SSSV_SNAP_OWNER_MAIN
+                                       : SSSV_SNAP_OWNER_GFX_WORKER];
+        values.loop_count = slot.loop_count.load(std::memory_order_relaxed);
+        values.job_sequence = slot.job_sequence.load(std::memory_order_relaxed);
+        for (int i = 0; i < kValueCount; ++i) {
+            values.v[i] = slot.value[i].load(std::memory_order_relaxed);
+        }
+        values.v[0] = v0;
+        values.v[1] = v1;
+    }
+    sssv_snap_publish(static_cast<SssvSnapOwner>(owner), stage,
+                      phase == 2 ? SSSV_SNAP_PHASE_RETURN :
+                      phase == 1 ? SSSV_SNAP_PHASE_ENTER : SSSV_SNAP_PHASE_POINT,
+                      &values);
+}
+
+void sssv_native_diag_guest_state(unsigned int source, unsigned int event,
+                                  unsigned int frame, int level,
+                                  int overlay_state, int overlay_id, int e98,
+                                  int c0426, int c042a, int init_state,
+                                  int input_mode, int attract,
+                                  int level_progress) {
+    SssvSnapValues values;
+    std::memset(&values, 0, sizeof(values));
+    values.loop_count = frame;
+    values.v[0] = source;
+    values.v[1] = event;
+    values.v[2] = frame;
+    values.v[3] = level;
+    values.v[4] = overlay_state;
+    values.v[5] = overlay_id;
+    values.v[6] = e98;
+    values.v[7] = c0426;
+    values.v[8] = c042a;
+    values.v[9] = init_state;
+    values.v[10] = input_mode;
+    values.v[11] = attract;
+    values.v[12] = level_progress;
+    const SssvSnapOwner owner =
+        source == 2 ? SSSV_SNAP_OWNER_GUEST_CTRL : SSSV_SNAP_OWNER_GUEST_FRAME;
+    if (frame == 0) {
+        /* Thread6 overlay transitions pass no loop ordinal; preserve the last
+           observed loop count instead of resetting it to zero. */
+        values.loop_count =
+            g_slots[static_cast<int>(owner)].loop_count.load(std::memory_order_relaxed);
+    }
+    const uint32_t stage =
+        (source == 2 && (event == 1 || event == 2))
+            ? SSSV_SNAP_STAGE_GUEST_OVERLAY_LOAD
+            : (source == 2 ? SSSV_SNAP_STAGE_GUEST_CTRL_LOOP :
+               (event == 1 ? SSSV_SNAP_STAGE_GUEST_INTRO_EXIT :
+                SSSV_SNAP_STAGE_GUEST_OVERLAY_FRAME));
+    const uint32_t phase =
+        (source == 2 && event == 1) ? SSSV_SNAP_PHASE_ENTER :
+        (source == 2 && event == 2) ? SSSV_SNAP_PHASE_RETURN :
+        SSSV_SNAP_PHASE_POINT;
+    sssv_snap_publish(owner, stage, phase, &values);
+}
+
+}  // extern "C"

@@ -35,6 +35,7 @@ LUS = REPO.parent / "sssv-native" / "libultraship-nx"
 PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
 LUS_PIN = "90af8e5d52e0999048d5a24256c2d242e5a3a4bc"
 EXPECTED_CHECKS = 45
+EXPECTED_LEGACY_FAILURES = 15
 VCVARS = os.environ.get(
     "SSSVNX_VCVARS",
     r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC"
@@ -92,7 +93,8 @@ def main(argv=None) -> int:
     git_head_and_clean(sssv, PIN_COMMIT, "pinned sssv")
     git_head_and_clean(lus, LUS_PIN, "pinned libultraship")
 
-    root = REPO / "out" / "native" / "tests" / "lookat_pointer_host"
+    root = (REPO / "out" / "native" / "tests" / "lookat_pointer_host" /
+            ("legacy" if args.legacy_producer else "positive"))
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)
@@ -204,11 +206,15 @@ def main(argv=None) -> int:
                       run.stdout, re.MULTILINE)
     if args.legacy_producer:
         if (run.returncode == 1 and match is not None and
-                match.group(1) == "FAIL" and int(match.group(3)) > 0):
+                match.group(1) == "FAIL" and
+                int(match.group(2)) == EXPECTED_CHECKS and
+                int(match.group(3)) == EXPECTED_LEGACY_FAILURES):
             print("LEGACY_PRODUCER_CONTROL: detected failures=%s checks=%s" %
                   (match.group(3), match.group(2)))
             return 0
-        print("FAIL: legacy producer control did not fail as expected")
+        print("FAIL: legacy producer control did not report "
+              "RESULT: FAIL checks=%d failures=%d" %
+              (EXPECTED_CHECKS, EXPECTED_LEGACY_FAILURES))
         return 1
     if (run.returncode != 0 or match is None or match.group(1) != "PASS" or
             int(match.group(2)) != EXPECTED_CHECKS or

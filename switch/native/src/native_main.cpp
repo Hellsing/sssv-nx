@@ -22,6 +22,9 @@
 #include "run_verdict.h"
 #include "sssvnx_rom.h"
 #include "startup_diag.h"
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include "native_snapshot.h"
+#endif
 
 #ifndef SSSVNX_BUILD_ID
 #define SSSVNX_BUILD_ID "m04a-native-bringup"
@@ -146,6 +149,17 @@ int main(int argc, char** argv) {
         printf("RUN_ID=%s\n", run_id);
         fflush(stdout);
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    {
+        const int snap_rc = sssv_native_snapshot_start(
+            SSSVNX_BUILD_ID, run_id[0] != '\0' ? run_id : "unset");
+        printf("SSSV_NATIVE_SNAPSHOT status=%s path=/switch/sssvnx-game/native-snapshot.log\n",
+               snap_rc == 0 ? "started" : "failed");
+        fflush(stdout);
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
+                          SSSV_SNAP_PHASE_POINT, nullptr);
+    }
+#endif
 
 #if defined(SSSVNX_WITH_LIBULTRASHIP)
     printf("SSSV_NATIVE_ENGINE libultraship=on\n");
@@ -194,11 +208,24 @@ int main(int argc, char** argv) {
         bool first_frame_entered = false;
         bool first_frame_returned = false;
         while (Clock::now() < deadline) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            SssvSnapValues snap_values;
+            memset(&snap_values, 0, sizeof(snap_values));
+            snap_values.loop_count = (uint64_t)facts.frames_run;
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
+                              SSSV_SNAP_PHASE_POINT, &snap_values);
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME,
+                              SSSV_SNAP_PHASE_ENTER, &snap_values);
+#endif
             if (!first_frame_entered) {
                 first_frame_entered = true;
                 sssv_diag_record(SSSV_DIAG_FIRST_GAME_FRAME_ENTER, 0, 0);
             }
             const int frame_rc = sssv_native_game_run_frame();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME,
+                              SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
             if (!first_frame_returned) {
                 first_frame_returned = true;
                 sssv_diag_record(SSSV_DIAG_FIRST_GAME_FRAME_RETURN, frame_rc, 0);
@@ -218,6 +245,10 @@ int main(int argc, char** argv) {
             }
 
             const auto now = Clock::now();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_STALL_CHECK,
+                              SSSV_SNAP_PHASE_POINT, nullptr);
+#endif
             if (last_game_frames > 0 &&
                 std::chrono::duration_cast<std::chrono::seconds>(now - last_progress).count() >=
                     stall_seconds) {
@@ -227,11 +258,33 @@ int main(int argc, char** argv) {
             }
             if (std::chrono::duration_cast<std::chrono::seconds>(now - last_report).count() >= 10) {
                 last_report = now;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                                  SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                 printf("SSSV_NATIVE_PROGRESS elapsed=%lld frames=%d game_frames=%d\n",
                        (long long)SecondsSince(start), facts.frames_run, last_game_frames);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                                  SSSV_SNAP_PHASE_RETURN, nullptr);
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                                  SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                 fflush(stdout);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                                  SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
             }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_SLEEP,
+                              SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
             svcSleepThread(8000000ULL);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_SLEEP,
+                              SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         }
         facts.deadline_reached = Clock::now() >= deadline ? 1 : 0;
     } else if (facts.boot_ok && !has_game && !sssv_run_state_failed()) {
@@ -320,6 +373,9 @@ int main(int argc, char** argv) {
         printf("APP_EXIT=clean\n");
     }
     fflush(stdout);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_native_snapshot_stop();
+#endif
     /* Platform teardown performs no diagnostic writes, so it cannot invalidate
        the already-final verdict. */
     sssv_native_platform_shutdown();

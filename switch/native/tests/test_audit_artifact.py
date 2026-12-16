@@ -323,6 +323,15 @@ class AuditArtifactTest(unittest.TestCase):
                 self.run_validation(map_text=bad_map, profile="control-c0"),
                 "control_forbidden_dependency")
 
+    def test_control_profile_rejects_snapshot_tokens(self):
+        for token in ("native-snapshot.log", "SSSV-SNAP"):
+            self.assertIn(token, audit.CONTROL_FORBIDDEN_TOKENS)
+            bad_map = self.map_text + (
+                "\n .rodata 0x0 0x10 /switch/sssvnx-game/" + token + "\n")
+            self.assert_error(
+                self.run_validation(map_text=bad_map, profile="control-c0"),
+                "control_forbidden_dependency")
+
     def test_control_profile_requires_weak_libnx_appinit(self):
         elf = bytearray(self.elf)
         # Mutate __appInit binding GLOBAL in symtab. Find via symbol table offset:

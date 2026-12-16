@@ -56,7 +56,7 @@ CONTROL_FORBIDDEN_TOKENS = (
     "libplume", "gliden64", "fast3d", "libfast3d", "mesa", "libmesa",
     "nir", "libnir", "uam", "libuam",
     "sssv-boot-diag", "sssv-diag", "/switch/sssvnx-game",
-    "native-boot.log", "native-diag.log",
+    "native-boot.log", "native-diag.log", "native-snapshot.log", "SSSV-SNAP",
 )
 # Short identifiers need word boundaries; longer archive/string tokens are
 # unambiguous substrings (e.g. libfast3d.a). bsdListen is not SDL.
@@ -682,7 +682,8 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
             if found:
                 _err(errors, "control_forbidden_dependency", f"map contains {token}")
         for label in ("libultraship", "deko3d", "Fast3D", "SSSV-BOOT-DIAG",
-                      "SSSV-DIAG", "/switch/sssvnx-game"):
+                      "SSSV-DIAG", "SSSV-SNAP", "native-snapshot.log",
+                      "/switch/sssvnx-game"):
             for blob_name, blob in (("nro", nro_data), ("elf", elf_data)):
                 if label.encode() in blob:
                     _err(errors, "control_forbidden_string",

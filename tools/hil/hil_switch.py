@@ -100,6 +100,7 @@ READ_FILES = (
     # game folder remains non-listable, and ROM/save paths remain denied).
     "/switch/sssvnx-game/native-diag.log",
     "/switch/sssvnx-game/native-boot.log",
+    "/switch/sssvnx-game/native-snapshot.log",
 )
 
 # Never readable even under an approved prefix: ROM images and save data.
@@ -237,6 +238,7 @@ def check_remote_write(path: str) -> str:
     protected_diags = (
         "/switch/sssvnx-game/native-diag.log",
         "/switch/sssvnx-game/native-boot.log",
+        "/switch/sssvnx-game/native-snapshot.log",
     )
     if canonical == protected_save or canonical.startswith(protected_save + "."):
         raise HilError(

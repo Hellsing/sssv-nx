@@ -39,6 +39,9 @@
 #include "run_state.h"
 #include "sssv_native_gfx_task.h"
 #include "startup_diag.h"
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include "native_snapshot.h"
+#endif
 
 extern "C" {
 #include "sssvnx_gfx_token.h"
@@ -113,6 +116,50 @@ int IsBigEndian(void* /*user*/, const void* target) {
     return sssvnx_gfx_is_big_endian(target);
 }
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+uint32_t SnapStageForDraw(sssv_native::DrawStage stage) {
+    switch (stage) {
+        case sssv_native::DrawStage::MouseStartEnter:
+        case sssv_native::DrawStage::MouseStartReturn:
+            return SSSV_SNAP_STAGE_DRAW_MOUSE_START;
+        case sssv_native::DrawStage::GuiStartEnter:
+        case sssv_native::DrawStage::GuiStartReturn:
+            return SSSV_SNAP_STAGE_DRAW_GUI_START;
+        case sssv_native::DrawStage::InterpreterStartEnter:
+        case sssv_native::DrawStage::InterpreterStartReturn:
+            return SSSV_SNAP_STAGE_DRAW_INTERP_START;
+        case sssv_native::DrawStage::InterpreterRunEnter:
+        case sssv_native::DrawStage::InterpreterRunReturn:
+            return SSSV_SNAP_STAGE_DRAW_INTERP_RUN;
+        case sssv_native::DrawStage::GuiEndEnter:
+        case sssv_native::DrawStage::GuiEndReturn:
+            return SSSV_SNAP_STAGE_DRAW_GUI_END;
+        case sssv_native::DrawStage::InterpreterEndEnter:
+        case sssv_native::DrawStage::InterpreterEndReturn:
+            return SSSV_SNAP_STAGE_DRAW_INTERP_END;
+        default:
+            return SSSV_SNAP_STAGE_NONE;
+    }
+}
+
+void SnapDrawStage(sssv_native::DrawStage stage) {
+    const uint32_t map = SnapStageForDraw(stage);
+    if (map == SSSV_SNAP_STAGE_NONE) {
+        return;
+    }
+    const bool is_return =
+        stage == sssv_native::DrawStage::MouseStartReturn ||
+        stage == sssv_native::DrawStage::GuiStartReturn ||
+        stage == sssv_native::DrawStage::InterpreterStartReturn ||
+        stage == sssv_native::DrawStage::InterpreterRunReturn ||
+        stage == sssv_native::DrawStage::GuiEndReturn ||
+        stage == sssv_native::DrawStage::InterpreterEndReturn;
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, map,
+                      is_return ? SSSV_SNAP_PHASE_RETURN : SSSV_SNAP_PHASE_ENTER,
+                      nullptr);
+}
+#endif
+
 /* RenderJob runs only on the renderer-owner (main) thread, matching the
    single-writer invariant of the startup diagnostic log. */
 void DiagRenderReject(int code) {
@@ -159,6 +206,9 @@ bool DrawFirstFrameInstrumented(Fast::Fast3dWindow* window, const SssvNativeGfxJ
     const bool trace = first_stage_trace;
     first_stage_trace = false;
     auto on_stage = [trace, overlay2_trace, &job](sssv_native::DrawStage stage) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        SnapDrawStage(stage);
+#endif
         if (trace) {
             std::printf("SSSV_NATIVE_GFX_STAGE %s\n", sssv_native::DrawStageName(stage));
             std::fflush(stdout);
@@ -185,6 +235,9 @@ bool DrawFirstFrameInstrumented(Fast::Fast3dWindow* window, const SssvNativeGfxJ
 
 int RenderJob(const SssvNativeGfxJob& job) {
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                          SSSV_SNAP_PHASE_ENTER, job.sequence,
+                          (int64_t)job.word_count, 0);
     const bool diag_overlay2_job = job.diag_overlay2_tracked != 0;
     if (diag_overlay2_job) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_RENDER_ENTER seq=%u words=%u\n",
@@ -195,11 +248,19 @@ int RenderJob(const SssvNativeGfxJob& job) {
     Ship::Context* context = Ship::Context::GetRawInstance();
     if (context == nullptr) {
         DiagRenderReject(1);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return Reject("renderer", "no-context", 0);
     }
     auto window = std::dynamic_pointer_cast<Fast::Fast3dWindow>(context->GetWindow());
     if (window == nullptr) {
         DiagRenderReject(2);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return Reject("renderer", "no-window", 0);
     }
 
@@ -208,6 +269,10 @@ int RenderJob(const SssvNativeGfxJob& job) {
     /* A not-ready window means DrawAndRunGraphicsCommands would return without
        executing the list. Retry briefly; never retire a frame that was not
        executed. */
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER_EVENTS,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
     if (!window->IsFrameReady()) {
         for (int attempt = 0; attempt < 50; ++attempt) {
             window->HandleEvents();
@@ -217,13 +282,35 @@ int RenderJob(const SssvNativeGfxJob& job) {
             }
         }
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER_EVENTS,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
     if (!window->IsFrameReady()) {
         DiagRenderReject(3);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return Reject("frame-not-ready", "window", 0);
     }
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER_EVENTS,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
     window->HandleEvents();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER_EVENTS,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER_INPUT,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
     sssv_native_input_pump();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER_INPUT,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     if (diag_overlay2_job) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\n",
@@ -277,11 +364,18 @@ int RenderJob(const SssvNativeGfxJob& job) {
             sssv_diag_record(SSSV_DIAG_FIRST_GRAPHICS_DRAW_FAILED,
                              (int64_t)job.sequence, 0);
         }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return Reject("frame-dropped", "draw", 0);
     }
     ++g_executed;
     ++g_presented;
     ++g_game_frames;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_note_presented();
+#endif
     {
         /* DrawAndRunGraphicsCommands() returns true only after
            Interpreter::EndFrame() -> GfxRenderingAPIDeko3d::EndFrame() executed
@@ -326,6 +420,13 @@ int RenderJob(const SssvNativeGfxJob& job) {
         std::printf("SSSV_NATIVE_GFX fb_cpu=unavailable owner=fast3d\n");
         std::fflush(stdout);
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PRESENT,
+                          SSSV_SNAP_PHASE_POINT, job.sequence,
+                          (int64_t)g_game_frames, 0);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
     return 0;
 }
 
@@ -352,20 +453,47 @@ extern "C" void sssv_native_gfx_diag_overlay2_scheduler_done(int posted) {
 #endif
 
 extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
     SssvNativeGfxTask task;
     std::memset(&task, 0, sizeof(task));
     const int status = sssv_native_gfx_task_from_ossc(task_ptr, &task);
     if (status != 0) {
         char detail[32];
         std::snprintf(detail, sizeof(detail), "task-%d", -status);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return Reject("task", detail, (uint32_t)status);
     }
     ++g_accepted;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    {
+        SssvSnapValues task_values;
+        std::memset(&task_values, 0, sizeof(task_values));
+        task_values.loop_count = (uint64_t)g_accepted;
+        task_values.v[0] = (int64_t)task.list_bytes;
+        task_values.v[1] = (int64_t)task.microcode;
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                          SSSV_SNAP_PHASE_ENTER, &task_values);
+    }
+#endif
 
     if (task.microcode == SSSVNX_GFX_S2DEX) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return Reject("microcode", "s2dex-unsupported", 0);
     }
     if (task.microcode == SSSVNX_GFX_OTHER) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return Reject("microcode", "unclassified", 0);
     }
     /* Sprite2D is a supported source microcode: the translator expands the
@@ -400,8 +528,14 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         std::fflush(stdout);
     }
 #endif
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_IDLE_WAIT,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
     const int idle = sssv_native_gfx_job_wait_idle();
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_IDLE_WAIT,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
     if (diag_overlay2_task) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_IDLE_WAIT_RETURN accepted=%u rc=%d\n",
                     (unsigned)g_accepted, idle);
@@ -409,6 +543,10 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     }
 #endif
     if (idle != 0) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return idle;
     }
 
@@ -429,6 +567,8 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         task.microcode == SSSVNX_GFX_SPRITE2D ? sssv_native::Microcode::SPRITE2D
                                               : sssv_native::Microcode::F3DEX;
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TRANSLATE,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
     if (diag_overlay2_task) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_ENTER accepted=%u bytes=%u\n",
                     (unsigned)g_accepted, (unsigned)task.list_bytes);
@@ -440,6 +580,15 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
                                    &used, &translated, initial, &diag,
                                    /*emit_ucode_header=*/true);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    {
+        SssvSnapValues translate_values;
+        std::memset(&translate_values, 0, sizeof(translate_values));
+        translate_values.loop_count = (uint64_t)g_accepted;
+        translate_values.v[0] = translate_ok ? (int64_t)used : 0;
+        translate_values.v[1] = translate_ok ? (int64_t)translated.word_count : 0;
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TRANSLATE,
+                          SSSV_SNAP_PHASE_RETURN, &translate_values);
+    }
     if (diag_overlay2_task) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_TRANSLATE_RETURN accepted=%u ok=%d packets=%zu used_words=%zu\n",
                     (unsigned)g_accepted, translate_ok ? 1 : 0,
@@ -458,6 +607,10 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         sssv_native_gfx_mark_failure("gfx-translate");
         ++g_rejected;
         sssv_native_gfx_job_cancel();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         return -1;
     }
     ++g_translated;
@@ -504,7 +657,17 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
                     (unsigned)task.list_bytes);
         std::fflush(stdout);
     }
+    const uint32_t snap_job_seq = sssv_native_gfx_diag_next_sequence();
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_JOB_RUN,
+                          SSSV_SNAP_PHASE_ENTER, snap_job_seq,
+                          (int64_t)task.list_bytes, (int64_t)translated.word_count);
     const int job_rc = sssv_native_gfx_job_run(&job);
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_JOB_RUN,
+                          SSSV_SNAP_PHASE_RETURN, snap_job_seq,
+                          (int64_t)job_rc, (int64_t)translated.word_count);
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_WORKER_RETURN,
+                          SSSV_SNAP_PHASE_POINT, snap_job_seq,
+                          (int64_t)job_rc, 0);
     if (diag_overlay2_task) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_WORKER_RETURN seq=%u status=%d\n",
                     (unsigned)diag_overlay2_seq, job_rc);
@@ -513,6 +676,8 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
             g_diagOverlay2DoneSeq.store((int)diag_overlay2_seq);
         }
     }
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
     return job_rc;
 #else
     return sssv_native_gfx_job_run(&job);
@@ -523,35 +688,116 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
    consumed (success or visible failure), 0 on timeout. */
 extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
     SssvNativeGfxJob job;
-    if (!sssv_native_gfx_job_wait(&job, timeout_ns)) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_WAIT,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
+    const int wait_rc = sssv_native_gfx_job_wait(&job, timeout_ns);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_WAIT,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
+    if (!wait_rc) {
         /* Idle: keep the window event queue drained even when the guest has no
            frame to submit (level loads can be long). */
         static int s_idle_calls = 0;
         ++s_idle_calls;
         const int idle_call = s_idle_calls;
         if (idle_call <= 3) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                              SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
             std::printf("SSSV_NATIVE_PUMP idle=%d enter\n", idle_call);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                              SSSV_SNAP_PHASE_RETURN, nullptr);
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                              SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
             std::fflush(stdout);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                              SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         }
         Ship::Context* context = Ship::Context::GetRawInstance();
         if (context != nullptr) {
             auto window = context->GetWindow();
             if (window != nullptr) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_IDLE_EVENTS,
+                                  SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                 window->HandleEvents();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_IDLE_EVENTS,
+                                  SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
                 if (idle_call <= 3) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                     std::printf("SSSV_NATIVE_PUMP idle=%d events_done\n", idle_call);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                                      SSSV_SNAP_PHASE_RETURN, nullptr);
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                     std::fflush(stdout);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                                      SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
                 }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_IDLE_INPUT,
+                                  SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                 sssv_native_input_pump();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_IDLE_INPUT,
+                                  SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
                 if (idle_call <= 3) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                     std::printf("SSSV_NATIVE_PUMP idle=%d input_done\n", idle_call);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                                      SSSV_SNAP_PHASE_RETURN, nullptr);
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
                     std::fflush(stdout);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                                      SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
                 }
             }
         }
         if (idle_call <= 3) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                              SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
             std::printf("SSSV_NATIVE_PUMP idle=%d return\n", idle_call);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
+                              SSSV_SNAP_PHASE_RETURN, nullptr);
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                              SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
             std::fflush(stdout);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_FLUSH,
+                              SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
         }
         return 0;
     }
@@ -564,6 +810,9 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
         }
     }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_DEQUEUED,
+                          SSSV_SNAP_PHASE_POINT, job.sequence,
+                          (int64_t)job.word_count, 0);
     if (job.diag_overlay2_tracked != 0) {
         std::printf("SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED seq=%u words=%u\n",
                     (unsigned)job.sequence, (unsigned)job.word_count);
@@ -572,7 +821,15 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
     }
 #endif
     const int status = RenderJob(job);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_JOB_FINISH,
+                          SSSV_SNAP_PHASE_ENTER, job.sequence, (int64_t)status, 0);
+#endif
     sssv_native_gfx_job_finish(status);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish_job(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_JOB_FINISH,
+                          SSSV_SNAP_PHASE_RETURN, job.sequence, (int64_t)status, 0);
+#endif
     return 1;
 }
 

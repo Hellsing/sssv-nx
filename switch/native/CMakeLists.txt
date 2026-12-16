@@ -744,6 +744,12 @@ if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
         src/early_boot_diag.c
     )
 endif()
+if(SSSVNX_NATIVE_DIAGNOSTIC)
+    target_sources(sssvnx-native PRIVATE
+        src/native_snapshot.cpp
+        src/native_snapshot_switch.cpp
+    )
+endif()
 
 target_include_directories(sssvnx-native PRIVATE
     src
@@ -919,7 +925,7 @@ if(SSSVNX_NATIVE_LUS)
     set(SSSVNX_LUS_TRACE_PATCH
         "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-shader-trace.patch")
     set(SSSVNX_LUS_TRACE_PATCH_SHA256
-        "6846D16114B933537EF5304E38DD606B49D6C59B550FDD9FD6738F4BE74B6C2B")
+        "B85E8043B20ED615FED5BE10FE856E85B9ECC3ECDA1A30CA3A3E9316F7BF0CE5")
     set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LIBULTRASHIP_SRC}")
     set(_sssvnx_lus_stage_args
         --git "${GIT_EXECUTABLE}"

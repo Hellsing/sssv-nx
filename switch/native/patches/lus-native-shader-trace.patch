@@ -1,8 +1,8 @@
 diff --git a/src/fast/backends/gfx_deko3d.cpp b/src/fast/backends/gfx_deko3d.cpp
-index c973b140..c15de360 100644
+index c973b140..3110874a 100644
 --- a/src/fast/backends/gfx_deko3d.cpp
 +++ b/src/fast/backends/gfx_deko3d.cpp
-@@ -47,6 +47,35 @@ const char* gfx_get_shader(int16_t id);
+@@ -47,6 +47,49 @@ const char* gfx_get_shader(int16_t id);
  } // namespace Fast
  
  #define SWITCH_PROF_DK(slot) Ship::SwitchProfScope switchProfScope(Ship::slot)
@@ -35,10 +35,24 @@ index c973b140..c15de360 100644
 +#else
 +#define SSSV_NATIVE_DK_TRACE(...) ((void)0)
 +#endif
++#if defined(SSSVNX_NATIVE_SHADER_TRACE) && SSSVNX_NATIVE_SHADER_TRACE
++extern "C" void sssv_native_diag_lus_stage(unsigned int owner, unsigned int stage,
++                                           unsigned int phase, long long v0,
++                                           long long v1) __attribute__((weak));
++#define SSSV_NATIVE_SNAP_STAGE(owner, stage, phase, v0, v1)                \
++    do {                                                                   \
++        if (sssv_native_diag_lus_stage) {                                  \
++            sssv_native_diag_lus_stage((owner), (stage), (phase),          \
++                                       (long long)(v0), (long long)(v1));  \
++        }                                                                  \
++    } while (0)
++#else
++#define SSSV_NATIVE_SNAP_STAGE(owner, stage, phase, v0, v1) ((void)0)
++#endif
  // Bring-up trace: straight to stderr (nxlink), only for the first frames
  static int gDkTraceFrames = 0; // set > 0 to trace the first frames
  #define DKTRACE(...)                                  \
-@@ -266,17 +295,23 @@ class ShaderCompiler {
+@@ -266,17 +309,24 @@ class ShaderCompiler {
          std::error_code ec;
          std::filesystem::create_directories(mCacheDir, ec);
          Result rc = threadCreate(&mThread, &ShaderCompiler::ThreadEntry, this, nullptr, 8 * 1024 * 1024, 0x3B, -2);
@@ -56,6 +70,7 @@ index c973b140..c15de360 100644
  
      // Returns the DKSH bytes for this stage and source, or an empty vector on failure.
      std::vector<uint8_t> Get(uam::Stage stage, const std::string& glsl) {
++        SSSV_NATIVE_SNAP_STAGE(0, 115, 1, stage == uam::Stage::Vertex ? 1 : 2, glsl.size());
          const char stageTag = stage == uam::Stage::Vertex ? 'v' : 'f';
 +        const char* stageName = stage == uam::Stage::Vertex ? "vertex" : "fragment";
 +        (void)stageName;
@@ -63,7 +78,7 @@ index c973b140..c15de360 100644
          uint64_t key = Fnv1a64(kShaderCacheTag, strlen(kShaderCacheTag));
          key = Fnv1a64(&stageTag, 1, key);
          key = Fnv1a64(glsl.data(), glsl.size(), key);
-@@ -284,17 +319,24 @@ class ShaderCompiler {
+@@ -284,17 +334,26 @@ class ShaderCompiler {
          snprintf(name, sizeof(name), "%016llx.dksh", (unsigned long long)key);
          const std::string path = mCacheDir + "/" + name;
  
@@ -76,6 +91,7 @@ index c973b140..c15de360 100644
                  if (data.size() > 24 && memcmp(data.data(), "DKSH", 4) == 0) {
 +                    SSSV_NATIVE_SHADER_TRACE("shader_cache_hit stage=%s bytes=%zu",
 +                                             stageName, data.size());
++                    SSSV_NATIVE_SNAP_STAGE(0, 115, 2, 1, data.size());
                      return data;
                  }
              }
@@ -85,16 +101,19 @@ index c973b140..c15de360 100644
  
          if (!mStarted) {
 +            SSSV_NATIVE_SHADER_TRACE("shader_worker_unavailable stage=%s", stageName);
++            SSSV_NATIVE_SNAP_STAGE(0, 115, 2, 0, 0);
              return {};
          }
          std::unique_lock<std::mutex> lock(mMutex);
-@@ -302,15 +344,25 @@ class ShaderCompiler {
+@@ -302,15 +361,28 @@ class ShaderCompiler {
          mJobSource = &glsl;
          mJob = Job::Queued;
          mCv.notify_all();
 +        SSSV_NATIVE_SHADER_TRACE("shader_job_queued stage=%s", stageName);
 +        SSSV_NATIVE_SHADER_TRACE("shader_wait_enter stage=%s", stageName);
++        SSSV_NATIVE_SNAP_STAGE(0, 110, 1, stage == uam::Stage::Vertex ? 1 : 2, glsl.size());
          mCv.wait(lock, [this] { return mJob == Job::Done; });
++        SSSV_NATIVE_SNAP_STAGE(0, 110, 2, stage == uam::Stage::Vertex ? 1 : 2, 0);
          std::vector<uint8_t> result = std::move(mJobResult);
          mJob = Job::Idle;
          lock.unlock();
@@ -111,10 +130,11 @@ index c973b140..c15de360 100644
 +            SSSV_NATIVE_SHADER_TRACE("shader_cache_write_return stage=%s bytes=%zu",
 +                                     stageName, result.size());
 +        }
++        SSSV_NATIVE_SNAP_STAGE(0, 115, 2, result.empty() ? 0 : 1, result.size());
          return result;
      }
  
-@@ -320,7 +372,9 @@ class ShaderCompiler {
+@@ -320,19 +392,32 @@ class ShaderCompiler {
      }
  
      void Run() {
@@ -124,7 +144,10 @@ index c973b140..c15de360 100644
          SPDLOG_INFO("deko3d: uam ready");
          while (true) {
              std::unique_lock<std::mutex> lock(mMutex);
-@@ -329,10 +383,17 @@ class ShaderCompiler {
++            SSSV_NATIVE_SNAP_STAGE(6, 111, 1, 0, 0);
+             mCv.wait(lock, [this] { return mJob == Job::Queued; });
++            SSSV_NATIVE_SNAP_STAGE(6, 111, 2, 0, 0);
+             mJob = Job::Compiling;
              const uam::Stage stage = mJobStage;
              const std::string* src = mJobSource;
              lock.unlock();
@@ -135,31 +158,52 @@ index c973b140..c15de360 100644
              const uint64_t t0 = armGetSystemTick();
 +            SSSV_NATIVE_SHADER_TRACE("uam_compile_enter stage=%s source_bytes=%zu",
 +                                     stageName, strlen(src->c_str()));
++            SSSV_NATIVE_SNAP_STAGE(6, 112, 1, stage == uam::Stage::Vertex ? 1 : 2, 0);
              uam::Result r = uam::compile(stage, src->c_str());
++            SSSV_NATIVE_SNAP_STAGE(6, 112, 2, r.ok ? 1 : 0, r.dksh.size());
              const double ms = armTicksToNs(armGetSystemTick() - t0) / 1e6;
 +            SSSV_NATIVE_SHADER_TRACE("uam_compile_return stage=%s ok=%d ms=%.1f dksh_bytes=%zu log_bytes=%zu",
 +                                     stageName, r.ok ? 1 : 0, ms, r.dksh.size(), r.log.size());
              if (!r.ok) {
                  SPDLOG_ERROR("deko3d: shader compile failed ({} ms):\n{}\n--- source ---\n{}", ms, r.log, *src);
              } else {
-@@ -347,6 +408,8 @@ class ShaderCompiler {
+@@ -347,6 +432,9 @@ class ShaderCompiler {
              mJobResult = r.ok ? std::move(r.dksh) : std::vector<uint8_t>();
              mJob = Job::Done;
              mCv.notify_all();
++            SSSV_NATIVE_SNAP_STAGE(6, 113, 0, r.ok ? 1 : 0, mJobResult.size());
 +            SSSV_NATIVE_SHADER_TRACE("shader_result_publish stage=%s ok=%d bytes=%zu",
 +                                     stageName, r.ok ? 1 : 0, mJobResult.size());
          }
      }
  
-@@ -815,11 +878,16 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -687,12 +775,14 @@ struct GfxRenderingAPIDeko3d::Impl {
+     }
+ 
+     void CheckQueue(const char* where) {
++        SSSV_NATIVE_SNAP_STAGE(0, 100, 1, 0, 0);
+         if (dkQueueIsInErrorState(queue)) {
+             SPDLOG_CRITICAL("deko3d: queue in error state before {}", where);
+             spdlog::default_logger()->flush();
+             Ship::Switch::PrintErrorMessageToScreen("\x1b[2;2Hdeko3d: GPU fault (queue in error state)\x1b[4;2Hbefore %s",
+                                                     where);
+         }
++        SSSV_NATIVE_SNAP_STAGE(0, 100, 2, 0, 0);
+     }
+ 
+     // ------------------------------------------------------------------ swapchain
+@@ -815,11 +905,19 @@ struct GfxRenderingAPIDeko3d::Impl {
      void StartFrame() {
          const uint32_t slotIdx = frameIndex % kFramesInFlight;
          cur = &slots[slotIdx];
++        SSSV_NATIVE_SNAP_STAGE(0, 90, 1, frameIndex, slotIdx);
 +        SSSV_NATIVE_DK_TRACE("startframe_enter frame=%u slot=%u submitted=%d",
 +                             frameIndex, slotIdx, cur->submitted ? 1 : 0);
          if (cur->submitted) {
 +            SSSV_NATIVE_DK_TRACE("startframe_fence_wait_enter");
++            SSSV_NATIVE_SNAP_STAGE(0, 91, 1, frameIndex, 0);
              dkFenceWait(&cur->fence, -1);
++            SSSV_NATIVE_SNAP_STAGE(0, 91, 2, frameIndex, 0);
 +            SSSV_NATIVE_DK_TRACE("startframe_fence_wait_return");
              cur->submitted = false;
          }
@@ -168,7 +212,7 @@ index c973b140..c15de360 100644
          if (uboDiagFrames > 0 && slotFsUboCpu[slotIdx] != nullptr) {
              // What the GPU left in the fragment UBO after the frame two ago (push constants included)
              const int32_t* u = reinterpret_cast<const int32_t*>(slotFsUboCpu[slotIdx]);
-@@ -839,7 +907,15 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -839,7 +937,17 @@ struct GfxRenderingAPIDeko3d::Impl {
  
          CheckQueue("acquire");
          DKTRACE("acquire (frame %u)", frameIndex);
@@ -176,7 +220,9 @@ index c973b140..c15de360 100644
 +            SSSV_NATIVE_SHADER_TRACE("gpu_acquire_enter");
 +        }
 +        SSSV_NATIVE_DK_TRACE("startframe_acquire_enter frame=%u", frameIndex);
++        SSSV_NATIVE_SNAP_STAGE(0, 92, 1, frameIndex, 0);
          swapSlot = dkQueueAcquireImage(queue, swapchain);
++        SSSV_NATIVE_SNAP_STAGE(0, 92, 2, frameIndex, swapSlot);
 +        SSSV_NATIVE_DK_TRACE("startframe_acquire_return frame=%u slot=%d", frameIndex, swapSlot);
 +        if (frameIndex == 0) {
 +            SSSV_NATIVE_SHADER_TRACE("gpu_acquire_return slot=%d", swapSlot);
@@ -184,7 +230,7 @@ index c973b140..c15de360 100644
          DKTRACE("acquired slot %d", swapSlot);
          fbs[0].color = swapImages[swapSlot];
          fbs[0].hasColor = true;
-@@ -856,20 +932,23 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -856,21 +964,27 @@ struct GfxRenderingAPIDeko3d::Impl {
              const uint32_t savedTex = curTexIds[0];
              std::vector<PendingUpload> uploads;
              uploads.swap(pendingUploads);
@@ -201,15 +247,19 @@ index c973b140..c15de360 100644
              curTile = savedTile;
              curTexIds[0] = savedTex;
          }
++        SSSV_NATIVE_SNAP_STAGE(0, 90, 2, frameIndex, swapSlot);
 +        SSSV_NATIVE_DK_TRACE("startframe_return frame=%u", frameIndex);
      }
  
      void EndFrame() {
++        SSSV_NATIVE_SNAP_STAGE(0, 93, 1, frameIndex, 0);
 +        SSSV_NATIVE_DK_TRACE("endframe_enter frame=%u recording=%d", frameIndex, Recording() ? 1 : 0);
          if (!Recording()) {
++            SSSV_NATIVE_SNAP_STAGE(0, 93, 2, frameIndex, 0);
              return;
          }
-@@ -895,12 +974,31 @@ struct GfxRenderingAPIDeko3d::Impl {
+         // Debug screenshots over nxlink: every 15 s while the host log is connected, only when
+@@ -895,12 +1009,41 @@ struct GfxRenderingAPIDeko3d::Impl {
          CheckQueue("submit");
          DKTRACE("submit + present");
          DkCmdList list = dkCmdBufFinishList(cmdbuf);
@@ -217,39 +267,50 @@ index c973b140..c15de360 100644
 +            SSSV_NATIVE_SHADER_TRACE("gpu_submit_enter");
 +        }
 +        SSSV_NATIVE_DK_TRACE("endframe_submit_enter frame=%u", frameIndex);
++        SSSV_NATIVE_SNAP_STAGE(0, 94, 1, frameIndex, 0);
          dkQueueSubmitCommands(queue, list);
++        SSSV_NATIVE_SNAP_STAGE(0, 94, 2, frameIndex, 0);
 +        SSSV_NATIVE_DK_TRACE("endframe_submit_return frame=%u", frameIndex);
 +        if (frameIndex == 0) {
 +            SSSV_NATIVE_SHADER_TRACE("gpu_submit_return");
 +            SSSV_NATIVE_SHADER_TRACE("gpu_present_enter slot=%d", swapSlot);
 +        }
 +        SSSV_NATIVE_DK_TRACE("endframe_present_enter frame=%u slot=%d", frameIndex, swapSlot);
++        SSSV_NATIVE_SNAP_STAGE(0, 95, 1, frameIndex, swapSlot);
          dkQueuePresentImage(queue, swapchain, swapSlot);
++        SSSV_NATIVE_SNAP_STAGE(0, 95, 2, frameIndex, swapSlot);
 +        SSSV_NATIVE_DK_TRACE("endframe_present_return frame=%u", frameIndex);
 +        if (frameIndex == 0) {
 +            SSSV_NATIVE_SHADER_TRACE("gpu_present_return");
 +        }
++        SSSV_NATIVE_SNAP_STAGE(0, 96, 1, frameIndex, 0);
          dkQueueSignalFence(queue, &cur->fence, true);
++        SSSV_NATIVE_SNAP_STAGE(0, 96, 2, frameIndex, 0);
++        SSSV_NATIVE_SNAP_STAGE(0, 97, 1, frameIndex, 0);
          dkQueueFlush(queue);
++        SSSV_NATIVE_SNAP_STAGE(0, 97, 2, frameIndex, 0);
 +        if (frameIndex == 0) {
 +            SSSV_NATIVE_SHADER_TRACE("gpu_endframe_return");
 +        }
          if (shoot) {
 +            SSSV_NATIVE_DK_TRACE("endframe_screenshot_wait_enter");
++            SSSV_NATIVE_SNAP_STAGE(0, 103, 1, frameIndex, 0);
              dkQueueWaitIdle(queue);
++            SSSV_NATIVE_SNAP_STAGE(0, 103, 2, frameIndex, 0);
 +            SSSV_NATIVE_DK_TRACE("endframe_screenshot_wait_return");
              dkMemBlockFlushCpuCache(readback.block, 0, swapWidth * swapHeight * 4);
              SendScreenshot(readback.cpu, swapWidth, swapHeight);
          }
-@@ -911,6 +1009,7 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -911,6 +1054,8 @@ struct GfxRenderingAPIDeko3d::Impl {
              gDkTraceFrames--;
          }
          frameIndex++;
++        SSSV_NATIVE_SNAP_STAGE(0, 93, 2, frameIndex, 0);
 +        SSSV_NATIVE_DK_TRACE("endframe_return frame_index=%u", frameIndex);
      }
  
      // Half-size RGB, base64, framed by marker lines; nxlink_screens.py on the PC turns it into PNGs
-@@ -950,13 +1049,17 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -950,13 +1095,19 @@ struct GfxRenderingAPIDeko3d::Impl {
          if (!Recording()) {
              return;
          }
@@ -259,7 +320,9 @@ index c973b140..c15de360 100644
          dkQueueSubmitCommands(queue, list);
          dkQueueFlush(queue);
 +        SSSV_NATIVE_DK_TRACE("flushandwait_wait_enter");
++        SSSV_NATIVE_SNAP_STAGE(0, 98, 1, 0, 0);
          dkQueueWaitIdle(queue);
++        SSSV_NATIVE_SNAP_STAGE(0, 98, 2, 0, 0);
 +        SSSV_NATIVE_DK_TRACE("flushandwait_wait_return");
          cur->upload.offset = 0;
          BeginCommands();
@@ -267,7 +330,17 @@ index c973b140..c15de360 100644
      }
  
      // Read-backs: inside a frame they are recorded into the frame's commands (then flushed and
-@@ -1083,30 +1186,41 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -986,7 +1137,9 @@ struct GfxRenderingAPIDeko3d::Impl {
+         DkCmdList list = dkCmdBufFinishList(cmdbuf);
+         dkQueueSubmitCommands(queue, list);
+         dkQueueFlush(queue);
++        SSSV_NATIVE_SNAP_STAGE(0, 101, 1, 0, 0);
+         dkQueueWaitIdle(queue);
++        SSSV_NATIVE_SNAP_STAGE(0, 101, 2, 0, 0);
+         phase = FramePhase::Idle;
+     }
+ 
+@@ -1083,30 +1236,43 @@ struct GfxRenderingAPIDeko3d::Impl {
              return;
          }
          if (Recording()) {
@@ -280,7 +353,9 @@ index c973b140..c15de360 100644
              // barrier cannot be recorded: wait for the GPU instead (rare: a framebuffer resize).
 +            SSSV_NATIVE_DK_TRACE("guard_tex_write_wait_enter serial=%llu epoch=%llu",
 +                                 (unsigned long long)t.lastUseSerial, (unsigned long long)barrierEpoch);
++            SSSV_NATIVE_SNAP_STAGE(0, 102, 1, 0, 0);
              dkQueueWaitIdle(queue);
++            SSSV_NATIVE_SNAP_STAGE(0, 102, 2, 0, 0);
 +            SSSV_NATIVE_DK_TRACE("guard_tex_write_wait_return");
              barrierEpoch++;
          }
@@ -310,7 +385,7 @@ index c973b140..c15de360 100644
          GuardTextureWrite(t);
  
          // A new image every time: the old one may still be read by queued GPU work
-@@ -1122,15 +1236,20 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1122,15 +1288,20 @@ struct GfxRenderingAPIDeko3d::Impl {
          ImageTileSizeFix(lm, h);
          DkImageLayout layout;
          dkImageLayoutInitialize(&layout, &lm);
@@ -332,7 +407,7 @@ index c973b140..c15de360 100644
              return;
          }
          memcpy(cpu, rgba, w * h * 4);
-@@ -1142,6 +1261,7 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1142,6 +1313,7 @@ struct GfxRenderingAPIDeko3d::Impl {
          RequestFullBarrier();
          WriteImageDescriptor(id, t.image);
          texturesDirty = true;
@@ -340,17 +415,18 @@ index c973b140..c15de360 100644
      }
  
      static uint8_t WrapIndex(uint32_t cm) {
-@@ -1523,6 +1643,9 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1523,6 +1695,10 @@ struct GfxRenderingAPIDeko3d::Impl {
      }
  
      std::string BuildShader(const CCFeatures& cc, bool vertex) {
 +        const char* stageName = vertex ? "vertex" : "fragment";
 +        (void)stageName;
++        SSSV_NATIVE_SNAP_STAGE(0, 116, 1, vertex ? 1 : 2, 0);
 +        SSSV_NATIVE_SHADER_TRACE("prism_build_enter stage=%s", stageName);
          prism::Processor processor;
          prism::ContextItems ctx = {
              { "VERTEX_SHADER", vertex },
-@@ -1570,23 +1693,36 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1570,23 +1746,37 @@ struct GfxRenderingAPIDeko3d::Impl {
              { "dk_debug_mode", kDkDebugMode },
          };
          processor.populate(ctx);
@@ -367,6 +443,7 @@ index c973b140..c15de360 100644
 +        std::string result = processor.process();
 +        SSSV_NATIVE_SHADER_TRACE("prism_process_return stage=%s bytes=%zu", stageName, result.size());
 +        SSSV_NATIVE_SHADER_TRACE("prism_build_return stage=%s bytes=%zu", stageName, result.size());
++        SSSV_NATIVE_SNAP_STAGE(0, 116, 2, vertex ? 1 : 2, result.size());
 +        return result;
      }
  
@@ -389,7 +466,7 @@ index c973b140..c15de360 100644
              SPDLOG_CRITICAL("deko3d: shader code heap full");
              return false;
          }
-@@ -1596,16 +1732,22 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1596,16 +1786,23 @@ struct GfxRenderingAPIDeko3d::Impl {
          sm.control = dksh.data();
          dkShaderInitialize(&out, &sm);
          shaderCodeDirty = true;
@@ -399,6 +476,7 @@ index c973b140..c15de360 100644
  
      ShaderProgramDk* CreateProgram(uint64_t id0, uint64_t id1) {
          SWITCH_PROF_DK(PROF_SHADER);
++        SSSV_NATIVE_SNAP_STAGE(0, 114, 1, (long long)id0, (long long)id1);
 +        SSSV_NATIVE_SHADER_TRACE("program_create_enter id0=%016llx id1=%016llx",
 +                                 (unsigned long long)id0, (unsigned long long)id1);
          CCFeatures cc;
@@ -412,7 +490,7 @@ index c973b140..c15de360 100644
          if (!dumpedTexturedShader && cc.usedTextures[0]) {
              dumpedTexturedShader = true;
              fprintf(stderr, "[dkdiag] textured VS:\n%s\n[dkdiag] textured FS:\n%s\n", vsSrc.c_str(), fsSrc.c_str());
-@@ -1679,10 +1821,15 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1679,10 +1876,16 @@ struct GfxRenderingAPIDeko3d::Impl {
          const auto fsBin = compiler.Get(uam::Stage::Fragment, fsSrc);
          DKTRACE("dksh vs %zu fs %zu", vsBin.size(), fsBin.size());
          prg.valid = !vsBin.empty() && !fsBin.empty() && LoadDksh(vsBin, prg.vs) && LoadDksh(fsBin, prg.fs);
@@ -425,13 +503,15 @@ index c973b140..c15de360 100644
          }
 +        SSSV_NATIVE_DK_TRACE("program_create_return id0=%016llx id1=%016llx valid=%d",
 +                             (unsigned long long)id0, (unsigned long long)id1, prg.valid ? 1 : 0);
++        SSSV_NATIVE_SNAP_STAGE(0, 114, 2, (long long)id0, prg.valid ? 1 : 0);
          return &prg;
      }
  
-@@ -1818,16 +1965,32 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1818,16 +2021,35 @@ struct GfxRenderingAPIDeko3d::Impl {
  
      void DrawTriangles(float* vbo, size_t lenFloats, size_t numTris) {
          SWITCH_PROF_DK(PROF_GL_DRAW);
++        SSSV_NATIVE_SNAP_STAGE(0, 99, 1, lenFloats, numTris);
 +        SSSV_NATIVE_DK_TRACE("draw_enter len=%zu tris=%zu recording=%d prog=%p valid=%d",
 +                             lenFloats, numTris, Recording() ? 1 : 0, (void*)curProg,
 +                             (curProg != nullptr && curProg->valid) ? 1 : 0);
@@ -444,6 +524,7 @@ index c973b140..c15de360 100644
 +                                     (curProg != nullptr && curProg->valid) ? 1 : 0, numTris);
 +        }
          if (!Recording() || !curProg || !curProg->valid || numTris == 0) {
++            SSSV_NATIVE_SNAP_STAGE(0, 99, 2, lenFloats, numTris);
 +            SSSV_NATIVE_DK_TRACE("draw_return reason=early");
              return;
          }
@@ -454,6 +535,7 @@ index c973b140..c15de360 100644
 +        const uint32_t upload_off = UploadAlloc(bytes, 16, &cpu, &gpu);
 +        SSSV_NATIVE_DK_TRACE("draw_upload_return off=0x%x bytes=%u", upload_off, bytes);
 +        if (upload_off == UINT32_MAX) {
++            SSSV_NATIVE_SNAP_STAGE(0, 99, 2, lenFloats, numTris);
 +            SSSV_NATIVE_DK_TRACE("draw_return reason=upload_alloc");
              return;
          }
@@ -462,7 +544,7 @@ index c973b140..c15de360 100644
          if (!curProg->layoutChecked) {
              curProg->layoutChecked = true;
              const uint32_t vboFloats = (uint32_t)(lenFloats / (numTris * 3));
-@@ -1857,8 +2020,14 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1857,8 +2079,15 @@ struct GfxRenderingAPIDeko3d::Impl {
              }
          }
          FlushState();
@@ -473,15 +555,96 @@ index c973b140..c15de360 100644
 +        if (traceThisDraw) {
 +            SSSV_NATIVE_SHADER_TRACE("first_game_draw_return tris=%zu", numTris);
 +        }
++        SSSV_NATIVE_SNAP_STAGE(0, 99, 2, lenFloats, numTris);
 +        SSSV_NATIVE_DK_TRACE("draw_return ok=1");
      }
  
      // ------------------------------------------------------------------ ImGui
+diff --git a/src/fast/backends/gfx_sdl2.cpp b/src/fast/backends/gfx_sdl2.cpp
+index 586e63c4..d592ee09 100644
+--- a/src/fast/backends/gfx_sdl2.cpp
++++ b/src/fast/backends/gfx_sdl2.cpp
+@@ -52,6 +52,21 @@
+ #define GFX_BACKEND_NAME "SDL"
+ #define _100NANOSECONDS_IN_SECOND 10000000
+ 
++#if defined(SSSVNX_NATIVE_SHADER_TRACE) && SSSVNX_NATIVE_SHADER_TRACE
++extern "C" void sssv_native_diag_lus_stage(unsigned int owner, unsigned int stage,
++                                           unsigned int phase, long long v0,
++                                           long long v1) __attribute__((weak));
++#define SSSV_NATIVE_SNAP_STAGE(owner, stage, phase, v0, v1)                \
++    do {                                                                   \
++        if (sssv_native_diag_lus_stage) {                                  \
++            sssv_native_diag_lus_stage((owner), (stage), (phase),          \
++                                       (long long)(v0), (long long)(v1));  \
++        }                                                                  \
++    } while (0)
++#else
++#define SSSV_NATIVE_SNAP_STAGE(owner, stage, phase, v0, v1) ((void)0)
++#endif
++
+ #ifdef _WIN32
+ LONG_PTR SDL_WndProc;
+ #endif
+@@ -726,6 +741,7 @@ void GfxWindowBackendSDL2::HandleSingleEvent(SDL_Event& event) {
+ }
+ 
+ void GfxWindowBackendSDL2::HandleEvents() {
++    SSSV_NATIVE_SNAP_STAGE(0, 120, 1, 0, 0);
+     SDL_Event event;
+     SDL_PumpEvents();
+     while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_CONTROLLERDEVICEADDED - 1) > 0) {
+@@ -745,6 +761,7 @@ void GfxWindowBackendSDL2::HandleEvents() {
+         }
+     }
+ #endif
++    SSSV_NATIVE_SNAP_STAGE(0, 120, 2, 0, 0);
+ }
+ 
+ bool GfxWindowBackendSDL2::IsFrameReady() {
+@@ -757,6 +774,7 @@ static uint64_t qpc_to_100ns(uint64_t qpc) {
+ }
+ 
+ void GfxWindowBackendSDL2::SyncFramerateWithTime() const {
++    SSSV_NATIVE_SNAP_STAGE(0, 122, 1, 0, 0);
+     uint64_t t = qpc_to_100ns(SDL_GetPerformanceCounter());
+ 
+     const int64_t next = previous_time + 10 * FRAME_INTERVAL_US_NUMERATOR / FRAME_INTERVAL_US_DENOMINATOR;
+@@ -773,7 +791,9 @@ void GfxWindowBackendSDL2::SyncFramerateWithTime() const {
+     if (left > 0) {
+ #ifndef _WIN32
+         const timespec spec = { 0, left * 100 };
++        SSSV_NATIVE_SNAP_STAGE(0, 123, 1, left, 0);
+         nanosleep(&spec, nullptr);
++        SSSV_NATIVE_SNAP_STAGE(0, 123, 2, left, 0);
+ #else
+         // The accuracy of this mTimer seems to usually be within +- 1.0 ms
+         LARGE_INTEGER li;
+@@ -797,9 +817,11 @@ void GfxWindowBackendSDL2::SyncFramerateWithTime() const {
+         t = next;
+     }
+     previous_time = t;
++    SSSV_NATIVE_SNAP_STAGE(0, 122, 2, left, 0);
+ }
+ 
+ void GfxWindowBackendSDL2::SwapBuffersBegin() {
++    SSSV_NATIVE_SNAP_STAGE(0, 121, 1, 0, 0);
+     bool nextVsyncEnabled = Ship::Context::GetRawInstance()->GetConsoleVariables()->GetInteger(CVAR_VSYNC_ENABLED, 1);
+ 
+     if (mVsyncEnabled != nextVsyncEnabled) {
+@@ -826,6 +848,7 @@ void GfxWindowBackendSDL2::SwapBuffersBegin() {
+     SyncFramerateWithTime();
+     SDL_GL_SwapWindow(mWnd);
+ #endif
++    SSSV_NATIVE_SNAP_STAGE(0, 121, 2, 0, 0);
+ }
+ 
+ void GfxWindowBackendSDL2::SwapBuffersEnd() {
 diff --git a/src/fast/interpreter.cpp b/src/fast/interpreter.cpp
-index 88e53214..6a2dc3cf 100644
+index 88e53214..148a1d7b 100644
 --- a/src/fast/interpreter.cpp
 +++ b/src/fast/interpreter.cpp
-@@ -136,10 +136,30 @@ void GfxSetInstance(std::shared_ptr<Interpreter> gfx) {
+@@ -136,10 +136,45 @@ void GfxSetInstance(std::shared_ptr<Interpreter> gfx) {
  // N64 prim_depth is 15-bit (0 near, 0x7FFF far).
  static constexpr float N64_PRIM_DEPTH_MAX = 32767.0f;
  
@@ -503,6 +666,21 @@ index 88e53214..6a2dc3cf 100644
 +#define SSSV_NATIVE_INTERP_TRACE(...) ((void)0)
 +#endif
 +
++#if defined(SSSVNX_NATIVE_SHADER_TRACE) && SSSVNX_NATIVE_SHADER_TRACE
++extern "C" void sssv_native_diag_lus_stage(unsigned int owner, unsigned int stage,
++                                           unsigned int phase, long long v0,
++                                           long long v1) __attribute__((weak));
++#define SSSV_NATIVE_SNAP_STAGE(owner, stage, phase, v0, v1)                \
++    do {                                                                   \
++        if (sssv_native_diag_lus_stage) {                                  \
++            sssv_native_diag_lus_stage((owner), (stage), (phase),          \
++                                       (long long)(v0), (long long)(v1));  \
++        }                                                                  \
++    } while (0)
++#else
++#define SSSV_NATIVE_SNAP_STAGE(owner, stage, phase, v0, v1) ((void)0)
++#endif
++
  void Interpreter::Flush() {
      if (mBufVboLen > 0) {
 +        SSSV_NATIVE_INTERP_TRACE("flush_enter len=%zu tris=%zu", mBufVboLen, mBufVboNumTris);
@@ -512,7 +690,7 @@ index 88e53214..6a2dc3cf 100644
          mBufVboLen = 0;
          mBufVboNumTris = 0;
      }
-@@ -616,6 +636,8 @@ void Interpreter::ImportTextureRgba16(int tile, bool importReplacement) {
+@@ -616,6 +651,8 @@ void Interpreter::ImportTextureRgba16(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t line_size_bytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -521,7 +699,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(line_size_bytes, fullImageLineSizeBytes, sizeBytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -691,6 +713,8 @@ void Interpreter::ImportTextureRgba32(int tile, bool importReplacement) {
+@@ -691,6 +728,8 @@ void Interpreter::ImportTextureRgba32(int tile, bool importReplacement) {
      uint32_t full_image_line_size_bytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t line_size_bytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -530,7 +708,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(line_size_bytes, full_image_line_size_bytes, size_bytes,
                                                 mRdp->texture_tile[tile].line_size_bytes * 2);
-@@ -758,6 +782,8 @@ void Interpreter::ImportTextureIA4(int tile, bool importReplacement) {
+@@ -758,6 +797,8 @@ void Interpreter::ImportTextureIA4(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -539,7 +717,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -803,6 +829,8 @@ void Interpreter::ImportTextureIA8(int tile, bool importReplacement) {
+@@ -803,6 +844,8 @@ void Interpreter::ImportTextureIA8(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -548,7 +726,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t width = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                            mRdp->texture_tile[tile].line_size_bytes);
-@@ -845,6 +873,9 @@ void Interpreter::ImportTextureIA16(int tile, bool importReplacement) {
+@@ -845,6 +888,9 @@ void Interpreter::ImportTextureIA16(int tile, bool importReplacement) {
      uint32_t full_image_line_size_bytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t line_size_bytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -558,7 +736,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(line_size_bytes, full_image_line_size_bytes, size_bytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -895,6 +926,8 @@ void Interpreter::ImportTextureI4(int tile, bool importReplacement) {
+@@ -895,6 +941,8 @@ void Interpreter::ImportTextureI4(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -567,7 +745,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -947,6 +980,8 @@ void Interpreter::ImportTextureI8(int tile, bool importReplacement) {
+@@ -947,6 +995,8 @@ void Interpreter::ImportTextureI8(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -576,7 +754,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t width = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                            mRdp->texture_tile[tile].line_size_bytes);
-@@ -988,6 +1023,9 @@ void Interpreter::ImportTextureCi4(int tile, bool importReplacement) {
+@@ -988,6 +1038,9 @@ void Interpreter::ImportTextureCi4(int tile, bool importReplacement) {
      uint32_t sizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
      uint32_t palIdx = mRdp->texture_tile[tile].palette; // 0-15
@@ -586,7 +764,7 @@ index 88e53214..6a2dc3cf 100644
  
      const uint8_t* palette;
  
-@@ -1082,6 +1120,8 @@ void Interpreter::ImportTextureCi8(int tile, bool importReplacement) {
+@@ -1082,6 +1135,8 @@ void Interpreter::ImportTextureCi8(int tile, bool importReplacement) {
                      static_cast<const void*>(mRdp->palettes[1]));
          return;
      }
@@ -595,7 +773,7 @@ index 88e53214..6a2dc3cf 100644
  
      for (uint32_t i = 0, j = 0; i < sizeBytes; j += fullImageLineSizeBytes - lineSizeBytes) {
          for (uint32_t k = 0; k < lineSizeBytes; i++, k++, j++) {
-@@ -1151,6 +1191,8 @@ void Interpreter::ImportTextureImg(int tile, bool importReplacement) {
+@@ -1151,6 +1206,8 @@ void Interpreter::ImportTextureImg(int tile, bool importReplacement) {
  
      uint16_t width = metadata->width;
      uint16_t height = metadata->height;
@@ -604,7 +782,7 @@ index 88e53214..6a2dc3cf 100644
      mRapi->UploadTexture(addr, width, height);
  }
  
-@@ -1185,6 +1227,9 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
+@@ -1185,6 +1242,9 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
  
      uint32_t numLoadedBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].size_bytes;
      uint32_t numOriginallyLoadedBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].orig_size_bytes;
@@ -614,7 +792,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t resultOrigLineSize = mRdp->texture_tile[tile].line_size_bytes;
      switch (mRdp->texture_tile[tile].siz) {
-@@ -1256,6 +1301,14 @@ void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
+@@ -1256,6 +1316,14 @@ void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
      uint32_t tmemIdex = mRdp->texture_tile[tile].tmem_index;
      uint8_t paletteIndex = mRdp->texture_tile[tile].palette;
      uint32_t origSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].orig_size_bytes;
@@ -629,7 +807,7 @@ index 88e53214..6a2dc3cf 100644
  
      const RawTexMetadata* metadata = &mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].raw_tex_metadata;
      const uint8_t* origAddr =
-@@ -1580,6 +1633,9 @@ void Interpreter::AdjustWidthHeightForScale(uint32_t& width, uint32_t& height, u
+@@ -1580,6 +1648,9 @@ void Interpreter::AdjustWidthHeightForScale(uint32_t& width, uint32_t& height, u
  }
  
  void Interpreter::GfxSpVertex(size_t n_vertices, size_t dest_index, const F3DVtx* vertices) {
@@ -639,7 +817,7 @@ index 88e53214..6a2dc3cf 100644
      for (size_t i = 0; i < n_vertices; i++, dest_index++) {
          const F3DVtx_t* v = &vertices[i].v;
          const F3DVtx_tn* vn = &vertices[i].n;
-@@ -1765,6 +1821,7 @@ void Interpreter::GfxSpVertex(size_t n_vertices, size_t dest_index, const F3DVtx
+@@ -1765,6 +1836,7 @@ void Interpreter::GfxSpVertex(size_t n_vertices, size_t dest_index, const F3DVtx
              d->color.a = v->cn[3];
          }
      }
@@ -647,7 +825,7 @@ index 88e53214..6a2dc3cf 100644
  }
  
  void Interpreter::GfxSpModifyVertex(uint16_t vtx_idx, uint8_t where, uint32_t val) {
-@@ -1779,6 +1836,10 @@ void Interpreter::GfxSpModifyVertex(uint16_t vtx_idx, uint8_t where, uint32_t va
+@@ -1779,6 +1851,10 @@ void Interpreter::GfxSpModifyVertex(uint16_t vtx_idx, uint8_t where, uint32_t va
  }
  
  void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
@@ -658,7 +836,7 @@ index 88e53214..6a2dc3cf 100644
      struct LoadedVertex* v1 = &mRsp->loaded_vertices[vtx1_idx];
      struct LoadedVertex* v2 = &mRsp->loaded_vertices[vtx2_idx];
      struct LoadedVertex* v3 = &mRsp->loaded_vertices[vtx3_idx];
-@@ -1942,6 +2003,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+@@ -1942,6 +2018,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
      key.options = cc_options;
  
      ColorCombiner* comb = LookupOrCreateColorCombiner(key);
@@ -669,7 +847,7 @@ index 88e53214..6a2dc3cf 100644
  
      uint32_t tm = 0;
      uint32_t tex_width[2], tex_height[2], tex_width2[2], tex_height2[2];
-@@ -2079,8 +2144,13 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+@@ -2079,8 +2159,13 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
  
      struct ShaderProgram* prg = comb->prg[tm];
      if (prg == NULL) {
@@ -683,7 +861,7 @@ index 88e53214..6a2dc3cf 100644
      }
      if (prg != mRenderingState.mShaderProgram) {
          Flush();
-@@ -2097,6 +2167,9 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+@@ -2097,6 +2182,9 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
      bool usedTextures[2];
  
      mRapi->ShaderGetInfo(prg, &numInputs, usedTextures);
@@ -693,7 +871,7 @@ index 88e53214..6a2dc3cf 100644
  
      struct GfxClipParameters clip_parameters = mRapi->GetClipParameters();
  
-@@ -2282,8 +2355,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+@@ -2282,8 +2370,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
  
      if (++mBufVboNumTris == MAX_TRI_BUFFER) {
          // if (++mBufVbo_num_tris == 1) {
@@ -704,7 +882,7 @@ index 88e53214..6a2dc3cf 100644
  }
  
  void Interpreter::GfxSpGeometryMode(uint32_t clear, uint32_t set) {
-@@ -2419,6 +2494,8 @@ void Interpreter::GfxSpMovewordF3d(uint8_t index, uint16_t offset, uintptr_t dat
+@@ -2419,6 +2509,8 @@ void Interpreter::GfxSpMovewordF3d(uint8_t index, uint16_t offset, uintptr_t dat
              // The 31st bit is a flag that lights should be recalculated
              mRsp->current_num_lights = (data - 0x80000000U) / 32;
              mRsp->lights_changed = true;
@@ -713,7 +891,7 @@ index 88e53214..6a2dc3cf 100644
              break;
          case G_MW_FOG:
              mRsp->fog_mul = (int16_t)(data >> 16);
-@@ -2561,6 +2638,12 @@ void Interpreter::GfxDpLoadTlut(uint8_t tile, uint32_t high_index) {
+@@ -2561,6 +2653,12 @@ void Interpreter::GfxDpLoadTlut(uint8_t tile, uint32_t high_index) {
  }
  
  void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t dxt) {
@@ -726,7 +904,7 @@ index 88e53214..6a2dc3cf 100644
      SUPPORT_CHECK(uls == 0);
      SUPPORT_CHECK(ult == 0);
  
-@@ -2648,9 +2731,23 @@ void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint3
+@@ -2648,9 +2746,23 @@ void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint3
      }
  
      mRdp->textures_changed[mRdp->texture_tile[tile].tmem_index] = true;
@@ -750,7 +928,7 @@ index 88e53214..6a2dc3cf 100644
      SUPPORT_CHECK(tile == G_TX_LOADTILE);
  
      uint32_t word_size_shift = 0;
-@@ -2723,6 +2820,14 @@ void Interpreter::GfxDpLoadTile(uint8_t tile, uint32_t uls, uint32_t ult, uint32
+@@ -2723,6 +2835,14 @@ void Interpreter::GfxDpLoadTile(uint8_t tile, uint32_t uls, uint32_t ult, uint32
      mRdp->texture_tile[tile].lrt = lrt;
  
      mRdp->textures_changed[mRdp->texture_tile[tile].tmem_index] = true;
@@ -765,7 +943,7 @@ index 88e53214..6a2dc3cf 100644
  }
  
  /*static uint8_t color_comb_component(uint32_t v) {
-@@ -2823,6 +2928,8 @@ void Interpreter::GfxDpSetFillColor(uint32_t packed_color) {
+@@ -2823,6 +2943,8 @@ void Interpreter::GfxDpSetFillColor(uint32_t packed_color) {
  }
  
  void Interpreter::GfxDrawRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
@@ -774,7 +952,7 @@ index 88e53214..6a2dc3cf 100644
      uint32_t saved_other_mode_h = mRdp->other_mode_h;
      uint32_t cycle_type = (mRdp->other_mode_h & (3U << G_MDSFT_CYCLETYPE));
  
-@@ -2897,10 +3004,15 @@ void Interpreter::GfxDrawRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_
+@@ -2897,10 +3019,15 @@ void Interpreter::GfxDrawRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_
      if (cycle_type == G_CYC_COPY) {
          mRdp->other_mode_h = saved_other_mode_h;
      }
@@ -790,7 +968,7 @@ index 88e53214..6a2dc3cf 100644
      // printf("render %d at %d\n", tile, lrx);
      uint64_t saved_combine_mode = mRdp->combine_mode;
      if ((mRdp->other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_COPY) {
-@@ -2963,6 +3075,8 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
+@@ -2963,6 +3090,8 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
      }
      mRdp->first_tile_index = saved_tile;
      mRdp->combine_mode = saved_combine_mode;
@@ -799,7 +977,7 @@ index 88e53214..6a2dc3cf 100644
  }
  
  void Interpreter::GfxDpImageRectangle(int32_t tile, int32_t w, int32_t h, int32_t ulx, int32_t uly, int16_t uls,
-@@ -3015,6 +3129,9 @@ void Interpreter::GfxDpImageRectangle(int32_t tile, int32_t w, int32_t h, int32_
+@@ -3015,6 +3144,9 @@ void Interpreter::GfxDpImageRectangle(int32_t tile, int32_t w, int32_t h, int32_
  }
  
  void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
@@ -809,7 +987,7 @@ index 88e53214..6a2dc3cf 100644
      if (mRdp->color_image_address == mRdp->z_buf_address) {
          // Fullscreen Z clears are redundant — already done by glClear at frame start.
          bool isFullScreen = (ulx <= 0 && uly <= 0 && lrx >= (int32_t)(mNativeDimensions.width - 1) * 4 &&
-@@ -3082,6 +3199,8 @@ void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
+@@ -3082,6 +3214,8 @@ void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
  
      GfxDrawRectangle(ulx, uly, lrx, lry);
      mRdp->combine_mode = saved_combine_mode;
@@ -818,7 +996,7 @@ index 88e53214..6a2dc3cf 100644
  }
  
  void Interpreter::GfxDpSetZImage(void* zBufAddr) {
-@@ -4882,6 +5001,12 @@ static void gfx_step() {
+@@ -4882,6 +5016,12 @@ static void gfx_step() {
      auto& cmd = g_exec_stack.currCmd();
      auto cmd0 = cmd;
      int8_t opcode = (int8_t)(cmd->words.w0 >> 24);
@@ -831,15 +1009,32 @@ index 88e53214..6a2dc3cf 100644
  
  #ifdef USE_GBI_TRACE
      if (cmd->words.trace.valid &&
-@@ -5150,6 +5275,7 @@ void Interpreter::RunGuiOnly() {
+@@ -5057,6 +5197,7 @@ bool Interpreter::ViewportMatchesRendererResolution() {
+ }
+ 
+ void Interpreter::StartFrame() {
++    SSSV_NATIVE_SNAP_STAGE(0, 80, 1, 0, 0);
+     mWapi->GetDimensions(&mGfxCurrentWindowDimensions.width, &mGfxCurrentWindowDimensions.height, &mCurWindowPosX,
+                          &mCurWindowPosY);
+     if (mCurDimensions.height == 0) {
+@@ -5105,6 +5246,7 @@ void Interpreter::StartFrame() {
+     }
+ 
+     mFbActive = false;
++    SSSV_NATIVE_SNAP_STAGE(0, 80, 2, 0, 0);
+ }
+ 
+ GfxExecStack g_exec_stack = {};
+@@ -5150,6 +5292,8 @@ void Interpreter::RunGuiOnly() {
  }
  
  void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_replacements) {
++    SSSV_NATIVE_SNAP_STAGE(0, 81, 1, 0, 0);
 +    SSSV_NATIVE_INTERP_TRACE("run_enter commands=%p", (const void*)commands);
      SpReset();
  
      mGetPixelDepthPending.clear();
-@@ -5159,15 +5285,20 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
+@@ -5159,15 +5303,20 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
  
      mRapi->UpdateFramebufferParameters(0, mGfxCurrentWindowDimensions.width, mGfxCurrentWindowDimensions.height, 1,
                                         false, true, true, !mRendersToFb);
@@ -860,7 +1055,7 @@ index 88e53214..6a2dc3cf 100644
      while (!g_exec_stack.cmd_stack.empty()) {
          auto cmd = g_exec_stack.cmd_stack.top();
  
-@@ -5185,10 +5316,14 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
+@@ -5185,10 +5334,14 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
              }
              g_exec_stack.gfx_path.pop_back();
          }
@@ -875,11 +1070,21 @@ index 88e53214..6a2dc3cf 100644
      mGfxFrameBuffer = 0;
      currentDir = std::stack<std::string>();
  
-@@ -5212,6 +5347,7 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
+@@ -5212,13 +5365,17 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
  
          assert(0 && "active framebuffer was never reset back to original");
      }
 +    SSSV_NATIVE_INTERP_TRACE("run_return");
++    SSSV_NATIVE_SNAP_STAGE(0, 81, 2, 0, 0);
  }
  
  void Interpreter::EndFrame() {
++    SSSV_NATIVE_SNAP_STAGE(0, 82, 1, 0, 0);
+     mRapi->EndFrame();
+     mWapi->SwapBuffersBegin();
+     mRapi->FinishRender();
+     mWapi->SwapBuffersEnd();
++    SSSV_NATIVE_SNAP_STAGE(0, 82, 2, 0, 0);
+ }
+ 
+ void gfx_set_target_ucode(UcodeHandlers ucode) {

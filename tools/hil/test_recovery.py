@@ -51,6 +51,7 @@ class BootDiagReadPolicyTest(unittest.TestCase):
         approved = (
             "/switch/sssvnx-game/native-diag.log",
             "/switch/sssvnx-game/native-boot.log",
+            "/switch/sssvnx-game/native-snapshot.log",
         )
         for path in approved:
             self.assertEqual(hil.check_remote_read(path), path)
@@ -58,6 +59,7 @@ class BootDiagReadPolicyTest(unittest.TestCase):
             "/switch/sssvnx-game/native-boot.log.bak",
             "/switch/sssvnx-game/native-boot.log.old",
             "/switch/sssvnx-game/native-diag.log.bak",
+            "/switch/sssvnx-game/native-snapshot.log.bak",
             "/switch/sssvnx-game/native-boot",
             "/switch/sssvnx-game/rom.z64",
             "/switch/sssvnx-game/ROM.Z64",
@@ -85,7 +87,7 @@ class BootDiagReadPolicyTest(unittest.TestCase):
 
     def test_both_diagnostic_logs_write_denied_including_fat_variants(self):
         variants = []
-        for name in ("native-diag.log", "native-boot.log"):
+        for name in ("native-diag.log", "native-boot.log", "native-snapshot.log"):
             variants.extend((
                 f"/switch/sssvnx-game/{name}",
                 f"/switch/sssvnx-game/{name.upper()}",
@@ -178,6 +180,10 @@ class DiagnosticEvidenceCaptureTest(unittest.TestCase):
         text = ("SSSV-BOOT-DIAG v1\nBUILD=bootdiag-1\nRUN=run-new\n"
                 "#0 APPINIT_ENTER value=0 extra=0 tick=1\n")
         self.assertTrue(nxr.trace_identity_matches(text, "bootdiag-1", "run-new"))
+        snap = ("SSSV-SNAP v1\nBUILD=snapdiag-1\nRUN=run-new\n"
+                "SNAP tick=1 gen=1 pres=0 sched_ok=0 sched_fail=0 hold_ms=0 stalled=0 stopped=0\n")
+        self.assertTrue(nxr.trace_identity_matches(snap, "snapdiag-1", "run-new"))
+        self.assertFalse(nxr.trace_identity_matches(snap, "snapdiag-1", "run-old"))
         self.assertFalse(nxr.trace_identity_matches(text, "bootdiag-2", "run-new"))
         self.assertFalse(nxr.trace_identity_matches(text, "bootdiag-1", "run-old"))
         self.assertFalse(nxr.trace_identity_matches(
@@ -824,19 +830,49 @@ class RecoveryScenarios(unittest.TestCase):
         boot = (b"SSSV-BOOT-DIAG v1\nBUILD=b\nRUN=probe\n"
                 b"#0 APPINIT_ENTER value=0 extra=0 tick=1\n")
         diag = b"SSSV-DIAG v1\nBUILD=b\nRUN=probe\n#0 PREMAIN\n"
-        self.client.read_file = Mock(side_effect=[boot, diag])
+        snap = b"SSSV-SNAP v1\nBUILD=b\nRUN=probe\nSNAP tick=1 gen=0\n"
+        self.client.read_file = Mock(side_effect=[boot, diag, snap])
         self.client.screens = ["unavailable", "active", "dialog", "home"]
         self.probe.side_effect = [self.probe.return_value, self.ready]
         result = self.run_probe("Sending probe, 9 bytes\nstarting server\nserver active ...\n",
                                 hang=True)
         self.assertEqual(result["failureCategory"], "timeout")
         caps = result["diagnosticCapture"]
-        self.assertEqual(len(caps), 2)
+        self.assertEqual(len(caps), 3)
         self.assertTrue(all(c["retrieved"] for c in caps))
         self.assertEqual([c["path"] for c in caps], list(nxr.DIAGNOSTIC_EVIDENCE_PATHS))
         run_dir = hil.RUNS_DIR / "probe"
         self.assertEqual((run_dir / "native-boot.log").read_bytes(), boot)
         self.assertEqual((run_dir / "native-diag.log").read_bytes(), diag)
+        self.assertEqual((run_dir / "native-snapshot.log").read_bytes(), snap)
+
+    def test_snapshot_capture_preserves_header_beyond_64k(self):
+        header = b"SSSV-SNAP v1\nBUILD=b\nRUN=probe\n"
+        body = b"SNAP tick=1 old\n" * 5000
+        snap = header + body
+        self.assertGreater(len(snap), 65536)
+
+        def fake_read(path, offset=None, max_bytes=65536):
+            # Mirror the real HIL client's tail truncation behavior.
+            return snap[-max_bytes:]
+
+        self.client.read_file = Mock(side_effect=fake_read)
+        self.client.screens = ["unavailable", "active", "dialog", "home"]
+        self.probe.side_effect = [self.probe.return_value, self.ready]
+        result = self.run_probe("Sending probe, 9 bytes\nstarting server\nserver active ...\n",
+                                hang=True)
+        caps = result["diagnosticCapture"]
+        snap_cap = next(c for c in caps if c["path"].endswith("native-snapshot.log"))
+        self.assertTrue(snap_cap["retrieved"], snap_cap)
+        self.assertEqual(snap_cap["bytes"], len(snap))
+        captured = (hil.RUNS_DIR / "probe" / "native-snapshot.log").read_bytes()
+        self.assertEqual(captured, snap)
+        self.assertTrue(captured.startswith(header))
+        self.assertTrue(nxr.trace_identity_matches(
+            captured.decode("utf-8", errors="replace"), "b", "probe"))
+        self.assertGreaterEqual(
+            nxr.DIAGNOSTIC_CAPTURE_MAX_BYTES["/switch/sssvnx-game/native-snapshot.log"],
+            262144 + 4096)
 
     def test_timeout_after_confirmed_upload_recovers_without_relaunching_probe(self):
         self.client.screens = ["unavailable", "unavailable", "active", "dialog", "home"]

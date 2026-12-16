@@ -13,9 +13,10 @@ Two separate patches are required:
   (including GNU unique type lowercase ``u``) and the actual private COMDAT
   ``.group`` signatures extracted from ``readelf --section-groups``, excluding
   public ``^_ZN3uam`` symbols. It must not use ``nm --defined-only -g``.
-* lus-native-shader-trace.patch targets only src/fast/backends/gfx_deko3d.cpp
-  and src/fast/interpreter.cpp and adds compile-time-gated, observation-only
-  stderr markers and a bounded first-job interpreter/backend step trace under
+* lus-native-shader-trace.patch targets src/fast/backends/gfx_deko3d.cpp,
+  src/fast/backends/gfx_sdl2.cpp and src/fast/interpreter.cpp and adds
+  compile-time-gated, observation-only stderr markers, weak atomic snapshot
+  stage hooks and a bounded first-job interpreter/backend step trace under
   SSSVNX_NATIVE_SHADER_TRACE; production builds compile the markers out.
 
 These tests are host-only and do not require the pinned checkout or a console.
@@ -43,6 +44,7 @@ EXPECTED_ISOLATION_TARGETS = (
 )
 EXPECTED_TRACE_TARGETS = (
     "src/fast/backends/gfx_deko3d.cpp",
+    "src/fast/backends/gfx_sdl2.cpp",
     "src/fast/interpreter.cpp",
 )
 EXPECTED_TARGETS = EXPECTED_ISOLATION_TARGETS + EXPECTED_TRACE_TARGETS
@@ -194,6 +196,10 @@ class LusStageTests(unittest.TestCase):
                       "step markers must be gated by the first-job hook")
         self.assertIn("gSssvInterpTraceLines < 4096", added)
         self.assertIn("gSssvDkTraceLines < 4096", added)
+        self.assertIn("SSSV_NATIVE_SNAP_STAGE", added)
+        self.assertIn("sssv_native_diag_lus_stage", added)
+        self.assertIn("+++ b/src/fast/backends/gfx_sdl2.cpp",
+                      self._patch_bytes(TRACE_PATCH).decode("utf-8"))
         self.assertIn('SSSV_NATIVE_INTERP_TRACE("import_ci8_loop_enter', added)
         self.assertIn('SSSV_NATIVE_DK_TRACE("flushandwait_wait_enter', added)
 

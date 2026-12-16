@@ -281,7 +281,8 @@ class StagingGuardTest(unittest.TestCase):
         guards = diagnostic_guard_map(out)
         for index, line in enumerate(lines):
             if ("SSSV_NATIVE_OVERLAY2" in line or
-                    "sssv_native_gfx_diag_overlay2_arm" in line):
+                    "sssv_native_gfx_diag_overlay2_arm" in line or
+                    "sssv_native_diag_guest_state(" in line):
                 self.assertTrue(guards[index],
                                 "unguarded diagnostic line %d: %s" % (index + 1, line))
 
@@ -298,6 +299,69 @@ class StagingGuardTest(unittest.TestCase):
                      out.index('"SSSV_NATIVE_OVERLAY2 reload_complete')]
         positions = [region.index(token) for token in call_order]
         self.assertEqual(positions, sorted(positions))
+
+        self.assertIn("sssv_native_diag_guest_state(1u, 0u", out)
+        self.assertEqual(out.count("sssv_native_diag_guest_state(1u, 1u"), 3)
+        self.assertEqual(out.count("sssv_native_diag_guest_state(1u, 2u"), 2)
+        self.assertTrue(hasattr(self.stage, "transform_thread6_diag"))
+        thread6 = (PIN / "src.us" / "core" / "thread6.c").read_text(
+            encoding="utf-8", errors="replace")
+        # Provide the production overlay-dispatch declaration, then apply the
+        # diagnostic guest-state transform.
+        staged_thread6 = thread6.replace(
+            "#include <ultra64.h>\n",
+            "#include <ultra64.h>\n\nextern void sssv_native_overlay_frame(s8 overlay_id);\n",
+            1)
+        t6 = self.stage.transform_thread6_diag(staged_thread6)
+        self.assertIn("sssv_native_diag_guest_state(2u, 0u", t6)
+        self.assertEqual(t6.count("sssv_native_diag_guest_state(2u, 3u"), 3)
+        self.assertEqual(t6.count("load_overlay(D_80152E90);"), 1)
+        self.assertIn("sssv_native_diag_guest_state(2u, 1u, sssvDiagThread6Loop", t6)
+        self.assertIn("sssv_native_diag_guest_state(2u, 2u, sssvDiagThread6Loop", t6)
+        self.assertIn("(int)gAttractModeState, 0);", t6)
+        self.assertIn("(int)D_80152E9C, (int)D_80152EBC,\n", t6)
+        self.assertNotIn("(int)D_80152E9C, (int)D_80152EBC, 0,", t6)
+        self.assertNotIn("(int)D_80152E9C, (int)D_80152EBC);", t6)
+        # Each generated guest_state call must carry exactly 13 arguments.
+        import re
+        for call in re.findall(
+                r"sssv_native_diag_guest_state\(([^;]*?)\);", t6, flags=re.S):
+            depth = 0
+            args = 1
+            for ch in call:
+                if ch == '(':
+                    depth += 1
+                elif ch == ')':
+                    depth -= 1
+                elif ch == ',' and depth == 0:
+                    args += 1
+            self.assertEqual(args, 13, call[:80])
+        self.assertLess(t6.index("sssv_native_diag_guest_state(2u, 0u"),
+                        t6.index("sssv_native_diag_guest_state(2u, 1u"))
+        self.assertLess(t6.index("sssv_native_diag_guest_state(2u, 1u"),
+                        t6.index("load_overlay(D_80152E90);"))
+        self.assertLess(t6.index("load_overlay(D_80152E90);"),
+                        t6.index("sssv_native_diag_guest_state(2u, 2u"))
+        t6_guards = diagnostic_guard_map(t6)
+        for index, line in enumerate(t6.splitlines()):
+            if "sssv_native_diag_guest_state(" in line:
+                self.assertTrue(t6_guards[index],
+                                "unguarded thread6 diagnostic line %d" % (index + 1))
+        for old, new in (
+            ("extern void sssv_native_overlay_frame(s8 overlay_id);\n", ""),
+            ("    while (TRUE) {\n"
+             "        if ((gOverlayState != 2) && (gOverlayState != 1) && "
+             "(gOverlayState != 5) && (gOverlayState != 8)) {\n", ""),
+            ("                gOverlayState = 5;\n", ""),
+            ("                gOverlayState = 2;\n", ""),
+            ("                gOverlayState = 8;\n", ""),
+            ("            load_overlay(D_80152E90);\n", ""),
+        ):
+            with self.subTest(thread6_drift=old[:48]):
+                self.assertIn(old, staged_thread6)
+                with self.assertRaises((SystemExit, ValueError)):
+                    self.stage.transform_thread6_diag(
+                        staged_thread6.replace(old, new, 1))
 
         drifted = src.replace("void func_80294E50_6A6500(void) {", "", 1)
         with self.assertRaises((SystemExit, ValueError)):
@@ -319,6 +383,10 @@ class StagingGuardTest(unittest.TestCase):
              "        render_terminal_background_frame();\n"),
             ("    gMusicChannel1NoteOn = 0;\n}\n",
              "    gMusicChannel1NoteOn = 1;\n}\n"),
+            ("gOverlayState = 3;", "gOverlayState = 5;"),
+            ("gOverlayState = 3;", "gOverlayState = 2;"),
+            ("gOverlayState = 3;", "gOverlayState = 8;"),
+            ("gOverlayState = 3;", ""),
         ):
             with self.subTest(drift=old[:48]):
                 self.assertIn(old, src)
@@ -479,6 +547,17 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
             for rel in ("sssv/hilites.c", "sssv/teleporters.c",
                         "sssv/animals/tortoise.c", "sssv/animals/tortoise.h"):
                 self.assertTrue((stage / "src.us" / rel).is_file(), rel)
+            # Production (non --diagnostic) staging must leave thread6 and the
+            # overlay-2 frame source free of diagnostic hooks/markers.
+            prod_t6 = (stage / "src.us" / "core" / "thread6.c").read_text(
+                encoding="utf-8", errors="replace")
+            self.assertNotIn("sssv_native_diag_guest_state", prod_t6)
+            prod_ov2_path = stage / "src.us" / "overlay2_6A6500.c"
+            if prod_ov2_path.is_file():
+                prod_ov2 = prod_ov2_path.read_text(
+                    encoding="utf-8", errors="replace")
+                self.assertNotIn("SSSV_NATIVE_OVERLAY2", prod_ov2)
+                self.assertNotIn("sssvDiagOverlay2", prod_ov2)
 
             proc, stage = invoke("subset", ["--overlay2-linked",
                                             "--overlay2-groups",

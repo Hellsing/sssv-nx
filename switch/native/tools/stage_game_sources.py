@@ -1847,6 +1847,12 @@ def transform_overlay2_frame_diag(text):
         '#include "common.h"\n\n'
         '#if %s\n'
         'extern void sssv_native_gfx_diag_overlay2_arm(void);\n'
+        'extern void sssv_native_diag_guest_state(unsigned int source, unsigned int event,\n'
+        '                                           unsigned int frame, int level,\n'
+        '                                           int overlay_state, int overlay_id,\n'
+        '                                           int e98, int c0426, int c042a,\n'
+        '                                           int init_state, int input_mode,\n'
+        '                                           int attract, int level_progress);\n'
         '#endif\n' % guard,
         1,
         "overlay2 diagnostic arm declaration",
@@ -1860,6 +1866,11 @@ def transform_overlay2_frame_diag(text):
         "    unsigned int sssvDiagOverlay2Frame = 0;\n"
         "    int sssvDiagOverlay2Reloaded = 0;\n"
         "    sssvDiagOverlay2Frame = ++sssvDiagOverlay2FrameCounter;\n"
+        "    sssv_native_diag_guest_state(1u, 0u, sssvDiagOverlay2Frame,\n"
+        "        (int)gGameState.level, (int)gOverlayState, (int)D_80152E90,\n"
+        "        (int)D_80152E98, (int)D_803C0426, (int)D_803C042A,\n"
+        "        (int)gInitialisationState, (int)gInputMode,\n"
+        "        (int)gAttractModeState, (int)gLevelProgress);\n"
         "    {\n"
         "        static int sssvDiagOverlay2EnterLogged = 0;\n"
         "        if (!sssvDiagOverlay2EnterLogged) {\n"
@@ -1961,6 +1972,18 @@ def transform_overlay2_frame_diag(text):
     ) % ((guard,) * 8)
     text = _replace_count(text, rel_old, rel_new, 1,
                           "overlay2 reload branch diagnostic")
+    ensure(text.count("gOverlayState = 3;") == 3,
+           "overlay2 gOverlayState=3 site count drifted")
+    text = text.replace(
+        "gOverlayState = 3;",
+        "gOverlayState = 3;\n"
+        "#if %s\n"
+        "    sssv_native_diag_guest_state(1u, 1u, sssvDiagOverlay2Frame,\n"
+        "        (int)gGameState.level, (int)gOverlayState, (int)D_80152E90,\n"
+        "        (int)D_80152E98, (int)D_803C0426, (int)D_803C042A,\n"
+        "        (int)gInitialisationState, (int)gInputMode,\n"
+        "        (int)gAttractModeState, (int)gLevelProgress);\n"
+        "#endif" % guard)
     text = _replace_count(
         text,
         "    if ((gCameraUiState == 3) || (gCameraUiState == 4)){\n"
@@ -1970,6 +1993,11 @@ def transform_overlay2_frame_diag(text):
         "    if ((gCameraUiState == 3) || (gCameraUiState == 4)){\n"
         "        render_terminal_background_frame();\n"
         "#if %s\n"
+        "        sssv_native_diag_guest_state(1u, 2u, sssvDiagOverlay2Frame,\n"
+        "            (int)gGameState.level, (int)gOverlayState, (int)D_80152E90,\n"
+        "            (int)D_80152E98, (int)D_803C0426, (int)D_803C042A,\n"
+        "            (int)gInitialisationState, (int)gInputMode,\n"
+        "            (int)gAttractModeState, (int)gLevelProgress);\n"
         "        if (sssvDiagOverlay2Reloaded != 0 || sssvDiagOverlay2Frame <= 4u) {\n"
         "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=terminal\\n\",\n"
         "                         sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
@@ -1988,6 +2016,11 @@ def transform_overlay2_frame_diag(text):
         "    gMusicChannels3PlusNoteOn = 0;\n"
         "    gMusicChannel1NoteOn = 0;\n"
         "#if %s\n"
+        "    sssv_native_diag_guest_state(1u, 2u, sssvDiagOverlay2Frame,\n"
+        "        (int)gGameState.level, (int)gOverlayState, (int)D_80152E90,\n"
+        "        (int)D_80152E98, (int)D_803C0426, (int)D_803C042A,\n"
+        "        (int)gInitialisationState, (int)gInputMode,\n"
+        "        (int)gAttractModeState, (int)gLevelProgress);\n"
         "    if (sssvDiagOverlay2Reloaded != 0 || sssvDiagOverlay2Frame <= 4u) {\n"
         "        osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=end\\n\",\n"
         "                     sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
@@ -1996,6 +2029,84 @@ def transform_overlay2_frame_diag(text):
         "}\n" % guard,
         1,
         "overlay2 frame-exit diagnostic",
+    )
+    return text
+
+
+def transform_thread6_diag(text):
+    """Inject diagnostics-only guest-state observation into thread6.c.
+
+    Reports the actual gOverlayState, selected overlay id, intro flags and the
+    load_overlay enter/return pair through the atomic snapshot hook.  Pure
+    diagnostic staging; production staging never calls this transform.
+    """
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _replace_count(
+        text,
+        "extern void sssv_native_overlay_frame(s8 overlay_id);\n",
+        "extern void sssv_native_overlay_frame(s8 overlay_id);\n"
+        "#if %s\n"
+        "extern void sssv_native_diag_guest_state(unsigned int source, unsigned int event,\n"
+        "                                           unsigned int frame, int level,\n"
+        "                                           int overlay_state, int overlay_id,\n"
+        "                                           int e98, int c0426, int c042a,\n"
+        "                                           int init_state, int input_mode,\n"
+        "                                           int attract, int level_progress);\n"
+        "#endif\n" % guard,
+        1,
+        "thread6 diagnostic guest declaration",
+    )
+    text = _replace_count(
+        text,
+        "    while (TRUE) {\n"
+        "        if ((gOverlayState != 2) && (gOverlayState != 1) && (gOverlayState != 5) && (gOverlayState != 8)) {\n",
+        "    static unsigned int sssvDiagThread6Loop = 0;\n"
+        "    while (TRUE) {\n"
+        "#if %s\n"
+        "        sssvDiagThread6Loop++;\n"
+        "        sssv_native_diag_guest_state(2u, 0u, sssvDiagThread6Loop, -1,\n"
+        "            (int)gOverlayState, (int)D_80152E90, (int)D_80152E98,\n"
+        "            (int)D_80152E9C, (int)D_80152EBC,\n"
+        "            0, 0, (int)gAttractModeState, 0);\n"
+        "#endif\n"
+        "        if ((gOverlayState != 2) && (gOverlayState != 1) && (gOverlayState != 5) && (gOverlayState != 8)) {\n" % guard,
+        1,
+        "thread6 loop diagnostic",
+    )
+    for assignment, state in (("gOverlayState = 5;", 5),
+                              ("gOverlayState = 2;", 2),
+                              ("gOverlayState = 8;", 8)):
+        text = _replace_count(
+            text,
+            "                " + assignment + "\n",
+            "                " + assignment + "\n"
+            "#if %s\n"
+            "                sssv_native_diag_guest_state(2u, 3u, sssvDiagThread6Loop, -1,\n"
+            "                    (int)gOverlayState, (int)D_80152E90, (int)D_80152E98,\n"
+            "                    (int)D_80152E9C, (int)D_80152EBC,\n"
+            "                    0, 0, (int)gAttractModeState, 0);\n"
+            "#endif\n" % guard,
+            1,
+            "thread6 overlay state %d diagnostic" % state,
+        )
+    text = _replace_count(
+        text,
+        "            load_overlay(D_80152E90);\n",
+        "#if %s\n"
+        "            sssv_native_diag_guest_state(2u, 1u, sssvDiagThread6Loop, -1,\n"
+        "                (int)gOverlayState, (int)D_80152E90, (int)D_80152E98,\n"
+        "                (int)D_80152E9C, (int)D_80152EBC,\n"
+        "                0, 0, (int)gAttractModeState, 0);\n"
+        "#endif\n"
+        "            load_overlay(D_80152E90);\n"
+        "#if %s\n"
+        "            sssv_native_diag_guest_state(2u, 2u, sssvDiagThread6Loop, -1,\n"
+        "                (int)gOverlayState, (int)D_80152E90, (int)D_80152E98,\n"
+        "                (int)D_80152E9C, (int)D_80152EBC,\n"
+        "                0, 0, (int)gAttractModeState, 0);\n"
+        "#endif\n" % (guard, guard),
+        1,
+        "thread6 load_overlay diagnostic",
     )
     return text
 
@@ -3262,6 +3373,7 @@ def main():
     if args.diagnostic and args.overlay2_linked:
         stage_transformed("overlay2_6A6500.c", transform_overlay2_frame_diag)
         overlay2_code_files.append("src.us/overlay2_6A6500.c")
+        patch_staged_text("core/thread6.c", transform_thread6_diag)
     if args.overlay2_linked:
         # ON-only declaration/alias fixes for the residual overlay-2 pose and
         # particle data. OFF builds never stage these files. The group gates

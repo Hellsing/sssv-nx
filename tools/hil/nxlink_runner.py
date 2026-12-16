@@ -163,11 +163,20 @@ def validate_nxlink_args(args: str) -> str:
 DIAGNOSTIC_EVIDENCE_PATHS = (
     "/switch/sssvnx-game/native-boot.log",
     "/switch/sssvnx-game/native-diag.log",
+    "/switch/sssvnx-game/native-snapshot.log",
 )
+
+# The snapshot store is explicitly bounded to 256 KiB at the source. Its
+# capture budget must cover the full bounded file so the head/header (schema,
+# BUILD=, RUN=) is never truncated by the tail-keeping HIL reader.
+DIAGNOSTIC_CAPTURE_MAX_BYTES = {
+    "/switch/sssvnx-game/native-snapshot.log": 300000,
+}
+DEFAULT_DIAGNOSTIC_CAPTURE_MAX_BYTES = 65536
 
 
 def capture_diagnostic_file(client, run_dir: Path, remote_path: str,
-                            max_bytes: int = 65536) -> dict:
+                            max_bytes: int | None = None) -> dict:
     """Retrieve one approved diagnostic file after a run (including timeout).
 
     Bytes are preserved exactly, even if partial/malformed; a retrieval failure
@@ -179,6 +188,9 @@ def capture_diagnostic_file(client, run_dir: Path, remote_path: str,
             "invalid_args",
             f"only approved diagnostic logs may be captured (got {remote_path!r})",
         )
+    if max_bytes is None:
+        max_bytes = DIAGNOSTIC_CAPTURE_MAX_BYTES.get(
+            remote_path, DEFAULT_DIAGNOSTIC_CAPTURE_MAX_BYTES)
     hil.check_remote_read(remote_path)
     run_dir = Path(run_dir).resolve()
     target = (run_dir / Path(remote_path).name).resolve()
@@ -215,7 +227,8 @@ def trace_identity_matches(text: str, build_id: str, run_id: str) -> bool:
     if not build_id or not run_id:
         return False
     lines = [line.rstrip("\r") for line in (text or "").splitlines()]
-    if not lines or lines[0] not in ("SSSV-BOOT-DIAG v1", "SSSV-DIAG v1"):
+    if not lines or lines[0] not in ("SSSV-BOOT-DIAG v1", "SSSV-DIAG v1",
+                                     "SSSV-SNAP v1"):
         return False
     build_lines = [line for line in lines if line.startswith("BUILD=")]
     run_lines = [line for line in lines if line.startswith("RUN=")]

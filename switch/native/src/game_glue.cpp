@@ -27,6 +27,9 @@
 #include "sssvnx_level.h"
 #include "sssvnx_rom.h"
 #include "startup_diag.h"
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include "native_snapshot.h"
+#endif
 
 extern "C" {
 /* main_1050.c */
@@ -131,6 +134,10 @@ extern "C" void sssv_native_text_fail(const char* reason) {
 extern "C" int sssv_native_game_run_frame(void) {
     static int s_pump_calls = 0;
     ++s_pump_calls;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME_BODY,
+                      SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
     if (s_pump_calls == 1) {
         sssv_diag_record(SSSV_DIAG_FIRST_GFX_PUMP_ENTER, 0, 0);
         const int pump_rc = sssv_native_gfx_pump(2000000ULL); /* 2 ms */
@@ -184,6 +191,10 @@ extern "C" int sssv_native_game_run_frame(void) {
         fflush(stdout);
         return 1;
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME_BODY,
+                      SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
     return 0;
 }
 

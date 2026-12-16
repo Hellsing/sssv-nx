@@ -19,6 +19,9 @@
 
 #include "gfx_bridge.h"
 #include "run_state.h"
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include "native_snapshot.h"
+#endif
 
 static Mutex g_mutex;
 static CondVar g_jobReady;
@@ -111,14 +114,26 @@ uint32_t sssv_native_gfx_failure_count(void) {
  */
 int sssv_native_gfx_job_wait_idle(void) {
     ensure_sync();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_JOB_WAIT_IDLE,
+                      SSSV_SNAP_PHASE_ENTER, NULL);
+#endif
     mutexLock(&g_mutex);
     if (g_stop) {
         mutexUnlock(&g_mutex);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_JOB_WAIT_IDLE,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
         return SSSV_NATIVE_GFX_ABORTED;
     }
     if (g_producerActive || g_translationOwned) {
         mutexUnlock(&g_mutex);
         sssv_native_gfx_mark_failure("gfx-second-producer");
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_JOB_WAIT_IDLE,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
         return -1;
     }
     while (g_hasJob && !g_stop) {
@@ -126,6 +141,10 @@ int sssv_native_gfx_job_wait_idle(void) {
     }
     if (g_stop) {
         mutexUnlock(&g_mutex);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_JOB_WAIT_IDLE,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
         return SSSV_NATIVE_GFX_ABORTED;
     }
     /* Reserve the producer while the caller translates into the shared arena.
@@ -133,6 +152,10 @@ int sssv_native_gfx_job_wait_idle(void) {
        be published. */
     g_translationOwned = 1;
     mutexUnlock(&g_mutex);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_JOB_WAIT_IDLE,
+                      SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
     return 0;
 }
 
@@ -182,9 +205,17 @@ int sssv_native_gfx_job_run(const SssvNativeGfxJob* job) {
     g_hasJob = 1;
     g_hasResult = 0;
     condvarWakeAll(&g_jobReady);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_JOB_WAIT_RESULT,
+                      SSSV_SNAP_PHASE_ENTER, NULL);
+#endif
     while (!g_hasResult && !g_stop) {
         condvarWait(&g_jobDone, &g_mutex);
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_JOB_WAIT_RESULT,
+                      SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
     const int result = g_stop ? SSSV_NATIVE_GFX_ABORTED : g_result;
     const uint32_t sequence = g_job.sequence;
     g_hasResult = 0;
@@ -205,9 +236,17 @@ int sssv_native_gfx_job_run(const SssvNativeGfxJob* job) {
  */
 int sssv_native_gfx_job_wait(SssvNativeGfxJob* out, uint64_t timeout_ns) {
     ensure_sync();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_JOB_WAIT_OWNER,
+                      SSSV_SNAP_PHASE_ENTER, NULL);
+#endif
     mutexLock(&g_mutex);
     if (g_stop) {
         mutexUnlock(&g_mutex);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_JOB_WAIT_OWNER,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
         return 0;
     }
     if (!g_hasJob && timeout_ns != 0) {
@@ -215,10 +254,18 @@ int sssv_native_gfx_job_wait(SssvNativeGfxJob* out, uint64_t timeout_ns) {
     }
     if (!g_hasJob || g_stop) {
         mutexUnlock(&g_mutex);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_JOB_WAIT_OWNER,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
         return 0;
     }
     *out = g_job;
     mutexUnlock(&g_mutex);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_JOB_WAIT_OWNER,
+                      SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
     return 1;
 }
 
@@ -226,12 +273,20 @@ int sssv_native_gfx_job_wait(SssvNativeGfxJob* out, uint64_t timeout_ns) {
    visible failure and the worker will not post the done message. */
 void sssv_native_gfx_job_finish(int status) {
     ensure_sync();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_JOB_FINISH,
+                      SSSV_SNAP_PHASE_ENTER, NULL);
+#endif
     mutexLock(&g_mutex);
     g_hasJob = 0;
     g_hasResult = 1;
     g_result = status;
     condvarWakeAll(&g_jobDone);
     mutexUnlock(&g_mutex);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_JOB_FINISH,
+                      SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
 }
 
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC

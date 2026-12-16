@@ -48,6 +48,7 @@ from pathlib import Path
 ISOLATION_PATCH_TARGETS = ("cmake/dependencies/switch.cmake",)
 TRACE_PATCH_TARGETS = (
     "src/fast/backends/gfx_deko3d.cpp",
+    "src/fast/backends/gfx_sdl2.cpp",
     "src/fast/interpreter.cpp",
 )
 PATCH_TARGETS = ISOLATION_PATCH_TARGETS + TRACE_PATCH_TARGETS
@@ -56,9 +57,11 @@ EXPECTED_PATCHED_SHA256 = {
     "cmake/dependencies/switch.cmake":
         "fe344bc169216758e78c05cd9ddcbe95748f45eaab3ec6a31a94c32abb8488d7",
     "src/fast/backends/gfx_deko3d.cpp":
-        "17342b840426b7db9c161b5a5a712529290c8a52f7f1a6663ee30a1541a2270c",
+        "a8a292a71e6b5cff9ae7b1b3642b791649458395726641fd08b32b72dfb332ec",
     "src/fast/interpreter.cpp":
-        "56b7e8917139ca6dece65b6b517e27101084aeac38ba1b041cc73413bb2369d5",
+        "6593fb52ed6d14b2b18102f17e63ee6ab11ce926a731e84a61ce7224e9e1e5fb",
+    "src/fast/backends/gfx_sdl2.cpp":
+        "e4dceaee90814edcb036460316d3cba9fb53dc4d1d43fc066b66dc2d7f3dd4ee",
 }
 
 ISOLATION_MARKERS = {
@@ -98,9 +101,13 @@ TRACE_MARKERS = {
         "guard_tex_write_wait_enter",
         "draw_enter",
         "program_create_return",
+        "SSSV_NATIVE_SNAP_STAGE",
+        "sssv_native_diag_lus_stage",
     ),
     "src/fast/interpreter.cpp": (
         "SSSV_NATIVE_INTERP_TRACE",
+        "SSSV_NATIVE_SNAP_STAGE",
+        "sssv_native_diag_lus_stage",
         "run_enter",
         "run_startframe_enter",
         "run_loop_enter",
@@ -117,6 +124,12 @@ TRACE_MARKERS = {
         "fillrect_enter",
         "moveword_numlight",
         "flush_enter",
+    ),
+    "src/fast/backends/gfx_sdl2.cpp": (
+        "SSSV_NATIVE_SNAP_STAGE",
+        "sssv_native_diag_lus_stage",
+        "SyncFramerateWithTime",
+        "HandleEvents",
     ),
 }
 

@@ -30,6 +30,9 @@
 #include "run_state.h"
 #include "sched_core.h"
 #include "sssvnx_gfx_token.h"
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+#include "native_snapshot.h"
+#endif
 
 #define SSSVNX_MAX_THREADS 16
 #define SSSVNX_MAX_CLIENTS 8
@@ -247,7 +250,20 @@ static void scheduler_retrace_thread(void* arg) {
         printf("SSSV_NATIVE_SCHED retrace=enter\n");
         fflush(stdout);
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    uint64_t sssv_diag_retrace_loop = 0;
+#endif
     while (!g_schedulerStop) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        {
+            SssvSnapValues retrace_values;
+            memset(&retrace_values, 0, sizeof(retrace_values));
+            retrace_values.loop_count = sssv_diag_retrace_loop++;
+            sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_RETRACE,
+                              SSSV_SNAP_STAGE_SCHED_RETRACE_LOOP,
+                              SSSV_SNAP_PHASE_POINT, &retrace_values);
+        }
+#endif
         ensure_mq_lock();
         OSMesgQueue* clients[SSSVNX_MAX_CLIENTS];
         int client_count = 0;
@@ -269,7 +285,17 @@ static void scheduler_retrace_thread(void* arg) {
             printf("SSSV_NATIVE_SCHED retrace=first clients=%d\n", client_count);
             fflush(stdout);
         }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_RETRACE,
+                          SSSV_SNAP_STAGE_SCHED_RETRACE_SLEEP,
+                          SSSV_SNAP_PHASE_ENTER, NULL);
+#endif
         svcSleepThread(16666666ULL);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_RETRACE,
+                          SSSV_SNAP_STAGE_SCHED_RETRACE_SLEEP,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
     }
 }
 
@@ -366,11 +392,34 @@ static void scheduler_worker_thread(void* arg) {
         printf("SSSV_NATIVE_SCHED worker=enter\n");
         fflush(stdout);
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    uint64_t sssv_diag_worker_loop = 0;
+#endif
     while (!g_schedulerStop) {
         OSMesg msg = NULL;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        {
+            SssvSnapValues worker_values;
+            memset(&worker_values, 0, sizeof(worker_values));
+            worker_values.loop_count = sssv_diag_worker_loop++;
+            sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_WORKER,
+                              SSSV_SNAP_STAGE_SCHED_WORKER_WAIT,
+                              SSSV_SNAP_PHASE_ENTER, &worker_values);
+        }
+#endif
         if (osRecvMesg(&g_schedulerCmdQ, &msg, OS_MESG_BLOCK) != 0 || msg == NULL) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_WORKER,
+                              SSSV_SNAP_STAGE_SCHED_WORKER_WAIT,
+                              SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
             continue;
         }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_WORKER,
+                          SSSV_SNAP_STAGE_SCHED_WORKER_WAIT,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
         /* The shutdown wake sentinel is not an OSScTask; never dereference it. */
         if (g_schedulerStop || msg == (OSMesg)&g_schedulerWake) {
             break;
@@ -385,6 +434,11 @@ static void scheduler_worker_thread(void* arg) {
         const int task_type = (int)task->list.t.type;
 
         int status = -1;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_WORKER,
+                          SSSV_SNAP_STAGE_SCHED_WORKER_SUBMIT,
+                          SSSV_SNAP_PHASE_ENTER, NULL);
+#endif
         if (sssv_native_gfx_submit_task != NULL) {
             status = sssv_native_gfx_submit_task(task);
         } else if (!g_schedulerFatal) {
@@ -395,6 +449,11 @@ static void scheduler_worker_thread(void* arg) {
             fflush(stdout);
             sssv_run_state_fail("gfx-hook-missing");
         }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_WORKER,
+                          SSSV_SNAP_STAGE_SCHED_WORKER_SUBMIT,
+                          SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
         if (status == SSSV_NATIVE_GFX_ABORTED) {
             /* Shutdown aborted the in-flight job; this is not a render error and
                must not overwrite the final verdict. */
@@ -415,10 +474,21 @@ static void scheduler_worker_thread(void* arg) {
                 }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
                 diag_overlay2_scheduler_done(0);
+                sssv_snap_note_sched_done(0);
 #endif
             } else {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_WORKER,
+                                  SSSV_SNAP_STAGE_SCHED_WORKER_POST,
+                                  SSSV_SNAP_PHASE_ENTER, NULL);
+#endif
                 const s32 sent = osSendMesg(completion_queue, completion_message,
                                             OS_MESG_NOBLOCK);
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+                sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_WORKER,
+                                  SSSV_SNAP_STAGE_SCHED_WORKER_POST,
+                                  SSSV_SNAP_PHASE_RETURN, NULL);
+#endif
                 if (sent != 0) {
                     /* A full completion queue would strand thread6 forever. Record
                        it and stop the run instead of silently losing the done. */
@@ -431,10 +501,12 @@ static void scheduler_worker_thread(void* arg) {
                     }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
                     diag_overlay2_scheduler_done(0);
+                    sssv_snap_note_sched_done(0);
 #endif
                 } else {
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
                     diag_overlay2_scheduler_done(1);
+                    sssv_snap_note_sched_done(1);
 #endif
                 }
             }
@@ -443,6 +515,9 @@ static void scheduler_worker_thread(void* arg) {
             printf("SSSV_NATIVE_FATAL gfx_task_failed status=%d type=%d\n", status, task_type);
             fflush(stdout);
             sssv_run_state_fail("gfx-task-failed");
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+            sssv_snap_note_sched_done(0);
+#endif
         }
     }
 }

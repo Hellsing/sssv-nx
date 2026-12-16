@@ -155,6 +155,15 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   switch/native/tests/gfx_draw_stages_test.cpp ^
   /Fe:$out\gfx_draw_stages_test.exe /Fo:$out\\"
 
+REM Session 31 diagnostic-only lock-free snapshot observer core with fake sink
+REM and real host threads (blocked main, stalled guest, failed sink, bounds).
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch\native\src ^
+  /c /Fo:out\native\tests\native_snapshot.obj switch\native\src\native_snapshot.cpp"
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch\native\src ^
+  /c /Fo:out\native\tests\native_snapshot_test.obj switch\native\tests\native_snapshot_test.cpp"
+cmd /c "`"$vcvars`" >nul && link /nologo /OUT:out\native\tests\native_snapshot_test.exe ^
+  out\native\tests\native_snapshot.obj out\native\tests\native_snapshot_test.obj /OPT:REF"
+
 REM Session 18/19 staged libultraship isolation+trace patch contract and real-object audit (Python).
 python -m unittest switch\native\tests\test_lus_stage.py switch\native\tests\test_uam_isolation.py
 
@@ -198,6 +207,7 @@ python -m unittest switch\native\tests\test_audit_artifact.py
 .\out\native\tests\control_core_test.exe
 .\out\native\tests\text_compat_test.exe
 .\out\native\tests\gfx_draw_stages_test.exe
+.\out\native\tests\native_snapshot_test.exe
 ```
 
 `out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
@@ -231,6 +241,7 @@ RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=80  failures=0     # text_compat_test (session 26 registry refresh)
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
 RESULT: PASS checks=45  failures=0     # lookat_pointer_path_test (session 30)
+RESULT: PASS checks=93  failures=0     # native_snapshot_test (session 31)
 RESULT: PASS checks=295 failures=0     # mtx_layout_host_test canary and ASan (session 27)
 RESULT: PASS mode=canary checks=71 failures=0  # pos_layout_host_test (session 26)
 RESULT: PASS mode=asan   checks=71 failures=0  # pos_layout_host_test (session 26)
@@ -244,14 +255,18 @@ Python: `test_lus_stage.py` + `test_uam_isolation.py` -> Ran 15 tests ... OK
 (session 19). `test_pos_staging.py` (6 tests, session 26) +
 `test_mtx_staging.py` (6 tests, session 27) -> 12 tests OK. Full
 `python -m unittest discover -s switch\native\tests -p "test_*.py"`:
-**129 tests OK** (session 29 adds 4 `test_kseg_pointer_staging.py` tests on
-top of session 28's 124). HIL offline:
-**91 tests OK**; `switch_hil.py self-check`: **31/31**. Nineteen existing
+**138 tests OK** (session 31 adds `test_snapshot_contract.py` and
+`test_crash_log_gate_contract.py` on top of session 30's counter totals,
+plus the session-31 overlay/LUS/snapshot contract additions). HIL offline:
+**92 tests OK**; `switch_hil.py self-check`: **31/31**. Nineteen existing
 native host suites total **1,664 checks, 0 failures** (session 26 was 1,559;
 session 27 replaced `gfx_translate_test`'s 68 with 173 checks). Session 30
 adds the focused 20th suite `lookat_pointer_path_test` **45/0** (and a
 `--legacy-producer` RED control `RESULT: FAIL checks=45 failures=15`);
-including it, 20 suites total **1,709 checks, 0 failures**.
+including it, 20 suites total **1,709 checks, 0 failures**. Session 31 adds
+the diagnostic observer suite `native_snapshot_test` **93/0**; the 21-suite
+total is **1,802 checks, 0 failures** (diagnostic-only core; not linked into
+production builds).
 
 Session 18 added the staged libultraship shader-trace checks; session 19
 splits the contract into the mandatory `lus-native-uam-isolation.patch`

@@ -229,6 +229,7 @@ RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=80  failures=0     # text_compat_test (session 26 registry refresh)
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
+RESULT: PASS checks=35  failures=0     # lookat_pointer_path_test (session 30)
 RESULT: PASS checks=295 failures=0     # mtx_layout_host_test canary and ASan (session 27)
 RESULT: PASS mode=canary checks=71 failures=0  # pos_layout_host_test (session 26)
 RESULT: PASS mode=asan   checks=71 failures=0  # pos_layout_host_test (session 26)
@@ -762,3 +763,30 @@ or drifted inputs, and pins the CMake mandatory entries. The staging CLI test
 also asserts the staged `hilites.c`, `teleporters.c`, `tortoise.c` and the
 quoted sibling `tortoise.h` copy (follow-up TDD `7be8de3` -> `70d01c9`). Full native Python
 discovery: **129 tests OK**; HIL offline **91 tests OK**.
+
+## Session 30 LookAt pointer producer-to-consumer regression
+
+```powershell
+python switch\native\tests\build_lookat_pointer_host_test.py
+```
+
+`build_lookat_pointer_host_test.py` stages a fresh pinned tree and compiles
+`switch/native/tests/lookat_pointer_producer.c` as C against the staged 2.0I
+GBI headers with the production `sssvnx_gbi_compat.h` force-included, then
+links the real `gfx_token.c` registry, `run_state.c` and production
+`gfx_translate.cpp` with `lookat_pointer_path_test.cpp`. Expected:
+`RESULT: PASS checks=35 failures=0` (plus two expected
+`SSSV_NATIVE_WARN token_low_pointer` lines from the synthetic low-address
+round-trip and the controlled legacy masked-pointer control). It proves:
+full-width native `&lookAts[i].l[0]`/`.l[1]` pointers survive the real
+`gSPLookAtX/Y` -> `SSSVNX_GFX_ADDR` -> `sssvnx_gfx_token_from_ptr` ->
+`ResolveToken` -> `F3DGfx` path; opcode/index/length (`0x03`, `0x84`/`0x82`,
+`0x10`) are preserved; the translated operand is the full 64-bit Light
+address; 16-byte `Light` source memory stays valid/unchanged for the 12-byte
+consumer copy; two independent contexts stay distinguishable; existing
+dynamic/KSEG tokens are not retokenized; legitimate low host pointers still
+round-trip; and the historical `(s32)&... & 0x1FFFFFFF` producer is detected
+as a truncated low address (never dereferenced). The 19 existing host suites
+were re-run at **1,664/0**; Python discovery **129 tests OK**; HIL offline
+**91 tests OK**; self-check **31/31**. Evidence:
+`out/native/evidence/session30/`.

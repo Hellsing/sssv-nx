@@ -19,7 +19,7 @@ void Check(bool condition, const char* what) {
 int main() {
     /* Shared ROM path configuration. */
     Check(std::strcmp(SSSVNX_ROM_DEFAULT_PATH,
-                      "sdmc:/switch/sssvnx-game/rom.z64") == 0,
+                      "sdmc:/switch/sssv-game/rom.z64") == 0,
           "default ROM path is the established upload destination");
     Check(std::strlen(SSSVNX_ROM_DEFAULT_PATH) < SSSVNX_ROM_PATH_MAX,
           "default ROM path fits the shared buffer bound");

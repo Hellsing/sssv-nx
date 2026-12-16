@@ -1,4 +1,4 @@
-﻿"""SSSVRecomp-NX hardware-in-the-loop client library.
+﻿"""sssv-nx hardware-in-the-loop client library.
 
 Talks to the Switch control sysmodule (sys-autopilot) over its LAN REST API.
 Standard library only. No secrets are stored in this file: the bearer token and
@@ -6,8 +6,11 @@ console address live outside the repo (%LOCALAPPDATA%/sssvnx-hil)
 or in the HIL_SWITCH_HOST / HIL_SWITCH_TOKEN environment variables.
 
 Safety model (enforced here, not by prompting):
-  * Writes are limited to explicit project directories under /switch/sssvnx-*.
-  * Reads are limited to project artifacts plus named diagnostic files.
+  * The playable game lives in /switch/sssv-game/: only the canonical NRO
+    /switch/sssv-game/sssv-nx.nro, the ROM, and isolated save folders may be
+    written there. Probe fixtures keep their own /switch/sssvnx-* folders.
+  * Reads are limited to project artifacts plus named diagnostic files; the
+    game folder is not listable and ROM/save data stay write-only.
   * The sysmodule's own config (which holds the bearer token) is never readable.
   * Path traversal, absolute escapes and backslashes are rejected.
   * Only one physical-device operation may run at a time (filesystem lock).
@@ -61,6 +64,16 @@ APPS_DIR = OUT_ROOT / "apps"
 
 # --------------------------------------------------------------------------- policy
 
+# Canonical game folder and files. Mirrors switch/native/src/sssvnx_paths.h.
+GAME_ROOT = "/switch/sssv-game/"
+GAME_NRO_PATH = "/switch/sssv-game/sssv-nx.nro"
+GAME_ROM_PATH = "/switch/sssv-game/rom.z64"
+GAME_SAVE_PATH = "/switch/sssv-game/saves/sssv.n64.us.1.0.bin"
+GAME_NATIVE_SAVE_PATH = "/switch/sssv-game/default.sav"
+GAME_DIAG_PATH = "/switch/sssv-game/native-diag.log"
+GAME_BOOT_LOG_PATH = "/switch/sssv-game/native-boot.log"
+GAME_SNAPSHOT_LOG_PATH = "/switch/sssv-game/native-snapshot.log"
+
 WRITE_PREFIXES = (
     "/switch/sssvnx-nvk-smoke/",
     "/switch/sssvnx-mem-probe/",
@@ -69,11 +82,11 @@ WRITE_PREFIXES = (
     "/switch/sssvnx-rt64-vk/",
     "/switch/sssvnx-perf/",
     "/switch/sssvnx-t05b/",
-    "/switch/sssvnx-game/",
+    GAME_ROOT,
 )
 
 READ_PREFIXES = tuple(
-    prefix for prefix in WRITE_PREFIXES if prefix != "/switch/sssvnx-game/"
+    prefix for prefix in WRITE_PREFIXES if prefix != GAME_ROOT
 ) + (
     "/atmosphere/crash_reports/",
     "/atmosphere/fatal_reports/",
@@ -92,20 +105,19 @@ READ_FILES = (
     "/config/sys-autopilot/log.txt",
     "/config/sphaira/log.txt",
     "/config/sphaira/config.ini",
-    # T06 game folder: the run log and the NRO identity are readable; the ROM
-    # copy and save data are deliberately not (they are write-only).
-    "/switch/sssvnx-game/boot.log",
-    "/switch/sssvnx-game/sssvnx-game.nro",
     # M04A N08: durable native startup diagnostic logs (exact files only; the
     # game folder remains non-listable, and ROM/save paths remain denied).
-    "/switch/sssvnx-game/native-diag.log",
-    "/switch/sssvnx-game/native-boot.log",
-    "/switch/sssvnx-game/native-snapshot.log",
+    GAME_DIAG_PATH,
+    GAME_BOOT_LOG_PATH,
+    GAME_SNAPSHOT_LOG_PATH,
+    # The NRO identity may be read for diagnostics (the ROM and saves may not).
+    GAME_NRO_PATH,
 )
 
 # Never readable even under an approved prefix: ROM images and save data.
 DENY_READ_SUFFIXES = (".z64",)
-DENY_READ_PREFIXES = ("/switch/sssvnx-game/saves/",)
+DENY_READ_PREFIXES = (GAME_ROOT + "saves/",)
+DENY_READ_FILES = (GAME_NATIVE_SAVE_PATH,)
 
 # Never readable: the sysmodule config contains the bearer token.
 DENY_FILES = ("/config/sys-autopilot/config.ini", "/config/sys-autopilot/tokens.txt")
@@ -234,28 +246,34 @@ def check_remote_write(path: str) -> str:
     # case-insensitively (the console SD card is FAT/exFAT) and ignore trailing
     # dots/spaces per component, which FAT resolves to the same path.
     canonical = _fat_alias_path(norm)
-    protected_save = "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin"
-    protected_diags = (
-        "/switch/sssvnx-game/native-diag.log",
-        "/switch/sssvnx-game/native-boot.log",
-        "/switch/sssvnx-game/native-snapshot.log",
-    )
+    protected_save = GAME_SAVE_PATH
+    protected_diags = (GAME_DIAG_PATH, GAME_BOOT_LOG_PATH, GAME_SNAPSHOT_LOG_PATH)
+    if canonical == GAME_NATIVE_SAVE_PATH or canonical.startswith(GAME_NATIVE_SAVE_PATH + "."):
+        raise HilError("the native save path is read-only through HIL")
     if canonical == protected_save or canonical.startswith(protected_save + "."):
         raise HilError(
             "the production save path is read-only through HIL; use an isolated m04-* or save-diag-* folder"
         )
-    saves_prefix = "/switch/sssvnx-game/saves/"
-    if canonical.startswith(saves_prefix):
-        rest = canonical[len(saves_prefix):]
-        first = rest.split("/", 1)[0]
-        if not (first.startswith("m04-") or first.startswith("save-diag-")):
-            raise HilError(
-                "only isolated m04-* or save-diag-* save folders may be written through HIL"
-            )
     # Native startup diagnostic logs are console-written evidence; HIL only
     # reads them (and cannot pre-seed or tamper with them).
     if canonical in protected_diags:
         raise HilError("the native startup diagnostic log is read-only through HIL")
+    if canonical == GAME_ROOT.rstrip("/"):
+        raise HilError("write target must be a file path")
+    if canonical.startswith(GAME_ROOT):
+        saves_prefix = GAME_ROOT + "saves/"
+        if canonical.startswith(saves_prefix):
+            rest = canonical[len(saves_prefix):]
+            first = rest.split("/", 1)[0]
+            if not (first.startswith("m04-") or first.startswith("save-diag-")):
+                raise HilError(
+                    "only isolated m04-* or save-diag-* save folders may be written through HIL"
+                )
+        elif canonical not in (GAME_NRO_PATH, GAME_ROM_PATH):
+            raise HilError(
+                "under /switch/sssv-game/ only the canonical NRO "
+                "/switch/sssv-game/sssv-nx.nro, the ROM, and isolated saves may be written"
+            )
     return norm
 
 
@@ -264,7 +282,7 @@ def check_remote_read(path: str) -> str:
     canonical = _fat_alias_path(norm)
     if canonical.endswith(DENY_READ_SUFFIXES) or any(
         canonical.startswith(prefix.casefold()) for prefix in DENY_READ_PREFIXES
-    ):
+    ) or canonical in DENY_READ_FILES:
         raise HilError(f"path is write-only (ROM or save data): {norm}")
     if norm in READ_FILES:
         return norm

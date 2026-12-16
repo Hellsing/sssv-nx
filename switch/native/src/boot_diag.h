@@ -1,7 +1,7 @@
 /*
  * Early boot-stage diagnostic trace (M04A N08).
  *
- * Portable, allocation-free C17 core for /switch/sssvnx-game/native-boot.log.
+ * Portable, allocation-free C17 core for /switch/sssv-game/native-boot.log.
  * Events before a safe filesystem sink exists are retained in a small bounded
  * in-memory queue and flushed retrospectively with buffered=1 when a sink is
  * attached. If no sink is ever attached, those buffered events are not
@@ -17,11 +17,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sssvnx_paths.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define SSSV_BOOT_DIAG_PATH "/switch/sssvnx-game/native-boot.log"
+#define SSSV_BOOT_DIAG_PATH SSSVNX_BOOT_LOG_PATH
 #define SSSV_BOOT_DIAG_MAX_BYTES 65536u
 #define SSSV_BOOT_DIAG_MAX_RECORDS 256u
 #define SSSV_BOOT_DIAG_MAX_PENDING 32u

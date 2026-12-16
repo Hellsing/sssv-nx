@@ -106,7 +106,7 @@ bool Contains(const std::string& haystack, const char* needle) {
 int main() {
     // 1. Successful durable creation + header identity.
     ResetSink();
-    SssvDiagInfo info = { "/switch/sssvnx-game/native-diag.log",
+    SssvDiagInfo info = { "/switch/sssv-game/native-diag.log",
                           "m04a-diag-20261214", "run-20261214-a" };
     Check(sssv_diag_init(&kSink, &info) == SSSV_DIAG_OK, "init succeeds with valid sink");
     Check(g_sink_instance.open_calls == 1, "open called exactly once");
@@ -119,7 +119,7 @@ int main() {
           "build ID associated with log");
     Check(Contains(g_sink_instance.content, "RUN=run-20261214-a\n"),
           "run ID associated with log");
-    Check(Contains(g_sink_instance.content, "PATH=/switch/sssvnx-game/native-diag.log\n"),
+    Check(Contains(g_sink_instance.content, "PATH=/switch/sssv-game/native-diag.log\n"),
           "path recorded in header");
 
     // 2. Checkpoint names match the exact ordered enum table.
@@ -171,10 +171,10 @@ int main() {
     Check(Contains(g_sink_instance.content, "#3 FIRST_GAME_FRAME_RETURN value=-9223372036854775808 extra=42 tick=4\n"),
           "INT64_MIN and extra preserved");
     // 4. Notes and run-id parsing/sanitization.
-    sssv_diag_note("ARGV0", "/switch/sssvnx-game/sssvnx-native.nro");
+    sssv_diag_note("ARGV0", "/switch/sssv-game/sssv-nx.nro");
     sssv_diag_note("HOSTILE", "bad\nvalue with spaces");
     sssv_diag_note_int("APPLET_TYPE", 0);
-    Check(Contains(g_sink_instance.content, "#4 NOTE ARGV0=/switch/sssvnx-game/sssvnx-native.nro tick=5\n"),
+    Check(Contains(g_sink_instance.content, "#4 NOTE ARGV0=/switch/sssv-game/sssv-nx.nro tick=5\n"),
           "string note format");
     Check(Contains(g_sink_instance.content, "bad_value_with_spaces"),
           "note value sanitizes newlines/spaces");

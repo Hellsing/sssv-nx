@@ -43,7 +43,7 @@ set(SSSVNX_GAME_STAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../out/native/staged/sss
 option(SSSVNX_NATIVE_DIAGNOSTIC
     "Build the separately identified N08 startup-diagnostic artifact" OFF)
 option(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC
-    "Diagnostic-only strong __appInit() early boot-stage observer (/switch/sssvnx-game/native-boot.log)" OFF)
+    "Diagnostic-only strong __appInit() early boot-stage observer (/switch/sssv-game/native-boot.log)" OFF)
 if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC AND NOT SSSVNX_NATIVE_DIAGNOSTIC)
     message(FATAL_ERROR
         "SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON requires SSSVNX_NATIVE_DIAGNOSTIC=ON")
@@ -1109,45 +1109,48 @@ if(NOT NX_NACPTOOL_EXE OR NOT NX_ELF2NRO_EXE)
 endif()
 
 set(SSSVNX_NATIVE_NACP "${CMAKE_BINARY_DIR}/sssvnx-native.nacp")
+set(SSSVNX_NATIVE_ICON "${CMAKE_CURRENT_LIST_DIR}/../../assets/logo/sssv-nx-icon.jpg")
+if(NOT EXISTS "${SSSVNX_NATIVE_ICON}")
+    message(FATAL_ERROR
+        "native icon missing: ${SSSVNX_NATIVE_ICON}. "
+        "Generate it with tools/brand/make_logo.py.")
+endif()
+# Visible identity shown by Horizon (home menu): project name sssv-nx, author
+# Hellsing. The build variant stays in the display version. nacptool's
+# argument order is <name> <author> <version> <outfile>; the old invocation
+# passed the short description in the author position.
+set(SSSVNX_NATIVE_NACP_TITLE "sssv-nx")
+set(SSSVNX_NATIVE_NACP_AUTHOR "Hellsing")
 if(SSSVNX_NATIVE_LINK_GAME)
     if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native bootdiag)")
-        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX bootdiag")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
     elseif(SSSVNX_NATIVE_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native diag)")
-        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX diag")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
     else()
-        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (native game)")
-        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX game")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
     endif()
 else()
     if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform bootdiag)")
-        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX pbootdiag")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
     elseif(SSSVNX_NATIVE_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform diag)")
-        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX pdiag")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
     else()
-        set(SSSVNX_NATIVE_NACP_TITLE "SSSV-NX (platform checkpoint)")
-        set(SSSVNX_NATIVE_NACP_SHORT "SSSV-NX platform")
         set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
     endif()
 endif()
+# One canonical output NRO. Every test and production deployment overwrites
+# /switch/sssv-game/sssv-nx.nro on the console (see tools/hil policy).
 add_custom_command(TARGET sssvnx-native POST_BUILD
     COMMAND "${NX_NACPTOOL_EXE}" --create
             "${SSSVNX_NATIVE_NACP_TITLE}"
-            "${SSSVNX_NATIVE_NACP_SHORT}"
+            "${SSSVNX_NATIVE_NACP_AUTHOR}"
             "${SSSVNX_NATIVE_NACP_VERSION}"
             "${SSSVNX_NATIVE_NACP}"
     COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:sssvnx-native>"
-            "${CMAKE_BINARY_DIR}/sssvnx-native.nro"
+            "${CMAKE_BINARY_DIR}/sssv-nx.nro"
             "--nacp=${SSSVNX_NATIVE_NACP}"
-    BYPRODUCTS "${CMAKE_BINARY_DIR}/sssvnx-native.nro" "${SSSVNX_NATIVE_NACP}"
-    COMMENT "Creating SSSV-NX native NRO"
+            "--icon=${SSSVNX_NATIVE_ICON}"
+    BYPRODUCTS "${CMAKE_BINARY_DIR}/sssv-nx.nro" "${SSSVNX_NATIVE_NACP}"
+    COMMENT "Creating sssv-nx native NRO"
     VERBATIM
 )

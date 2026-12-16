@@ -186,10 +186,12 @@ endif()
 
 set(SSSVNX_NACP "${CMAKE_BINARY_DIR}/sssvnx-stub.nacp")
 add_custom_command(TARGET sssvnx-stub POST_BUILD
-    COMMAND "${NX_NACPTOOL_EXE}" --create "SSSVRecomp-NX M03" "SSSVRecomp-NX" "0.3.0-m03" "${SSSVNX_NACP}"
-    COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:sssvnx-stub>" "${CMAKE_BINARY_DIR}/sssvnx-stub.nro" "--nacp=${SSSVNX_NACP}"
+    COMMAND "${NX_NACPTOOL_EXE}" --create "sssv-nx" "Hellsing" "0.3.0-m03" "${SSSVNX_NACP}"
+    COMMAND "${NX_ELF2NRO_EXE}" "$<TARGET_FILE:sssvnx-stub>" "${CMAKE_BINARY_DIR}/sssvnx-stub.nro"
+            "--nacp=${SSSVNX_NACP}"
+            "--icon=${CMAKE_CURRENT_SOURCE_DIR}/../assets/logo/sssv-nx-icon.jpg"
     BYPRODUCTS "${CMAKE_BINARY_DIR}/sssvnx-stub.nro" "${SSSVNX_NACP}"
-    COMMENT "Creating SSSVRecomp-NX NRO"
+    COMMENT "Creating sssv-nx control stub NRO"
     VERBATIM
 )
 

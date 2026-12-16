@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize the SSSVRecomp-NX performance windows from an nxlink stdout log.
+"""Summarize the sssv-nx performance windows from an nxlink stdout log.
 
 The application prints one `[perf]` line and one `[r64]`/`[r64fb]` pair per
 approximately one-second window. This tool joins them, attaches the most recent

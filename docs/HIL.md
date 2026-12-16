@@ -93,7 +93,7 @@ the file's encoding (no BOM) and CRLF endings:
 
 ```ini
 ; Standalone GDB stub: select TCP transport (port 22225) instead of HTC.
-; Added by the SSSVRecomp-NX HIL setup. Requires enable_htc to remain disabled.
+; Added by the sssv-nx HIL setup. Requires enable_htc to remain disabled.
 enable_standalone_gdbstub = u8!0x1
 ```
 
@@ -132,7 +132,7 @@ voltage or bootloader setting was changed.
 
 ## 4. SD-card paths
 
-Added:
+Fixture paths added by the one-time provisioning:
 
 ```text
 atmosphere/contents/4200000000004150/exefs.nsp
@@ -150,16 +150,39 @@ Modified: `atmosphere/config/system_settings.ini` (one key; original backed up).
 Nothing else on the card was written. The frozen artifacts were copied, never
 rebuilt; their hashes match the recorded values byte-for-byte.
 
+**Canonical gameplay layout (active):**
+
+```text
+switch/sssv-game/sssv-nx.nro               one game NRO, overwritten per deployment
+switch/sssv-game/rom.z64                   verified US 1.0 ROM (XXH3-64 912a068aadb0d0c5)
+switch/sssv-game/native-diag.log           durable startup/run diagnostics
+switch/sssv-game/native-boot.log           early boot diagnostics (diagnostic builds)
+switch/sssv-game/native-snapshot.log       snapshot observer (diagnostic builds)
+switch/sssv-game/default.sav               native runtime save (cwd-relative)
+switch/sssv-game/saves/                    legacy/isolation saves (owner data; never auto-migrated)
+```
+
+The former `switch/sssvnx-game/` game folder is retired for active code, tools and
+HIL policy; its historical logs and owner data are left untouched until the
+owner performs the migration runbook in §5.2.
+
 ## 5. Safety model
 
-- Writes are restricted in code to `/switch/sssvnx-{hil,nvk-smoke,mem-probe,smoke}/`
-  and the other approved `sssvnx-*` prefixes, with exact write denial for
-  `/switch/sssvnx-game/native-diag.log` and `/switch/sssvnx-game/native-boot.log`
-  and for the production save.
+- Writes are restricted in code to `/switch/sssv-game/` (only the canonical
+  NRO `/switch/sssv-game/sssv-nx.nro`, the ROM, and isolated
+  `saves/m04-*` / `saves/save-diag-*` folders) plus the approved
+  `/switch/sssvnx-{hil,nvk-smoke,mem-probe,smoke,...}/` fixture prefixes. The
+  former `/switch/sssvnx-game/` root is denied. Exact write denial applies to
+  `/switch/sssv-game/native-diag.log`, `/switch/sssv-game/native-boot.log`,
+  `/switch/sssv-game/native-snapshot.log`, `/switch/sssv-game/default.sav` and
+  `/switch/sssv-game/saves/sssv.n64.us.1.0.bin`. Any other `.nro` name under
+  `/switch/sssv-game/` is rejected (single-NRO rule).
 - Reads are restricted to those paths plus named diagnostics; the sysmodule's
   own config (which contains the bearer token) is explicitly denied, including
-  directory listings of its folder. `/switch/sssvnx-game/` is not listable; the
-  two native diagnostic logs are exact read-only entries.
+  directory listings of its folder. `/switch/sssv-game/` is not listable; the
+  three native diagnostic logs and the canonical NRO identity are exact
+  read-only entries; ROM (`*.z64`) and saves (including `default.sav`) remain
+  write-only.
 - Path traversal, backslashes and absolute escapes are rejected; test ids and
   navigation-spec names must match `[A-Za-z0-9._-]`, and local artifact paths
   must resolve inside the repository and end in `.nro`.
@@ -206,7 +229,9 @@ Still binding:
 - no access to unrelated owner save data; isolated disposable saves only; the
   production save path stays rejected by the runner;
 - no broadening of the HIL filesystem allowlist (`/switch/sssvnx-perf/` is the
-  approved performance destination);
+  approved performance destination); the 2026-12-16 owner-accepted
+  `/switch/sssv-game/` canonical-folder contract (D1–D6 defaults) is the
+  documented exception;
 - a new, explicit owner stop instruction is obeyed immediately. **Owner
   directive 2026-12-14 (D-79):** the console must not be restarted without a
   fresh, explicit owner instruction for that restart; ambiguous
@@ -221,6 +246,57 @@ Still binding:
 A physical action that the harness cannot perform (dock insertion, panel
 observation) is requested from the owner at the point it is needed, without
 blocking host-side work.
+
+### 5.2 Canonical `/switch/sssv-game/` migration and single-NRO rule (2026-12-16)
+
+The native/playable game folder is `/switch/sssv-game/`. Every test and production
+deployment overwrites the same NRO, `/switch/sssv-game/sssv-nx.nro`:
+
+```powershell
+C:\devkitPro\tools\bin\nxlink.exe -a <console-address> -s `
+  -p /switch/sssv-game/sssv-nx.nro out/native/build-sssv-nx/sssv-nx.nro `
+  --args "--seconds=120 --stall-seconds=30 --run-id=<run-id>"
+```
+
+`tools/hil/production_run.py` accepts only this remote and log path; the nxlink
+runner and HIL policy reject alternate `.nro` names under `/switch/sssv-game/`,
+reject the former `/switch/sssvnx-game/` root, and verify the on-card SHA-256
+after every transfer. Probe fixtures (NVK, smoke, recovery) remain in their own
+`/switch/sssvnx-*` folders and are not game builds.
+
+**Owner-assisted one-time migration (never restart under D-79):**
+
+1. **Preserve owner data.** Do not delete, move or auto-migrate
+   `/switch/sssvnx-game/saves/` or the old `/switch/sssvnx-game/default.sav`.
+   Owner saves are never transferred automatically by HIL or the build. The
+   native runtime now uses cwd-relative `./default.sav`, which for the canonical
+   launch is `/switch/sssv-game/default.sav`; HIL treats it as read-only.
+2. **Deploy the canonical NRO first.** Sphaira creates the parent folder
+   recursively during the canonical nxlink upload (or the owner creates
+   `/switch/sssv-game/` on the card). Record the local and on-card SHA-256.
+3. **Upload the verified US 1.0 ROM** to `/switch/sssv-game/rom.z64`:
+
+   ```powershell
+   python tools/hil/upload_game_data.py "rom/SpaceStation Silicon Valley (USA).z64"
+   ```
+
+   The tool verifies XXH3-64 `912a068aadb0d0c5` locally and the console-side
+   SHA-256 after the upload.
+4. **Owner-assisted cleanup of stale game NRO copies.** Using a host card reader
+   or the owner's approved file workflow, remove old game NRO copies from
+   `/switch/sssvnx-game/*.nro` and any per-run game copies such as
+   `/switch/sssvnx-hil/sssvnx-native-*.nro`. HIL intentionally exposes no
+   delete/list bypass for this; never use the sysmodule directly. Keep probe
+   fixture NROs only if probe tests still need them.
+5. **Verify the end state:** the only game NRO is
+   `/switch/sssv-game/sssv-nx.nro`; the ROM is `/switch/sssv-game/rom.z64`;
+   logs are `/switch/sssv-game/native-{diag,boot,snapshot}.log`; old saves are
+   intact; each new deployment re-overwrites the canonical NRO and verifies its
+   SHA-256.
+
+The native runtime change is D4 (accepted default): `/switch/sssv-game/default.sav`
+is the native save path; legacy saves stay untouched. No hardware migration run is
+claimed here — executing it requires the owner's console session.
 
 ## 6. Capability status (offline)
 
@@ -882,26 +958,27 @@ and verified non-restarting close/restore still work.
 
 ### 11.4 HIL tooling regression
 
-`python tools/hil/switch_hil.py self-check` is **31/31 PASS** (16 original +
-15 nxlink/guard/lock checks: default nxlink selection, strict `--seconds`
-policy, destination policy, artifact identity, stale marker, fallback
-classification, process ownership, timeout, input cleanup, device-lock
-ownership, UDP discovery/one-shot, screenshot guard, vision oracle, input-plan
-validation). Console-free recovery scenarios live in
-`tools/hil/test_recovery.py` (71 tests, all PASS on 2026-12-14 including the
-D-79 no-restart policy matrix); they mock the client and need no network.
+`python tools/hil/switch_hil.py self-check` is **37/37 PASS** after the
+canonical `/switch/sssv-game/` policy update (nxlink destination/self-hash/stale
+marker/fallback/timeout/input cleanup/device lock/UDP discovery/screenshot
+guard/vision oracle/input-plan checks plus canonical NRO, old-root denial,
+game-folder read/write/list denial). Console-free recovery and deployment
+policy tests live in `tools/hil/test_recovery.py`, `test_observe_production.py`,
+`test_observe_trademark.py` and `test_deployment_policy.py`
+(`python -m unittest discover -s tools/hil -p "test_*.py"` -> 148 tests OK on
+2026-12-16); they mock the client and need no network.
 Hardware verification for the pre-D-79 unified flow is recorded in §11.2; the
-fail-closed D-79 implementation is host-tested only in session 12 (no console
-interaction). Restart the MCP process after changing
-`mcp_switch_server.py` so the new tool list/schema is loaded. Both N08
-diagnostic files (`/switch/sssvnx-game/native-diag.log` and
-`/switch/sssvnx-game/native-boot.log`) are exact `READ_FILES` entries and are
-write-denied through HIL, including FAT/exFAT case/trailing-dot/space aliases;
-`/switch/sssvnx-game/` remains non-listable and its ROM/save paths remain
-denied. After a run (including timeout), `nxlink-run` captures raw byte-exact
-copies of both approved diagnostic files in the run directory under the same
-device lock before recovery; missing files are recorded without overwriting
-prior evidence.
+fail-closed D-79 implementation and the canonical-path migration are host-tested
+only (no console interaction for the migration). Restart the MCP process after
+changing `mcp_switch_server.py` so the new tool list/schema is loaded. The
+three native diagnostic files (`/switch/sssv-game/native-{diag,boot,snapshot}.log`)
+are exact `READ_FILES` entries and are write-denied through HIL, including
+FAT/exFAT case/trailing-dot/space aliases; `/switch/sssv-game/` remains
+non-listable and its ROM/save paths remain denied, as is the former
+`/switch/sssvnx-game/` root. After a run (including timeout), `nxlink-run`
+captures raw byte-exact copies of the approved diagnostic files in the run
+directory under the same device lock before recovery; missing files are
+recorded without overwriting prior evidence.
 
 ### 11.5 M04 native-input preflight (2026-12-12)
 

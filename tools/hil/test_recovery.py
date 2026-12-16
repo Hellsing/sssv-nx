@@ -19,68 +19,82 @@ import switch_hil as cli
 
 class NativeDiagReadPolicyTest(unittest.TestCase):
     def test_native_diag_log_readable_and_rom_save_remain_denied(self):
-        path = "/switch/sssvnx-game/native-diag.log"
+        path = "/switch/sssv-game/native-diag.log"
         self.assertEqual(hil.check_remote_read(path), path)
         with self.assertRaises(hil.HilError):
             hil.check_remote_write(path)
         for denied in (
-            "/switch/sssvnx-game/rom.z64",
-            "/switch/sssvnx-game/ROM.Z64",
-            "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin",
-            "/switch/sssvnx-game/SAVES/SSSV.N64.US.1.0.BIN",
-            "/switch/sssvnx-game",
+            "/switch/sssv-game/rom.z64",
+            "/switch/sssv-game/ROM.Z64",
+            "/switch/sssv-game/saves/sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/SAVES/SSSV.N64.US.1.0.BIN",
+            "/switch/sssv-game",
         ):
             with self.assertRaises(hil.HilError):
                 hil.check_remote_read(denied)
-        for denied_dir in ("/switch/sssvnx-game", "/switch/sssvnx-game/"):
+        for denied_dir in ("/switch/sssv-game", "/switch/sssv-game/"):
             with self.assertRaises(hil.HilError):
                 hil.check_remote_dir(denied_dir)
         for variant in (
-            "/switch/sssvnx-game/NATIVE-DIAG.LOG",
-            "/switch/sssvnx-game/Native-Diag.log",
-            "/switch/sssvnx-game/native-diag.log.",
-            "/switch/sssvnx-game/native-diag.log ",
-            "/switch/sssvnx-game/saves/SSSV.N64.US.1.0.BIN",
+            "/switch/sssv-game/NATIVE-DIAG.LOG",
+            "/switch/sssv-game/Native-Diag.log",
+            "/switch/sssv-game/native-diag.log.",
+            "/switch/sssv-game/native-diag.log ",
+            "/switch/sssv-game/saves/SSSV.N64.US.1.0.BIN",
         ):
             with self.assertRaises(hil.HilError):
                 hil.check_remote_write(variant)
+        # The former game root is no longer allowed for reads or writes.
+        for legacy in (
+            "/switch/sssvnx-game/native-diag.log",
+            "/switch/sssvnx-game/rom.z64",
+            "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin",
+        ):
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_read(legacy)
+            with self.assertRaises(hil.HilError):
+                hil.check_remote_write(legacy)
+        with self.assertRaises(hil.HilError):
+            hil.check_remote_write("/switch/sssvnx-game/sssv-nx.nro")
 
 
 class BootDiagReadPolicyTest(unittest.TestCase):
     def test_exact_boot_log_readable_and_neighbor_files_denied(self):
         approved = (
-            "/switch/sssvnx-game/native-diag.log",
-            "/switch/sssvnx-game/native-boot.log",
-            "/switch/sssvnx-game/native-snapshot.log",
+            "/switch/sssv-game/native-diag.log",
+            "/switch/sssv-game/native-boot.log",
+            "/switch/sssv-game/native-snapshot.log",
         )
         for path in approved:
             self.assertEqual(hil.check_remote_read(path), path)
         denied_reads = (
-            "/switch/sssvnx-game/native-boot.log.bak",
-            "/switch/sssvnx-game/native-boot.log.old",
-            "/switch/sssvnx-game/native-diag.log.bak",
-            "/switch/sssvnx-game/native-snapshot.log.bak",
-            "/switch/sssvnx-game/native-boot",
-            "/switch/sssvnx-game/rom.z64",
-            "/switch/sssvnx-game/ROM.Z64",
-            "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin",
-            "/switch/sssvnx-game/SAVES/SSSV.N64.US.1.0.BIN",
+            "/switch/sssv-game/native-boot.log.bak",
+            "/switch/sssv-game/native-boot.log.old",
+            "/switch/sssv-game/native-diag.log.bak",
+            "/switch/sssv-game/native-snapshot.log.bak",
+            "/switch/sssv-game/native-boot",
+            "/switch/sssv-game/rom.z64",
+            "/switch/sssv-game/ROM.Z64",
+            "/switch/sssv-game/saves/sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/SAVES/SSSV.N64.US.1.0.BIN",
         )
         for path in denied_reads:
             with self.assertRaises(hil.HilError):
                 hil.check_remote_read(path)
-        for directory in ("/switch/sssvnx-game/", "/switch/sssvnx-game"):
+        for directory in ("/switch/sssv-game/", "/switch/sssv-game"):
             with self.assertRaises(hil.HilError):
                 hil.check_remote_dir(directory)
         for path in (
-            "/switch/sssvnx-game/../sssvnx-game/native-boot.log",
-            "/switch/sssvnx-game/native-boot.log/../native-diag.log",
-            "/switch/sssvnx-game\\native-boot.log",
-            "/switch/sssvnx-game/native-boot.log\x00.txt",
+            "/switch/sssv-game/../sssv-game/native-boot.log",
+            "/switch/sssv-game/native-boot.log/../native-diag.log",
+            "/switch/sssv-game\\native-boot.log",
+            "/switch/sssv-game/native-boot.log\x00.txt",
             "/switch/sssvnx-hil/rom.z64.",
             "/switch/sssvnx-hil/rom.z64 ",
             "/switch/sssvnx-perf/game.Z64 ",
-            "/switch/sssvnx-game/saves./sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/saves./sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/default.sav",
+            "/switch/sssv-game/DEFAULT.SAV",
         ):
             with self.assertRaises(hil.HilError):
                 hil.check_remote_read(path)
@@ -89,30 +103,46 @@ class BootDiagReadPolicyTest(unittest.TestCase):
         variants = []
         for name in ("native-diag.log", "native-boot.log", "native-snapshot.log"):
             variants.extend((
-                f"/switch/sssvnx-game/{name}",
-                f"/switch/sssvnx-game/{name.upper()}",
-                f"/switch/sssvnx-game/Native-{name.split('-', 1)[1]}",
-                f"/switch/sssvnx-game/{name}.",
-                f"/switch/sssvnx-game/{name} ",
-                f"/switch/sssvnx-game/{name}.. ",
+                f"/switch/sssv-game/{name}",
+                f"/switch/sssv-game/{name.upper()}",
+                f"/switch/sssv-game/Native-{name.split('-', 1)[1]}",
+                f"/switch/sssv-game/{name}.",
+                f"/switch/sssv-game/{name} ",
+                f"/switch/sssv-game/{name}.. ",
             ))
         for variant in variants:
             with self.assertRaises(hil.HilError):
                 hil.check_remote_write(variant)
         for path in (
-            "/switch/sssvnx-game/../sssvnx-game/native-boot.log",
-            "/switch/sssvnx-game\\native-boot.log",
-            "/switch/sssvnx-game/saves./sssv.n64.us.1.0.bin",
-            "/switch/sssvnx-game/saves /sssv.n64.us.1.0.bin",
-            "/switch/sssvnx-game/SAVES./SSSV.N64.US.1.0.BIN",
-            "/switch/sssvnx-game/saves/unrelated/sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/../sssv-game/native-boot.log",
+            "/switch/sssv-game\\native-boot.log",
+            "/switch/sssv-game/saves./sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/saves /sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/SAVES./SSSV.N64.US.1.0.BIN",
+            "/switch/sssv-game/saves/unrelated/sssv.n64.us.1.0.bin",
+            "/switch/sssv-game/default.sav",
+            "/switch/sssv-game/DEFAULT.SAV.",
+            "/switch/sssv-game/sssv-nx-other.nro",
+            "/switch/sssv-game/sssvnx-native.nro",
+            "/switch/sssv-game/README.TXT",
         ):
             with self.assertRaises(hil.HilError):
                 hil.check_remote_write(path)
         self.assertEqual(
             hil.check_remote_write(
-                "/switch/sssvnx-game/saves/m04-isolated/sssv.n64.us.1.0.bin"),
-            "/switch/sssvnx-game/saves/m04-isolated/sssv.n64.us.1.0.bin")
+                "/switch/sssv-game/saves/m04-isolated/sssv.n64.us.1.0.bin"),
+            "/switch/sssv-game/saves/m04-isolated/sssv.n64.us.1.0.bin")
+        self.assertEqual(
+            hil.check_remote_write("/switch/sssv-game/sssv-nx.nro"),
+            "/switch/sssv-game/sssv-nx.nro")
+        self.assertEqual(
+            hil.check_remote_write("/switch/sssv-game/rom.z64"),
+            "/switch/sssv-game/rom.z64")
+        # The game NRO alias still names the same canonical file on FAT, while
+        # any other game-folder NRO name is rejected above.
+        self.assertEqual(
+            hil.check_remote_write("/switch/sssv-game/SSSV-NX.NRO"),
+            "/switch/sssv-game/SSSV-NX.NRO")
 
 
 class NxlinkDurationPolicyTest(unittest.TestCase):
@@ -141,14 +171,14 @@ class DiagnosticEvidenceCaptureTest(unittest.TestCase):
         client = Mock()
         client.read_file.return_value = payload
         res = nxr.capture_diagnostic_file(
-            client, run, "/switch/sssvnx-game/native-boot.log", max_bytes=65536)
+            client, run, "/switch/sssv-game/native-boot.log", max_bytes=65536)
         self.assertTrue(res["retrieved"])
         self.assertEqual(res["bytes"], len(payload))
         self.assertEqual(hil.sha256_file(run / "native-boot.log"),
                          res["sha256"])
         self.assertEqual((run / "native-boot.log").read_bytes(), payload)
         client.read_file.assert_called_once_with(
-            "/switch/sssvnx-game/native-boot.log", max_bytes=65536)
+            "/switch/sssv-game/native-boot.log", max_bytes=65536)
 
     def test_missing_evidence_after_timeout_does_not_overwrite_previous_file(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -160,7 +190,7 @@ class DiagnosticEvidenceCaptureTest(unittest.TestCase):
         client.read_file.side_effect = hil.HilError(
             "HTTP 404 from /files: {\"error\":\"no such file or directory\"}")
         res = nxr.capture_diagnostic_file(
-            client, run, "/switch/sssvnx-game/native-boot.log")
+            client, run, "/switch/sssv-game/native-boot.log")
         self.assertFalse(res["retrieved"])
         self.assertIn("HTTP 404", res["error"])
         self.assertEqual(existing.read_bytes(), b"previous evidence")
@@ -173,7 +203,7 @@ class DiagnosticEvidenceCaptureTest(unittest.TestCase):
                 client, root / "run", "/config/sys-autopilot/config.ini")
         with self.assertRaises(nxr.NxlinkError):
             nxr.capture_diagnostic_file(
-                client, root / "run", "/switch/sssvnx-game/rom.z64")
+                client, root / "run", "/switch/sssv-game/rom.z64")
         client.read_file.assert_not_called()
 
     def test_stale_run_identity_rejected_for_diagnostic_trace(self):
@@ -1076,7 +1106,7 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertTrue(nxr.trace_identity_matches(
             captured.decode("utf-8", errors="replace"), "b", "probe"))
         self.assertGreaterEqual(
-            nxr.DIAGNOSTIC_CAPTURE_MAX_BYTES["/switch/sssvnx-game/native-snapshot.log"],
+            nxr.DIAGNOSTIC_CAPTURE_MAX_BYTES["/switch/sssv-game/native-snapshot.log"],
             262144 + 4096)
 
     def test_timeout_after_confirmed_upload_recovers_without_relaunching_probe(self):

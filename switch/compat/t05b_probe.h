@@ -1,4 +1,4 @@
-// SSSVRecomp-NX 2026-12-11 (T05b) — project-owned presentation/pipeline probe.
+// sssv-nx 2026-12-11 (T05b) — project-owned presentation/pipeline probe.
 //
 // The patched RT64 and plume translation units call these hooks at the actual
 // event sites. The counters live in a project-owned TU so the RT64 patch does

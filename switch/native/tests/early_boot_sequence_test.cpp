@@ -313,7 +313,7 @@ int main() {
         Check(g_f.events == expected_events, "exact boot event sequence");
         Check(Contains(g_f.sink_content, "SSSV-BOOT-DIAG v1\nBUILD=m04a-bootdiag-test\n"
                                          "RUN=run-seq-01\n"
-                                         "PATH=/switch/sssvnx-game/native-boot.log\n"),
+                                         "PATH=/switch/sssv-game/native-boot.log\n"),
               "boot log header exact");
         Check(Contains(g_f.sink_content, "buffered=1\n"),
               "pre-sink events flushed retrospectively");

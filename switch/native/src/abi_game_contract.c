@@ -22,7 +22,7 @@
    target would invert the anonymous struct fields, so fail closed there. */
 #if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || \
     __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "SSSV-NX staged Pos layout requires a little-endian target"
+#error "sssv-nx staged Pos layout requires a little-endian target"
 #endif
 SSSVNX_ABI_ASSERT(sizeof(Pos) == 4, "Pos must be 4 bytes");
 SSSVNX_ABI_ASSERT(_Alignof(Pos) == 4, "Pos must have 4-byte alignment");
@@ -62,7 +62,7 @@ SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk6) == 4,
    invert the meaning again, so fail closed there. */
 #if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || \
     __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "SSSV-NX staged CmdType61 bitfield layout requires a little-endian target"
+#error "sssv-nx staged CmdType61 bitfield layout requires a little-endian target"
 #endif
 SSSVNX_ABI_ASSERT(sizeof(CmdType61) == 8, "CmdType61 must be 8 bytes");
 SSSVNX_ABI_ASSERT(_Alignof(CmdType61) == 2, "CmdType61 alignment");
@@ -82,7 +82,7 @@ SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk7) == 7, "CmdType61.unk7 offset");
    meaning, so fail closed there. */
 #if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || \
     __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "SSSV-NX staged CmdType77 bitfield layout requires a little-endian target"
+#error "sssv-nx staged CmdType77 bitfield layout requires a little-endian target"
 #endif
 SSSVNX_ABI_ASSERT(sizeof(CmdType77) == 8, "CmdType77 must be 8 bytes");
 SSSVNX_ABI_ASSERT(_Alignof(CmdType77) == 1, "CmdType77 alignment");

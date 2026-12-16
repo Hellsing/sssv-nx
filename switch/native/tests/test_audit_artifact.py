@@ -327,10 +327,71 @@ class AuditArtifactTest(unittest.TestCase):
         for token in ("native-snapshot.log", "SSSV-SNAP"):
             self.assertIn(token, audit.CONTROL_FORBIDDEN_TOKENS)
             bad_map = self.map_text + (
-                "\n .rodata 0x0 0x10 /switch/sssvnx-game/" + token + "\n")
+                "\n .rodata 0x0 0x10 /switch/sssv-game/" + token + "\n")
             self.assert_error(
                 self.run_validation(map_text=bad_map, profile="control-c0"),
                 "control_forbidden_dependency")
+
+    def full_fixture(self, *, name=b"sssv-nx", author=b"Hellsing",
+                     version=b"0.1.0-m04a", icon_dims=(256, 256, 3),
+                     include_icon=True, include_nacp=True,
+                     include_path=True, extra_nro=b"", extra_elf=b""):
+        width, height, components = icon_dims
+        body = (b"\x08" + struct.pack(">HHB", height, width, components)
+                + bytes(range(1, 1 + components * 3)))
+        icon = (b"\xff\xd8\xff\xc0" + struct.pack(">H", len(body) + 2) + body
+                + b"\xff\xd9") if include_icon else b""
+        nacp = bytearray(0x4000)
+        nacp[0:len(name)] = name
+        nacp[0x200:0x200 + len(author)] = author
+        nacp[0x3060:0x3060 + len(version)] = version
+        nacp_bytes = bytes(nacp) if include_nacp else b""
+        tail = (struct.pack("<II", audit.ASSET_MAGIC, 0)
+                + struct.pack("<QQ", 0x38, len(icon))
+                + struct.pack("<QQ", 0x38 + len(icon), len(nacp_bytes))
+                + struct.pack("<QQ", 0, 0) + icon + nacp_bytes)
+        nro = bytearray(self.nro[:0x4000])
+        elf = bytearray(self.elf)
+        if include_path:
+            canonical = b"/switch/sssv-game/sssv-nx.nro\0"
+            nro[0x3400:0x3400 + len(canonical)] = canonical
+            elf[0x4400:0x4400 + len(canonical)] = canonical
+        nro[0x3400 + 0x100:0x3400 + 0x100 + len(extra_nro)] = extra_nro
+        elf[0x4400 + 0x100:0x4400 + 0x100 + len(extra_elf)] = extra_elf
+        nro.extend(tail)
+        map_text = self.map_text + (
+            "\n .text 0x0 0x0 native/libsssvnx_game.a(x.o)"
+            "\n .text 0x0 0x0 native/libultraship.a(x.o)\n")
+        return bytes(elf), bytes(nro), map_text
+
+    def run_full_validation(self, **kwargs):
+        elf, nro, map_text = self.full_fixture(**kwargs)
+        return self.run_validation(elf=elf, nro=nro, map_text=map_text,
+                                   profile="full-native")
+
+    def test_full_native_identity_icon_and_canonical_path(self):
+        valid = self.run_full_validation()
+        self.assertTrue(valid["ok"], valid["errors"])
+        cases = [
+            (dict(include_icon=False), "full_native_missing_icon"),
+            (dict(include_nacp=False), "full_native_missing_nacp"),
+            (dict(icon_dims=(128, 128, 3)), "full_native_icon_format"),
+            (dict(icon_dims=(256, 256, 4)), "full_native_icon_format"),
+            (dict(name=b"SSSV-NX"), "full_native_nacp_name"),
+            (dict(author=b"sssv-nx"), "full_native_nacp_author"),
+            (dict(version=b""), "full_native_nacp_version"),
+            (dict(include_path=False), "full_native_canonical_path"),
+            (dict(extra_nro=b"/switch/sssvnx-game/native-diag.log"),
+             "full_native_old_path"),
+            (dict(extra_elf=b"/switch/sssvnx-game/native-boot.log"),
+             "full_native_old_path"),
+            (dict(extra_nro=b"sssvnx-native.nro"), "full_native_old_nro"),
+            (dict(extra_elf=b"SSSVRecomp-NX"), "full_native_old_brand"),
+        ]
+        for kwargs, code in cases:
+            with self.subTest(code=code, kwargs=kwargs):
+                result = self.run_full_validation(**kwargs)
+                self.assert_error(result, code)
 
     def test_control_profile_requires_weak_libnx_appinit(self):
         elf = bytearray(self.elf)

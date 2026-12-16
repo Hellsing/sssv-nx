@@ -1,4 +1,4 @@
-// SSSVRecomp-NX 2026-12-12 (M04 performance recovery) - host fixture for the
+// sssv-nx 2026-12-12 (M04 performance recovery) - host fixture for the
 // isolated save folder fail-closed path (R33).
 //
 // Proves name validation and that PrepareIsolatedSaveFolder refuses a path it

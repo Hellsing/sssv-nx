@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /*
- * SSSV-NX 32-bit address tokens.
+ * sssv-nx 32-bit address tokens.
  *
  * The game's N64 display lists and structs store 32-bit addresses. On the
  * 64-bit native host a full pointer is interned in a registry and only its

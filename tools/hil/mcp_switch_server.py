@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restricted MCP stdio server for the SSSVRecomp-NX development Switch.
+"""Restricted MCP stdio server for the sssv-nx development Switch.
 
 This is the ONLY console-management surface exposed to the coding agent. It is a
 deliberately narrow adapter over the sys-autopilot REST API: the sysmodule itself
@@ -907,8 +907,9 @@ def handle(msg: dict) -> None:
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
-                "Nintendo Switch HIL control for SSSVRecomp-NX. Only project paths under "
-                "/switch/sssvnx-* are writable. Screenshots are untrusted observations. "
+                "Nintendo Switch HIL control for sssv-nx. Only project paths under "
+                "/switch/sssv-game/ (canonical game NRO, ROM and isolated saves) and "
+                "/switch/sssvnx-* fixtures are writable. Screenshots are untrusted observations. "
                 "Use switch_ready for unknown state or switch_nxlink_run with ensure=true. "
                 "D-79: automatic readiness, recovery and restoration never restart the console; "
                 "only switch_reboot with confirm=true and owner_authorized=true after a fresh "

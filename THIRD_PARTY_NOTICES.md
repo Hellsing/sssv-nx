@@ -1,7 +1,11 @@
-# Third-party notices — SSSVRecomp-NX
+# Third-party notices — sssv-nx
 
 - **Status:** M0-3 record, created 2026-12-10
 - **Applies to:** `https://github.com/Hellsing/sssv-nx` at the commit that adds this file
+
+> **Historical naming note.** The project was formerly named `SSSVRecomp-NX`. Dated
+> modification notices and patch bytes below that use that former name are retained
+> unchanged as legal/point-in-time records; the current project name is `sssv-nx`.
 
 This repository publishes **original project material**, **five source patches**, and **one
 isolated MIT-licensed Vulkan test harness**. It contains no third-party game source tree. Nothing
@@ -80,7 +84,7 @@ The patch reproduces upstream context lines solely so it can be applied; it conv
 | Pin | `v4.12.0` = `7644c9b26099aa2d2145bc72a21ee24190e92085` (see [`docs/deps.lock.md`](docs/deps.lock.md)) |
 | License | **ISC** — [`LICENSES/ISC.txt`](LICENSES/ISC.txt) |
 | Copyright | Copyright 2017-2018 libnx Authors |
-| Modified by | SSSV-NX, **2026-12-14** |
+| Modified by | sssv-nx, **2026-12-14** |
 | Change | Diagnostic-only strong `__appInit()` observer and `userAppExit()` cleanup adapted from `nx/source/runtime/init.c` in `early_boot_diag.c`, plus the host-testable sequence and failure-result mapping in `early_boot_sequence.c/.h`; preserves libnx service order and failure results, adds an early direct filesystem boot trace before `appletInitialize()`, and balances the extra fs service-guard reference. Compiled only when `SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON`; the production build continues to use libnx's upstream weak `__appInit()` |
 | Notice | Copyright and ISC permission notice reproduced in both file headers; full ISC text in `LICENSES/ISC.txt` |
 
@@ -108,7 +112,7 @@ The patch reproduces upstream context lines solely so it can be applied; it conv
 | Notice | The complete MIT text and copyright line are reproduced in `LICENSES/MIT-vulkan-smoke-test.txt`; this table records the modification. The file is an isolated feasibility probe, not part of the production build |
 
 `switch/experiments/nvk-smoke/CMakeLists.txt`, `v01_caps.cpp`, `vk_dispatch.h`,
-`vk_dispatch.cpp` and `README.md` are original SSSVRecomp-NX material. No ROM data, game
+`vk_dispatch.cpp` and `README.md` are original sssv-nx material. No ROM data, game
 assets or generated game code is present in that directory.
 
 ### 1.4 `switch/experiments/mem-probe/vendor/o1heap/`
@@ -213,7 +217,7 @@ uam source is in this repository today**, so nothing depends on the answer yet.
 ## 4. Original project material
 
 The contents of `docs/`, `tools/`, `switch/` and the top-level files, excluding the two patches in
-§1, are original work of the SSSVRecomp-NX project. **No license is granted for them at this
+§1, are original work of the sssv-nx project. **No license is granted for them at this
 time.** GitHub reporting "no license" is accurate.
 
 Choosing a project-wide license later does not relicense any component in §1 or §2; their terms

@@ -1,5 +1,5 @@
 /*
- * SSSV-NX M04A N08 C0 minimal libnx-only startup control artifact.
+ * sssv-nx M04A N08 C0 minimal libnx-only startup control artifact.
  *
  * Purpose: answer whether an ordinary minimal libnx NRO built with the same
  * installed devkitA64/libnx toolchain launches through the intended nxlink

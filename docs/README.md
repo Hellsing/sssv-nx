@@ -1,56 +1,62 @@
-# SSSVRecomp-NX — documentation index
+# sssv-nx — documentation index
 
-A native Nintendo Switch port of *Silicon Valley* (N64, US 1.0). Since ADR 0004
-the production path compiles the original game C from the pinned `mkst/sssv`
-checkout for ARM64 Horizon OS and hosts it on `MintCarasique/libultraship-nx`.
-The earlier Recompile artifact is retained as a frozen legacy target and
-regression oracle.
+`sssv-nx` is a native Nintendo Switch port of *Space Station Silicon Valley* (N64, US 1.0).
+The production path (ADR 0004) compiles original game C from the pinned `mkst/sssv` checkout for
+ARM64 Horizon OS and hosts it on `MintCarasique/libultraship-nx`. The earlier Recompile artifact
+is retained as a frozen legacy target and regression oracle.
 
-**Current state: M04A ACTIVE (production native source route, opened 2026-12-13); M03 DONE; M04 ACTIVE for the legacy Recompile artifact.** The devkitPro toolchain is installed. The US 1.0 ROM is verified locally under `rom/` (XXH3-64 `912a068aadb0d0c5`) and is gitignored. The native route has host-complete N03 and N04 asset/address closure (overlay-2 still open) and a 200-check Sprite2D translator proof; the frozen NRO `300EDE65...5EBE` is audited and linked. One bounded title-only run on 2026-12-14 launched the NRO (owner-observed) but produced no `SSSV_NATIVE_BOOT`/`RUN_ID` and stayed on a black screen; no frame or title is claimed. The old 5.65 MB transfer-limit reading is retired. No game code is committed in this tree.
+**For current state, start with [PROGRESS.md](PROGRESS.md); for the last session, read
+[HANDOFF.md](HANDOFF.md).** This index is a map, not a second status report.
 
 ---
 
-## Start here
+## Start here (active)
 
 | File | Purpose |
 |---|---|
-| **[PROGRESS.md](PROGRESS.md)** | **The authoritative pointer.** Current milestone, current task, next action, blockers |
-| [HANDOFF.md](HANDOFF.md) | Session resume brief — what the last session did |
-| [milestones/index.md](milestones/index.md) | State table for M00–M11 |
-| [PROJECT.md](PROJECT.md) | Scope, non-goals, hard constraints |
+| **[PROGRESS.md](PROGRESS.md)** | **Authoritative pointer.** Current milestone, last task, exactly one next action and blockers |
+| [HANDOFF.md](HANDOFF.md) | Session resume brief — what the last session did and left unfinished |
+| [milestones/index.md](milestones/index.md) | Milestone state table for M00–M11 |
+| [PROJECT.md](PROJECT.md) | Goal, scope, non-goals, hard constraints and architecture |
+| [HIL.md](HIL.md) | Console harness, safety model, canonical `/switch/sssv-game/` contract and migration runbook |
+| [deps.lock.md](deps.lock.md) | Pinned commits, patch identities and §6 re-verification recipe |
+| [licensing/position.md](licensing/position.md) | Licensing findings, distribution policy and permission draft |
+| [../README.md](../README.md) | Project overview, build/deploy quick start, credits and legal scope |
+| [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Third-party material and modification notices |
 
-`AGENTS.md` at the repository root carries the operational rules. Read it before changing anything.
-
----
-
-## Reference documents
-
-| Document | Task | Establishes |
-|---|---|---|
-| [adr/0001-target-architecture.md](adr/0001-target-architecture.md) | M0-1 | Renderer decision: RT64 `9166076` on `plume`/`plume_deko3d`. Alternatives and revisit triggers |
-| [deps.lock.md](deps.lock.md) | M0-2 | Every pinned commit, the `.gitmodules` correction, and §6 re-verification recipe |
-| [licensing/position.md](licensing/position.md) | M0-3 | The "no license" finding, GPL-2/GPL-3 conflict, distribution policy, permission-request draft |
-| [baseline-desktop.md](baseline-desktop.md) | M0-4 | Reproducible desktop build procedure — requires a ROM |
-| [renderer/audit.md](renderer/audit.md) | M0-5 | What SSSV needs from a renderer; S2DEX capability matrix; opcode measurement plan |
-| [renderer/shader-variants.md](renderer/shader-variants.md) | M0-6 | **Revised.** RT64 shader pipeline on deko3d — now a performance risk, not a feasibility risk |
-| [env-setup.md](env-setup.md) | M0-7/8 | Windows host install plan |
-| [MASTER_PLAN.md](MASTER_PLAN.md) | — | M00–M11 roadmap, dependency graph, gates |
-| [RISKS.md](RISKS.md) | — | R1–R16 register |
-
-Load these on demand. `PROGRESS.md` is enough to start a session.
+`AGENTS.md` at the repository root carries the operational rules. Read it before changing
+anything.
 
 ---
 
-## The four findings that shape the project
+## Active reference documents
 
-1. **`SSSV_Recomp` has no license.** No rights granted. Nothing may be published until the maintainer replies. Blocks M11 only.
-2. **GLideN64 is GPL-2.0-only** and cannot share a binary with the GPL-3.0 runtime. The DK64 and Mega Man 64 Switch ports are themselves undistributable.
-3. **`RaceWave46-Switch` contains no source.** The reusable deko3d work is the MIT `plume_deko3d` from `sa2-nx`.
-4. **The pinned RT64 is a fork** (`Cellenseres/rt64` @ `9166076`), not upstream `main`. Upstream carries a *different* S2DEX implementation. `.gitmodules` names the wrong repository.
+| Document | Establishes |
+|---|---|
+| [milestones/M04A-native-source-route.md](milestones/M04A-native-source-route.md) | Active native source route tasks (N03–N08) and evidence pointers |
+| [m04a/native-source-route.md](m04a/native-source-route.md) | Native source route design, build pipeline and closure records |
+| [m04a/startup-diagnostics.md](m04a/startup-diagnostics.md), [m04a/startup-isolation.md](m04a/startup-isolation.md) | Diagnostic channels, boot isolation and hardware-run records |
+| [env-setup.md](env-setup.md) | Windows host/toolchain setup (historical recommendations marked superseded) |
 
-### And one that removes a blocker
+## Historical and frozen records
 
-RT64's raster path has an **uber-shader mode** that needs no runtime shader compilation and uses a fixed, small pipeline set. The "shader permutation explosion" risk was based on a Windows-only path the port never reaches. The remaining risk is *performance*, not feasibility. See [renderer/shader-variants.md](renderer/shader-variants.md).
+These are point-in-time evidence and design records. They are **not** current naming or
+deployment instructions; logs quote the then-current project name, game folder, ROM path and NRO
+name as recorded at the time. Active files use `sssv-nx`, `/switch/sssv-game/`,
+`/switch/sssv-game/sssv-nx.nro` and `sdmc:/switch/sssv-game/rom.z64`.
+`tools/hygiene/check_references.py` enforces the active set while allowing these documented
+exceptions.
+
+| Record | Contents |
+|---|---|
+| [adr/0001-target-architecture.md](adr/0001-target-architecture.md), [adr/0002-plume-interface-strategy.md](adr/0002-plume-interface-strategy.md), [adr/0003a-rt64-vulkan-route.md](adr/0003a-rt64-vulkan-route.md), [adr/0003b-nvk-driver-production.md](adr/0003b-nvk-driver-production.md), [adr/0004-native-source-port.md](adr/0004-native-source-port.md) | Architecture decisions (legacy RT64 route and the accepted native source route) |
+| [MASTER_PLAN.md](MASTER_PLAN.md), [RISKS.md](RISKS.md) | M00–M11 roadmap and risk register |
+| [milestones/M00-bootstrap.md](milestones/M00-bootstrap.md), [M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md), [M02-desktop-baseline.md](milestones/M02-desktop-baseline.md), [M03-arm64-stub.md](milestones/M03-arm64-stub.md), [M04-runtime-bringup.md](milestones/M04-runtime-bringup.md) | Earlier milestone records |
+| [m02/](m02/), [m03/](m03/), [m04/](m04/) | Baseline, legacy port and runtime bring-up evidence, patches and reports |
+| [m04a/](m04a/) | Native source route session records and diagnostics |
+| [renderer/audit.md](renderer/audit.md), [renderer/shader-variants.md](renderer/shader-variants.md), [baseline-desktop.md](baseline-desktop.md) | Early renderer/desktop research |
+| [HIL.md](HIL.md) (§11 sessions) | Dated hardware-run logs (active policy is at the top of the same file) |
+| `switch/game/`, `switch/experiments/`, `docs/m03/patches/`, `docs/m02/*.patch`, `tools/m02-m04/` | Frozen legacy target, probes, legal patch bytes and historical helper records |
 
 ---
 
@@ -58,12 +64,16 @@ RT64's raster path has an **uber-shader mode** that needs no runtime shader comp
 
 | Fact | Value |
 |---|---|
-| ROM hash | `0x912A068AADB0D0C5` |
+| ROM hash (XXH3-64) | `912a068aadb0d0c5` |
 | Internal name | `SILICON VALLEY` |
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
-| Graphics path | Native: F3DEX/Sprite2D translation to Fast3D/deko3d. Legacy: RT64 HLE |
+| Graphics path | Native: F3DEX/Sprite2D translation to Fast3D/deko3d. Legacy: RT64 HLE (frozen) |
 | Native game pin | `mkst/sssv` `1ed404c` |
 | Native host pin | `libultraship-nx` `90af8e5` |
 | Legacy upstream pin | `a4dbfe4` |
 | Legacy RT64 pin | `9166076` (fork, not upstream; frozen) |
+| Canonical game folder | `/switch/sssv-game/` |
+| Canonical game NRO | `/switch/sssv-game/sssv-nx.nro` |
+| ROM path | `sdmc:/switch/sssv-game/rom.z64` |
+| Visible NACP identity | name `sssv-nx`, author `Hellsing`, embedded 256×256 icon |

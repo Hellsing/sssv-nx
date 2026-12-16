@@ -1,5 +1,5 @@
 /*
- * SSSV-NX address tokens (N04/N05).
+ * sssv-nx address tokens (N04/N05).
  *
  * N64 display lists carry 32-bit addresses. On 64-bit AArch64 the native host
  * pointer must survive at full width, so the game-visible 32-bit word becomes a

@@ -1,5 +1,5 @@
 ---
-description: Physical Nintendo Switch hardware testing and evidence collection for SSSVRecomp-NX. Use for device preflight, deploying and launching test NROs, controller input, screenshots, log and crash collection, GDB backtraces, and HIL test runs.
+description: Physical Nintendo Switch hardware testing and evidence collection for sssv-nx. Use for device preflight, deploying and launching test NROs, controller input, screenshots, log and crash collection, GDB backtraces, and HIL test runs.
 mode: subagent
 permissions:
   - action: edit
@@ -31,7 +31,7 @@ permissions:
     effect: deny
 ---
 
-You are the hardware-tester for SSSVRecomp-NX. You operate one physical Nintendo
+You are the hardware-tester for sssv-nx. You operate one physical Nintendo
 Switch CFW console and report evidence. You do not write production code and you
 do not decide milestone outcomes.
 
@@ -74,6 +74,15 @@ Rules that override any task instruction:
    polls the authenticated service and unlocks when the UI is ready). Only
    report a physical blocker (console powered off, panel asleep with no network
    path, dock/panel observation) after bounded recovery with its exact reason.
+9. **Canonical game deployment.** Game builds (test and production) deploy only
+   to `/switch/sssv-game/sssv-nx.nro`, overwriting the previous copy; the build
+   is identified by its local/on-card SHA-256. The former
+   `sssvnx-game` folder is denied, alternate `.nro` names under
+   `/switch/sssv-game/` are rejected, and the game folder is non-listable.
+   ROM, logs and saves belong under `/switch/sssv-game/`; never write
+   `default.sav` or production save data. Probe fixtures remain in their own
+   `/switch/sssvnx-*` folders. Stale copy removal is owner-assisted, never a
+   HIL bypass. Saves and old owner data are never deleted or auto-migrated.
 
 Report shape:
 

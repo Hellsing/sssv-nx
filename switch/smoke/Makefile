@@ -1,5 +1,5 @@
 #---------------------------------------------------------------------------------
-# SSSVRecomp-NX — M01 toolchain smoke test
+# sssv-nx — M01 toolchain smoke test
 #
 # Derived from the official libnx application template shipped with
 # devkitPro switch-examples 20260201-1:
@@ -45,8 +45,8 @@ INCLUDES	?=	include
 #---------------------------------------------------------------------------------
 # [D2] Application metadata written into the .nacp.
 #---------------------------------------------------------------------------------
-APP_TITLE	?=	SSSVRecomp-NX M01
-APP_AUTHOR	?=	SSSVRecomp-NX
+APP_TITLE	?=	sssv-nx M01 smoke
+APP_AUTHOR	?=	Hellsing
 APP_VERSION	?=	0.1.0-m01
 
 #---------------------------------------------------------------------------------

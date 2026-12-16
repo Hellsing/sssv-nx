@@ -21,9 +21,9 @@ import hil_switch as hil  # noqa: E402
 import nxlink_runner as nxr  # noqa: E402
 import observe_production as obs  # noqa: E402
 
-DEFAULT_REMOTE = "/switch/sssvnx-hil/sssvnx-native-production.nro"
+DEFAULT_REMOTE = "/switch/sssv-game/sssv-nx.nro"
 DEFAULT_ARGS = "--seconds=120 --stall-seconds=30"
-DEFAULT_LOG_PATH = "/switch/sssvnx-game/native-diag.log"
+DEFAULT_LOG_PATH = "/switch/sssv-game/native-diag.log"
 DEFAULT_TIMEOUT = 150
 
 
@@ -55,6 +55,11 @@ def validate_inputs(args):
     if hil.sha256_file(local_nro) != expected:
         raise hil.HilError("expected SHA-256 does not match local NRO")
     remote = nxr.validate_nxlink_destination(args.remote)
+    if remote != nxr.GAME_NRO_PATH:
+        raise hil.HilError(
+            "production deployment must use the single canonical NRO path "
+            f"{nxr.GAME_NRO_PATH} (got {remote!r}); per-run game NRO copies "
+            "are not allowed")
     if args.log_path not in nxr.DIAGNOSTIC_EVIDENCE_PATHS:
         raise hil.HilError(
             "log path must be an approved diagnostic log: "

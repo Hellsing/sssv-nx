@@ -19,7 +19,7 @@ two state transitions:
   TITLE_GATE_OPEN   (intro 3, D_8029A00C == 0, D_8029A020 == 0)
 
 A disposable save identity may be uploaded first. The remote path is required
-to live under /switch/sssvnx-game/saves/m04-*/; the production save path is
+to live under /switch/sssv-game/saves/m04-*/; the production save path is
 rejected before any write.
 
 The application is left to its own bounded watchdog for a controlled quit.
@@ -45,7 +45,7 @@ import hil_switch as hil  # noqa: E402
 import nxlink_runner  # noqa: E402
 
 SAVE_SIZE = 512
-PRODUCTION_SAVE_SUFFIX = "/switch/sssvnx-game/saves/sssv.n64.us.1.0.bin"
+PRODUCTION_SAVE_SUFFIX = "/switch/sssv-game/saves/sssv.n64.us.1.0.bin"
 
 
 def sha256_file(path: Path) -> str:
@@ -116,13 +116,13 @@ def main() -> int:
         if not args.save_remote or not args.save_folder:
             raise SystemExit("--save-local requires --save-remote and --save-folder")
         remote = args.save_remote.replace("\\", "/")
-        if not remote.startswith("/switch/sssvnx-game/saves/m04-"):
+        if not remote.startswith("/switch/sssv-game/saves/m04-"):
             raise SystemExit(
-                "isolated save must live under /switch/sssvnx-game/saves/m04-*/"
+                "isolated save must live under /switch/sssv-game/saves/m04-*/"
             )
         if remote == PRODUCTION_SAVE_SUFFIX:
             raise SystemExit("refusing to write the production save path")
-        expected = f"/switch/sssvnx-game/saves/{args.save_folder}/sssv.n64.us.1.0.bin"
+        expected = f"/switch/sssv-game/saves/{args.save_folder}/sssv.n64.us.1.0.bin"
         if remote != expected:
             raise SystemExit(
                 f"remote save must match the application folder: expected {expected}"

@@ -933,9 +933,9 @@ class ProductionRunValidationTest(unittest.TestCase):
     def args(self, **overrides):
         base = dict(
             nro="artifact.nro", expected_sha256=self.sha,
-            remote="/switch/sssvnx-hil/sssvnx-native-test.nro",
+            remote="/switch/sssv-game/sssv-nx.nro",
             args="--seconds=120 --stall-seconds=30",
-            log_path="/switch/sssvnx-game/native-diag.log",
+            log_path="/switch/sssv-game/native-diag.log",
             timeout=150, run_id="nxlink-test-run")
         base.update(overrides)
         return Namespace(**base)
@@ -956,14 +956,17 @@ class ProductionRunValidationTest(unittest.TestCase):
             self.assertEqual(valid["run_id"], "nxlink-test-run")
             self.assertEqual(valid["run_dir"], (self.runs / "nxlink-test-run").resolve())
             self.assertEqual(valid["remote"],
-                             "/switch/sssvnx-hil/sssvnx-native-test.nro")
+                             "/switch/sssv-game/sssv-nx.nro")
         bad_cases = [
             dict(nro="../escape.nro"),
             dict(nro="artifact.bin"),
             dict(expected_sha256="0" * 64),
             dict(expected_sha256="not-hex"),
             dict(remote="/switch/other/prod.nro"),
-            dict(log_path="/switch/sssvnx-game/not-a-log.txt"),
+            dict(remote="/switch/sssv-game/sssv-nx-alt.nro"),
+            dict(remote="/switch/sssvnx-game/sssv-nx.nro"),
+            dict(remote="/switch/sssvnx-hil/sssvnx-native-test.nro"),
+            dict(log_path="/switch/sssv-game/not-a-log.txt"),
             dict(run_id="../escape"),
             dict(run_id="bad id"),
             dict(timeout=5),
@@ -1019,9 +1022,9 @@ class ProductionRunValidationTest(unittest.TestCase):
                 rc = pr.main(["--nro", "artifact.nro",
                               "--expected-sha256", self.sha,
                               "--remote",
-                              "/switch/sssvnx-hil/sssvnx-native-test.nro",
+                              "/switch/sssv-game/sssv-nx.nro",
                               "--log-path",
-                              "/switch/sssvnx-game/native-diag.log",
+                              "/switch/sssv-game/native-diag.log",
                               "--run-id", "nxlink-test-run"])
         self.assertEqual(rc, 1)
         self.assertEqual(captured["lock"], "nxlink-run")
@@ -1089,9 +1092,9 @@ class ProductionRunValidationTest(unittest.TestCase):
                 rc = pr.main(["--nro", "artifact.nro",
                               "--expected-sha256", self.sha,
                               "--remote",
-                              "/switch/sssvnx-hil/sssvnx-native-test.nro",
+                              "/switch/sssv-game/sssv-nx.nro",
                               "--log-path",
-                              "/switch/sssvnx-game/native-diag.log",
+                              "/switch/sssv-game/native-diag.log",
                               "--run-id", run_id])
             self.assertEqual(rc, expected_rc)
             summary = json.loads(

@@ -1,4 +1,4 @@
-# Dependency lock â€” SSSVRecomp-NX
+# Dependency lock â€” sssv-nx
 
 - **Status:** M0-2 record
 - **Date:** 2026-12-10

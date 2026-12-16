@@ -2,17 +2,23 @@
 
 ## Goal
 
-Produce a native Nintendo Switch `.nro` that runs *Silicon Valley* (N64, US 1.0) from statically recompiled ARM64 code, reusing the existing `SSSV_Recomp` project's recompilation output, symbol tables, game patches and `N64ModernRuntime`.
+Produce a native Nintendo Switch `.nro` that runs *Space Station Silicon Valley* (N64, US 1.0)
+from the original game C compiled for ARM64 Horizon OS (ADR 0004), hosted on
+`MintCarasique/libultraship-nx` with Fast3D/deko3d presentation. The user supplies their own US
+1.0 ROM at runtime. No game code or ROM-derived data is committed in this tree.
 
 ## In scope
 
-- A separate `switch/` build root that does not modify upstream's build.
-- A platform layer: entrypoint, threads, filesystem, audio, input, crash reporting.
-- A renderer backend presenting RT64 through `deko3d`.
-- Preservation of S2DEX and RT64-extended GBI rendering semantics.
-- Preservation of the `aspMain` RSP audio path.
-- Preservation of the upstream trophy-collision patch.
-- Save compatibility with the desktop build where practical.
+- The `switch/native/` build root: staged compilation of the pinned `mkst/sssv` source and the
+  pinned `libultraship-nx` host runtime, plus the native platform/compat layer under
+  `switch/native/src` and `switch/native/compat`.
+- Entrypoint/lifecycle, guest threads and scheduler, input, ROM loading/verification, save
+  handling, rendering submission and durable diagnostics on Horizon OS.
+- F3DEX and Sprite2D translation to the production graphics path, scene observation and
+  deterministic artifact/build audits.
+- Save compatibility where practical, with the native save kept separate from legacy owner data.
+- The frozen legacy Recompile target (`switch/game/`, `switch/experiments/`, `tools/m02-m04/`)
+  only as an ADR-0004 regression oracle and evidence record; it is not the production route.
 
 ## Non-goals
 
@@ -20,21 +26,26 @@ Produce a native Nintendo Switch `.nro` that runs *Silicon Valley* (N64, US 1.0)
 |---|---|
 | An emulator or RetroArch core | Defeats the purpose; different performance profile |
 | A Linux/Android port | Different OS surface entirely |
-| A new recompilation framework | Reuses `N64Recomp` and `SSSV_Recomp` output |
-| A rewrite of the game | The whole point is reusing recompiled code |
+| A new recompilation framework or rewrite of the game | Production route compiles the original game C; legacy recompile output is frozen |
 | Anything requiring a proprietary SDK | Constraint from the brief |
-| Mod support (`.rtz`, sljit JIT) | Requires runtime codegen; unsupported on Horizon. Disabled with a visible message |
-| Distribution of any kind | Upstream has no license. See `licensing/position.md` |
+| Mod support (`.rtz`, sljit JIT) | Requires runtime codegen; unsupported on Horizon |
+| Distribution of any kind | Public source only (D-14); binary distribution needs the permission in `licensing/position.md` §5 |
 
 ## Hard constraints
 
-1. **No ROM in any artifact.** User supplies their own copy at runtime.
+1. **No ROM in any artifact.** The user supplies their own copy at runtime at
+   `sdmc:/switch/sssv-game/rom.z64`.
 2. **No GPU API that cannot ship.** GLideN64 is GPL-2.0-only and is excluded from distributed builds.
-3. **60 Hz VI cadence is fixed** by the runtime (`ultramodern/src/events.cpp:193`). Do not attempt to retune it.
-4. **SSSV issues no graphics RSP tasks.** Only `M_AUDTASK` is mapped (`main.cpp:643–652`); all F3DEX/S2DEX display lists are interpreted by RT64's GBI HLE. Consequence: there is no microcode task to switch.
-5. **RDRAM is 8 MB** (`librecomp/src/recomp.cpp:523`, `osMemSize = 8*1024*1024`).
-6. **No model overrides.** DeepSeek stays the model.
-7. **No network publication** until the license question is resolved.
+3. **60 Hz VI cadence is fixed** by the platform/runtime (`ultramodern/src/events.cpp:193` in the
+   legacy route). Do not attempt to retune it.
+4. **RDRAM is 8 MB** (`librecomp/src/recomp.cpp:523`, `osMemSize = 8*1024*1024`).
+5. **No model overrides.** DeepSeek stays the model.
+6. **No network publication** until the license question is resolved.
+7. **D-79:** never restart the console without a fresh explicit owner instruction. Automatic
+   readiness/recovery/restoration paths fail closed.
+8. **One canonical game NRO path:** `/switch/sssv-game/sssv-nx.nro`, overwritten by every test and
+   production deployment. ROM, logs and native save live in `/switch/sssv-game/`; legacy owner
+   saves are never migrated or deleted automatically.
 
 ## Definition of done (project level)
 
@@ -48,29 +59,31 @@ Produce a native Nintendo Switch `.nro` that runs *Silicon Valley* (N64, US 1.0)
 ## Architecture summary
 
 ```
-libnx entry (main_switch.cpp)
-  ├── nx_fs     : sdmc:/switch/SSSVRecomp/  (ROM, saves, config, logs, cache)
-  ├── nx_input  : libnx pad     → ultramodern::input::callbacks_t
-  ├── nx_audio  : audout 48kHz  → audio callbacks (keep desktop resampler)
-  └── ultramodern
-        ├── VI thread (60 Hz)
-        ├── gfx thread → RendererContext::send_dl
-        │                  └── RT64::Application (F3DEX + S2DEX HLE)
-        │                        └── plume → plume_deko3d → deko3d
-        └── task thread → aspMain (RSP VU interpreted via sse2neon)
+libnx entry (switch/native/src/native_main.cpp + platform_switch.c)
+  ├── sssvnx_paths.h : /switch/sssv-game/ (NRO, ROM, logs, native save)
+  ├── compat layer : scheduler, input, ROM loader, F3DEX/Sprite2D → Fast3D
+  ├── staged game  : pinned mkst/sssv C compiled for AArch64
+  └── libultraship-nx
+        ├── Fast3D → deko3d (Horizon presentation)
+        ├── ControlDeck / input / audio / config
+        └── durable diagnostics (native-diag.log, native-boot.log, native-snapshot.log)
 ```
 
-The only renderer seam is `ultramodern::renderer::RendererContext`. See `adr/0001-target-architecture.md`.
+The frozen legacy route used N64ModernRuntime/recompiled code and RT64 HLE through
+`plume`/`plume_deko3d`; it is retained only for the N06 regression oracle and historical evidence.
+See `docs/adr/0004-native-source-port.md` and `docs/m04a/native-source-route.md`.
 
 ## Key facts quick reference
 
 | Fact | Value |
 |---|---|
-| ROM hash | `0x912A068AADB0D0C5` |
+| ROM hash (XXH3-64) | `912a068aadb0d0c5` |
 | Internal name | `SILICON VALLEY` |
 | Game id | `sssv.n64.us.1.0` |
 | Save type | `Eep4k` |
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
-| Upstream pin | `a4dbfe4` |
-| RT64 pin | `9166076` (Cellenseres fork, **not** upstream) |
+| Native game pin | `mkst/sssv` `1ed404c` |
+| Native host pin | `libultraship-nx` `90af8e5` |
+| Legacy upstream pin | `a4dbfe4` |
+| Legacy RT64 pin | `9166076` (Cellenseres fork, **not** upstream; frozen) |

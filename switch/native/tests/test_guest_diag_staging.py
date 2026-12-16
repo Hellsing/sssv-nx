@@ -204,7 +204,7 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                 self.assertIn("sssv_native_diag_guest_checkpoint", staged, rel)
                 if rel == "sssv/collision.c":
                     self.assertIn(
-                        "SSSV-NX N08 deleted-entity collision-cell guard",
+                        "sssv-nx N08 deleted-entity collision-cell guard",
                         staged)
                 guards = diagnostic_guard_map(staged)
                 for i, line in enumerate(staged.splitlines()):
@@ -260,7 +260,7 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             prod_collision_text = prod_collision.read_text(
                 encoding="utf-8", errors="replace")
             self.assertIn(
-                "SSSV-NX N08 deleted-entity collision-cell guard",
+                "sssv-nx N08 deleted-entity collision-cell guard",
                 prod_collision_text)
             self.assertIn(
                 "if (arg0->collisionGridCells[0] == 0x7FFF) {",
@@ -315,7 +315,7 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             default_text = default_collision.read_text(
                 encoding="utf-8", errors="replace")
             self.assertIn(
-                "SSSV-NX N08 deleted-entity collision-cell guard", default_text)
+                "sssv-nx N08 deleted-entity collision-cell guard", default_text)
             self.assertIn(
                 "if (arg0->collisionGridCells[0] == 0x7FFF) {", default_text)
             self.assertNotIn("sssv_native_diag_guest_checkpoint", default_text)

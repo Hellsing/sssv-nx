@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Thin approved-interface launcher for the single session-21 HIL observation.
+"""Thin approved-interface launcher for one bounded trademark observation.
 
 Uses only hil.device_lock, nxlink_runner.run_nxlink, and the existing
 SwitchClient. The observer is passed as run_nxlink's conditional callback; the
-runner keeps its own identity, verdict, timeout, cleanup and log capture.
+runner keeps its own identity, verdict, timeout, cleanup and log capture. The
+launcher targets the single canonical game NRO path with a locally audited
+candidate (session-21 launcher updated to the canonical build/output naming).
 """
 
 from __future__ import annotations
@@ -17,11 +19,11 @@ import hil_switch as hil  # noqa: E402
 import nxlink_runner as nxr  # noqa: E402
 import observe_trademark as obs  # noqa: E402
 
-LOCAL_NRO = "out/native/build-m04a-sprite-prod/sssvnx-native.nro"
-EXPECTED_SHA256 = "3EEC125E46D78DCE78C0572D0D39518155AB5F1BBB34F0B278AF227EC8F603C4"
-REMOTE_PATH = "/switch/sssvnx-hil/sssvnx-native-sprite.nro"
+LOCAL_NRO = "out/native/build-sssv-nx/sssv-nx.nro"
+EXPECTED_SHA256 = "6118FA91C62E0C4574CA2C02A4A7D2891AE69FB09DEEA50BE2D684EF99F88911"
+REMOTE_PATH = "/switch/sssv-game/sssv-nx.nro"
 ARGS = "--seconds=60 --stall-seconds=30"
-LOG_PATH = "/switch/sssvnx-game/native-diag.log"
+LOG_PATH = "/switch/sssv-game/native-diag.log"
 TIMEOUT_S = 90
 
 

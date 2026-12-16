@@ -236,7 +236,7 @@ void TestPositiveAndCleanShutdown() {
     int rc = 0;
     std::thread observer([&] {
         rc = sssv_snap_observer_run(&sink, &cfg, "build-test", "run-snap-1",
-                                    "/switch/sssvnx-game/native-snapshot.log");
+                                    "/switch/sssv-game/native-snapshot.log");
     });
     Check(WaitOpen(fake), "positive observer opens sink");
     SssvSnapValues main_values = Values(3, 7, 42, -9);
@@ -259,12 +259,12 @@ void TestPositiveAndCleanShutdown() {
     Check(rc == 0, "positive observer returns 0");
     Check(fake.opens == 1, "sink opened once");
     Check(fake.closes == 1, "sink closed exactly once");
-    Check(Contains(fake.path, "/switch/sssvnx-game/native-snapshot.log"),
+    Check(Contains(fake.path, "/switch/sssv-game/native-snapshot.log"),
           "sink receives approved path");
     Check(Contains(fake.header, "SSSV-SNAP v1"), "header schema");
     Check(Contains(fake.header, "BUILD=build-test"), "header build id");
     Check(Contains(fake.header, "RUN=run-snap-1"), "header run id");
-    Check(Contains(fake.header, "PATH=/switch/sssvnx-game/native-snapshot.log"),
+    Check(Contains(fake.header, "PATH=/switch/sssv-game/native-snapshot.log"),
           "header path");
     Check(!fake.lines.empty(), "at least one snapshot line written");
     if (!fake.lines.empty()) {
@@ -296,7 +296,7 @@ void TestBlockedMainThreadWithOtherOwner() {
     int rc = 0;
     std::thread observer([&] {
         rc = sssv_snap_observer_run(&sink, &cfg, "build-blocked", "run-blocked",
-                                    "/switch/sssvnx-game/native-snapshot.log");
+                                    "/switch/sssv-game/native-snapshot.log");
     });
     Check(WaitOpen(fake), "blocked-main observer opens sink");
     std::mutex mu;
@@ -378,7 +378,7 @@ void TestStalledGuest() {
     int rc = 0;
     std::thread observer([&] {
         rc = sssv_snap_observer_run(&sink, &cfg, "build-guest", "run-guest",
-                                    "/switch/sssvnx-game/native-snapshot.log");
+                                    "/switch/sssv-game/native-snapshot.log");
     });
     Check(WaitOpen(fake), "stalled-guest observer opens sink");
     SssvSnapValues guest_values = Values(1, 0, 1, 0);

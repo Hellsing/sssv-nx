@@ -131,7 +131,7 @@ int CountCall(const char* name) {
 int main() {
     DiagSink diag;
     g_diagSink.user = &diag;
-    SssvDiagInfo info = { "/switch/sssvnx-game/native-diag.log", "gate-test",
+    SssvDiagInfo info = { "/switch/sssv-game/native-diag.log", "gate-test",
                           "gate-run" };
     sssv_diag_shutdown();
     Check(sssv_diag_init(&g_diagSink, &info) == SSSV_DIAG_OK, "fake diag opens");

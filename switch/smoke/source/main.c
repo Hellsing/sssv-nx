@@ -1,5 +1,5 @@
 //---------------------------------------------------------------------------------
-// SSSVRecomp-NX — M01 toolchain smoke test
+// sssv-nx — M01 toolchain smoke test
 //
 // Skeleton derived from the official libnx application template shipped with
 // devkitPro switch-examples 20260201-1:
@@ -34,7 +34,7 @@ int main(int argc, char* argv[])
     PadState pad;
     padInitializeDefault(&pad);
 
-    printf("SSSVRecomp-NX\n");
+    printf("sssv-nx\n");
     printf("M01 toolchain smoke test\n");
     printf("build: %s / %s\n", SSSVNX_BUILD_ID, SSSVNX_BUILD_UTC);
     printf("PLUS = exit\n\n");

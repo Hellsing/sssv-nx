@@ -580,7 +580,7 @@ def transform_collision_deleted_entity_guard(text):
     new = (
         "    tmp = arg0->collisionGridCells[0];\n"
         "\n"
-        "    /* SSSV-NX N08 deleted-entity collision-cell guard: the pinned US 1.0\n"
+        "    /* sssv-nx N08 deleted-entity collision-cell guard: the pinned US 1.0\n"
         "       source omits the 1.1 (EU) guard; remove_collision_list leaves\n"
         "       0x7FFF in cell 0, which must not index the 40-entry grid. */\n"
         "    if (arg0->collisionGridCells[0] == 0x7FFF) {\n"
@@ -631,7 +631,7 @@ def transform_rnc_bounded(text):
     bounded = r'''
 
 /* ------------------------------------------------------------------------- */
-/* SSSV-NX bounded Method-1 decoder (used by the level-loading boundary).     */
+/* sssv-nx bounded Method-1 decoder (used by the level-loading boundary).     */
 /* The legacy UnpackRNC() implementation above remains unchanged for its old  */
 /* callers; this entry never reads or writes outside the supplied extents.    */
 /* ------------------------------------------------------------------------- */
@@ -989,7 +989,7 @@ def transform_level_loader(text):
         "}\n"
     )
     new_loader = (
-        "/* SSSV-NX bounded level streams. */\n"
+        "/* sssv-nx bounded level streams. */\n"
         "static u32 sSssvLevelSegmentBytes;\n"
         "\n"
         "static int sssv_level_copy_rom_span(u8 **rom_addr, void *dst, u32 max_bytes,\n"
@@ -3384,7 +3384,7 @@ def transform_707310_d52e8_tail(text):
         "extern s32  D_803A52E8_7B6998[];\n"
         "extern s16  D_803A5330_7B69E0;")
     new_externs = old_externs + (
-        "\n\n/* SSSV-NX N04: original N64 BE reads at D52E8[18]/[19] crossed into\n"
+        "\n\n/* sssv-nx N04: original N64 BE reads at D52E8[18]/[19] crossed into\n"
         "   the following mutable s16 counter and zero padding. */\n"
         "static s32 sssvnx_d52e8_word(s16 i) {\n"
         "    if (i < 18) {\n"
@@ -3419,7 +3419,7 @@ def transform_6dca10_particle_alias(text):
     """Replace the interior D_803A231C symbol with its typed struct099 field."""
     old_decl = ("// s16 D_803A231C_7B39CC = 0x26;\n"
                 "extern s16 D_803A231C_7B39CC;")
-    new_decl = ("/* SSSV-NX N04: the former 0x7B39CC symbol is record 25's\n"
+    new_decl = ("/* sssv-nx N04: the former 0x7B39CC symbol is record 25's\n"
                 "   unk4 field inside D_803A20C0_7B3770 (value 0x26). */")
     if text.count(old_decl) != 1:
         raise ValueError("overlay2_6DCA10.c D_803A231C declaration count %d != 1" %
@@ -3461,7 +3461,7 @@ def main():
 
     pin_file = os.path.join(args.sssv, ".git", "HEAD")
     ensure(os.path.isdir(os.path.join(args.sssv, "src.us")), "not an mkst/sssv checkout")
-    ensure(os.path.isdir(os.path.join(args.repo, "switch", "native")), "not the SSSV-NX repo")
+    ensure(os.path.isdir(os.path.join(args.repo, "switch", "native")), "not the sssv-nx repo")
 
     head = None
     with open(os.path.join(args.sssv, ".git", "HEAD"), encoding="utf-8") as handle:
@@ -3618,7 +3618,7 @@ def main():
         "#define\tSEGMENT_OFFSET(a)\t((unsigned int)(a) & 0x00ffffff)",
         "#include <stdint.h>\n"
         "#include \"sssvnx_gfx_token.h\"\n"
-        "/* SSSV-NX N04: the operand may be a full-width host symbol. */\n"
+        "/* sssv-nx N04: the operand may be a full-width host symbol. */\n"
         "#undef SEGMENT_OFFSET\n"
         "#define\tSEGMENT_OFFSET(a)\tsssvnx_segment_offset((uintptr_t)(a))",
         "SEGMENT_OFFSET",
@@ -3637,7 +3637,7 @@ def main():
     r4300 = replace_once(
         r4300,
         "#define\tK0_TO_PHYS(x)\t((u32)(x)&0x1FFFFFFF)\t/* kseg0 to physical */",
-        "/* SSSV-NX N04: preserve the full host pointer as a 32-bit token. */\n"
+        "/* sssv-nx N04: preserve the full host pointer as a 32-bit token. */\n"
         "#include \"sssvnx_gfx_token.h\"\n"
         "#undef K0_TO_PHYS\n"
         "#define\tK0_TO_PHYS(x)\t((u32)sssvnx_gfx_token_from_ptr((const void *)(x)))\t/* kseg0 to physical */",
@@ -3670,7 +3670,7 @@ def main():
     ensure("#define\tOS_K0_TO_PHYSICAL(x)" in os_h or "#define OS_K0_TO_PHYSICAL(x)" in os_h,
            "OS_K0_TO_PHYSICAL definition not found")
     os_h += (
-        "\n/* SSSV-NX N04: keep the full host pointer and intern it as a 32-bit token. */\n"
+        "\n/* sssv-nx N04: keep the full host pointer and intern it as a 32-bit token. */\n"
         "#include \"sssvnx_gfx_token.h\"\n"
         "#undef OS_K0_TO_PHYSICAL\n"
         "#define OS_K0_TO_PHYSICAL(x) ((u32)sssvnx_gfx_token_from_ptr((const void *)(x)))\n"
@@ -3698,7 +3698,7 @@ def main():
         "s32  copy_or_extract(u8 *src, u8 *dst, s32 unused);\n"
         "void load_level_data(u8);\n"
         "void load_level_data_sections(void);\n",
-        "// overlay2_72C680 (SSSV-NX bounded level stream boundary)\n"
+        "// overlay2_72C680 (sssv-nx bounded level stream boundary)\n"
         "void load_level_data(s16 level);\n"
         "int  load_level_data_sections(void);\n",
         "functions.h bounded level declarations")

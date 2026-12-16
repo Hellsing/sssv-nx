@@ -1,7 +1,7 @@
 /*
  * Switch backend for the diagnostic-only snapshot observer (M04A N08).
  *
- * Owns an independent SssvDiagStore for /switch/sssvnx-game/native-snapshot.log
+ * Owns an independent SssvDiagStore for /switch/sssv-game/native-snapshot.log
  * and a dedicated low-priority libnx observer thread.  It never touches the
  * startup_diag store, the nxlink socket or stdout; the observer keeps writing
  * while the main thread or stdout is blocked.
@@ -15,10 +15,11 @@
 #include <switch.h>
 
 #include "platform_diag_store.h"
+#include "sssvnx_paths.h"
 
 namespace {
 
-constexpr const char* kSnapshotPath = "/switch/sssvnx-game/native-snapshot.log";
+constexpr const char* kSnapshotPath = SSSVNX_SNAPSHOT_LOG_PATH;
 
 SssvDiagStore g_store;
 Thread g_thread;

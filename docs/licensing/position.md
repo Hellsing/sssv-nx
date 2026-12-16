@@ -1,4 +1,4 @@
-# Licensing position — SSSVRecomp-NX
+# Licensing position — sssv-nx
 
 - **Status:** M0-3 record. **Blocking gate for M8.**
 - **Date:** 2026-12-10
@@ -166,7 +166,7 @@ Send to the `Cellenseres` maintainer of `SSSV_Recomp`. Keep it short, specific, 
 
 > **Subject:** Permission to publish a Nintendo Switch port derived from SSSV_Recomp
 >
-> Hi — I've been studying `SSSV_Recomp` and would like to build a Nintendo Switch port (`SSSVRecomp-NX`) that reuses your recompilation output, symbol tables, patches and the `N64ModernRuntime`, driven by an MIT-licensed renderer on deko3d.
+> Hi — I've been studying `SSSV_Recomp` and would like to build a Nintendo Switch port (`sssv-nx`) that reuses your recompilation output, symbol tables, patches and the `N64ModernRuntime`, driven by an MIT-licensed renderer on deko3d.
 >
 > I noticed the repository doesn't currently carry a licence file, so I want to ask rather than assume. Specifically:
 >

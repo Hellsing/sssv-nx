@@ -1,6 +1,6 @@
 ---
 name: Switch Hardware Testing
-description: Drive the physical Nintendo Switch development console for SSSVRecomp-NX — preflight, deploy NROs, launch homebrew in title-override mode, inject input, capture screenshots, collect logs and crashes, symbolize, use the GDB stub, and produce machine-readable evidence. Use when a task needs real hardware results rather than host builds.
+description: Drive the physical Nintendo Switch development console for sssv-nx — preflight, deploy NROs, launch homebrew in title-override mode, inject input, capture screenshots, collect logs and crashes, symbolize, use the GDB stub, and produce machine-readable evidence. Use when a task needs real hardware results rather than host builds.
 ---
 
 # Switch Hardware Testing
@@ -107,6 +107,25 @@ Prepared but **not hardware-tested** as of 2026-12-11:
 The default build-deploy-launch cycle uses devkitPro `nxlink`, not the Sphaira
 file browser and not the HIL upload API.
 
+### Canonical game folder and single NRO
+
+The playable game lives in `/switch/sssv-game/`:
+
+- Game NRO: `/switch/sssv-game/sssv-nx.nro` — **one path, overwritten by every
+  test and production deployment**. Per-run/versioned names under that folder
+  are rejected by the HIL policy; `production_run.py` accepts only this remote.
+- ROM: `/switch/sssv-game/rom.z64`.
+- Logs: `/switch/sssv-game/native-diag.log`, `native-boot.log`,
+  `native-snapshot.log`.
+- Saves: native `default.sav` (cwd-relative), legacy/isolation `saves/`; owner
+  data is write-denied through HIL and never auto-migrated or deleted.
+- The former `sssvnx-game` folder is denied for reads and writes.
+- Non-game probe fixtures keep their own `/switch/sssvnx-*` folders.
+
+Remove stale game NRO copies from the old folder only through the owner-assisted
+migration runbook in `docs/HIL.md`; HIL exposes no delete/list bypass. Every
+upload verifies the on-card SHA-256.
+
 ### Prerequisites and netloader
 
 1. Sphaira must be running with its **NXLink** receiver enabled
@@ -118,10 +137,11 @@ file browser and not the HIL upload API.
    a reply the thread blocks in `acceptall()`); the bounded native nxlink
    transaction is the authoritative readiness test. `switch_nxlink_run` does not
    pre-probe.
-2. The approved console-side root must exist, e.g.
-   `/switch/sssvnx-rt64-vk/`. The on-card SHA-256 is the post-hoc artifact
-   identity; a directory precheck is recorded NOT PERFORMED while the netloader
-   is armed.
+2. For game builds the approved console-side path is
+   `/switch/sssv-game/sssv-nx.nro`; Sphaira creates the folder recursively.
+   Probe fixtures use their own `/switch/sssvnx-*` roots. The on-card SHA-256 is
+   the post-hoc artifact identity; a directory precheck is recorded NOT
+   PERFORMED while the netloader is armed.
 3. Capture at HOME before launching; a console-framebuffer app or a hung Sphaira
    returns `0xe0ce`. That is not by itself proof of sleep. Capture after exit with
    a short retry loop.
@@ -129,8 +149,11 @@ file browser and not the HIL upload API.
 ### Command form
 
 ```
-nxlink -a <configured-address> -s -p /switch/sssvnx-<area>/<name>.nro <local.nro> --args "--test=<id> --run-id=<id>"
+nxlink -a <configured-address> -s -p /switch/sssv-game/sssv-nx.nro <local.nro> --args "--seconds=<n> --run-id=<id>"
 ```
+
+For a non-game probe fixture, substitute that fixture's
+`/switch/sssvnx-<area>/<name>.nro` destination.
 
 Verified semantics:
 
@@ -149,9 +172,9 @@ Verified semantics:
 ### Harness command
 
 ```
-python tools/hil/switch_hil.py nxlink-run out/experiments/x/x.nro \
-  --remote /switch/sssvnx-x/x.nro --args "--test=V06 --run-id=<id> --auto-exit" \
-  --marker "RUN_ID=<id>" --timeout 120
+python tools/hil/switch_hil.py nxlink-run out/native/build-sssv-nx/sssv-nx.nro \
+  --remote /switch/sssv-game/sssv-nx.nro --args "--seconds=120 --stall-seconds=30 --run-id=<id>" \
+  --marker "RUN_ID=<id>" --timeout 150
 ```
 
 The harness verifies the local SHA-256, takes the device lock, verifies the

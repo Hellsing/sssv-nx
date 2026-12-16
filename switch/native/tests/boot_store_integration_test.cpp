@@ -175,7 +175,7 @@ const SssvBootSink kBootSink = { &g_boot_store, BootOpen, BootWrite, BootClose }
 
 int DiagOpen(void* user, const char* path, int truncate_existing) {
     if (user != &g_diag_store ||
-        std::strcmp(path, "/switch/sssvnx-game/native-diag.log") != 0) {
+        std::strcmp(path, "/switch/sssv-game/native-diag.log") != 0) {
         return -1;
     }
     SssvDiagFsObserver no_observer = { nullptr, nullptr };
@@ -201,7 +201,7 @@ void Reset() {
     g_tick = 0;
     SssvDiagFsObserver no_observer = { nullptr, nullptr };
     sssv_diag_store_init(&g_boot_store, &kOps, SSSV_BOOT_DIAG_PATH, &no_observer);
-    sssv_diag_store_init(&g_diag_store, &kOps, "/switch/sssvnx-game/native-diag.log", &no_observer);
+    sssv_diag_store_init(&g_diag_store, &kOps, "/switch/sssv-game/native-diag.log", &no_observer);
 }
 
 SssvBootInfo BootInfo(const char* run = "run-boot-store") {
@@ -260,7 +260,7 @@ int main() {
         // 2. Later native startup diagnostic on a distinct path/store cannot
         //    truncate or disable the boot channel.
         SssvDiagInfo diag_info = {
-            "/switch/sssvnx-game/native-diag.log", "m04a-bootdiag-test", "run-boot-store"
+            "/switch/sssv-game/native-diag.log", "m04a-bootdiag-test", "run-boot-store"
         };
         Check(sssv_diag_init(&kDiagSink, &diag_info) == SSSV_DIAG_OK,
               "native startup diag opens through second store");
@@ -270,7 +270,7 @@ int main() {
         auto boot_after = g_fs.files.find(SSSV_BOOT_DIAG_PATH);
         Check(boot_after != g_fs.files.end() && boot_after->second.content.size() == boot_size,
               "native diag init did not truncate or alter boot log");
-        auto diag_it = g_fs.files.find("/switch/sssvnx-game/native-diag.log");
+        auto diag_it = g_fs.files.find("/switch/sssv-game/native-diag.log");
         Check(diag_it != g_fs.files.end() &&
                   Contains(diag_it->second.content, "SSSV-DIAG v1\n"),
               "native diag header written");

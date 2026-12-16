@@ -23,6 +23,7 @@
 #include "platform_diag_store.h"
 #include "platform_logging.h"
 #include "run_state.h"
+#include "sssvnx_paths.h"
 #include "startup_diag.h"
 
 #ifndef SSSVNX_BUILD_ID
@@ -31,7 +32,7 @@
 
 /* Fixed, approved SD-card path. It is deliberately not a build-time macro so
    a build argument cannot redirect diagnostic writes elsewhere on the card. */
-static const char kDiagPath[] = "/switch/sssvnx-game/native-diag.log";
+static const char kDiagPath[] = SSSVNX_DIAG_LOG_PATH;
 
 /*
  * Newlib platform entropy hook.

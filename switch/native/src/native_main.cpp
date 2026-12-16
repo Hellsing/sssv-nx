@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
     options.sssv_pin = SSSVNX_SSSV_PIN;
     options.lus_pin = SSSVNX_LUS_PIN;
     options.rom_path = SSSVNX_ROM_DEFAULT_PATH;
-    options.asset_dir = "sdmc:/switch/sssv/data";
+    options.asset_dir = SSSVNX_GAME_ASSET_DIR;
     options.seconds = 5;
     int allow_platform_only = 0;
     int stall_seconds = 20;
@@ -197,7 +197,7 @@ int main(int argc, char** argv) {
     {
         const int snap_rc = sssv_native_snapshot_start(
             SSSVNX_BUILD_ID, run_id[0] != '\0' ? run_id : "unset");
-        printf("SSSV_NATIVE_SNAPSHOT status=%s path=/switch/sssvnx-game/native-snapshot.log\n",
+        printf("SSSV_NATIVE_SNAPSHOT status=%s path=" SSSVNX_SNAPSHOT_LOG_PATH "\n",
                snap_rc == 0 ? "started" : "failed");
         fflush(stdout);
         sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,

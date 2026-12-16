@@ -127,12 +127,19 @@ class SnapshotContractTest(unittest.TestCase):
 
     def test_snapshot_path_is_independent_and_approved(self):
         header = (SRC / "native_snapshot.h").read_text(encoding="utf-8")
+        paths = (SRC / "sssvnx_paths.h").read_text(encoding="utf-8")
         switch = (SRC / "native_snapshot_switch.cpp").read_text(encoding="utf-8")
         core = (SRC / "native_snapshot.cpp").read_text(encoding="utf-8")
         platform = (SRC / "platform_switch.c").read_text(encoding="utf-8")
-        self.assertIn("/switch/sssvnx-game/native-snapshot.log", switch)
-        self.assertIn("/switch/sssvnx-game/native-diag.log", platform)
-        self.assertNotIn("/switch/sssvnx-game/native-diag.log", switch)
+        self.assertIn('/switch/sssv-game/native-snapshot.log', paths)
+        self.assertIn('/switch/sssv-game/native-diag.log', paths)
+        self.assertIn("SSSVNX_SNAPSHOT_LOG_PATH", paths)
+        self.assertIn("SSSVNX_DIAG_LOG_PATH", paths)
+        self.assertIn("SSSVNX_SNAPSHOT_LOG_PATH", switch)
+        self.assertIn("SSSVNX_DIAG_LOG_PATH", platform)
+        self.assertIn("sssvnx_paths.h", switch)
+        self.assertIn("sssvnx_paths.h", platform)
+        self.assertNotIn("native-diag.log", switch)
         # Dedicated store and schema, no startup_diag or exception handler use.
         self.assertIn("SssvDiagStore g_store;", switch)
         self.assertIn("sssv_diag_store_init", switch)
@@ -163,12 +170,12 @@ class SnapshotContractTest(unittest.TestCase):
         # identity is not lost to tail truncation.
         self.assertIn("out->max_bytes = 262144;", core)
         runner = (HIL / "nxlink_runner.py").read_text(encoding="utf-8")
-        self.assertIn('"/switch/sssvnx-game/native-snapshot.log": 300000', runner)
+        self.assertIn("hil.GAME_SNAPSHOT_LOG_PATH: 300000", runner)
         self.assertIn("DIAGNOSTIC_CAPTURE_MAX_BYTES.get(", runner)
 
     def test_hil_allowlists_and_capture_include_snapshot_log(self):
         self.assertIsNotNone(hil_switch)
-        snapshot = "/switch/sssvnx-game/native-snapshot.log"
+        snapshot = "/switch/sssv-game/native-snapshot.log"
         self.assertEqual(hil_switch.check_remote_read(snapshot), snapshot)
         with self.assertRaises(hil_switch.HilError):
             hil_switch.check_remote_write(snapshot)
@@ -177,9 +184,9 @@ class SnapshotContractTest(unittest.TestCase):
         with self.assertRaises(hil_switch.HilError):
             hil_switch.check_remote_read(snapshot + ".bak")
         with self.assertRaises(hil_switch.HilError):
-            hil_switch.check_remote_read("/switch/sssvnx-game/native-snapshot.log.x")
+            hil_switch.check_remote_read("/switch/sssv-game/native-snapshot.log.x")
         runner = (HIL / "nxlink_runner.py").read_text(encoding="utf-8")
-        self.assertIn('"/switch/sssvnx-game/native-snapshot.log"', runner)
+        self.assertIn("hil.GAME_SNAPSHOT_LOG_PATH", runner)
         self.assertIn("SSSV-SNAP v1", runner)
         test_recovery = (HIL / "test_recovery.py").read_text(encoding="utf-8")
         self.assertIn("test_snapshot_capture_preserves_header_beyond_64k",

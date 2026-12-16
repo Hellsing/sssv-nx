@@ -1,6 +1,6 @@
 /*
  * Host proof for the portable early boot-stage diagnostic channel
- * (/switch/sssvnx-game/native-boot.log, schema SSSV-BOOT-DIAG v1).
+ * (/switch/sssv-game/native-boot.log, schema SSSV-BOOT-DIAG v1).
  */
 
 #include "../src/boot_diag.h"
@@ -148,7 +148,7 @@ int main() {
               "sink open called once with exact fixed path");
         Check(Contains(g_sink.content, "SSSV-BOOT-DIAG v1\nBUILD=m04a-bootdiag-test\n"
                                        "RUN=run-boot-01\n"
-                                       "PATH=/switch/sssvnx-game/native-boot.log\n"),
+                                       "PATH=/switch/sssv-game/native-boot.log\n"),
               "header schema/build/run/path exact");
         Check(Contains(g_sink.content,
                        "#0 APPINIT_ENTER value=0 extra=0 tick=1 buffered=1\n"),
@@ -217,7 +217,7 @@ int main() {
     {
         Reset();
         SssvBootInfo bad_path = Info();
-        bad_path.path = "/switch/sssvnx-game/other.log";
+        bad_path.path = "/switch/sssv-game/other.log";
         Check(sssv_boot_diag_init(&bad_path) == -1, "unapproved path rejected");
         Check(sssv_boot_diag_failed() == 1, "invalid path marks failure");
         Check(std::strcmp(sssv_boot_diag_status_reason(), "invalid-config") == 0,
@@ -392,11 +392,11 @@ int main() {
             nullptr,
         };
         SssvDiagInfo diag_info = {
-            "/switch/sssvnx-game/native-diag.log", "m04a-bootdiag-test", "run-boot-01"
+            "/switch/sssv-game/native-diag.log", "m04a-bootdiag-test", "run-boot-01"
         };
         Check(sssv_diag_init(&startup_sink, &diag_info) == SSSV_DIAG_OK,
               "later startup diagnostic opens independent path");
-        Check(g_other_sink.path == "/switch/sssvnx-game/native-diag.log",
+        Check(g_other_sink.path == "/switch/sssv-game/native-diag.log",
               "startup diagnostic path remains native-diag.log");
         Check(g_sink.content == boot_before && g_sink.open_calls == 1,
               "startup diag init does not touch/truncate boot log");

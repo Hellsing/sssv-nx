@@ -4,9 +4,20 @@ Operational contract for any agent session working in this repository.
 
 ## What this project is
 
-**SSSV-NX** — a native Nintendo Switch port of *Silicon Valley* (N64, US 1.0). Since ADR 0004 the production path compiles the original game C from the pinned mkst/sssv checkout for ARM64 Horizon OS and hosts it on MintCarasique/libultraship-nx; the earlier Recompile artifact is retained as a frozen legacy target and regression oracle. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
+**sssv-nx** — a native Nintendo Switch port of *Space Station Silicon Valley* (N64, US 1.0). Since ADR 0004 the production path compiles the original game C from the pinned `mkst/sssv` checkout for ARM64 Horizon OS and hosts it on `MintCarasique/libultraship-nx`; the earlier Recompile artifact is retained as a frozen legacy target and regression oracle. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
-**Current state: M03 DONE (owner accepted 2026-12-12); M04A ACTIVE (native source route is the production path per ADR 0004 / D-73; N03 host completion and N04 asset/address closure (overlay-2 still open); N05 Sprite2D host proof 200/200; N08: session-12 host-only audit confirmed the game `string.c` IDO helpers overrode libc `strncpy`/etc., corrupting libnx argv before `__appInit`/`main`, corrected in `switch/native/CMakeLists.txt`; session-13 hardware run of the unchanged corrected artifact `m04a-symfix-20261214` (NRO `9B64D9F4...0498BD`) produced live markers and a complete fresh `native-diag.log` through platform init, all libultraship `Init*` steps and game boot entered, then failed at ROM open `sdmc:/switch/sssv/rom.z64` (`GAME_ROM_RETURN=-1`, `ROM_PROBLEM=open`, verdict FAIL `rom-open`), no `GAME_ENTRY_ENTER`/graphics/frame/title; `native-boot.log` remained HTTP 404 (boot sink not persisted); C0 built not deployed; no restart; the old 5.65 MB transfer-limit reading is retired; session-14 hardware run of the same unchanged artifact with `--rom=sdmc:/switch/sssvnx-game/rom.z64` loaded the verified 8 MiB US 1.0 ROM, recorded `GAME_ROM_RETURN=0`/`ROM_PROBLEM=ok` and reached `GAME_ENTRY_ENTER`/`GAME_ENTRY_RETURN=0`/`GAME_BOOT_RETURN=0`, then stopped at `osInitialize`/`init2` with `threadCreate id=1 rc=0xe001` (Kernel InvalidPriority; old priority map produced 0x3E outside nx-hbloader's 0x1C..0x3B mask) and `threadStart rc=0xe401` (InvalidHandle), no game thread/ROM header DMA/scheduler/graphics task/frame/title, clean exit FAIL `no-game-frame`, no restart; delayed `native-boot.log` recovered with `SD_MOUNT_RETURN value=0`; session-14 host TDD `7596bb3`->`797e2d5` built reviewed candidate `out/native/build-m04a-rompath` (build `m04a-rompath-20261214`, NRO `F83568B8...F41DF`) with one shared ROM default `sdmc:/switch/sssvnx-game/rom.z64`, bounded non-truncating path validation and priority mapping in 0x1C..0x3B; 16 suites 1,429/0, validator/link/artifact audits PASS, NOT DEPLOYED; session-15 hardware validation of that unchanged candidate with no `--rom=` loaded the verified ROM via the default, eliminated the threadCreate/threadStart fatal, and reached original thread6 ROM header DMA (`region=US`), scheduler creation, controllers/EEPROM `reset all data - 3..0`, overlay 1 load (`SSSV_NATIVE overlay=1 linked=native`), then the main loop stopped after the first pump returned (`FIRST_GFX_PUMP_RETURN=0`, `FIRST_GAME_FRAME_RETURN=0`; no 10 s progress, no graphics task; host timeout 90.19 s, no new crash/fatal, screenshot `0xe0ce`; one non-restarting close-app attempt failed closed `screen-unverified` after one HOME, console foreground unverified, no restart); delayed native-diag/native-boot logs recovered; confirmed source defect on executed path: guest-thread LUS ControlDeck/ConsoleVariables init vs main pump race (leading explanation for the hang; exclusive causality not hardware-proven); fixed TDD 012a6c2->d40e7d3 + hardening 8393c2c (main preinit/fail-closed input-preinit, cached guest mask, scheduler threadStart checks/partial cleanup, missing appletExit/token-table returns/sticky failures, boot-entry fail-closed return, targeted live markers), 17 suites 1,454/0, new candidate `out/native/build-m04a-inputfix2` (build `m04a-inputfix2-20261214`, NRO `9345B401...222046`) built/audited PASS, NOT DEPLOYED; session-16 hardware validation of that unchanged candidate as `m04a-inputfix2-20261214-1934-1` proved `INPUT preinit=ok owner=main connected=0x0F`, THREAD create/start id=1/6/7/9, scheduler retrace/worker, client registration, overlay load 1, `OVERLAY_FRAME enter id=1`, and `PUMP first_rc=0`, then stopped before `OVERLAY_FRAME return`/graphics task/10 s progress (timeout 90.17 s, no crash/fatal; logs HTTP 404 until verified non-restarting `close-app` succeeded, then delayed reads recovered `native-diag.log` 3,029 B `1D40D87A...AB4C` ending `FIRST_GAME_FRAME_RETURN value=0` and `native-boot.log` 2,628 B `E07AB92E...5CA9` ending `MAIN_ENTER`; no restart, final uptime 18,445 s continuous); confirmed source defect reachable from the entered overlay-1 frame path is native-endian reads in `load_level_text_data` of big-endian RNC lang header/message data on little-endian AArch64 (`0x28040000` instead of `1064` for language 2; title_init/font_init/language-load execution not directly observed in inputfix2), fixed TDD 5b98086->bab8d86 (new `text_compat_test` 61/0, 18 suites 1,515/0) with bounds/EOM fail-closed fallback and targeted TEXT/TRACE/PUMP markers; new candidate `out/native/build-m04a-textfix` (build `m04a-textfix-20261214`, NRO `04F3E6B3...18BFD`) built/audited PASS, NOT DEPLOYED; session-17 hardware validation of that unchanged textfix candidate as `m04a-textfix-20261214-2023-1` completed overlay1/title_init/font_init/language markers (`SSSV_NATIVE_TEXT language=2 messages=20`), `OVERLAY_FRAME return id=1`, and accepted/translated the first F3DEX task (`GFX_TASK seq=1 packets=28`), then entered `DrawAndRunGraphicsCommands` (warnings from Interpreter ImportTexture and deko3d default shader template) and stopped before presentation (`FIRST_GRAPHICS_DRAW_ENTER` last diag record; no `PUMP call=2 rc`/`FIRST_GRAPHICS_PRESENT`/PROGRESS/RESULT; timeout 90.17 s, no crash/fatal; both logs HTTP 404 until verified non-restarting `close-app` succeeded, then delayed reads recovered `native-diag.log` 3,148 B `048C8ADB...AC77` ending `FIRST_GRAPHICS_DRAW_ENTER` and `native-boot.log` 2,624 B `BE623269...2E89` ending `MAIN_ENTER`; final uptime 20,721 s continuous, no restart); post-run TDD `563a55c`->`92de3ef` added diagnostic-only first-draw stage mirror markers `SSSV_NATIVE_GFX_STAGE`/`FIRST_GRAPHICS_STAGE` and diagnostic LUS info logging (uam ready/shader compile timings), 19 suites 1,520/0, and built/audited candidate `out/native/build-m04a-drawtrace` (`m04a-drawtrace-20261214`, NRO `591F161A...8072`), NOT DEPLOYED; session-18 hardware run of that unchanged NRO from isolated `/switch/sssvnx-hil/` (save isolation) confirmed INFO `deko3d: renderer initialized`/`deko3d: uam ready`, title/language markers (`language=2 messages=20`), overlay1 return, first F3DEX task (208 B/28 packets/98 words/0 sprite draws), and stage markers through `interp_run_enter`, then stalled between the default-template fallback warning and first shader compile-result log (timeout 90.20 s; non-restarting close-app recovered delayed diag 3,568 B ending `FIRST_GRAPHICS_STAGE value=6` and boot 2,628 B; netloader restored non-restartingly; uptime continuous 24,773->24,966 s; no restart/frame/title); deep UAM audit found 52 omitted local COMDAT `D5Ev` signatures, 39 libEGL collisions, 123 dropped destructors and zeroed UAM vtable destructor slots incl. `nv50_ir::Function::~Function` zero-call path; fixed in checked-in staged patch `C563EC38...547D` (3,630 renames; 696/696 `.group` signatures `uamp_`) plus bounded diagnostic shader trace markers (`SSSV_NATIVE_SHADER_TRACE=1`), TDD `9f92533`->`fb046d0`, `86aec9a`->`2477401`, `4b4821f`, `2a276c5`, `test_lus_stage.py` 8 tests OK; new candidate `out/native/build-m04a-shadertrace` (`m04a-shadertrace-20261214`, NRO `7A500461...0C9D`) built/audited PASS (`nro_bytes=12357688 mapped=0xf7e000 rela=74 relr_entries=805 relr_targets=30978`, link audit bytes=14605873, `nm -u` 0), NOT DEPLOYED; N08 OPEN; R47/R48/R49/R50 open; console verified netloader-ready); M04 ACTIVE for the legacy Recompile artifact, frozen as the N06 regression oracle (post-input guest freeze open; T02 not accepted). M02 DONE. T06 COMPLETE for the official A-H matrix; the separate save-persistence blocker is fixed (2026-12-12).** The devkitPro toolchain is installed at `C:\devkitPro`; `switch/smoke/` builds and passed the hardware test. The US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored — never commit it. Upstream is a sibling checkout at `..\SSSV-upstream`; its desktop binary `build-m02\SSSVRecompiled.exe` reaches the title screen. M03-T01 recorded the link graph in `docs/m03/link-graph.md`; T02 added `switch/CMakeLists.txt` (stub AArch64 NRO); T03 built the runtime static libraries; T04's interface decision is **ADR 0002, accepted** (D-16). T05's RT64 compile matrix and V01–V05 hardware probes are recorded; **ADR 0003A is accepted route-only, ADR 0003B remains proposed**, and the production renderer has not migrated. T06 executed the real SSSV entrypoint and presented native game output; the continuation correction is the empty dummy workload. The save-write failure was the libstdc++ `copy_file`/libnx incompatibility; patch `0004` provides the Switch rename rotation, write/close propagation and read fallback. Final artifact `7D754719...` passed the disposable Runtime persistence and two 120 s native game runs with `RESULT: PASS`, `failures=0`, clean shutdown and HIL PASS. Read `docs/m03/t06/persistence.md` and `docs/m03/t06/final-report.md` §22 before touching saving; read `docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before touching `switch/` or the RT64 patch set. No game code is committed in this tree; the native route compiles the pinned out-of-tree decomp checkout at build time.
+**Current milestone, state, last task and the single next action live in
+[`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md).** Do not duplicate
+or infer state from this file. In short: M02 `DONE`, M03 `DONE` (owner accepted 2026-12-12), M04
+`ACTIVE` for the frozen legacy Recompile oracle, M04A `ACTIVE` for the native source route
+(production path per ADR 0004 / D-73), HIL `OPERATIONAL` with D-79 restart prohibition. The
+devkitPro toolchain is installed at `C:\devkitPro`; the US 1.0 ROM is verified locally at
+`rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored —
+never commit it. No game code is committed in this tree; the native route compiles the pinned
+out-of-tree decomp checkout at build time. Read `docs/m03/t06/persistence.md` and
+`docs/m03/t06/final-report.md` §22 before touching legacy saving; read
+`docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before touching
+the frozen legacy `switch/` target or its RT64 patch set.
 
 ## Read order when starting a session
 
@@ -40,9 +51,11 @@ project `switch-hardware-testing` skill.
 ### Build and packaging
 
 Use the existing CMake build, the pinned devkitA64 GCC, the installed libnx and
-devkitPro packaging tools, `elf2nro` for NRO packaging, and SHA-256 for artifact
-identity. Every hardware-tested artifact keeps a matching ELF and linker map.
-Do not replace native build tools with custom equivalents.
+devkitPro packaging tools, `nacptool`/`elf2nro` for NRO packaging (with the
+checked-in icon), and SHA-256 for artifact identity. Every hardware-tested
+artifact keeps a matching ELF and linker map. Do not replace native build tools
+with custom equivalents. The native build emits `sssv-nx.nro`. The repository
+never commits binaries, NRO releases or ROM-derived data.
 
 ### NRO deployment and launch
 
@@ -53,17 +66,27 @@ project-specific destination, with an argument array rather than shell string
 concatenation:
 
 ```
-nxlink -a <configured-switch-address> -s -p /switch/sssvnx-<area>/<name>.nro <local.nro> --args "--test=<id> --run-id=<id>"
+nxlink -a <configured-switch-address> -s -p /switch/sssv-game/sssv-nx.nro <local.nro> --args "--seconds=<n> --run-id=<id>"
 ```
+
+**Single canonical NRO:** every test and production game build deploys to the same
+console path, `/switch/sssv-game/sssv-nx.nro`, overwriting the previous file.
+Per-run or versioned game NRO paths under `/switch/sssv-game/` are rejected by
+`tools/hil/nxlink_runner.py` and `tools/hil/production_run.py`; the former
+`sssvnx-game` folder is denied. Harmless HIL probe fixtures keep their
+own `/switch/sssvnx-*` folders. The game folder is `/switch/sssv-game/`:
+ROM `rom.z64`, logs `native-{diag,boot,snapshot}.log`, native save `default.sav`
+and legacy/isolation saves under `saves/`.
 
 Verified semantics (switch-tools `nxlink.c`, Sphaira `source/nxlink.cpp`):
 `-p` is the **console-side upload path**, not a host path; it may be an absolute
 `/switch/...` path, and Sphaira creates parent directories recursively. `--args`
 is parsed into NRO arguments. Do not assume semantics beyond the installed
-source. Verify the destination root exists and is an approved
-`/switch/sssvnx-*` path. Never put credentials or sensitive data in launch
-arguments. `nxlink` writes the NRO to the card and Sphaira launches it, so the
-on-card artifact can and must be re-hashed after launch.
+source. Never put credentials or sensitive data in launch arguments. `nxlink`
+writes the NRO to the card and Sphaira launches it, so the on-card artifact can
+and must be re-hashed after launch. The build embeds the original 256×256 icon
+and NACP identity name `sssv-nx`, author `Hellsing`; keep them in every native
+package.
 
 **Netloader:** Sphaira's native NXLink network option is the primary netloader;
 the hbmenu netloader is the fallback. Sphaira is a netloader provider and

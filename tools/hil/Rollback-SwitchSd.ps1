@@ -1,4 +1,4 @@
-# Roll back the SSSVRecomp-NX HIL installation on the Switch SD card.
+# Roll back the sssv-nx HIL installation on the Switch SD card.
 #
 # Reads the manifest written by out/hil/install-sd.ps1, verifies the target
 # volume, and either restores the backed-up original or removes the file that

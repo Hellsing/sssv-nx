@@ -30,7 +30,7 @@ OLD_GUARD = (
 NEW_GUARD = (
     "    tmp = arg0->collisionGridCells[0];\n"
     "\n"
-    "    /* SSSV-NX N08 deleted-entity collision-cell guard: the pinned US 1.0\n"
+    "    /* sssv-nx N08 deleted-entity collision-cell guard: the pinned US 1.0\n"
     "       source omits the 1.1 (EU) guard; remove_collision_list leaves\n"
     "       0x7FFF in cell 0, which must not index the 40-entry grid. */\n"
     "    if (arg0->collisionGridCells[0] == 0x7FFF) {\n"

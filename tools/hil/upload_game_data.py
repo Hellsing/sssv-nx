@@ -4,7 +4,7 @@
 This is the scoped non-NRO data path authorised by the native tooling policy
 (HIL file upload for verification/data, not the routine NRO deployment path).
 It only accepts a `.z64` file inside the repository's ignored `rom/` folder and
-the fixed project destination `/switch/sssvnx-game/rom.z64`, verifies the
+the fixed project destination `/switch/sssv-game/rom.z64`, verifies the
 console-side SHA-256 after the upload and never prints file contents.
 
 Usage:
@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE))
 
 import hil_switch as hil  # noqa: E402
 
-REMOTE = "/switch/sssvnx-game/rom.z64"
+REMOTE = "/switch/sssv-game/rom.z64"
 EXPECTED_XXH3 = "912a068aadb0d0c5"
 MAX_ROM_BYTES = 64 * 1024 * 1024
 

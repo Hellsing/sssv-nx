@@ -119,7 +119,7 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
   switch/native/src/platform_diag_store.c switch/native/tests/platform_diag_store_test.cpp ^
   /Fe:$out\platform_diag_store_test.exe /Fo:$out\\"
 
-REM Early boot-stage trace core (/switch/sssvnx-game/native-boot.log).
+REM Early boot-stage trace core (/switch/sssv-game/native-boot.log).
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
   switch/native/src/boot_diag.c switch/native/src/startup_diag.c ^
   switch/native/tests/boot_diag_test.cpp ^
@@ -517,7 +517,7 @@ append permission with 0x307202):
 
 | # | Guarantee |
 |---|---|
-| 1 | The authoritative default ROM path is `sdmc:/switch/sssvnx-game/rom.z64` and fits `SSSVNX_ROM_PATH_MAX` |
+| 1 | The authoritative default ROM path is `sdmc:/switch/sssv-game/rom.z64` and fits `SSSVNX_ROM_PATH_MAX` |
 | 2 | Bounded path copy rejects NULL, empty, zero-capacity and overlong inputs without modifying the destination; exact-capacity paths are accepted and never truncated |
 | 3 | Every N64 priority 0..255 maps inside nx-hbloader's permitted Horizon range 0x1C..0x3B, monotonically (higher N64 priority is never a lower scheduling priority) |
 | 4 | N64 idle 0 maps to 0x3B (lowest), 255 maps to 0x1C (highest), out-of-range inputs clamp, and the game's 8/10/20 priorities keep order without leaving the main pump below them or producing rejected 0x3E |

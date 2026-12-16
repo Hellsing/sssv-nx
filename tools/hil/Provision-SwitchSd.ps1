@@ -1,4 +1,4 @@
-﻿# One-time SD-card provisioning for SSSVRecomp-NX hardware-in-the-loop (HIL) setup.
+# One-time SD-card provisioning for sssv-nx hardware-in-the-loop (HIL) setup.
 # Authorized by the owner 2026-12-11. Idempotent-ish, fail-closed, logs every operation.
 # Writes: SD-card files, a timestamped backup, and a machine-readable manifest under out/hil/.
 
@@ -127,7 +127,7 @@ $nl = if ($settingsText.Contains("`r`n")) { "`r`n" } else { "`n" }
 if (-not $hasGdb) {
     $addition = @(
         '; Standalone GDB stub: select TCP transport (port 22225) instead of HTC.',
-        '; Added by the SSSVRecomp-NX HIL setup. Requires enable_htc to remain disabled.',
+        '; Added by the sssv-nx HIL setup. Requires enable_htc to remain disabled.',
         'enable_standalone_gdbstub = u8!0x1'
     ) -join $nl
     $newSettingsText = $settingsText.Replace($anchor, "$anchor$nl$addition")
@@ -214,7 +214,7 @@ $cfgBackup = Backup-ExistingFile $relCfg
 $cfgAction = if ($cfgBackup) { 'modified' } else { 'added' }
 $oldCfgHash = if ($cfgBackup) { (Get-FileHash -LiteralPath $cfgBackup -Algorithm SHA256).Hash } else { $null }
 $cfgText = @(
-    '; sys-autopilot configuration (SSSVRecomp-NX HIL)',
+    '; sys-autopilot configuration (sssv-nx HIL)',
     '; Auth: bearer token. The token is stored host-side in an ignored local file.',
     '; Plain HTTP on the LAN only: never expose this port to the Internet.',
     '',
@@ -277,7 +277,7 @@ $hilBackup = Backup-ExistingFile $relHil
 $hilAction = if ($hilBackup) { 'modified' } else { 'added' }
 $oldHilHash = if ($hilBackup) { (Get-FileHash -LiteralPath $hilBackup -Algorithm SHA256).Hash } else { $null }
 $hilText = @(
-    'SSSVRecomp-NX hardware-in-the-loop workspace.',
+    'sssv-nx hardware-in-the-loop workspace.',
     '',
     'Approved write scope for the HIL harness:',
     '  /switch/sssvnx-hil/            fixtures, run markers, request files',

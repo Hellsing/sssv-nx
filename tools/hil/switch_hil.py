@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-"""Command-line front end for the SSSVRecomp-NX Switch HIL harness.
+"""Command-line front end for the sssv-nx Switch HIL harness.
 
 Every command prints JSON so results can be captured and diffed. Run
 `python tools/hil/switch_hil.py --help` for the command list.
@@ -385,7 +385,17 @@ def hil_self_check() -> dict:
     c("reject_atmosphere_listing", lambda: rejects(lambda: hil.check_remote_read("/atmosphere/")))
     c("reject_backslash", lambda: rejects(lambda: hil.check_remote_write("/switch/sssvnx-hil/a\\b.nro")))
     c("accept_approved_write", lambda: hil.check_remote_write("/switch/sssvnx-hil/run.nro"))
+    c("accept_canonical_game_nro", lambda: hil.check_remote_write("/switch/sssv-game/sssv-nx.nro"))
+    c("reject_alternate_game_nro", lambda: rejects(
+        lambda: hil.check_remote_write("/switch/sssv-game/sssv-nx-alt.nro")))
+    c("reject_old_game_root", lambda: rejects(
+        lambda: hil.check_remote_write("/switch/sssvnx-game/sssv-nx.nro")))
     c("accept_diagnostic_read", lambda: hil.check_remote_read("/SmokeTest-trace.log"))
+    c("accept_game_diagnostic_read", lambda: hil.check_remote_read("/switch/sssv-game/native-diag.log"))
+    c("reject_old_game_diagnostic_read", lambda: rejects(
+        lambda: hil.check_remote_read("/switch/sssvnx-game/native-diag.log")))
+    c("reject_game_dir_listing", lambda: rejects(
+        lambda: hil.check_remote_dir("/switch/sssv-game/")))
     c("accept_approved_dir", lambda: hil.check_remote_dir("/switch/sssvnx-hil/"))
     c("accept_crash_dir", lambda: hil.check_remote_dir("/atmosphere/crash_reports/"))
     c("reject_unauthorized_dir", lambda: rejects(lambda: hil.check_remote_dir("/config/sys-autopilot/")))
@@ -431,7 +441,12 @@ def hil_self_check() -> dict:
 
     def nxlink_destination_policy():
         if nxr.validate_nxlink_destination("/switch/sssvnx-hil/app.nro") != "/switch/sssvnx-hil/app.nro":
-            raise AssertionError("approved destination was changed")
+            raise AssertionError("approved fixture destination was changed")
+        canonical = "/switch/sssv-game/sssv-nx.nro"
+        if nxr.validate_nxlink_destination(canonical) != canonical:
+            raise AssertionError("canonical game destination was changed")
+        rejects(lambda: nxr.validate_nxlink_destination("/switch/sssv-game/sssv-nx-alt.nro"))
+        rejects(lambda: nxr.validate_nxlink_destination("/switch/sssvnx-game/sssv-nx.nro"))
         rejects(lambda: nxr.validate_nxlink_destination("/switch/other/app.nro"))
         rejects(lambda: nxr.validate_nxlink_destination("/switch/sssvnx-hil/../x.nro"))
         rejects(lambda: nxr.validate_nxlink_destination("/switch/sssvnx-hil/app.bin"))

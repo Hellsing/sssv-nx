@@ -1,4 +1,4 @@
-// SSSVRecomp-NX 2026-12-11 (T06a) - Horizon RDRAM backing store.
+// sssv-nx 2026-12-11 (T06a) - Horizon RDRAM backing store.
 //
 // The pinned N64ModernRuntime reserves 4 GiB of address space on Windows/POSIX
 // and commits `recomp::mem_size` bytes. Horizon has no mmap and cannot reserve

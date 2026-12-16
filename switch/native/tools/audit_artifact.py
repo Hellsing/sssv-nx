@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only NRO/ELF startup auditor for the SSSV-NX native route.
+"""Read-only NRO/ELF startup auditor for the sssv-nx native route.
 
 Validates the exact loader contract used by nx-hbloader v2.4.5 and libnx
 v4.12.0: NRO header/segments, asset tail, ELF load layout, MOD0 self-relative
@@ -55,9 +55,18 @@ CONTROL_FORBIDDEN_TOKENS = (
     "libnvk", "rt64", "librecomp", "ultramodern", "n64modernruntime",
     "libplume", "gliden64", "fast3d", "libfast3d", "mesa", "libmesa",
     "nir", "libnir", "uam", "libuam",
-    "sssv-boot-diag", "sssv-diag", "/switch/sssvnx-game",
+    "sssv-boot-diag", "sssv-diag", "/switch/sssv-game",
     "native-boot.log", "native-diag.log", "native-snapshot.log", "SSSV-SNAP",
 )
+FULL_NATIVE_FORBIDDEN_STRINGS = (
+    (b"/switch/sssvnx-game", "full_native_old_path"),
+    (b"sdmc:/switch/sssv/rom.z64", "full_native_old_path"),
+    (b"sssvnx-native.nro", "full_native_old_nro"),
+    (b"SSSVRecomp-NX", "full_native_old_brand"),
+)
+FULL_NATIVE_CANONICAL_PATH = b"/switch/sssv-game"
+FULL_NATIVE_NACP_NAME = b"sssv-nx"
+FULL_NATIVE_NACP_AUTHOR = b"Hellsing"
 # Short identifiers need word boundaries; longer archive/string tokens are
 # unambiguous substrings (e.g. libfast3d.a). bsdListen is not SDL.
 BOUNDARY_CONTROL_TOKENS = frozenset((
@@ -614,6 +623,90 @@ def _contains_identifier(text: str, token: str) -> bool:
     return re.search(pattern, text.lower()) is not None
 
 
+def _cstring_field(blob: bytes, offset: int, length: int) -> bytes:
+    field = blob[offset:offset + length]
+    end = field.find(b"\0")
+    return field if end < 0 else field[:end]
+
+
+def _jpeg_sof_dims(data: bytes) -> tuple[int, int, int] | None:
+    """Return (width, height, components) from the first JPEG SOF marker."""
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 1 < len(data):
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        marker = data[i + 1]
+        i += 2
+        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+            continue
+        if i + 2 > len(data):
+            return None
+        length = struct.unpack_from(">H", data, i)[0]
+        if length < 2 or i + length > len(data):
+            return None
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                      0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            if length < 8:
+                return None
+            _precision, height, width, components = struct.unpack_from(
+                ">BHHB", data, i + 2)
+            return width, height, components
+        i += length
+    return None
+
+
+def _validate_full_native_identity(nro_data: bytes, elf_data: bytes, nro: dict,
+                                   errors: list[dict]) -> None:
+    header_size = nro.get("header_size", 0)
+    tail = nro_data[header_size:]
+    assets = {a["name"]: a for a in nro.get("assets", [])}
+
+    for name, code in (("icon", "full_native_missing_icon"),
+                       ("nacp", "full_native_missing_nacp")):
+        asset = assets.get(name)
+        if not asset or asset["size"] <= 0:
+            _err(errors, code, f"NRO ASET {name} asset is missing or empty")
+            continue
+        blob = tail[asset["offset"]:asset["offset"] + asset["size"]]
+        if name == "icon":
+            dims = _jpeg_sof_dims(blob)
+            if dims != (256, 256, 3):
+                _err(errors, "full_native_icon_format",
+                     f"icon must be a 256x256 3-component JPEG, got {dims}")
+        else:
+            if len(blob) < 0x3070:
+                _err(errors, "full_native_nacp_format",
+                     f"NACP asset too small: {len(blob)} bytes")
+            else:
+                name_value = _cstring_field(blob, 0x0, 0x200)
+                author_value = _cstring_field(blob, 0x200, 0x100)
+                version_value = _cstring_field(blob, 0x3060, 0x10)
+                if name_value != FULL_NATIVE_NACP_NAME:
+                    _err(errors, "full_native_nacp_name",
+                         f"NACP name is {name_value!r}, expected {FULL_NATIVE_NACP_NAME!r}")
+                if author_value != FULL_NATIVE_NACP_AUTHOR:
+                    _err(errors, "full_native_nacp_author",
+                         f"NACP author is {author_value!r}, expected {FULL_NATIVE_NACP_AUTHOR!r}")
+                if not version_value:
+                    _err(errors, "full_native_nacp_version",
+                         "NACP display version is empty")
+
+    if FULL_NATIVE_CANONICAL_PATH not in nro_data:
+        _err(errors, "full_native_canonical_path",
+             f"NRO does not contain the canonical path {FULL_NATIVE_CANONICAL_PATH!r}")
+    if FULL_NATIVE_CANONICAL_PATH not in elf_data:
+        _err(errors, "full_native_canonical_path",
+             f"ELF does not contain the canonical path {FULL_NATIVE_CANONICAL_PATH!r}")
+    for token, code in FULL_NATIVE_FORBIDDEN_STRINGS:
+        for blob_name, blob in (("nro", nro_data), ("elf", elf_data)):
+            if token in blob:
+                _err(errors, code,
+                     f"{blob_name} contains forbidden legacy string {token!r}")
+
+
 def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
                       map_path: pathlib.Path | None = None, *,
                       profile: str = "generic",
@@ -683,7 +776,7 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
                 _err(errors, "control_forbidden_dependency", f"map contains {token}")
         for label in ("libultraship", "deko3d", "Fast3D", "SSSV-BOOT-DIAG",
                       "SSSV-DIAG", "SSSV-SNAP", "native-snapshot.log",
-                      "/switch/sssvnx-game"):
+                      "/switch/sssv-game"):
             for blob_name, blob in (("nro", nro_data), ("elf", elf_data)):
                 if label.encode() in blob:
                     _err(errors, "control_forbidden_string",
@@ -699,6 +792,7 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
             _err(errors, "full_native_missing_game", "map lacks libsssvnx_game.a")
         if "libultraship" not in lowered_map:
             _err(errors, "full_native_missing_lus", "map lacks libultraship")
+        _validate_full_native_identity(nro_data, elf_data, nro, errors)
 
     if expect_build_id and profile != "control-c0":
         if expect_build_id.encode() not in nro_data:

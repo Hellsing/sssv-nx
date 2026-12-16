@@ -26,7 +26,7 @@ Target: a Windows host that can build both the desktop baseline and the Switch `
 
 ## 2. Work tree location (M0-8) — ⚠️ SUPERSEDED by D-1
 
-> **This section is historical.** The owner chose to keep the build tree **inside OneDrive** (decision D-1, accepted as risk R8 in [RISKS.md](RISKS.md)). The recommendation below — a tree at `C:\dev\SSSVRecomp-NX` — was **not** adopted. Read it for the hazards, not for the plan.
+> **This section is historical.** The owner chose to keep the build tree **inside OneDrive** (decision D-1, accepted as risk R8 in [RISKS.md](RISKS.md)). The recommendation below — a tree at `C:\dev\sssv-nx` — was **not** adopted. Read it for the hazards, not for the plan.
 >
 > The hazards still apply under D-1: OneDrive can upload `RecompiledFuncs/` or `patches.bin` (a licensing breach, not a nuisance), path length grows, and build I/O is slower. R8's mitigations are procedural habits, not safeguards.
 
@@ -38,7 +38,7 @@ Three concrete reasons:
 2. **Path length.** The recompiler emits deeply nested paths. Windows `MAX_PATH` failures are common with tools that still use the ANSI API, and OneDrive adds prefix length.
 3. **Build I/O.** Object and intermediate files on a sync provider are measurably slower.
 
-**Recommended:** `C:\dev\SSSVRecomp-NX` on a local NTFS volume, excluded from any sync or backup tool that might upload generated code.
+**Recommended:** `C:\dev\sssv-nx` on a local NTFS volume, excluded from any sync or backup tool that might upload generated code.
 
 The current documentation tree may stay where it is — it contains no ROM-derived content. Only the build tree must move.
 

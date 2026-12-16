@@ -1,5 +1,5 @@
 /*
- * Production read-only scene observation for SSSV-NX (M04A N08, session 37).
+ * Production read-only scene observation for sssv-nx (M04A N08, session 37).
  *
  * The staged game code snapshots the original scene state on thread 7 at the
  * producer boundary, keyed by the task's framebuffer pointer. The scheduler

@@ -166,7 +166,7 @@ def main(argv=None) -> int:
     elif staged_collision.is_file():
         staged_text = staged_collision.read_text(
             encoding="utf-8", errors="replace")
-        if "SSSV-NX N08 deleted-entity collision-cell guard" not in staged_text:
+        if "sssv-nx N08 deleted-entity collision-cell guard" not in staged_text:
             raise SystemExit(
                 "staged ssv/collision.c is missing the deleted-entity guard")
         if "SSSV_DIAG_STAGE_GUEST_COLLISION" in staged_text:

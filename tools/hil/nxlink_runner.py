@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Native nxlink deployment and live-log runner for the SSSVRecomp-NX console.
+"""Native nxlink deployment and live-log runner for the sssv-nx console.
 
 Policy (AGENTS.md, owner-mandated 2026-12-11):
   * nxlink is the default NRO deployment and launch mechanism.
   * Sphaira's NXLink receiver is the primary netloader; its UDP discovery
     handshake (not a TCP connect) is the readiness signal.
-  * The console-side path is explicit and approved (/switch/sssvnx-*).
+  * Game builds always deploy to the single canonical path
+    /switch/sssv-game/sssv-nx.nro (overwritten per run). Probe fixtures keep
+    their own /switch/sssvnx-* folders.
   * stdout/stderr are captured per run, the process is bounded and owned, and a
     unique run marker (not process exit) is the success signal.
   * A fallback is classified and recorded, never silent.
@@ -52,7 +54,9 @@ def is_reboot_artifact(path, data: bytes | None = None) -> bool:
             return False
     return hashlib.sha256(data).hexdigest().upper() == REBOOT_NRO_SHA256
 
-DEST_RE = re.compile(r"^/switch/(sssvnx-[a-z0-9-]{1,32})/([A-Za-z0-9._-]{1,80})\.nro$")
+GAME_NRO_PATH = hil.GAME_NRO_PATH
+FIXTURE_DEST_RE = re.compile(
+    r"^/switch/(sssvnx-[a-z0-9-]{1,32})/([A-Za-z0-9._-]{1,80})\.nro$")
 ARGS_RE = re.compile(r"^[A-Za-z0-9 _.:=/+@,-]{0,512}$")
 SENSITIVE_RE = re.compile(r"(token|bearer|password|secret|authorization)", re.IGNORECASE)
 
@@ -113,18 +117,22 @@ def validate_nxlink_destination(remote: str) -> str:
         norm = hil.check_remote_write(remote)  # rejects traversal/backslash/denied
     except hil.HilError as exc:
         raise NxlinkError("invalid_destination", str(exc)) from exc
-    m = DEST_RE.fullmatch(norm)
-    if not m:
-        raise NxlinkError(
-            "invalid_destination",
-            "nxlink destination must be /switch/sssvnx-<area>/<name>.nro, "
-            f"got {norm!r}",
-        )
-    return norm
+    if norm == GAME_NRO_PATH:
+        return norm
+    if FIXTURE_DEST_RE.fullmatch(norm):
+        return norm
+    raise NxlinkError(
+        "invalid_destination",
+        "nxlink destination must be /switch/sssv-game/sssv-nx.nro "
+        "or a probe fixture /switch/sssvnx-<area>/<name>.nro, "
+        f"got {norm!r}",
+    )
 
 
 def destination_root(remote: str) -> str:
     norm = validate_nxlink_destination(remote)
+    if norm == GAME_NRO_PATH:
+        return hil.GAME_ROOT
     owner = norm.split("/")[2]
     return f"/switch/{owner}/"
 
@@ -161,16 +169,16 @@ def validate_nxlink_args(args: str) -> str:
 
 
 DIAGNOSTIC_EVIDENCE_PATHS = (
-    "/switch/sssvnx-game/native-boot.log",
-    "/switch/sssvnx-game/native-diag.log",
-    "/switch/sssvnx-game/native-snapshot.log",
+    hil.GAME_BOOT_LOG_PATH,
+    hil.GAME_DIAG_PATH,
+    hil.GAME_SNAPSHOT_LOG_PATH,
 )
 
 # The snapshot store is explicitly bounded to 256 KiB at the source. Its
 # capture budget must cover the full bounded file so the head/header (schema,
 # BUILD=, RUN=) is never truncated by the tail-keeping HIL reader.
 DIAGNOSTIC_CAPTURE_MAX_BYTES = {
-    "/switch/sssvnx-game/native-snapshot.log": 300000,
+    hil.GAME_SNAPSHOT_LOG_PATH: 300000,
 }
 DEFAULT_DIAGNOSTIC_CAPTURE_MAX_BYTES = 65536
 
@@ -297,6 +305,10 @@ def probe_netloader(host: str, timeout: float = 3.0) -> dict:
 
 def require_destination_root(client, remote: str, light: bool = False) -> str:
     root = destination_root(remote)
+    if root == hil.GAME_ROOT:
+        # The game folder is deliberately non-listable through HIL and
+        # Sphaira creates parent directories recursively during nxlink upload.
+        return root
     try:
         if light:
             # A small known file avoids a directory scan while Sphaira is in the

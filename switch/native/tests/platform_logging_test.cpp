@@ -112,7 +112,7 @@ const SssvPlatformLogOps kOps = { &g_ops, OpAutoSleep, OpSocketInit, OpNxlink, O
 void ResetAll() {
     g_ops = FakeLogOps{};
     g_diag = FakeDiag{};
-    SssvDiagInfo info = { "/switch/sssvnx-game/native-diag.log", "diag-test", "run-log-test" };
+    SssvDiagInfo info = { "/switch/sssv-game/native-diag.log", "diag-test", "run-log-test" };
     sssv_diag_shutdown();
     (void)sssv_diag_init(&kDiagSink, &info);
 }

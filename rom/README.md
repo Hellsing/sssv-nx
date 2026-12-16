@@ -7,7 +7,7 @@ Place your **own** *Space Station Silicon Valley* (USA) 1.0 ROM in this folder.
 - Expected XXH3-64: `912a068aadb0d0c5` (`xxhsum -H3 <file>`).
 - The ROM is **ignored by git**. It must never be committed, archived, shared or
   uploaded off-machine. The one authorized transfer is the owner's local HIL
-  workflow to the owner's own console (`sdmc:/switch/sssvnx-game/rom.z64`), as
+  workflow to the owner's own console (`sdmc:/switch/sssv-game/rom.z64`), as
   scoped by `tools/hil/upload_game_data.py`.
 - Only this README is tracked; the folder itself is intentionally not ignored.
 

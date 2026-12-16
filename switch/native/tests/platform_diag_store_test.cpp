@@ -80,7 +80,7 @@ Observed g_obs;
 
 void Reset() {
     g_fs = FakeFs{};
-    g_fs.path = "/switch/sssvnx-game/native-diag.log";
+    g_fs.path = "/switch/sssv-game/native-diag.log";
     g_obs = Observed{};
 }
 
@@ -213,7 +213,7 @@ uint32_t LastReturnRc(SssvDiagFsOp op) {
 }  // namespace
 
 int main() {
-    static const char kHeader[] = "SSSV-DIAG v1\nBUILD=test\nRUN=run-1\nPATH=/switch/sssvnx-game/native-diag.log\n";
+    static const char kHeader[] = "SSSV-DIAG v1\nBUILD=test\nRUN=run-1\nPATH=/switch/sssv-game/native-diag.log\n";
     static const char kRecord[] = "#0 PREMAIN value=0 extra=0 tick=1\n";
 
     // 1. Default missing-file path: delete returns ENOENT (0x202), accepted;

@@ -1,5 +1,5 @@
 //---------------------------------------------------------------------------------
-// SSSVRecomp-NX — M03 link stub
+// sssv-nx — M03 link stub
 //
 // Proves the CMake + devkitA64 path and NRO packaging before the runtime and
 // renderer are linked in T03–T06. No game code, no ROM, no runtime libraries.
@@ -23,7 +23,7 @@ int main(int argc, char** argv)
     PadState pad;
     padInitializeDefault(&pad);
 
-    printf("SSSVRecomp-NX\n");
+    printf("sssv-nx\n");
     printf("M03 link stub\n");
     printf("build: %s\n", SSSVNX_BUILD_ID);
     printf("PLUS = exit\n\n");

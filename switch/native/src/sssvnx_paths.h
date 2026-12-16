@@ -1,0 +1,17 @@
+/*
+ * Canonical on-console paths for sssv-nx.
+ *
+ * The game lives in one folder on the SD card. Every test and production
+ * deployment overwrites /switch/sssv-game/sssv-nx.nro; the ROM, logs and save
+ * data use the same folder. tools/hil/hil_switch.py mirrors these constants in
+ * its allowlist policy.
+ */
+#pragma once
+
+#define SSSVNX_GAME_ROOT "/switch/sssv-game"
+#define SSSVNX_GAME_NRO_PATH "/switch/sssv-game/sssv-nx.nro"
+#define SSSVNX_GAME_ROM_PATH "sdmc:/switch/sssv-game/rom.z64"
+#define SSSVNX_GAME_ASSET_DIR "sdmc:/switch/sssv-game/data"
+#define SSSVNX_DIAG_LOG_PATH "/switch/sssv-game/native-diag.log"
+#define SSSVNX_BOOT_LOG_PATH "/switch/sssv-game/native-boot.log"
+#define SSSVNX_SNAPSHOT_LOG_PATH "/switch/sssv-game/native-snapshot.log"

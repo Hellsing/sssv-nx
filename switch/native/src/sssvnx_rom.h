@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "sssvnx_paths.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -11,9 +13,9 @@ typedef uint8_t sssvnx_u8;
 typedef uint32_t sssvnx_u32;
 
 /* Single authoritative default shared by the entrypoint and the ROM loader.
-   It matches tools/hil/upload_game_data.py REMOTE (/switch/sssvnx-game/rom.z64). */
+   It matches tools/hil/upload_game_data.py REMOTE (/switch/sssv-game/rom.z64). */
 #define SSSVNX_ROM_PATH_MAX 256
-#define SSSVNX_ROM_DEFAULT_PATH "sdmc:/switch/sssvnx-game/rom.z64"
+#define SSSVNX_ROM_DEFAULT_PATH SSSVNX_GAME_ROM_PATH
 
 /* Store the exact ROM path. Returns 0 when accepted; returns -1 for NULL,
    empty or overlong input and leaves the previous path unchanged. Never

@@ -1,4 +1,4 @@
-// SSSVRecomp-NX 2026-12-12 (M04-T01) - host fixture for the native pad mapping.
+// sssv-nx 2026-12-12 (M04-T01) - host fixture for the native pad mapping.
 //
 // This proves the deterministic button/axis mapping and normalization only.
 // Physical Switch controller operation and guest delivery require the hardware

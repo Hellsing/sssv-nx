@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
+from unittest import mock
 
 import hil_switch as hil
 import observe_production as op
+import production_run as pr
 
 RUN_ID = "nxlink-20261216-170000-test"
 PRIOR_STDOUT = (Path(__file__).resolve().parents[2] / "out" / "hil" / "runs" /
@@ -333,6 +338,20 @@ class ObserverTest(unittest.TestCase):
         self.assertTrue(stage["transitionedBeforeCapture"])
         self.assertFalse(stage["terminatedBeforeCapture"])
 
+    def test_early_overlay_load1_in_fresh_log_does_not_block_intro_capture(self):
+        # Live stdout/fresh log both contain the early title overlay load=1
+        # before the level-36 overlay0 sequence. That early line must not be
+        # treated as the post-intro transition that cancels overlay2_intro.
+        text = live_text(OVERLAY1, *intro_prefix(progress(10, 784, 418)))
+        self.set_text(text)
+        client = FakeClient(outcome="write")
+        observer = self.make_observer()
+        observer(client, self.text, 10000.0, True)
+        self.assertEqual([c["label"] for c in client.calls], ["overlay2_intro"])
+        stage = self.read_record()["stages"]["overlay2_intro"]
+        self.assertEqual(stage["outcome"], "captured")
+        self.assertFalse(stage["transitionedBeforeCapture"])
+
     def test_capture_errors_do_not_retry_and_timeout_is_restored(self):
         for outcome in ("error", "guard", "oserror"):
             with self.subTest(outcome=outcome):
@@ -352,13 +371,57 @@ class ObserverTest(unittest.TestCase):
                 else:
                     self.assertEqual(stage["outcome"], "capture-error")
 
-    def test_small_remaining_budget_clamps_and_restores_timeout(self):
+    def test_small_client_timeout_clamps_capture_and_restores(self):
         client = FakeClient(outcome="write", timeout=0.5)
         observer = self.make_observer(timeout_s=90)
-        observer(client, self.text, 89500.0, True)
+        observer(client, self.text, 80000.0, True)
         self.assertLessEqual(client.seen_timeouts[0], 0.5)
         self.assertGreater(client.seen_timeouts[0], 0.0)
         self.assertEqual(client.timeout, 0.5)
+
+    def test_insufficient_remaining_budget_skips_capture(self):
+        client = FakeClient(outcome="write", timeout=0.5)
+        observer = self.make_observer(timeout_s=90)
+        observer(client, self.text, 89500.0, True)
+        self.assertEqual(client.calls, [])
+        stage = self.read_record()["stages"]["trademark"]
+        self.assertEqual(stage["outcome"], "timed-out-before-request")
+        self.assertEqual(client.timeout, 0.5)
+
+    def test_fresh_log_read_failure_fails_closed(self):
+        self.stdout.unlink()
+        self.stdout.mkdir()
+        client = FakeClient(outcome="write")
+        observer = self.make_observer()
+        observer(client, self.text, 10000.0, True)
+        self.assertEqual(client.calls, [])
+        stage = self.read_record()["stages"]["trademark"]
+        self.assertEqual(stage["outcome"], "fresh-log-unavailable")
+        self.assertTrue(stage["freshLogUnavailable"])
+
+
+class ObserverFinalizeAndReplayTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.run_dir = self.root / "run"
+        self.run_dir.mkdir()
+        self.stdout = self.run_dir / "nxlink.stdout.log"
+        self.set_text(live_text(presented(11)))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def set_text(self, text: str):
+        self.text = text
+        self.stdout.write_text(text, encoding="utf-8")
+
+    def make_observer(self, timeout_s=90):
+        return op.ProductionObserver(
+            RUN_ID, self.stdout, self.run_dir, timeout_s=timeout_s)
+
+    def read_record(self):
+        return json.loads((self.run_dir / "observer.json").read_text())
 
     def test_finalize_records_final_termination(self):
         client = FakeClient(outcome="write")
@@ -406,7 +469,6 @@ class ObserverTest(unittest.TestCase):
                                   if l.startswith(
                                       "SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=1549 "))),
         ]
-        offset = 0
         for name, idx in markers:
             prefix = "\n".join(visible[:idx + 1]) + "\n"
             self.text = prefix
@@ -415,10 +477,133 @@ class ObserverTest(unittest.TestCase):
             stage = observer.record["stages"][name]
             self.assertTrue(stage["fired"], name)
             self.assertEqual(stage["outcome"], "captured", name)
-            offset += 1
         self.assertEqual([c["label"] for c in client.calls],
                          ["trademark", "overlay2_intro", "post_562",
                           "title_screen"])
+
+
+class ProductionRunValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.runs = self.root / "runs"
+        self.repo.mkdir()
+        self.runs.mkdir()
+        self.nro = self.repo / "artifact.nro"
+        self.nro.write_bytes(b"fake-nro-bytes")
+        self.sha = hashlib.sha256(self.nro.read_bytes()).hexdigest().upper()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def args(self, **overrides):
+        base = dict(
+            nro="artifact.nro", expected_sha256=self.sha,
+            remote="/switch/sssvnx-hil/sssvnx-native-test.nro",
+            args="--seconds=60 --stall-seconds=30",
+            log_path="/switch/sssvnx-game/native-diag.log",
+            timeout=90, run_id="nxlink-test-run")
+        base.update(overrides)
+        return Namespace(**base)
+
+    def validate(self, **overrides):
+        with mock.patch.object(pr.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(pr.hil, "RUNS_DIR", self.runs):
+            return pr.validate_inputs(self.args(**overrides))
+
+    def test_validate_inputs_accepts_valid_and_rejects_unsafe_inputs(self):
+        with mock.patch.object(pr.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(pr.hil, "RUNS_DIR", self.runs):
+            valid = pr.validate_inputs(self.args())
+            self.assertEqual(valid["run_id"], "nxlink-test-run")
+            self.assertEqual(valid["run_dir"], (self.runs / "nxlink-test-run").resolve())
+            self.assertEqual(valid["remote"],
+                             "/switch/sssvnx-hil/sssvnx-native-test.nro")
+        bad_cases = [
+            dict(nro="../escape.nro"),
+            dict(nro="artifact.bin"),
+            dict(expected_sha256="0" * 64),
+            dict(expected_sha256="not-hex"),
+            dict(remote="/switch/other/prod.nro"),
+            dict(log_path="/switch/sssvnx-game/not-a-log.txt"),
+            dict(run_id="../escape"),
+            dict(run_id="bad id"),
+            dict(timeout=5),
+            dict(timeout=901),
+        ]
+        for bad in bad_cases:
+            with self.subTest(bad=bad):
+                with self.assertRaises(hil.HilError):
+                    self.validate(**bad)
+        # Existing run directory is refused so evidence cannot be overwritten.
+        (self.runs / "nxlink-test-run").mkdir()
+        with self.assertRaises(hil.HilError):
+            self.validate()
+
+    def test_main_wires_observer_lock_and_safety_flags(self):
+        captured = {}
+
+        class FakeClient:
+            timeout = 15.0
+
+            def save_screenshot(self, run_dir=None, label="screen", force=False):
+                return {"path": str(Path(run_dir) / (label + ".jpg"))}
+
+        @contextlib.contextmanager
+        def fake_lock(name):
+            captured["lock"] = name
+            yield
+
+        def fake_run(client, **kwargs):
+            captured["kwargs"] = kwargs
+            captured["client"] = client
+            observer = kwargs["conditional"]
+            observer(client, live_text(presented(11)), 1000.0, True)
+            return {"verdict": "FAIL", "failureCategory": "test"}
+
+        stdout_paths = []
+
+        orig_observer = pr.obs.ProductionObserver
+
+        def observer_factory(run_id, stdout_path, run_dir, timeout_s=90):
+            stdout_paths.append(stdout_path)
+            return orig_observer(run_id, stdout_path, run_dir,
+                                 timeout_s=timeout_s)
+
+        with mock.patch.object(pr.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(pr.hil, "RUNS_DIR", self.runs), \
+                mock.patch.object(pr.hil, "SwitchClient", FakeClient), \
+                mock.patch.object(pr.hil, "device_lock", fake_lock), \
+                mock.patch.object(pr.nxr, "run_nxlink", fake_run), \
+                mock.patch.object(pr.obs, "ProductionObserver",
+                                  observer_factory):
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = pr.main(["--nro", "artifact.nro",
+                              "--expected-sha256", self.sha,
+                              "--remote",
+                              "/switch/sssvnx-hil/sssvnx-native-test.nro",
+                              "--log-path",
+                              "/switch/sssvnx-game/native-diag.log",
+                              "--run-id", "nxlink-test-run"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(captured["lock"], "nxlink-run")
+        kwargs = captured["kwargs"]
+        self.assertFalse(kwargs["post_capture"])
+        self.assertFalse(kwargs["restore"])
+        self.assertFalse(kwargs["require_capture"])
+        self.assertEqual(kwargs["run_dir"], self.runs / "nxlink-test-run")
+        self.assertEqual(kwargs["expected_sha256"], self.sha)
+        self.assertEqual(kwargs["run_id"], "nxlink-test-run")
+        summary = json.loads(
+            (self.runs / "nxlink-test-run" / "production-summary.json").read_text())
+        self.assertEqual(summary["stagesCaptured"], [])
+        self.assertEqual(summary["missingStages"],
+                         ["trademark", "overlay2_intro", "post_562",
+                          "title_screen"])
+        self.assertFalse(summary["observerComplete"])
+        # The observer was constructed with the run-scoped stdout log path.
+        self.assertEqual(len(stdout_paths), 1)
 
 
 if __name__ == "__main__":

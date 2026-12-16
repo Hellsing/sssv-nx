@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -286,23 +287,28 @@ class ProductionObserver:
         try:
             self.run_dir.mkdir(parents=True, exist_ok=True)
             path = self.run_dir / "observer.json"
-            path.write_text(json.dumps(self.record, indent=2, sort_keys=True),
-                            encoding="utf-8")
-        except OSError as exc:
+            data = json.dumps(self.record, indent=2, sort_keys=True).encode(
+                "utf-8")
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        except (OSError, TypeError, ValueError) as exc:
             self.record["recordWriteError"] = f"{type(exc).__name__}: {exc}"
 
-    def _fresh_text(self, fallback: str) -> str:
+    def _fresh_text(self, fallback: str):
         try:
             return self.stdout_path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             self.record["freshLogReadError"] = f"{type(exc).__name__}: {exc}"
-            return fallback
+            return None
 
     def __call__(self, client, text, elapsed_ms, marker_seen):
         return self.observe(client, text, elapsed_ms, marker_seen)
 
     def observe(self, client, text, elapsed_ms, marker_seen):
         if not marker_seen:
+            return False
+        if all(self.record["stages"][name]["fired"] for name in self.stages):
             return False
         detected = detect_stages(text, self.run_id)
         stage_name = next((name for name in self.stages
@@ -328,6 +334,13 @@ class ProductionObserver:
         self._write_record()
 
         fresh = self._fresh_text(text)
+        if fresh is None:
+            stage.update({
+                "outcome": "fresh-log-unavailable",
+                "freshLogUnavailable": True,
+            })
+            self._write_record()
+            return True
         fresh_lines = _complete_lines(fresh)
         fresh_start = _tail_after_run_id(fresh_lines, self.run_id)
         if stage_name == "trademark":
@@ -378,11 +391,22 @@ class ProductionObserver:
         stage["latestFrameBeforeRequest"] = latest
         remaining_s = max(0.0,
                           (self.timeout_s * 1000.0 - float(elapsed_ms)) / 1000.0)
+        # save_screenshot(force=False) first runs a bounded UDP discovery guard
+        # probe (up to 1.5 s) before the HTTP capture. Fail closed if that
+        # probe plus a minimal HTTP request cannot fit in the remaining run
+        # budget.
+        probe_budget_s = 1.5
+        if remaining_s <= probe_budget_s + 0.25:
+            stage.update({
+                "outcome": "timed-out-before-request",
+                "requestTimeoutS": None,
+            })
+            self._write_record()
+            return True
         old_timeout = getattr(client, "timeout", None)
         has_old = hasattr(client, "timeout")
         short = min(self.max_capture_timeout_s,
-                    max(0.25, remaining_s - 0.25)) if remaining_s > 0.5 \
-            else max(0.1, remaining_s)
+                    max(0.25, remaining_s - probe_budget_s - 0.25))
         if isinstance(old_timeout, (int, float)) and old_timeout > 0:
             short = min(float(short), float(old_timeout))
         request_timeout = round(max(0.05, short), 3)
@@ -403,24 +427,42 @@ class ProductionObserver:
             capture = dict(result) if isinstance(result, dict) else {
                 "result": str(result)}
             path = Path(capture.get("path", ""))
+            verified = True
             try:
-                data = path.read_bytes()
+                resolved = path.resolve()
+                if not resolved.is_relative_to(self.run_dir.resolve()):
+                    capture["localReadError"] = (
+                        "path outside observer run_dir")
+                    data = None
+                else:
+                    data = resolved.read_bytes()
             except OSError as exc:
                 data = None
                 capture["localReadError"] = f"{type(exc).__name__}: {exc}"
             if data is not None:
-                capture["sha256"] = hashlib.sha256(data).hexdigest().upper()
+                actual_sha = hashlib.sha256(data).hexdigest().upper()
+                claimed_sha = str(capture.get("sha256", "")).upper()
+                if claimed_sha and claimed_sha != actual_sha:
+                    capture["sha256Mismatch"] = {
+                        "claimed": claimed_sha, "actual": actual_sha}
+                    verified = False
+                capture["sha256"] = actual_sha
                 capture["bytes"] = len(data)
                 dims = trademark.jpeg_dimensions(data)
                 capture["width"], capture["height"] = (
                     dims if dims is not None else (None, None))
+                if dims is None:
+                    verified = False
+            else:
+                verified = False
+            capture["localVerified"] = verified
             stage.update({
                 "returnUtc": return_utc,
                 "returnElapsedMs": round(
                     float(elapsed_ms) + (return_mono - trigger_mono) * 1000.0,
                     2),
                 "capture": capture,
-                "outcome": "captured",
+                "outcome": "captured" if verified else "capture-unverified",
             })
         except Exception as exc:  # expected local capture failure: keep runner alive
             return_utc = trademark.utc_now()

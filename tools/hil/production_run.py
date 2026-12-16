@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -38,23 +39,62 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def main(argv=None) -> int:
-    args = parse_args(argv)
+def validate_inputs(args):
+    if type(args.timeout) is not int or not 10 <= args.timeout <= 900:
+        raise hil.HilError("timeout must be 10..900 seconds")
     local_nro = (hil.REPO_ROOT / args.nro).resolve()
     if not local_nro.is_relative_to(hil.REPO_ROOT.resolve()):
         raise hil.HilError("nro must stay inside the repository")
     if local_nro.suffix.lower() != ".nro":
         raise hil.HilError("only .nro artifacts may be launched")
+    if not local_nro.is_file():
+        raise hil.HilError(f"local NRO missing: {local_nro}")
     expected = args.expected_sha256.strip().upper()
     if not re.fullmatch(r"[0-9A-F]{64}", expected):
         raise hil.HilError("expected SHA-256 must be 64 hex characters")
     if hil.sha256_file(local_nro) != expected:
         raise hil.HilError("expected SHA-256 does not match local NRO")
     remote = nxr.validate_nxlink_destination(args.remote)
+    if args.log_path not in nxr.DIAGNOSTIC_EVIDENCE_PATHS:
+        raise hil.HilError(
+            "log path must be an approved diagnostic log: "
+            + ", ".join(nxr.DIAGNOSTIC_EVIDENCE_PATHS))
+    log_path = hil.check_remote_read(args.log_path)
     run_id = args.run_id or hil.new_run_id("nxlink")
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}", run_id):
         raise hil.HilError("run id has unsupported characters")
+    runs_root = hil.RUNS_DIR.resolve()
     run_dir = (hil.RUNS_DIR / run_id).resolve()
+    if not run_dir.is_relative_to(runs_root) or run_dir == runs_root:
+        raise hil.HilError("run directory escaped the run tree")
+    if run_dir.exists():
+        raise hil.HilError(f"run directory already exists: {run_dir}")
+    return {
+        "local_nro": local_nro,
+        "expected": expected,
+        "remote": remote,
+        "log_path": log_path,
+        "run_id": run_id,
+        "run_dir": run_dir,
+    }
+
+
+def _atomic_write_json(path: Path, obj) -> None:
+    data = json.dumps(obj, indent=2, sort_keys=True).encode("utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    inputs = validate_inputs(args)
+    local_nro = inputs["local_nro"]
+    expected = inputs["expected"]
+    remote = inputs["remote"]
+    log_path = inputs["log_path"]
+    run_id = inputs["run_id"]
+    run_dir = inputs["run_dir"]
     client = hil.SwitchClient()
     observer = obs.ProductionObserver(
         run_id, run_dir / "nxlink.stdout.log", run_dir,
@@ -67,28 +107,41 @@ def main(argv=None) -> int:
                 result = nxr.run_nxlink(
                     client, local_nro=local_nro, remote_path=remote,
                     args=args.args, marker="", timeout_s=args.timeout,
-                    log_path=args.log_path, expected_sha256=expected,
-                    run_id=run_id, foreground="normal", require_capture=False,
-                    wait_ready_s=0, ensure=False, input_plan=None,
-                    conditional=observer, post_capture=False, restore=False)
+                    log_path=log_path, expected_sha256=expected,
+                    run_id=run_id, run_dir=run_dir, foreground="normal",
+                    require_capture=False, wait_ready_s=0, ensure=False,
+                    input_plan=None, conditional=observer,
+                    post_capture=False, restore=False)
             finally:
                 observer.finalize()
     except Exception as exc:  # report runner error without a second attempt
         error = f"{type(exc).__name__}: {exc}"
+    stages_captured = [
+        name for name in obs.STAGES
+        if observer.record["stages"][name]["outcome"] == "captured"
+    ]
+    missing_stages = [
+        name for name in obs.STAGES
+        if name not in stages_captured
+    ]
     summary = {
         "runId": run_id,
         "result": result,
         "error": error,
         "observer": observer.record,
+        "stagesCaptured": stages_captured,
+        "missingStages": missing_stages,
+        "observerComplete": not missing_stages,
     }
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "production-summary.json").write_text(
-            json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
-    except OSError as exc:
+        _atomic_write_json(run_dir / "production-summary.json", summary)
+    except (OSError, TypeError, ValueError) as exc:
         summary["summaryWriteError"] = f"{type(exc).__name__}: {exc}"
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if result is not None and result.get("verdict") == "PASS" else 1
+    return 0 if (result is not None and
+                 result.get("verdict") == "PASS" and
+                 summary["observerComplete"]) else 1
 
 
 if __name__ == "__main__":

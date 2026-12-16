@@ -187,10 +187,13 @@ class Cmd77StagingTransform(unittest.TestCase):
             self.skipTest("pinned checkout not present")
         cc, objcopy, objdump = DEVKIT_GCC, DEVKIT_OBJCOPY, DEVKIT_OBJDUMP
         if not (cc.is_file() and objcopy.is_file() and objdump.is_file()):
-            found = shutil.which("aarch64-none-elf-gcc")
-            if not found:
-                self.skipTest("devkitA64 target compiler not installed")
-            cc = Path(found)
+            found_cc = shutil.which("aarch64-none-elf-gcc")
+            found_objcopy = shutil.which("aarch64-none-elf-objcopy")
+            found_objdump = shutil.which("aarch64-none-elf-objdump")
+            if not (found_cc and found_objcopy and found_objdump):
+                self.skipTest("devkitA64 target compiler/binutils not installed")
+            cc, objcopy, objdump = (Path(found_cc), Path(found_objcopy),
+                                    Path(found_objdump))
         tests_dir = REPO / "out" / "native" / "tests"
         tests_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="cmd77_target_", dir=tests_dir) as tmp:

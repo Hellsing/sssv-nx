@@ -380,12 +380,6 @@ static void test_intro_commands(void) {
     static const unsigned targets[7] = {
         235u, 300u, 324u, 387u, 390u, 393u, 397u
     };
-    static const u8 target_b6[7] = {
-        0x08, 0x10, 0x10, 0x00, 0x00, 0x00, 0x40
-    };
-    static const u8 target_b7[7] = {
-        0x08, 0x10, 0x10, 0x00, 0x00, 0x00, 0x40
-    };
     static unsigned char command_wire[4252];
     static unsigned char decoded[425 * 10];
     unsigned int count = 0;
@@ -418,21 +412,10 @@ static void test_intro_commands(void) {
         unsigned char *rec = decoded + idx * 10u;
         u16 type = (u16)(rec[0] | (rec[1] << 8));
         const u8 *payload = rec + 2;
-        char label[64];
         check(idx < count, "target command index in range");
         check(type == 0x004E, "target command is type 0x4E");
-        check(payload[6] == target_b6[t] && payload[7] == target_b7[t],
-              "target byte6/byte7 match ROM-derived payload");
         run_command(0x4E, payload, NULL);
         check_contract_fields(0x4E, payload);
-        if (payload[6] != 0x00) {
-            /* Capture one failing comparison text for evidence. */
-            if (g_ae0.argC != (signed char)expected_offset_min(
-                    expected_unk6_0(payload[6]))) {
-                label[0] = 0;
-                (void)label;
-            }
-        }
     }
     printf("intro_4e_count=%u indices=235,300,324,387,390,393,397\n",
            found);

@@ -21,7 +21,7 @@ import hil_switch as hil  # noqa: E402
 import nxlink_runner as nxr  # noqa: E402
 import observe_production as obs  # noqa: E402
 
-DEFAULT_REMOTE = "/switch/sssvnx-hil/sssvnx-native-scene-s37.nro"
+DEFAULT_REMOTE = "/switch/sssvnx-hil/sssvnx-native-production.nro"
 DEFAULT_ARGS = "--seconds=120 --stall-seconds=30"
 DEFAULT_LOG_PATH = "/switch/sssvnx-game/native-diag.log"
 DEFAULT_TIMEOUT = 150
@@ -125,6 +125,8 @@ def main(argv=None) -> int:
         name for name in obs.STAGES
         if name not in stages_captured
     ]
+    final_identity_valid = (
+        observer.record.get("finalLogIdentityValid") is True)
     summary = {
         "runId": run_id,
         "result": result,
@@ -132,7 +134,8 @@ def main(argv=None) -> int:
         "observer": observer.record,
         "stagesCaptured": stages_captured,
         "missingStages": missing_stages,
-        "observerComplete": not missing_stages,
+        "finalLogIdentityValid": final_identity_valid,
+        "observerComplete": (not missing_stages and final_identity_valid),
     }
     try:
         run_dir.mkdir(parents=True, exist_ok=True)

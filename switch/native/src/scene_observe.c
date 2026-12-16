@@ -42,7 +42,8 @@ static SssvSceneSlot* find_or_allocate_slot(const void* framebuffer) {
         if (__atomic_load_n(&g_slots[i].seq, __ATOMIC_ACQUIRE) == 0u) {
             continue;
         }
-        if (g_slots[i].framebuffer == framebuffer) {
+        if (__atomic_load_n(&g_slots[i].framebuffer, __ATOMIC_RELAXED) ==
+            framebuffer) {
             return &g_slots[i];
         }
     }
@@ -72,8 +73,32 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     }
     __atomic_store_n(&slot->seq, seq + 1u, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    slot->framebuffer = framebuffer;
-    slot->value = *snapshot;
+    /* The seqlock guards the payload; every shared field access is atomic so
+       the stable-phase copy is also free of C11 data races / TSan reports. */
+    __atomic_store_n(&slot->framebuffer, framebuffer, __ATOMIC_RELAXED);
+#define SSSV_SCENE_STORE_FIELD(name) \
+    __atomic_store_n(&slot->value.name, snapshot->name, __ATOMIC_RELAXED)
+    SSSV_SCENE_STORE_FIELD(valid);
+    SSSV_SCENE_STORE_FIELD(source);
+    SSSV_SCENE_STORE_FIELD(scene_state);
+    SSSV_SCENE_STORE_FIELD(overlay_state);
+    SSSV_SCENE_STORE_FIELD(controller_connected);
+    SSSV_SCENE_STORE_FIELD(title_counter);
+    SSSV_SCENE_STORE_FIELD(press_window);
+    SSSV_SCENE_STORE_FIELD(press_drawn);
+    SSSV_SCENE_STORE_FIELD(logo_spin);
+    SSSV_SCENE_STORE_FIELD(newscaster_index);
+    SSSV_SCENE_STORE_FIELD(scene_timer);
+    SSSV_SCENE_STORE_FIELD(level);
+    SSSV_SCENE_STORE_FIELD(overlay_id);
+    SSSV_SCENE_STORE_FIELD(level_progress);
+    SSSV_SCENE_STORE_FIELD(input_mode);
+    SSSV_SCENE_STORE_FIELD(attract_state);
+    SSSV_SCENE_STORE_FIELD(camera_ui_state);
+    SSSV_SCENE_STORE_FIELD(overlay_menu0);
+    SSSV_SCENE_STORE_FIELD(initialisation_state);
+    SSSV_SCENE_STORE_FIELD(c0426);
+#undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
 }
@@ -184,8 +209,31 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
                 break;
             }
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
-            key = slot->framebuffer;
-            value = slot->value;
+            memset(&value, 0, sizeof(value));
+            key = __atomic_load_n(&slot->framebuffer, __ATOMIC_RELAXED);
+#define SSSV_SCENE_LOAD_FIELD(name) \
+    value.name = __atomic_load_n(&slot->value.name, __ATOMIC_RELAXED)
+            SSSV_SCENE_LOAD_FIELD(valid);
+            SSSV_SCENE_LOAD_FIELD(source);
+            SSSV_SCENE_LOAD_FIELD(scene_state);
+            SSSV_SCENE_LOAD_FIELD(overlay_state);
+            SSSV_SCENE_LOAD_FIELD(controller_connected);
+            SSSV_SCENE_LOAD_FIELD(title_counter);
+            SSSV_SCENE_LOAD_FIELD(press_window);
+            SSSV_SCENE_LOAD_FIELD(press_drawn);
+            SSSV_SCENE_LOAD_FIELD(logo_spin);
+            SSSV_SCENE_LOAD_FIELD(newscaster_index);
+            SSSV_SCENE_LOAD_FIELD(scene_timer);
+            SSSV_SCENE_LOAD_FIELD(level);
+            SSSV_SCENE_LOAD_FIELD(overlay_id);
+            SSSV_SCENE_LOAD_FIELD(level_progress);
+            SSSV_SCENE_LOAD_FIELD(input_mode);
+            SSSV_SCENE_LOAD_FIELD(attract_state);
+            SSSV_SCENE_LOAD_FIELD(camera_ui_state);
+            SSSV_SCENE_LOAD_FIELD(overlay_menu0);
+            SSSV_SCENE_LOAD_FIELD(initialisation_state);
+            SSSV_SCENE_LOAD_FIELD(c0426);
+#undef SSSV_SCENE_LOAD_FIELD
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             s2 = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
             if (s1 != s2 || (s2 & 1u) != 0u) {
@@ -231,22 +279,30 @@ static int same_emission_key(const SssvSceneSnapshot* a,
     return 0;
 }
 
+static int snapshot_matches_last(const SssvSceneSnapshot* snapshot) {
+    return g_have_last && same_emission_key(&g_last_emitted, snapshot);
+}
+
+static void commit_emitted(const SssvSceneSnapshot* snapshot) {
+    g_last_emitted = *snapshot;
+    g_have_last = 1;
+}
+
 int sssv_native_scene_should_emit(const SssvSceneSnapshot* snapshot) {
     if (snapshot == NULL) {
         return 0;
     }
-    if (g_have_last && same_emission_key(&g_last_emitted, snapshot)) {
+    if (snapshot_matches_last(snapshot)) {
         return 0;
     }
-    g_last_emitted = *snapshot;
-    g_have_last = 1;
+    commit_emitted(snapshot);
     return 1;
 }
 
 int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
                                        uint32_t task_seq, uint32_t game_frame,
                                        char* out, size_t out_len) {
-    char temp[384];
+    char temp[512];
     SssvSceneSnapshot zero;
     const SssvSceneSnapshot* s;
     int written;
@@ -290,16 +346,21 @@ int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
 
 int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
                                      uint32_t task_seq, uint32_t game_frame) {
-    char line[384];
-    if (!sssv_native_scene_should_emit(snapshot)) {
+    char line[512];
+    if (snapshot == NULL || snapshot_matches_last(snapshot)) {
         return 0;
     }
+    /* Format first and only commit the edge-trigger state after the line was
+       actually emitted, so a format/print failure cannot lose a transition. */
     if (!sssv_native_scene_format_presented(snapshot, task_seq, game_frame,
                                             line, sizeof(line))) {
         return 0;
     }
-    printf("%s\n", line);
+    if (printf("%s\n", line) < 0) {
+        return 0;
+    }
     fflush(stdout);
+    commit_emitted(snapshot);
     return 1;
 }
 

@@ -58,9 +58,6 @@ TERMINAL_PREFIXES = (
     "SSSV_NATIVE_PRECHECK",
 )
 
-_PRESENTED_RE = re.compile(
-    r"^SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=(\d+) seq=(\d+) draws=(\d+) "
-    r"rects=(\d+) arena_peak=(\d+)\r?$")
 _SCENE_RE = re.compile(
     r"^SSSV_NATIVE_SCENE_PRESENTED frame=(\d+) seq=(\d+) src=(\d+) "
     r"state=(\d+) overlay_state=(\d+) ctrl=(\d+) tcnt=(\d+) pwin=(\d+) "
@@ -174,7 +171,8 @@ def _is_overlay2_intro(rec) -> bool:
 
 
 def _is_title_scene(rec) -> bool:
-    return rec["src"] == 1 and rec["state"] == 3 and rec["spin"] == 0
+    return (rec["src"] == 1 and rec["state"] == 3 and rec["spin"] == 0 and
+            rec["overlay_state"] == 1)
 
 
 def _is_press_start_drawn(rec) -> bool:
@@ -183,16 +181,18 @@ def _is_press_start_drawn(rec) -> bool:
 
 
 def _is_newscaster_scene(rec) -> bool:
-    return rec["src"] == 1 and rec["state"] == 2 and rec["spin"] == 0
+    return (rec["src"] == 1 and rec["state"] == 2 and rec["spin"] == 0 and
+            rec["overlay_state"] == 1)
 
 
 def _is_post_intro_broadcast(rec) -> bool:
     return (rec["src"] == 1 and rec["state"] in (1, 2, 9) and
-            rec["spin"] == 0)
+            rec["spin"] == 0 and rec["overlay_state"] == 1)
 
 
 def _is_trademark_scene(rec) -> bool:
-    return rec["src"] == 1 and rec["state"] == 0 and rec["spin"] == 0
+    return (rec["src"] == 1 and rec["state"] == 0 and rec["spin"] == 0 and
+            rec["overlay_state"] == 1)
 
 
 def _scene_trigger(rec: dict, **extra) -> dict:
@@ -238,9 +238,12 @@ def detect_stages(text: str, run_id: str) -> dict:
 
     records, anomalies, malformed = _scene_stream(lines, start)
 
-    # Trademark keeps the exact pre-existing predicate. When authoritative
-    # scene records are present they must agree (overlay-1 state 0, no spin,
-    # recorded before the triggering presented frame).
+    # Trademark keeps the exact pre-existing frame 11..48 draw predicate AND
+    # requires an authoritative presented scene marker (overlay-1 state 0,
+    # overlay_state 1, no spin) recorded before the triggering sprite frame.
+    # A missing marker never falls back to the sprite heuristic.
+    if not records:
+        return found
     if trademark.eligible(text, run_id):
         last_idx = None
         for i in range(len(lines) - 1, start - 1, -1):
@@ -248,11 +251,11 @@ def detect_stages(text: str, run_id: str) -> dict:
                 last_idx = i
                 break
         latest_presented = trademark.latest_presented(text)
-        scene_ok = not malformed
-        if scene_ok and records:
-            scene_ok = (_is_trademark_scene(records[-1]) and
-                        records[-1]["line_index"] < last_idx)
-        if scene_ok and last_idx is not None and latest_presented is not None:
+        scene_ok = (not malformed and
+                    _is_trademark_scene(records[-1]) and
+                    last_idx is not None and
+                    records[-1]["line_index"] < last_idx)
+        if scene_ok and latest_presented is not None:
             info = {
                 "triggerLine": latest_presented["line"],
                 "triggerLineIndex": last_idx,
@@ -260,15 +263,12 @@ def detect_stages(text: str, run_id: str) -> dict:
                 "triggerSeq": latest_presented["seq"],
                 "triggerDraws": latest_presented["draws"],
                 "triggerRects": latest_presented["rects"],
-                "sceneEvidence": ("scene-marker+exact-trademark-window"
-                                  if records else
-                                  "exact-trademark-sprite-window"),
+                "sceneEvidence": "scene-marker+exact-trademark-window",
+                "scene": dict(records[-1]),
             }
-            if records:
-                info["scene"] = dict(records[-1])
             found["trademark"] = info
 
-    if malformed or not records:
+    if malformed:
         return found
 
     latest = records[-1]
@@ -351,6 +351,7 @@ class ProductionObserver:
             },
             "finalTerminationLine": None,
             "finalLogIdentityValid": False,
+            "finalSceneAnomalies": [],
         }
 
     def _write_record(self) -> None:
@@ -365,7 +366,7 @@ class ProductionObserver:
         except (OSError, TypeError, ValueError) as exc:
             self.record["recordWriteError"] = f"{type(exc).__name__}: {exc}"
 
-    def _fresh_text(self, fallback: str):
+    def _fresh_text(self):
         try:
             return self.stdout_path.read_text(encoding="utf-8",
                                               errors="replace")
@@ -373,50 +374,59 @@ class ProductionObserver:
             self.record["freshLogReadError"] = f"{type(exc).__name__}: {exc}"
             return None
 
+    @staticmethod
+    def _anomaly_list(anomalies):
+        return [{"lineIndex": index, "kind": kind}
+                for index, kind in anomalies]
+
     def _validate_fresh(self, stage_name: str, fresh: str,
                         trigger_index: int | None, trigger_line: str | None):
-        """Return (status, detail, lines).
+        """Return (status, detail, lines, anomalies).
 
         statuses: ok, identity-invalid, mismatch, terminated, transitioned,
-        scene-invalid.
+        scene-invalid. Stale/duplicate scene records are not evidence; they
+        are persisted as anomalies on the stage record.
         """
         lines = _complete_lines(fresh)
         start = _tail_after_run_id(lines, self.run_id)
         if start is None:
-            return "identity-invalid", None, lines
+            return "identity-invalid", None, lines, []
         if (trigger_index is None or trigger_index < start or
                 trigger_index >= len(lines) or
                 _strip_cr(lines[trigger_index]) != trigger_line):
-            return "mismatch", None, lines
+            return "mismatch", None, lines, []
         term = _has_terminal_after_run_id(lines, start)
         if term is not None:
-            return "terminated", term, lines
-        records, _anomalies, malformed = _scene_stream(lines, start)
+            return "terminated", term, lines, []
+        records, anomalies, malformed = _scene_stream(lines, start)
+        anomaly_list = self._anomaly_list(anomalies)
         if malformed:
-            return "scene-invalid", None, lines
+            return "scene-invalid", None, lines, anomaly_list
         for rec in records:
             if rec["line_index"] > trigger_index:
-                return "transitioned", rec["line"], lines
+                return "transitioned", rec["line"], lines, anomaly_list
         if stage_name == "trademark":
-            if records:
-                # The authoritative scene remains overlay-1 state 0 (no spin)
-                # after the trigger frame; the 11..48 window is a trigger
-                # gate, not the whole visible trademark display (it remains
-                # on screen until the state-0 fade/transition around frame
-                # 248..261). A later scene marker is already rejected above.
-                latest = records[-1]
-                if not (_is_trademark_scene(latest) and
-                        latest["line_index"] < trigger_index):
-                    return "scene-invalid", latest["line"], lines
-                return "ok", None, lines
-            if not trademark.eligible(fresh, self.run_id):
-                return "scene-invalid", None, lines
-            return "ok", None, lines
+            # The authoritative scene must be an overlay-1 state 0 record
+            # (overlay_state 1, no spin) before the trigger frame. Source
+            # state 0 draws the trademark only while its timer is in
+            # 11..248; timer 249..260 is a blank gap without a new scene
+            # marker. Reject fresh logs whose latest presented sprite frame
+            # reached 248, and reject any later scene marker above.
+            if not records:
+                return "scene-invalid", None, lines, anomaly_list
+            latest = records[-1]
+            if not (_is_trademark_scene(latest) and
+                    latest["line_index"] < trigger_index):
+                return "scene-invalid", latest["line"], lines, anomaly_list
+            presented = trademark.latest_presented(fresh)
+            if presented is None or int(presented["frame"]) >= 248:
+                return "scene-invalid", None, lines, anomaly_list
+            return "ok", None, lines, anomaly_list
         if not records or records[-1]["line_index"] != trigger_index:
-            return "scene-invalid", None, lines
+            return "scene-invalid", None, lines, anomaly_list
         if not _stage_matches_latest(stage_name, records):
-            return "scene-invalid", records[-1]["line"], lines
-        return "ok", None, lines
+            return "scene-invalid", records[-1]["line"], lines, anomaly_list
+        return "ok", None, lines, anomaly_list
 
     def __call__(self, client, text, elapsed_ms, marker_seen):
         return self.observe(client, text, elapsed_ms, marker_seen)
@@ -450,7 +460,7 @@ class ProductionObserver:
             stage[key] = value
         self._write_record()
 
-        fresh = self._fresh_text(text)
+        fresh = self._fresh_text()
         if fresh is None:
             stage.update({
                 "outcome": "fresh-log-unavailable",
@@ -460,8 +470,9 @@ class ProductionObserver:
             self._write_record()
             return True
 
-        status, detail, _lines = self._validate_fresh(
+        status, detail, _lines, anomalies = self._validate_fresh(
             stage_name, fresh, trigger_index, trigger_line)
+        stage["freshLogAnomaliesBeforeCapture"] = anomalies
         if status != "ok":
             self._record_pre_capture_failure(stage, status, detail, fresh)
             return True
@@ -541,12 +552,14 @@ class ProductionObserver:
             # Post-capture bracket: a scene transition or application
             # termination overlapping the asynchronous capture means the JPEG
             # cannot be qualified as a verified capture of the trigger scene.
-            fresh_after = self._fresh_text(fresh)
+            fresh_after = self._fresh_text()
             post_status = "fresh-log-unavailable"
             post_detail = None
+            post_anomalies = []
             if fresh_after is not None:
-                post_status, post_detail, _ = self._validate_fresh(
-                    stage_name, fresh_after, trigger_index, trigger_line)
+                post_status, post_detail, _, post_anomalies = \
+                    self._validate_fresh(
+                        stage_name, fresh_after, trigger_index, trigger_line)
             scene_ok = (post_status == "ok")
             capture["sceneVerified"] = bool(verified and scene_ok)
             stage.update({
@@ -555,6 +568,7 @@ class ProductionObserver:
                     float(elapsed_ms) + (return_mono - trigger_mono) * 1000.0,
                     2),
                 "capture": capture,
+                "freshLogAnomaliesAfterCapture": post_anomalies,
             })
             if not verified:
                 stage.update({
@@ -672,7 +686,11 @@ class ProductionObserver:
         if start is not None:
             self.record["finalTerminationLine"] = _first_terminal_line(
                 lines[start:])
+            _, final_anomalies, _ = _scene_stream(lines, start)
+            self.record["finalSceneAnomalies"] = self._anomaly_list(
+                final_anomalies)
         else:
             self.record["finalTerminationLine"] = None
+            self.record["finalSceneAnomalies"] = []
         self._write_record()
         return self.record

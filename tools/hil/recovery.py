@@ -366,6 +366,62 @@ class Recovery:
             screen = self._observe("close-after", leaving=screen, attempts=8)
         return screen
 
+    def _close_sssv(self) -> None:
+        """Opt-in close only. No fallback from an unidentified or unreadable frame."""
+        screen = self._unlock(self._frame("before"))
+        if screen == "unknown":
+            # The S30/S31 project frame was identical in both runs. These are
+            # hashes of the live JPEG bytes computed locally by save_screenshot.
+            def matches(shot: dict) -> bool:
+                return (bool(shot.get("path")) and shot.get("bytes") == 28153 and
+                        shot.get("sha256") ==
+                        "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161")
+
+            first = self.result.get("screenshot") or {}
+            if not matches(first):
+                self.result.update(state="screen-unverified", screen=screen, ok=False)
+                return
+            first_at = time.monotonic()
+            if self.deadline - first_at < 0.5:
+                self.result.update(
+                    state="screen-unverified", screen=screen, ok=False,
+                    error="recovery deadline reached before confirmation capture")
+                return
+            self._pause(0.5)
+            while time.monotonic() - first_at < 0.5:
+                left = self.deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self._pause(min(0.5 - (time.monotonic() - first_at), left))
+            if time.monotonic() - first_at < 0.5:
+                self.result.update(
+                    state="screen-unverified", screen=screen, ok=False,
+                    error="recovery deadline reached before confirmation capture")
+                return
+            confirm = self._frame("sssv-confirm")
+            second = self.result.get("screenshot") or {}
+            if (confirm != "unknown" or not matches(second)
+                    or first["path"] == second["path"]):
+                self.result.update(state="screen-unverified", screen=confirm, ok=False)
+                return
+            self._event(screen="sssv-rendered", sha256=second["sha256"],
+                        captures=[first["path"], second["path"]])
+            # Observe the outcome even if the response was lost. Never loop
+            # back through the normal unreadable-frame HOME escape.
+            self._tap("HOME")
+            screen = self._observe("after-home", leaving="unknown", attempts=6)
+            screen = self._close(screen)
+        elif screen == "sphaira":
+            # Retain the normal verified non-restarting close path for a
+            # recognized Sphaira foreground after the one-shot probe was silent.
+            self._tap("HOME")
+            screen = self._observe("close-before", leaving="sphaira", attempts=5)
+            screen = self._close(self._unlock(screen))
+        else:
+            screen = self._close(screen)
+        self.result.update(screen=screen, state="closed" if screen == "home" else screen,
+                           ok=screen == "home")
+
     def _launch(self, screen: str) -> None:
         if screen == "home":
             self._tap("A")
@@ -476,6 +532,12 @@ class Recovery:
         self.boot_settling = type(uptime) is int and uptime < BOOT_SETTLE_UPTIME_S
         if mode == "restart":
             screen = self._boot(via_nxlink=False, window=window)
+        elif mode == "close-sssv":
+            if self._probe():
+                # Do not disturb a live receiver or mark it as a verified close.
+                self.result.update(ok=False, canTransfer=False)
+                return
+            return self._close_sssv()
         elif self._probe():
             if mode == "close":
                 self.result.update(ok=False, ready=False, canTransfer=False)
@@ -575,8 +637,9 @@ def unlock_console(client, capture_timeout_s: int = 20) -> dict:
     return Recovery(client, capture_timeout_s).run("unlock", allow_reboot=False)
 
 
-def close_foreground_app(client) -> dict:
-    return Recovery(client, 30).run("close", allow_reboot=False)
+def close_foreground_app(client, *, sssv_frame: bool = False) -> dict:
+    mode = "close-sssv" if sssv_frame is True else "close"
+    return Recovery(client, 30).run(mode, allow_reboot=False)
 
 
 def keep_alive(client, interval_s: int = 20, duration_s: int = 1800) -> dict:

@@ -421,6 +421,189 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertEqual(self.client.buttons, [])
         self.assertEqual(self.client.restarts, 0)
 
+    def _rendered_frames(self, *screens):
+        # Mock only the local capture metadata. No screenshot is distributed.
+        self.client.screens = list(screens)
+        capture = self.client.save_screenshot
+
+        def shot(*args, **kwargs):
+            result = capture(*args, **kwargs)
+            kind = result["path"]
+            if kind not in {"sssv", "wrong-size", "wrong-hash", "same-path"}:
+                return result
+            index = 1 if kind == "same-path" else self.client.captures
+            return {"path": f"capture-{index}.jpg",
+                    "bytes": 28152 if kind == "wrong-size" else 28153,
+                    "sha256": "0" * 64 if kind == "wrong-hash" else
+                    "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161"}
+
+        self.client.save_screenshot = shot
+        rec.classify = lambda item: ("unknown" if item["path"].startswith("capture-")
+                                     else item["path"])
+
+    def test_sssv_close_cli_two_matches_then_verified_dialog(self):
+        self._rendered_frames("sssv", "sssv", "active", "dialog", "home")
+        with patch.object(hil, "SwitchClient", return_value=self.client), redirect_stdout(StringIO()) as out:
+            self.assertEqual(cli.main(["close-app", "--sssv-frame"]), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.client.buttons, ["HOME", "X", "A"])
+        self.assertEqual(self.client.captures, 5)
+        self.assertEqual(self.client.checked, 1)
+        self.assertTrue(result["inputCleared"])
+        self.assertFalse(result["restartAuthorized"])
+        self.assertEqual(self.client.restarts, 0)
+        self.assertFalse(hil.LOCK_PATH.exists())
+        self.probe.assert_called_once()
+
+    def test_sssv_close_is_opt_in(self):
+        self._rendered_frames("sssv")
+        self.assertFalse(rec.close_foreground_app(self.client)["ok"])
+        self.assertFalse(rec.recover(self.client, self.host)["ok"])
+        self.assertEqual(self.client.buttons, [])
+
+    def test_sssv_close_refuses_missing_or_changed_evidence(self):
+        self._rendered_frames("sssv")
+        for frames in (["unknown"], ["wrong-size"], ["wrong-hash"], ["same-path"],
+                       ["sssv", "wrong-size"], ["sssv", "wrong-hash"], ["sssv", "unknown"],
+                       ["sssv", "dialog"], ["sssv", "unavailable"], ["sssv", "reset"],
+                       ["sssv", "black"], ["black"], ["unavailable"], ["reset"]):
+            with self.subTest(frames=frames):
+                self.client.screens = list(frames)
+                result = rec.close_foreground_app(self.client, sssv_frame=True)
+                self.assertFalse(result["ok"])
+                self.assertEqual(self.client.buttons, [])
+                self.assertEqual(self.client.sticks, [])
+                self.assertEqual(self.client.restarts, 0)
+
+    def test_sssv_close_does_not_repeat_home_after_lost_reply(self):
+        self._rendered_frames("sssv")
+        self.client.tap_transport_failures = 1
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["inputCleared"])
+        self.assertEqual(self.client.buttons, ["HOME"])
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_sssv_close_refuses_unknown_dialog(self):
+        self._rendered_frames("sssv", "sssv", "active", "unknown")
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.buttons, ["HOME", "X"])
+        self.assertTrue(result["inputCleared"])
+
+    def test_sssv_close_no_button_after_home_unreadable(self):
+        self._rendered_frames("sssv", "sssv", "unavailable")
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.buttons, ["HOME"])
+        self.assertTrue(result["inputCleared"])
+
+    def test_sssv_close_no_second_confirmation(self):
+        self._rendered_frames("sssv", "sssv", "active", "dialog")
+        self.assertFalse(rec.close_foreground_app(self.client, sssv_frame=True)["ok"])
+        self.assertEqual(self.client.buttons, ["HOME", "X", "A"])
+
+    def test_sssv_close_receiver_and_home_need_no_input(self):
+        self.assertTrue(rec.close_foreground_app(self.client, sssv_frame=True)["ok"])
+        self.probe.return_value = self.ready
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertEqual(result["state"], "netloader-ready")
+        self.assertFalse(result["canTransfer"])
+        self.assertEqual(self.client.captures, 1)
+        self.assertEqual(self.client.buttons, [])
+
+    def test_sssv_close_never_claims_success_after_failed_cleanup(self):
+        self._rendered_frames("sssv", "sssv", "active", "dialog", "home")
+        self.client.clear_transport_failures = 5
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["inputCleared"])
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_sssv_close_after_verified_unlock(self):
+        self._rendered_frames("start")
+        capture = self.client.save_screenshot
+
+        def live_screen(*args, **kwargs):
+            last = self.client.buttons[-1:] or [None]
+            if self.client.buttons == ["A"]:
+                self.client.screens = ["sssv"]
+            elif self.client.buttons:
+                self.client.screens = [{"HOME": "active", "X": "dialog", "A": "home"}[last[0]]]
+            return capture(*args, **kwargs)
+
+        self.client.save_screenshot = live_screen
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.client.buttons, ["A", "HOME", "X", "A"])
+        self.assertEqual(self.client.restarts, 0)
+        self.assertLess(self.clock.now, 30)
+
+    def test_sssv_close_does_not_launch_from_a_verified_menu(self):
+        self._rendered_frames("sssv", "sssv", "home")
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.client.buttons, ["HOME"])
+        self.assertTrue(result["inputCleared"])
+
+    def test_sssv_close_confirm_capture_is_at_least_half_second_later(self):
+        self._rendered_frames("sssv", "sssv", "home")
+        capture = self.client.save_screenshot
+        times = []
+
+        def timed(*args, **kwargs):
+            times.append(self.clock.now)
+            return capture(*args, **kwargs)
+
+        self.client.save_screenshot = timed
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertTrue(result["ok"])
+        self.assertGreaterEqual(times[1] - times[0], 0.5)
+        self.assertEqual(self.client.buttons, ["HOME"])
+
+    def test_sssv_close_retains_verified_sphaira_home_transition(self):
+        self.client.screens = ["sphaira", "home"]
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.client.buttons, ["HOME"])
+        self.assertTrue(result["inputCleared"])
+
+    def test_sssv_close_flag_and_no_frame_defaults_unchanged(self):
+        self.assertEqual(rec.NO_FRAME, {"black", "unavailable"})
+        parser = cli.build_parser()
+        self.assertFalse(parser.parse_args(["close-app"]).sssv_frame)
+        self.assertTrue(parser.parse_args(["close-app", "--sssv-frame"]).sssv_frame)
+        self.client.screens = ["unknown"]
+        result = rec.close_foreground_app(self.client)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.client.buttons, [])
+
+    def test_sssv_close_refuses_when_deadline_cannot_supply_confirmation_gap(self):
+        self._rendered_frames("sssv", "sssv", "home")
+
+        def late_first_classification(_shot):
+            self.clock.now = 29.8
+            return "unknown"
+
+        with patch.object(rec, "classify", side_effect=late_first_classification):
+            result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["state"], "screen-unverified")
+        self.assertEqual(self.client.captures, 1)
+        self.assertEqual(self.client.buttons, [])
+        self.assertEqual(self.client.sticks, [])
+
+    def test_sssv_close_failure_before_authentication_takes_no_action(self):
+        self._rendered_frames("sssv")
+        self.client.verified_status = Mock(side_effect=hil.HilError("bad authentication"))
+        self.assertFalse(rec.close_foreground_app(self.client, sssv_frame=True)["ok"])
+        self.assertEqual(self.client.captures, 0)
+        self.assertEqual(self.client.buttons, [])
+        self.assertEqual(self.client.restarts, 0)
+        self.probe.assert_not_called()
+
     def test_close_when_already_idle_is_a_no_op(self):
         self.assertTrue(rec.close_foreground_app(self.client)["ok"])
         self.assertEqual(self.client.buttons, [])

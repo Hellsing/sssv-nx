@@ -87,6 +87,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("keep-alive"); s.add_argument("--interval", type=int, default=20)
     s.add_argument("--duration", type=int, default=1800)
     s = sub.add_parser("close-app")
+    s.add_argument("--sssv-frame", action="store_true",
+                   help="recognize two fresh S30/S31 game frames and close via verified HOME screens")
     s = sub.add_parser("ready", aliases=["recover"], help="check auth and prepare Sphaira without restarting")
     s.add_argument("--no-reboot", action="store_true", help="retained compatibility flag; ready never restarts (D-79)")
     s.add_argument("--timeout", type=int, default=180)
@@ -312,7 +314,7 @@ def main(argv=None) -> int:
             return 0 if res.get("ok") else 1
         elif args.cmd == "close-app":
             with hil.device_lock("close-app", wait_seconds=30):
-                res = rec.close_foreground_app(client)
+                res = rec.close_foreground_app(client, sssv_frame=args.sssv_frame)
             emit(res)
             return 0 if res.get("ok") else 1
         elif args.cmd == "keep-alive":

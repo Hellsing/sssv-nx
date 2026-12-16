@@ -821,3 +821,50 @@ run is reproducible with
 existing host suites were re-run at **1,664/0**; Python discovery **129 tests
 OK**; HIL offline **91 tests OK**; self-check **31/31**. Evidence:
 `out/native/evidence/session30/`.
+
+## Session 31 diagnostic snapshot observer and crash-log gate
+
+`switch/native/tests/native_snapshot_test.cpp` links the real diagnostic-only
+`native_snapshot.cpp` core with deterministic fake-sink/thread handshakes:
+blocked main thread with `stalled=1`, frozen guest tick/growing `age_ms`,
+sink open/write/stopped-line failures, bounded records and bytes (including
+the exact header+line byte boundary), torn-read formatting (`torn`, never
+`never`), both concurrent publication variants, job/LUS/guest hook mappings,
+default config and header sanitization. Expected:
+`RESULT: PASS checks=93 failures=0`. `test_snapshot_contract.py` pins
+diagnostic guards on all production hooks, no stdout/nxlink/heap allocation
+in snapshot code, HIL read-only allowlisting plus the 300000-byte snapshot
+capture budget, LUS patch SHA/targets/callsites/stage codes and guest
+declaration signature equality. `crash_log_gate_test.cpp` links the real
+project diag/logging/run-state sources with fake nxlink/game-controller ops:
+`RESULT: PASS checks=10 failures=0` (NotStarted gate drops crash output,
+Connected positive control forwards exact text, Lost stops writes, single
+project socket/nxlink owner). Full native Python discovery: **138 tests OK**;
+HIL offline **92 tests OK**.
+
+## Session 31 GU compatibility host correction
+
+```powershell
+python switch\native\tests\build_gu_compat_host_test.py --expect-red
+python switch\native\tests\build_gu_compat_host_test.py
+```
+
+`build_gu_compat_host_test.py` verifies both pinned checkouts and clean state,
+stages a fresh pinned 2.0I header tree, compiles the real
+`switch/native/src/gu_compat.c` against it (no vendored implementation), and
+runs three proofs in MSVC normal and clang-cl
+`-fsanitize=undefined,float-cast-overflow` builds: the supplied
+`gu_probe_host.c` (62 checks), `gu_extra_probe.c` (178 checks: overlay-2
+perspective, independent unsigned s15.16 decode, rotated/unequal/near-opposite
+Hilite, Reflect axes, rotate/rotateRPY), and `gu_translate_payload_test.cpp`
+(29 checks: actual `guLookAtHilite`/`guLookAtReflect` payload through staged
+`gSPLookAtX/Y`, production `gfx_token.c`, production `gfx_translate.cpp`,
+plus the staged SDK `gSPLookAt` macro comparison). Pre-fix RED baseline
+(`--expect-red`, exit 0): `GU_PROBE checks=62 failures=43`,
+`GU_EXTRA checks=178 failures=58`, UBSan `gu_compat.c:42/45` signed left-shift
+runtime errors; baseline payload software result was
+`RESULT: FAIL checks=29 failures=6`. Post-fix GREEN:
+`GU_PROBE checks=62 failures=0`, `GU_EXTRA checks=178 failures=0`,
+`RESULT: PASS checks=29 failures=0`, no UBSan output in either normal or
+UBSan builds. The GU correction is a separate commit and is **not** in the
+Session-31 diagnostic artifact; hardware validation is NOT PERFORMED.

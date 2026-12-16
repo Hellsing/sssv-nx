@@ -106,10 +106,16 @@ def _parse_presented(line: str):
             "arena_peak": int(m.group(5)), "line": _strip_cr(line)}
 
 
-def _has_overlay_load1(lines: list[str]) -> str | None:
-    for line in lines:
+def _has_overlay_load1_after_overlay0(lines: list[str]) -> str | None:
+    overlay0_index = None
+    for i, line in enumerate(lines):
         parsed = _parse_overlay(line)
-        if parsed is not None and parsed["load"] == 1:
+        if parsed is None:
+            continue
+        if (overlay0_index is None and parsed["load"] == 0 and
+                parsed["entry"] == 2):
+            overlay0_index = i
+        elif overlay0_index is not None and parsed["load"] == 1:
             return parsed["line"]
     return None
 
@@ -165,12 +171,18 @@ def detect_stages(text: str, run_id: str) -> dict:
 
     overlay0 = next(((i, ov) for i, ov in overlay_lines
                      if ov["load"] == 0 and ov["entry"] == 2), None)
-    overlay1 = next(((i, ov) for i, ov in overlay_lines
-                     if ov["load"] == 1), None)
+    # Production boot logs an early overlay1 (title/copyright) load=1 before
+    # the level-36 overlay0 load=0; only the load=1 that occurs after overlay0
+    # is the post-intro transition back to overlay1.
+    overlay1_after = next(
+        ((i, ov) for i, ov in overlay_lines
+         if ov["load"] == 1 and overlay0 is not None and i > overlay0[0]),
+        None)
     level_return = next((i for i in level_return_indices
                          if overlay0 is not None and i > overlay0[0]), None)
 
-    if overlay0 is not None and level_return is not None and overlay1 is None:
+    if (overlay0 is not None and level_return is not None and
+            overlay1_after is None):
         for i, pr in progress_entries:
             if (i > level_return and 10 <= pr["elapsed"] < 30 and
                     pr["game_frames"] > 0):
@@ -200,14 +212,14 @@ def detect_stages(text: str, run_id: str) -> dict:
                     "triggerProgress": pr,
                     "overlayLoadLine": overlay0[1]["line"],
                     "levelReturnLine": _strip_cr(lines[level_return]),
-                    "overlayLoad1Seen": overlay1 is not None,
+                    "overlayLoad1Seen": overlay1_after is not None,
                 }
                 break
 
-    if overlay0 is not None and level_return is not None and overlay1 is not None:
+    if overlay0 is not None and level_return is not None and overlay1_after is not None:
         post = []
         for i in tail_indices:
-            if i <= overlay1[0]:
+            if i <= overlay1_after[0]:
                 continue
             parsed = _parse_presented(lines[i])
             if parsed is not None and parsed["draws"] == 1 and parsed["rects"] >= 50:
@@ -222,8 +234,8 @@ def detect_stages(text: str, run_id: str) -> dict:
                 "triggerDraws": parsed["draws"],
                 "triggerRects": parsed["rects"],
                 "postLoad1SpriteFrames": len(post),
-                "overlayLoadLine": overlay1[1]["line"],
-                "overlayLoadLineIndex": overlay1[0],
+                "overlayLoadLine": overlay1_after[1]["line"],
+                "overlayLoadLineIndex": overlay1_after[0],
             }
     return found
 
@@ -349,7 +361,7 @@ class ProductionObserver:
                 self._write_record()
                 return True
             if stage_name == "overlay2_intro":
-                transition = _has_overlay_load1(
+                transition = _has_overlay_load1_after_overlay0(
                     fresh_lines[fresh_start:] if fresh_start is not None
                     else fresh_lines)
                 if transition is not None:

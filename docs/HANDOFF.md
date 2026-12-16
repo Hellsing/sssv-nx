@@ -12,158 +12,179 @@ oracle), **M04A `ACTIVE`** (native source route, production path since ADR 0004
 / D-73), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1;
 **D-79 console restart prohibited without fresh explicit owner instruction**).
 
-Session 34 (2026-12-16 UTC): fixed the confirmed little-endian `CmdType61`
-staging defect, added a separate fail-closed audit record for `CmdType77/89`,
-built and audited one fresh diagnostic candidate, performed one bounded hardware
-run, recovered snapshot/diag via verified non-restarting closure, and
-confirmed on target both the progress correction (`gLevelProgress=24`) and the
-persistent frame-562 stall now localized to immediately after a
-`run_entity_script` return. No restart. Console restored to verified
-`netloader-ready`. N08/R50/R55/R56/R59 open; R57/R58 resolved.
+Session 35 (2026-12-16 UTC): **Outcome A** — proved the Overlay-2 frame-562 root
+cause offline (deleted-entity 0x7FFF collision sentinel OOB), implemented the
+source-backed EU 1.1 guard in staged `sssv/collision.c`, passed host TDD and
+all audits, and ran one bounded hardware validation. The fixed candidate
+completed the full 60 s window with `RESULT: PASS` / `APP_EXIT=clean`, 2,411
+presented game frames, progress through `elapsed=50`, and no crash/fatal; the
+console was restored non-restartingly to verified `netloader-ready`. No
+restart. **R55 resolved/ hardware-validated**; R56/R59/R60 remain open; N08
+remains open for visual/gameplay acceptance; visual correctness/gameplay NOT
+VERIFIED.
 
-## Session 34 (2026-12-16 UTC)
+## Session 35 (2026-12-16 UTC)
 
-Starting HEAD `cef6ad510f8470dea8b2aca98376cdd03601be1f` clean; commits:
-`62bb562` CmdType61 RED tests, `df48558` CmdType61 LE fix, `37f13c6` verified
-close second frame fingerprint, `e8a33ce` frame-562 guest checkpoints,
-`633e174` CmdType61 ABI alignment hardening.
+Starting HEAD `e1745f723dcaa89cb4a4c01cdcbc732733456780` clean; commits
+`af638e7` (RED host regression), `72f0652` (guard transform + staging/diagnostic
+layering + manifest dedupe), `2b17906` (CMake production mandatory staged
+collision.c), `06169b1` (test hardening), docs commit follows. Pins verified:
+`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (clean),
+`libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`,
+`Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`, `pcport`
+`7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`, `SSSV-upstream`
+`a4dbfe40e205bd804c76db62227e94f6d5858a9b` (owner dirty submodules/exes
+preserved). No pin changes.
 
-**CmdType61 defect and fix.** Pinned `include/structs.h` declares
-`unk7 { u8 unk0:4; u8 unk4:4; }`, which puts the low nibble in `unk0` on LE.
-The INTRO `.cmd` table has 58 CmdType61 records; 57 have low nibble 0, so the
-original LE build took the copy-only branch for 57/58 (idx0 copied 8 instead
-of `8|16=24`; idx391 `|=128` became a no-op; idx399/401 semantics changed).
-`transform_cmd61_little_endian` swaps only this bitfield declaration order
-under a little-endian guard while preserving size 8, offsets, raw op byte and
-all other bitfields; missing/ambiguous anchors fail closed. Host production
-decode/semantics regression (canary + ASan/UBSan) passes
-`RESULT: PASS checks=15 failures=0` with
-`op60=136 op13=24 op01=7 op24=1 op00=7 loop steps=8 tmp=3 stopped=1`; the
-devkitA64-compiled `.cmd61` object bytes are `60 13 A5`; `abi_game_contract.c`
-asserts size 8, `_Alignof==2`, offsets and `unk7` offset 7 in both targets.
-CmdType77/89 have separate LE layout mismatches confirmed by the audit but were
-not changed (risk R59; require independent wire evidence/tests).
+**Root cause (PROVEN offline from pinned source + local S25/S34 evidence).**
+INTRO level 36 global commands 42/43/44 are `type 0x0003` wait_until condition
+5 (waypointMode NONE), `type 0x003D` CmdType61 subtract slot 0x7FC8, and
+`type 0x0013` delete_or_run_target; script 33 relative 9..11 executes them on
+DOG objectType 287 (S34 snapshot v=[15361232176,287,11,19,0,0,33,1,...]).
+`func_802C83CC_6D9A7C` (`overlay2_6D9330.c:197-210`) calls
+`remove_collision_list` (sets all four cells 0x7FFF) and sets
+`MOVEMENT_MODE_DELETED`, leaving `unk4A == 0`; the animal loop/post-script
+caller continues (`func_802A935C_6BAA0C` -> `resolve_movement_and_collision`)
+to `func_8030E208_71F8B8` -> `check_collision_against_animals_6C8C7C`.
+Pinned US 1.0 `ssv/collision.c:843-862` has the guard `if
+(arg0->collisionGridCells[0] == 0x7FFF) return 0;` only under `#ifdef BUGFIX`
+(EU 1.1 comment "prevents lockup during DMA intro"); native US build omits
+BUGFIX, so `tmp=0x7FFF` indexes `gCollisionGridHeads[32767]`. Native S34 map:
+`gCollisionGridHeads=0xeb3860` (40 entries), LP64 `CollisionNode` stride 24;
+`0x7FFF*24=0xBFFE8` -> `0xf73848`, inside `D_80302E88` BSS (`0xed6910`, size
+0xad578) at `+0x9cf38`, inside the populated overlay-1 intro newscaster image
+buffer (`newscaster_1` decode at `+0x9b460`, span 0x4800); N64 stride 12 maps
+elsewhere (`0x8043A104`), explaining latent US behavior. LUS strong
+`__libnx_exception_handler` (`SwitchImpl.cpp:394-425`) sleeps 2 s and logs
+crash text only via `NetLogWrite`, suppressed because `sNetLog=NotStarted`
+(`StartNetLog` not called); S34 guest return 25.3815 s + 2 s = 27.38 s falls
+after the last snapshot write 27.2229 s and before the next eligible observer
+write (~27.62 s due 250 ms min-write cadence), consistent with silent abort +
+handler sleep. `architect` ranked main-thread core-0 starvation/suspension
+higher and noted S33/S34 0.7 ms span equality; reconciliation: both guest
+last-checkpoint+2 s windows (S34 27.38 s, S33 27.50 s) fit the same cadence
+gap, so span equality is quantization, though exact terminal halt mechanism is
+not independently proven (no S34 crash-report listing; crash text is gated off).
 
-**Diagnostic candidate.** `out/native/build-m04a-frame562-s34`, build ID
-`m04a-frame562-20261216-s34` (LINK_GAME=ON, OVERLAY2_LINKED=ON, DIAGNOSTIC=ON,
-fresh game/LUS/ImGui stages): NRO
-`DD21DE9C8207FE88D30B0E9878D8860152E81FF7F1674177EF73CA0E5A363DB2`
-(13,582,392 B), ELF
-`75C2F3745C89D3B3F44FF56F6C92129DD1DB69C644D75F6CAF78854E1C742059`
-(34,623,424 B), map
-`262AFC5C83E3D7775384054F3928D8A2FF86E3AEEA0CFCC971887E0842B39245`
-(16,507,433 B), NACP `A35F1E24...0242`, build log
-`C1B25618EC6C0B53A23ECEE33A8587EBEDD6E4D65B402253CB48416341F20268`
-(191,291,369 B). Inline audit_link PASS bytes=16,317,142; UAM isolation PASS
-13/0 (trace on); standalone `audit_artifact --profile full-native` ok=true
-errors=[]; `nm -u` 0 lines; NRO contains `SSSV-SNAP v1`, `native-snapshot.log`,
-`SSSV_NATIVE_SNAPSHOT` and all eight new stage names. Staging adds diagnostic
-stages 130-137, guest checkpoint publisher, exact-anchor guarded hooks in eight
-pinned files, CMake mandatory staged-file checks, and tests; fresh staging tree
-matches compiled stage byte-for-byte in 78 include + 674 `src.us` files.
-Snapshot stages are published into existing guest slots (no value/byte cap
-growth), with `job_sequence` carrying the latest guest overlay-2 frame.
+**Fix (minimal, source-backed).** `stage_game_sources.py`
+`transform_collision_deleted_entity_guard` replaces the exact pinned
+`#ifdef BUGFIX` guard with the unconditional 1.1 guard and marker comment
+`SSSV-NX N08 deleted-entity collision-cell guard`; missing/duplicate/drift/already
+transformed inputs fail closed. Production staging applies it unconditionally;
+diagnostic staging layers `transform_collision_diag` onto the already-guarded
+staged copy via `patch_staged_text` so markers do not overwrite the guard;
+manifest `code_files` includes `src.us/sssv/collision.c` once; CMake production
+mandatory staged-source list includes `sssv/collision.c`. No global `BUGFIX`,
+no early-return bypass, no collision suppression; valid collision behavior
+unchanged.
 
-**One bounded run and recovery.** `python tools/hil/switch_hil.py ready
---no-reboot --timeout 180` (`recovery-20261216-133235-togh`) verified
-`netloader-ready`, canTransfer=true, uptime 168,792 s. One run
-`nxlink-20261216-133940-8ulc` (remote
-`/switch/sssvnx-hil/sssvnx-native-s34-frame562.nro`, args
-`--seconds=60 --stall-seconds=30`, log `/switch/sssvnx-game/native-diag.log`,
-timeout 90 s, `--no-restore`, on-card SHA matched): elapsed 90,127.32 ms,
-nxlink exit 1/timeout, inputCleared=true, verdict FAIL timeout, no
-RESULT/APP_EXIT/FATAL; immediate diag/snapshot reads 404. The frozen frame was
-different from S30/S31: 25,812 B SHA
-`CA1AAA94B3ED3B714899659203E1D74776E8E2030F2910DCB8B9FEBA15130D41`
-(verified visually as the same polygon scene shifted). First
-`close-app --sssv-frame` (`recovery-20261216-134116-d25o`) failed closed
-`screen-unverified` with zero input. Commit `37f13c6` recorded the exact second
-fingerprint and requires both live captures to match the same fingerprint
-(offline HIL 110 OK, self-check 31/31). Fresh
-`close-app --sssv-frame` (`recovery-20261216-134203-yth9`) succeeded: ok=true,
-state=closed, screen=home, elapsed 4712 ms, two captures 588 ms apart both
-CA1AAA..., verified HOME/X/A active/dialog/home, final home JPEG 156,666 B
-SHA `52A4B76A...D3C9`, inputCleared=true, uptime continuous 169,313->169,359 s,
-no restart. Non-restarting `netloader --restore`
-(`recovery-20261216-134450-s2lv`) restored verified `netloader-ready`
-(canTransfer=true, home, inputCleared=true, uptime 169,526 s continuous, no
-restart).
+**Tests/audits.** Host regression `build_deleted_collision_guard_host_test.py`
+stages a fresh pinned tree, decodes local Session-25 INTRO command/can bytes
+through production `level_compat.c`, compiles real staged structs/interpreter
+(`overlay2_725D10.c`)/deletion (`overlay2_6D9330.c`)/`collist2.c`/staged
+`collision.c` with WSL GCC ASan+UBSan, runs the Session-34 mid-script state
+(base 33/count 9; global 42/43/44), asserts slot 100->99/count 11/payload
+0x13/movementMode 6/cells 0x7FFF/grid cleared, then directly calls real
+`check_collision_against_animals_6C8C7C` on the deleted DOG: GREEN
+`RESULT: PASS checks=75 failures=0`; pinned negative control (`--legacy-pinned
+--root out/native/tests/deleted_collision_guard_host_negative`) reproduces
+exact UBSan `collision.c:862:38: index 32767 out of bounds for type
+'CollisionNode [40]'` and prints `NEGATIVE_CONTROL: PASS`. Scope explicitly:
+proves guarded lookup contract after real interpreter/delete transition; the
+uninstrumented post-return caller chain is from source audit, not compiled in
+the test; script starts from injected mid-script state. Staging tests: 4/4
+`test_deleted_collision_guard_staging.py`, 4/4 `test_guest_diag_staging.py`
+(includes default-staging guard + production manifest count), `test_overlay2_staging.py`
+17 OK, `test_cmd61_staging.py` 5 OK; native Python discovery 153 OK; HIL
+offline 110 OK; self-check 31/31.
 
-**Retrieved evidence and localization.** Locked `attempt-1` read snapshot first
-then diag. Snapshot: 64,325 B SHA
-`80F625D6C4698050B1C5DF0D1703F7185584A39AD3C47EB5277A62BF248D7C98`, exact
-`SSSV-SNAP v1` / `BUILD=m04a-frame562-20261216-s34` /
-`RUN=nxlink-20261216-133940-8ulc` / `PATH=/switch/sssvnx-game/native-snapshot.log`,
-68 records lines 5-72, trailing partial 0, span 27,222,910,260 ns, max line
-1,010 B, caps 512/262,144 untouched, no `stalled=1`/`stopped=1`. Diag: 5,337 B
-SHA `1C7A5EF100219F54E22440E9A054D99B25892AB6D572B2E1A3EF3307FBD84460`, exact
-`SSSV-DIAG v1` identity, 95 lines, 91 records `#0..#90` monotonic, ends
-`#90 NOTE OVERLAY2_GFX_PRESENT_SEQ=268`.
+**Candidate and audits.** `out/native/build-m04a-frame562fix-s35`, build ID
+`m04a-frame562fix-20261216-s35` (`LINK_GAME=ON`, `OVERLAY2_LINKED=ON`,
+`DIAGNOSTIC=ON`, `EARLY_BOOT_DIAGNOSTIC=OFF`, fresh staged game/LUS/ImGui dirs
+with seed `out/native/deps/imgui-staged/imgui-src`; first attempt omitted seed
+and failed at ImGui staging, preserved as `frame562fix-build-attempt1.log` /
+`imgui-staged-frame562fix-s35-failed1`). NRO
+`C1D369F5E20F859FF387A4029FEAAE286C221C7FD7B764602FB3EED847E50F45` (13,582,392
+B); ELF `512B6EFE2ABA5ACC5BD462228B0C0612A547E76EC36EBF8F40C6E6D846451B47`
+(34,625,296 B); map `345908F76B5E0DEB6ADCC338D6BAA35FC17FF335F6F7DB6A32D7BAD772BC6EC4`
+(16,507,622 B); NACP `A35F1E24...0242`; build log 191,362,199 B
+`09BA6600...95D4`. Audits: `audit_link` PASS bytes=16,317,330; UAM isolation
+PASS 13/0 `--expect-trace on`; `audit_artifact --profile full-native` PASS
+errors=0 `mapped=0x117b000 rela=638 relr_entries=984 relr_targets=32743`; `nm
+-u` 0 lines; markers all present; disassembly of
+`check_collision_against_animals_6C8C7C` at `0x1c9220` has `ldrsh w3,[x0,#312]`,
+`mov w4,#0x7fff`, `cmp w3,w4`, `b.eq 1c94a0`; `build.ninja` compiles the staged
+`sssv/collision.c`; staged diff vs S34 only `collision.c`, manifest code_files
+dedupe and path strings (1119 files both).
 
-L29 (`tick=169261879285625`, pres=354) guestf
-`guest.frame_stage/point loop=94 job=94 v=[8,8,24,2,0,10,0,7,...]` decodes as
-marker tag 8, gNumAnimals=8, **gLevelProgress=24**, overlay_state=2, c0426=0,
-attract=10, input_mode=USER (hardware confirmation of CmdType61 fix; S31 was 8).
+**One bounded hardware run + cleanup.** `ready --no-reboot --timeout 180`
+(`recovery-20261216-155543-3y43`) ok=true canTransfer=true state=sphaira-visible
+screen=sphaira, authEnforced=true, fw 22.5.0/Atm 1.12.2, uptime 177,379 s,
+restartAuthorized=false; no re-probe. `nxlink-run ... --remote
+/switch/sssvnx-hil/sssvnx-native-s35-frame562fix.nro --log-path
+/switch/sssvnx-game/native-diag.log --args "--seconds=60 --stall-seconds=30"
+--timeout 90 --no-restore` -> run `nxlink-20261216-155557-ox92`, 65,343.53 ms,
+nxlink exit 0, timedOut=false, verdict PASS, on-card SHA matched, `RESULT:
+PASS`, `APP_EXIT=clean`, inputCleared=true, no timeout/crash/fatal, no restart. stdout 7,241 lines
+520,516 B; no FATAL/crash/error; progress elapsed=10/20/30/40/50 with
+frames=643/1634/2631/3026/3626, game_frames=381/681/981/1213/1813; overlay
+load=1 state=linked entry=1; `GFX_REPORT accepted=2412 translated=2412
+executed=2411 presented=2411 dropped=0 rejected=0 failed=0`; `PRECHECK PASS
+reason=ok frames_run=4224 game_frames=2411 dma=0 rom=0`; `VERDICT PASS
+reason=ok`; `SSSV_NATIVE_RESULT PASS` / `RESULT: PASS` / `APP_EXIT=clean` /
+shutdown snapshot `done=1 core_rc=0 records=147`. Snapshot 142,201 B
+`775DB0FF87DE411D51D3120F06097B163CA7CB47F961D81B7BD5E9BFA977EF76` exact
+BUILD/RUN header, 151 lines = header+147 records, 62.119553177 s span, max
+pres=2411, max loop=4223; record at 25.589 s guestf `guest.thread7_sync/point`
+job=567 (past S34 frozen job=562), guestc loop=2311; only final two records
+`stalled=1` at shutdown (normal stop after main stops), final `stopped=1`, no
+caps. Diag 5,802 B `DACB73D8069942777456EF7BA9C13AEE13D83912909E32C295B8260B242EAB5A`
+exact header, 100 records #0..#99, ends `#99 VERDICT value=1 extra=0`. Non-
+restarting `netloader --restore` (`recovery-20261216-155708-28vq`) ok=true
+state=netloader-ready ready=true canTransfer=true screen=home inputCleared=true
+uptimeSeconds=177465 continuous (from 177379; +86 s), restartAuthorized=false;
+no close-app needed. Delayed locked retrieval `attempt-2` (1 s delay) SHA-
+identical snapshot/diag to immediate. Evidence under
+`out/native/evidence/session35/` (attempt-1, attempt-2, run-summary, timeline,
+identity/audits, disasm, stage diff, scan JSON, tests).
 
-L68-L72 (`tick=169277716897760..169279338027395`) presentation flat
-`pres=822`, `sched_ok=822`, `sched_fail=0` while main
-`bridge.job_wait_owner`/`main.sleep` advanced pgen 503,661->506,844 and loop
-2,123->2,283; gfxw `gfx.task/return` froze at tick 169277465232812 (loop
-822/job 821; age 251->1,872 ms), schedw wait froze at the same tick, retrace
-advanced. guestf froze at `guest.script/return` tick 169277496642031 pgen
-503238 loop=3 job=562
-`v=[15361232176,287,11,19,0,0,33,1,0,0,0,0,0]`; guestc froze at
-`guest.sync/point` tick 169277496260885 loop=2294 job=561
-`v=[3,0,0,0,2,0,1,0,...]` (thread6 marker before `osRecvMesg` done receive).
-Output ends 1.841 s after the guest freeze with no stalled/stopped marker and
-no cap. Decoding: `run_entity_script` entry 169277496640781 -> return
-169277496642031 (1.25 ms, 3 command dispatches) for `arg0=0x39399cd30`,
-`unk16C->objectType=287` = `OB_TYPE_ANIMAL_OFFSET(256)+DOG(31)`,
-`commands.unk19C.count=11`, `payload.type=19 (0x13 delete_or_run_target)`,
-`unk1A8` base index 33 (stable script index; INTRO global cmd 44 is type 0x13).
-The post-call checkpoints in `overlay2_707310.c` were not reached, so the last
-marker is the function exit inside `run_entity_script` and the stall lies after
-its return. Uninstrumented callers in the animal path are
-`overlay2_716900.c:1660` (`func_80309F38_71B5E8`, called by the animal loop at
-`overlay2_6D9AF0.c:137/142`) and `overlay2_739290.c:732/767`
-(`func_80328520_739BD0`, called at `overlay2_6D9AF0.c:150`). Candidate
-post-return code includes `func_80309C8C_71B33C`, `func_80362CC4_774374`,
-`func_803633C4_774A74`, `func_803071BC_71886C`,
-`func_802A935C_6BAA0C` and `func_802AA0A0_6BB750`; exact blocker is not yet
-proven. CmdType61 fix changed progress and FOV/render output (new frozen frame)
-but did not eliminate frame 562.
+**CmdType77/89 audit (separate, not fixed).** Independent all-level scan
+(`cmd77_89_scan.json`): 36 level command blocks; 0x4D=169, 0x4E=63, 0x4F=94,
+0x59=6 only in WEIGHT_FOR_IT indices 5/8/11/14/17/20; INTRO has 7x 0x4E
+(indices 235/300/324/387/390/393/397) and zero 0x4D/0x4F/0x59. Confirmed BE
+bitfield semantics vs LE layout in `include/structs.h:375-392,406-439` and
+`overlay2_725D10.c:2095-2275`; not causal for frame-562 script 33; R59 remains
+open. Residual unguarded direct grid indexing in `overlay2_707310.c:2697-2772`
+condition helpers recorded as R60 (latent, not on proven path); do not bundle.
 
-**Host checks.** `native_snapshot_test` 118/0 MSVC and WSL GCC
-ASan/UBSan; `native_snapshot_switch_test` 86/0 WSL ASan/UBSan;
-`test_guest_diag_staging.py` 4/4; `build_cmd61_layout_host_test.py` 15/0
-canary+ASan; native Python discovery 149 OK; HIL offline 110 OK; self-check
-31/31. ECC: CmdType61 audit, snapshot architecture, INTRO causality subagents
-and code-reviewer (production diagnostic-header leak fixed and covered).
+**ECC record.** `general` (external research/pin verification; mkst/sssv PR
+#141/commit 7150b024 moved EU guard under BUGFIX; recompiled desktop also lacks
+guard; licensing notes), `code-explorer` (independent entity/collision audit
+confirming chain and 707310 latent sites), `architect` (observer termination
+analysis; core-0 starvation concern and observed 68-record/cadence facts;
+reconciled with 2 s exception-handler window), `tdd-guide` (no blocking;
+negative-control signature, production-path fidelity/caller scope, unresolved
+symbols, residual sites), `cpp-reviewer` (blocking CMake mandatory staged file
+fixed in 2b17906; manifest/default staging, hardening, R60/docs findings),
+`verification-loop` skill (build/types/lint/tests/security/diff evidence
+discipline), TDD workflow skills loaded. Disagreement recorded: architect ranked
+core-0 starvation/process suspension above silent exception; our timing
+reconciliation favors fault+2 s handler for S34 but terminal mechanism remains
+UNKNOWN/SUPPORTED, not hardware-observed crash. No push/release/milestone
+closure; global config unchanged.
 
-**Evidence.** `out/native/evidence/session34/` (artifact identity/audits,
-markers, stage verification, run result, close-app/netloader outputs,
-attempt-1 snapshot/diag, parser outputs, tests).
+**Evidence.** `out/native/evidence/session35/` (artifact identity/audits,
+markers, disasm, stage diff, run result, ready/restore, immediate+delayed raw
+logs, timeline/summary, tests, scan JSON, investigation notes).
 
 ## Next action (one)
 
-Build a fresh separately identified diagnostic candidate (keep the `CmdType61`
-fix; do not change game behavior) that adds bounded guest checkpoints around
-the uninstrumented post-script-return region in the animal path: immediately
-after `run_entity_script` in `overlay2_716900.c:1660`
-(`func_80309F38_71B5E8`) and `overlay2_739290.c:732/767`
-(`func_80328520_739BD0`), around `func_80309C8C_71B33C`,
-`func_80362CC4_774374`, `func_803633C4_774A74`, `func_803071BC_71886C`,
-`func_802A935C_6BAA0C`, `func_802AA0A0_6BB750`, and the animal-loop markers
-after `func_80328520_739BD0`/switch, using exact fail-closed anchors and
-synchronized snapshot stages. Run all project audits, then at most one bounded
-60 s run with `--stall-seconds=30`, 90-second host timeout, `--no-restore`
-from isolated `/switch/sssvnx-hil/` after fresh readiness, on-card SHA
-verification, and verified non-restarting cleanup/retrieval. Predicted
-observation: the first checkpoint reached after `guest.script/return`
-identifies the exact blocking function/loop; falsifier: frame 562 exits or the
-stall occurs before that post-return checkpoint. If the candidate cannot be
-built/audited, do not run it. Evidence under
-`out/native/evidence/session34/`.
+Build and audit a fresh production (`DIAGNOSTIC=OFF`) candidate carrying the
+same `CmdType61` fix and deleted-entity collision guard, then run one bounded
+60 s hardware validation with a post-run screenshot/gameplay check to close the
+remaining N08 visual/gameplay verification gap (currently NOT VERIFIED). Keep
+R56/R59/R60 separate; no restart under D-79. Evidence under
+`out/native/evidence/session35/`.
 
 ## Owner no-restart directive (binding)
 

@@ -32,6 +32,9 @@ What it does
      * init.c / animinit.c / fontinit.c
                           segment buffers are the linked arrays, not linker
                           symbols the native link does not define
+     * sssv/collision.c   enables the source-backed 1.1 (EU) guard for the
+                          deleted-entity 0x7FFF collision-grid sentinel
+                          unconditionally in check_collision_against_animals
 4. Copies every generated data/*.c and replaces address-position symbol
    operands with the original 32-bit N64 token. The pinned headers, the
    extracted asset fragments and all Vtx/Mtx/texture arrays are untouched.

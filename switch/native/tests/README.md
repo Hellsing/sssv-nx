@@ -901,3 +901,53 @@ runtime errors; baseline payload software result was
 `RESULT: PASS checks=29 failures=0`, no UBSan output in either normal or
 UBSan builds. The GU correction is a separate commit and is **not** in the
 Session-31 diagnostic artifact; hardware validation is NOT PERFORMED.
+
+## Session 35 deleted-entity collision-grid sentinel guard
+
+```powershell
+python switch\native\tests\build_deleted_collision_guard_host_test.py
+python switch\native\tests\build_deleted_collision_guard_host_test.py `
+  --legacy-pinned --root out\native\tests\deleted_collision_guard_host_negative
+python -m unittest switch\native\tests\test_deleted_collision_guard_staging.py
+python -m unittest switch\native\tests\test_guest_diag_staging.py
+python -m unittest discover -s switch\native\tests -p "test_*.py"
+```
+
+Pinned US 1.0 `src.us/sssv/collision.c` only enables the 1.1 (EU) guard
+`if (arg0->collisionGridCells[0] == 0x7FFF) return 0;` under `#ifdef BUGFIX`.
+After INTRO script 33 executes opcode `0x13` and deletes its DOG, the
+post-script movement/collision path reaches
+`check_collision_against_animals_6C8C7C`; without the guard the sentinel
+`0x7FFF` indexes `gCollisionGridHeads[32767]` (stride 24 on LP64), which lands
+inside populated overlay-1 intro image BSS in the native map. Staging now
+applies `transform_collision_deleted_entity_guard` to `sssv/collision.c` in
+every staging mode (exact pinned anchor, already-transformed/drift rejected);
+diagnostic staging layers its markers onto the already-guarded staged copy.
+CMake requires the staged file in the production mandatory list.
+
+`build_deleted_collision_guard_host_test.py` stages a fresh pinned tree,
+decodes the local Session-25 INTRO command/can sections through production
+`level_compat.c`, compiles staged `include/structs.h`, real
+`overlay2_725D10.c` interpreter, `overlay2_6D9330.c` deletion,
+`ssv/collist2.c` and staged `ssv/collision.c` under WSL GCC ASan+UBSan, runs
+the Session-34 mid-script state (base 33, count 9; globals 42/43/44), asserts
+the slot decrement/delete/sentinel grid state, and directly calls the real
+`check_collision_against_animals_6C8C7C` on the deleted DOG. Expected GREEN:
+`RESULT: PASS checks=75 failures=0` (`deleted lookup rc=0 hit=0`). Negative
+control `--legacy-pinned` must fail with UBSan
+`collision.c:862:38: runtime error: index 32767 out of bounds for type
+'CollisionNode [40]'` and `NEGATIVE_CONTROL: PASS`. This proves the guarded
+lookup contract and the real interpreter/delete transition; the post-return
+caller chain is established by source audit, not compiled in the host test.
+`test_deleted_collision_guard_staging.py` (4 tests) pins the exact transform,
+fail-closed anchors, staging/manifest wiring and CMake production mandatory
+entry; `test_guest_diag_staging.py` (4 tests) adds default-staging and
+production-manifest guard checks. Session-35 full native Python discovery:
+**153 tests OK**; HIL offline **110 tests OK**; self-check 31/31. Fresh
+diagnostic candidate `out/native/build-m04a-frame562fix-s35`
+(`m04a-frame562fix-20261216-s35`, NRO
+`C1D369F5E20F859FF387A4029FEAAE286C221C7FD7B764602FB3EED847E50F45`) passed
+all audits and one bounded hardware run (`nxlink-20261216-155557-ox92`):
+60 s `RESULT: PASS`/`APP_EXIT=clean` with 2,411 game frames, progress through
+`elapsed=50`, overlay load=1 and no frame-562 stall; see
+`out/native/evidence/session35/`.

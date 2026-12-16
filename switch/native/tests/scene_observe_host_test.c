@@ -10,6 +10,8 @@
  * Build/run through build_scene_observe_host_test.py (WSL GCC ASan/UBSan).
  */
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +47,55 @@ static SssvSceneSnapshot make_overlay1(unsigned int state) {
 static int format_line(const SssvSceneSnapshot* s, uint32_t seq, uint32_t frame,
                        char* out, size_t cap) {
     return sssv_native_scene_format_presented(s, seq, frame, out, cap);
+}
+
+static atomic_int g_stress_done;
+static int g_stress_present;
+static int g_stress_bad;
+
+static void* stress_writer(void* arg) {
+    const void* fb = (const void*)(uintptr_t)0x55550000u;
+    unsigned int i;
+    (void)arg;
+    for (i = 0; i < 30000u; ++i) {
+        sssv_native_scene_begin_frame(fb);
+        sssv_native_scene_observe_overlay1(fb, i % 7u, 1u, 1u, i,
+                                           (i % 7u) == 3u,
+                                           (i % 7u) == 3u, 0u, i, i);
+    }
+    atomic_store(&g_stress_done, 1);
+    return NULL;
+}
+
+static void* stress_reader(void* arg) {
+    const void* fb = (const void*)(uintptr_t)0x55550000u;
+    SssvSceneSnapshot out;
+    (void)arg;
+    for (;;) {
+        int more = !atomic_load(&g_stress_done);
+        unsigned int i;
+        for (i = 0; i < 64u; ++i) {
+            if (sssv_native_scene_lookup(fb, &out) == 1) {
+                ++g_stress_present;
+                if (out.valid != 1u ||
+                    out.source != SSSV_SCENE_SOURCE_OVERLAY1 ||
+                    out.overlay_state != 1u ||
+                    out.controller_connected != 1u ||
+                    out.scene_state >= 7u ||
+                    out.title_counter != out.newscaster_index ||
+                    out.newscaster_index != out.scene_timer ||
+                    out.scene_state != out.newscaster_index % 7u ||
+                    out.press_window != (out.scene_state == 3u ? 1u : 0u) ||
+                    out.press_drawn != out.press_window) {
+                    ++g_stress_bad;
+                }
+            }
+        }
+        if (!more) {
+            break;
+        }
+    }
+    return NULL;
 }
 
 static int capture_emit(const SssvSceneSnapshot* s, uint32_t seq,
@@ -303,6 +354,54 @@ int main(void) {
                       out.scene_state == i,
                   "surviving framebuffer slot retains its state");
         }
+    }
+
+    /* Worst-case 21 uint32 fields fit the 512-byte formatter buffer. */
+    {
+        SssvSceneSnapshot maxs;
+        char big[512];
+        memset(&maxs, 0, sizeof(maxs));
+        maxs.valid = UINT32_MAX;
+        maxs.source = UINT32_MAX;
+        maxs.scene_state = UINT32_MAX;
+        maxs.overlay_state = UINT32_MAX;
+        maxs.controller_connected = UINT32_MAX;
+        maxs.title_counter = UINT32_MAX;
+        maxs.press_window = UINT32_MAX;
+        maxs.press_drawn = UINT32_MAX;
+        maxs.logo_spin = UINT32_MAX;
+        maxs.newscaster_index = UINT32_MAX;
+        maxs.scene_timer = UINT32_MAX;
+        maxs.level = UINT32_MAX;
+        maxs.overlay_id = UINT32_MAX;
+        maxs.level_progress = UINT32_MAX;
+        maxs.input_mode = UINT32_MAX;
+        maxs.attract_state = UINT32_MAX;
+        maxs.camera_ui_state = UINT32_MAX;
+        maxs.overlay_menu0 = UINT32_MAX;
+        maxs.initialisation_state = UINT32_MAX;
+        maxs.c0426 = UINT32_MAX;
+        check(format_line(&maxs, UINT32_MAX, UINT32_MAX, big, sizeof(big)) == 1,
+              "worst-case uint32 snapshot formats into 512 bytes");
+        check(strlen(big) > 384u && strlen(big) < sizeof(big),
+              "worst-case formatted line exceeds old 384-byte buffer");
+    }
+
+    /* Concurrent single-producer / single-reader seqlock stress. */
+    {
+        pthread_t writer;
+        pthread_t reader;
+        atomic_store(&g_stress_done, 0);
+        g_stress_present = 0;
+        g_stress_bad = 0;
+        check(pthread_create(&writer, NULL, stress_writer, NULL) == 0,
+              "stress writer thread creates");
+        check(pthread_create(&reader, NULL, stress_reader, NULL) == 0,
+              "stress reader thread creates");
+        pthread_join(writer, NULL);
+        pthread_join(reader, NULL);
+        check(g_stress_present > 0, "stress reader observed valid snapshots");
+        check(g_stress_bad == 0, "seqlock stress observed no torn snapshot");
     }
 
     printf("RESULT: %s checks=%d failures=%d\n",

@@ -139,32 +139,43 @@ class FakeClient:
 
 class StagePredicateTest(unittest.TestCase):
     def test_trademark_uses_exact_existing_predicate(self):
-        text = live_text(presented(11))
+        # The exact frame 11..48 draw predicate is never sufficient by itself:
+        # an authoritative presented scene marker (overlay-1 state 0,
+        # overlay_state 1, no spin) is required.
+        self.assertNotIn("trademark", op.detect_stages(
+            live_text(presented(11)), RUN_ID))
+        base_scene = scene(1, src=1, state=0)
+        text = live_text(base_scene, presented(11))
         stages = op.detect_stages(text, RUN_ID)
         self.assertIn("trademark", stages)
         self.assertEqual(stages["trademark"]["triggerLine"],
                          presented(11))
-        self.assertEqual(stages["trademark"]["triggerLineIndex"], 1)
-        # With authoritative scene markers present, a conflicting scene
-        # invalidates the trademark predicate.
-        self.assertNotIn("trademark", op.detect_stages(
-            live_text(scene(1, src=1, state=2), presented(11)), RUN_ID))
-        self.assertIn("trademark", op.detect_stages(
-            live_text(scene(1, src=1, state=0), presented(11)), RUN_ID))
+        self.assertEqual(stages["trademark"]["triggerLineIndex"], 2)
+        self.assertEqual(stages["trademark"]["sceneEvidence"],
+                         "scene-marker+exact-trademark-window")
+        # A conflicting, spinning, or overlay-transition scene invalidates
+        # the trademark predicate.
+        for bad_scene in (
+                scene(1, src=1, state=2),
+                scene(1, src=1, state=0, spin=1),
+                scene(1, src=1, state=0, overlay_state=4)):
+            self.assertNotIn("trademark", op.detect_stages(
+                live_text(bad_scene, presented(11)), RUN_ID), bad_scene)
         # A live poll at frame 48 is still eligible and reports the latest
         # complete presented line.
-        stages = op.detect_stages(live_text(*TITLE_LINES), RUN_ID)
+        stages = op.detect_stages(
+            live_text(base_scene, *TITLE_LINES), RUN_ID)
         self.assertIn("trademark", stages)
         self.assertEqual(stages["trademark"]["triggerLine"], presented(48))
         self.assertEqual(stages["trademark"]["triggerLineIndex"],
-                         len(TITLE_LINES))
+                         1 + len(TITLE_LINES))
         # The title window closes on frame 49 and on overlay load=0.
         self.assertNotIn("trademark", op.detect_stages(
-            live_text(presented(10), presented(49)), RUN_ID))
+            live_text(base_scene, presented(10), presented(49)), RUN_ID))
         self.assertNotIn("trademark", op.detect_stages(
-            live_text(presented(11), OVERLAY0), RUN_ID))
+            live_text(base_scene, presented(11), OVERLAY0), RUN_ID))
         self.assertNotIn("trademark", op.detect_stages(
-            live_text(presented(11), run_id="other"), RUN_ID))
+            live_text(base_scene, presented(11), run_id="other"), RUN_ID))
 
     def test_overlay2_intro_requires_presented_scene_marker(self):
         # Legacy boundary/progress markers alone cannot establish scene state.
@@ -410,7 +421,7 @@ class ObserverTest(unittest.TestCase):
         self.run_dir = self.root / "run"
         self.run_dir.mkdir()
         self.stdout = self.run_dir / "nxlink.stdout.log"
-        self.set_text(live_text(presented(11)))
+        self.set_text(live_text(scene(1, src=1, state=0), presented(11)))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -449,7 +460,7 @@ class ObserverTest(unittest.TestCase):
         stage = record["stages"]["trademark"]
         self.assertTrue(stage["fired"])
         self.assertEqual(stage["triggerFrame"], 11)
-        self.assertEqual(stage["triggerLineIndex"], 1)
+        self.assertEqual(stage["triggerLineIndex"], 2)
         self.assertEqual(stage["capture"]["width"], 320)
         self.assertEqual(stage["capture"]["height"], 240)
         self.assertTrue(stage["capture"]["sha256"])
@@ -460,7 +471,7 @@ class ObserverTest(unittest.TestCase):
     def test_multi_stage_one_capture_per_callback_and_all_records(self):
         client = FakeClient(outcome="write")
         observer = self.make_observer()
-        # 1. trademark stage (legacy exact predicate, no scene markers yet)
+        # 1. trademark stage (exact draw predicate + authoritative marker)
         observer(client, self.text, 1000.0, True)
         self.assertEqual([c["label"] for c in client.calls], ["trademark"])
         # 2. overlay2 intro stage
@@ -601,6 +612,7 @@ class ObserverTest(unittest.TestCase):
             title_text.replace("RUN_ID=" + RUN_ID, "RUN_ID=wrong", 1),
             title_text.replace("RUN_ID=" + RUN_ID,
                                "RUN_ID=" + RUN_ID + "\nRUN_ID=" + RUN_ID, 1),
+            title_text + "RUN_ID=" + RUN_ID + "\n",  # duplicate after content
             "",
             "RUN_ID=" + RUN_ID,  # partial/no newline -> no stage
         ]
@@ -695,10 +707,46 @@ class ObserverTest(unittest.TestCase):
         self.assertTrue(stage["transitionedDuringCapture"])
         self.assertFalse(stage["sceneVerified"])
 
+    def test_trademark_blank_gap_advance_invalidates_capture(self):
+        # Source state 0 draws only while timer 11..248; frame 248 is the
+        # conservative upper bound because timer 249..260 is a blank gap with
+        # no new scene marker.
+        base = live_text(scene(1, src=1, state=0), presented(13))
+        self.set_text(base)
+        def advance_to_gap(_label):
+            for frame in range(14, 249):
+                self.append_fresh(presented(frame))
+        client = FakeClient(outcome="write", on_capture=advance_to_gap)
+        observer = self.make_observer()
+        observer(client, base, 4600.0, True)
+        stage = self.read_record()["stages"]["trademark"]
+        self.assertEqual(stage["outcome"], "scene-invalid-during-capture")
+        self.assertFalse(stage["sceneVerified"])
+        self.assertTrue(stage["capture"]["localVerified"])
+        self.assertFalse(stage["capture"]["sceneVerified"])
+
+    def test_scene_anomalies_are_persisted_not_evidence(self):
+        base = live_text(scene(1, src=1, state=0), presented(13))
+        self.set_text(base)
+        def duplicate(_label):
+            # Duplicate scene record after the trigger is ignored as evidence
+            # but recorded as an anomaly in the observer artifact.
+            self.append_fresh(scene(1, src=1, state=0))
+        client = FakeClient(outcome="write", on_capture=duplicate)
+        observer = self.make_observer()
+        observer(client, base, 4600.0, True)
+        stage = self.read_record()["stages"]["trademark"]
+        self.assertEqual(stage["outcome"], "captured")
+        self.assertTrue(stage["sceneVerified"])
+        self.assertIn(
+            {"lineIndex": 3, "kind": "stale-or-duplicate"},
+            stage["freshLogAnomaliesAfterCapture"])
+
     def test_capture_errors_do_not_retry_and_timeout_is_restored(self):
         for outcome in ("error", "guard", "oserror"):
             with self.subTest(outcome=outcome):
-                self.set_text(live_text(presented(11)))
+                self.set_text(live_text(
+                    scene(1, src=1, state=0), presented(11)))
                 client = FakeClient(outcome=outcome)
                 observer = self.make_observer()
                 observer(client, self.text, 1000.0, True)
@@ -750,7 +798,7 @@ class ObserverFinalizeAndReplayTest(unittest.TestCase):
         self.run_dir = self.root / "run"
         self.run_dir.mkdir()
         self.stdout = self.run_dir / "nxlink.stdout.log"
-        self.set_text(live_text(presented(11)))
+        self.set_text(live_text(scene(1, src=1, state=0), presented(11)))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -774,6 +822,7 @@ class ObserverFinalizeAndReplayTest(unittest.TestCase):
             self.text + "SSSV_NATIVE_APP_EXIT status=clean\n", encoding="utf-8")
         observer.finalize()
         record = self.read_record()
+        self.assertTrue(record["finalLogIdentityValid"])
         self.assertTrue(record["finalTerminationLine"].startswith(
             "SSSV_NATIVE_APP_EXIT"))
 
@@ -990,6 +1039,68 @@ class ProductionRunValidationTest(unittest.TestCase):
         self.assertFalse(summary["observerComplete"])
         # The observer was constructed with the run-scoped stdout log path.
         self.assertEqual(len(stdout_paths), 1)
+
+    def test_main_requires_final_log_identity_for_observer_complete(self):
+        class FakeClient:
+            timeout = 15.0
+
+            def save_screenshot(self, run_dir=None, label="screen", force=False):
+                return {"path": str(Path(run_dir) / (label + ".jpg"))}
+
+        @contextlib.contextmanager
+        def fake_lock(name):
+            yield
+
+        def fake_run(client, **kwargs):
+            return {"verdict": "PASS", "failureCategory": None}
+
+        for final_valid, expected_rc in ((True, 0), (False, 1)):
+            run_id = f"nxlink-test-final-{int(final_valid)}"
+            made = []
+
+            class FakeObserver:
+                def __init__(self, *args, **kwargs):
+                    self.record = {
+                        "stages": {
+                            name: {"outcome": "captured",
+                                   "sceneVerified": True}
+                            for name in op.STAGES
+                        },
+                        "finalLogIdentityValid": False,
+                    }
+                    made.append(self)
+
+                def __call__(self, client, text, elapsed_ms, marker_seen):
+                    return False
+
+                def finalize(self):
+                    self.record["finalLogIdentityValid"] = final_valid
+                    return self.record
+
+            with self.subTest(final_valid=final_valid), \
+                    mock.patch.object(pr.hil, "REPO_ROOT", self.repo), \
+                    mock.patch.object(pr.hil, "RUNS_DIR", self.runs), \
+                    mock.patch.object(pr.hil, "SwitchClient", FakeClient), \
+                    mock.patch.object(pr.hil, "device_lock", fake_lock), \
+                    mock.patch.object(pr.nxr, "run_nxlink", fake_run), \
+                    mock.patch.object(pr.obs, "ProductionObserver",
+                                      FakeObserver), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rc = pr.main(["--nro", "artifact.nro",
+                              "--expected-sha256", self.sha,
+                              "--remote",
+                              "/switch/sssvnx-hil/sssvnx-native-test.nro",
+                              "--log-path",
+                              "/switch/sssvnx-game/native-diag.log",
+                              "--run-id", run_id])
+            self.assertEqual(rc, expected_rc)
+            summary = json.loads(
+                (self.runs / run_id / "production-summary.json").read_text())
+            self.assertEqual(summary["stagesCaptured"], list(op.STAGES))
+            self.assertEqual(summary["missingStages"], [])
+            self.assertEqual(summary["finalLogIdentityValid"], final_valid)
+            self.assertEqual(summary["observerComplete"], final_valid)
+            self.assertEqual(len(made), 1)
 
 
 if __name__ == "__main__":

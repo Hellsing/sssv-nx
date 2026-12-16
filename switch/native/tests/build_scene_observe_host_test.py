@@ -39,7 +39,7 @@ def main() -> int:
     root.mkdir(parents=True, exist_ok=True)
     exe = root / "scene_observe_host_test"
     cmd = (
-        "gcc -std=c17 -O1 -g -Wall -Wextra -Werror "
+        "gcc -std=c17 -O1 -g -Wall -Wextra -Werror -pthread "
         "-fsanitize=address,undefined -fno-omit-frame-pointer "
         "-I%s %s %s -o %s && %s"
         % (shlex.quote(wsl_path(COMPAT)), shlex.quote(wsl_path(module)),

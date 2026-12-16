@@ -1569,3 +1569,27 @@ contract 7/7, native Python 139 OK, supplied 13-case probe 13/13 before and
 after, target syntax-only diag/OFF rc 0. **NOT deployed or hardware-tested.**
 No new target run: no reproducible defect was identified and the status
 report does not instrument the overlay2 frame interior.
+
+### 11.16 Session 34 frozen-frame allowlist extension and checkpoint evidence (2026-12-16)
+
+The Session-34 `CmdType61`-corrected diagnostic artifact
+(`m04a-frame562-20261216-s34`) reproduced the frame-562 stall with a different
+frozen frame: 25,812 B SHA
+`CA1AAA94B3ED3B714899659203E1D74776E8E2030F2910DCB8B9FEBA15130D41`.
+The first `close-app --sssv-frame` attempt
+(`recovery-20261216-134116-d25o`) failed closed `screen-unverified` after the
+single initial capture and sent no input. Commit `37f13c6` extended the opt-in
+allowlist to the two exact observed frozen-frame fingerprints and requires
+both captures to match the same fingerprint; offline HIL tests are 110 OK and
+self-check 31/31. Fresh `close-app --sssv-frame`
+(`recovery-20261216-134203-yth9`) captured two live JPEGs 588 ms apart both
+matching the S34 fingerprint, verified HOME/X/A through active/dialog/home
+frames, and finished `ok=true state=closed screen=home inputCleared=true
+restartAuthorized=false` (uptime 169,313 -> 169,359 s continuous, no restart).
+Non-restarting `netloader --restore` (`recovery-20261216-134450-s2lv`)
+restored verified `netloader-ready` (`canTransfer=true`, uptime 169,526 s
+continuous). Locked retrieval then recovered the S34 snapshot (64,325 B SHA
+`80F625D6...7C98`, exact header, 68 records, 27,222,910,260 ns span, no caps,
+no stalled/stopped) and diag (5,337 B SHA `1C7A5EF1...4460`, 91 records,
+ends `OVERLAY2_GFX_PRESENT_SEQ=268`); the last guest checkpoint was
+`guest.script/return` in frame 562 after a DOG entity script command 0x13.

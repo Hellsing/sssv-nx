@@ -31,9 +31,17 @@ TESTS = REPO / "switch" / "native" / "tests"
 SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 PIN = REPO.parent / "sssv-native" / "sssv"
-LUS = REPO.parent / "sssv-native" / "libultraship-nx"
+LUS = REPO.parent / "sssv-native" / "libultraship-nx-fork"
 PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
-LUS_PIN = "90af8e5d52e0999048d5a24256c2d242e5a3a4bc"
+def _read_lus_pin() -> str:
+    text = (REPO / "switch" / "native" / "pins.cmake").read_text(encoding="utf-8")
+    match = re.search(r'set\(SSSVNX_LUS_PIN "([0-9a-f]{40})"', text)
+    if not match:
+        raise SystemExit("SSSVNX_LUS_PIN missing from pins.cmake")
+    return match.group(1)
+
+
+LUS_PIN = _read_lus_pin()
 EXPECTED_CHECKS = 45
 EXPECTED_LEGACY_FAILURES = 15
 VCVARS = os.environ.get(

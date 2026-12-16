@@ -12,15 +12,14 @@ import pathlib
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
-PIN_LUS = REPO.parent / "sssv-native" / "libultraship-nx"
+PIN_LUS = REPO.parent / "sssv-native" / "libultraship-nx-fork"
 SRC = REPO / "switch" / "native" / "src"
 
 
 class CrashLogGateContract(unittest.TestCase):
     def test_pinned_lus_gate_and_provider(self):
         path = PIN_LUS / "src" / "ship" / "port" / "switch" / "SwitchImpl.cpp"
-        if not path.is_file():
-            self.skipTest("pinned libultraship checkout not present")
+        self.assertTrue(path.is_file(), f"SDK fork file missing: {path}")
         text = path.read_text(encoding="utf-8", errors="replace")
         self.assertIn("if (sNetLog.load() != NetLogState::Connected) {", text)
         self.assertIn("static void NetLogWrite(const char* fmt, ...)", text)

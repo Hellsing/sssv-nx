@@ -11,102 +11,161 @@ artifact, frozen as the N06 regression oracle), **M04A `ACTIVE`** (native source
 path since ADR 0004 / D-73), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1;
 **D-79 console restart prohibited without fresh explicit owner instruction**).
 
-Session 40 (2026-12-16 UTC): SDK fork migration, architectural separation, and evidence-driven
-parity validation; host TDD/build/audits and one bounded hardware run; no restart. Starting HEAD
-`21bf676d843b0fd183c9f7bae32498c8e7da15a0` clean; baseline artifacts re-verified unchanged
-(NRO `17B8D8B6CDABB785A9C7B83D3E82E55411382B48C189BF3925565F8FF8508CB0` 13,548,811 B, ELF
-`47C3ABF7...5AEDAA6`, map `9848EAA9...4FA3D`, NACP `DDAD6FCA...5ED88`).
+Session 40 final (2026-12-16 UTC): completed the SDK fork migration, implemented the four
+follow-up RDP alpha/coverage fixes and diagnostics hardening through independent RED/GREEN SDK
+commits, raised the SSSV-NX pin to the final fork commit, and validated the final candidate on
+host and hardware without restarting the console. Starting HEAD was
+`21bf676d843b0fd183c9f7bae32498c8e7da15a0`; Session-39 baseline artifacts were re-verified
+unchanged at the end (NRO
+`17B8D8B6CDABB785A9C7B83D3E82E55411382B48C189BF3925565F8FF8508CB0`, 13,548,811 B; ELF
+`47C3ABF7...5AEDAA6`; map `9848EAA9...4FA3D`; NACP `DDAD6FCA...5ED88`).
 
-- **SDK fork:** separate local checkout `..\sssv-native\libultraship-nx-fork` of
-  `Hellsing/libultraship-nx` branch `switch` (origin Hellsing, upstream MintCarasique). Local
-  commits only, **not pushed**; fresh remote clones cannot reproduce the local pin until
-  publication is authorized. Seven migration commits:
-  `386cb9e3` portable UAM private-symbol/COMDAT rename script and build wiring;
-  `1b737a56` OpenGL shader template LF normalization;
-  `95273da2` Fast3D prim-depth/alpha-cutoff corrections (16 files byte-identical to the previous
-  production patched hash map);
-  `e48720dd` generic optional render diagnostics (`LUS_ENABLE_RENDER_DIAGNOSTICS` default OFF,
-  thread-safe callbacks, 4096-event per-channel bound, generic stage enums, no game identifiers);
-  `c8c7cd7b` SDK-owned Switch compatibility (`.gitattributes`, non-destructive LF-normalized
-  git-patch helper, Annex K shim, clonefile/FICLONERANGE overrides, portlibs/libnx roots,
-  POSIX/GNU macros, SDL2/GLAD/nx linkage, prism PIC, dlfcn guard, standalone toolchain);
-  `fdf072d6` standalone SDK regression suite (`tests/README.md`, real-Prism render semantics +
-  legacy fixture negative control, UAM rename/isolation audits, git-patch safety, diagnostics
-  enabled/disabled, source contracts) and docs;
-  `ad84bf64` SDL2 parent include + devkitPro link-root propagation for SDK consumers
-  (minimal `tests/switch_minimal/lus_switch_minimal.elf` links).
-- **SSSV-NX migration:** pin `ad84bf648740424c1d9a254ad49aaee419015ea1` in
-  `switch/native/pins.cmake`; direct `add_subdirectory` of the clean pinned checkout; removed all
-  active SDK patch application/staging (`stage_lus.py`, `stage_imgui.py`, `patches/`, Annex K
-  header), removed MSYS2 sh/awk/grep guard and consumer SDK build workarounds; added diagnostic
-  bridge `switch/native/src/lus_diag_bridge.{h,cpp}` compiled only in diagnostic builds mapping
-  all 28 generic SDK stages to existing SSSV snapshot slots/owners and three trace prefixes;
-  `lus_platform.cpp` registers/unregisters callbacks under diagnostic guard; `gfx_submit.cpp`
-  toggles first-overlay-2-job trace through the bridge. Consumer tests `test_sdk_consumer.py`
-  and updated `test_snapshot_contract.py`; generic SDK tests moved to the SDK fork;
-  `build_native.ps1` drops SDK/ImGui stage and MSYS2 options.
-- **Verification:** native Python discovery **172 tests OK**; HIL offline **148 tests OK**;
-  `switch_hil.py self-check` **37/37 PASS**; hygiene `HYGIENE PASS references=0 broken_links=0`.
-  SDK fork host tests: `python -m unittest discover -s tests/tools` OK (real-object UAM rename
-  matches baseline rename list SHA-256 `59881670...`; UAM audit real build PASS; git-patch safety),
-  `python tests/run_render_diagnostics_test.py` PASS (17 checks + disabled no-string variant),
-  `python tests/run_render_semantics_host_test.py` PASS (253/0) + legacy fixture negative control
-  7/0. Standalone SDK Switch build PASS (473 steps) and minimal consumer link PASS.
-- **Fresh production candidate** `out/native/build-m04a-sdkfork-s40` (build ID
-  `sssv-nx-20261216-s40-sdkfork`, DIAGNOSTIC=OFF, LINK_GAME/OVERLAY2_LINKED ON, fresh game stage
-  `out/native/staged/sssv-sdkfork-s40`, build log `out/native/evidence/session40/build-prod.log`,
-  rc=0, 1325 steps): NRO
-  `2160BB651218D36BE5E8FE585C1323E755F40E8E33EDEB783E183FA067512148` (13,544,715 B), ELF
-  `664131B2A7FD012BF444F851BAF017E35DA27E114BE4B2F5ABEADA4CB40716DA` (33,896,640 B), map
-  `E3FF7EC04EA0684CBB84BA5874187D51CFAF30EBF711316C796B08BD13435D91` (16,479,150 B), NACP
+### SDK fork (`Hellsing/libultraship-nx`, branch `switch`)
+
+Separate local checkout: `..\sssv-native\libultraship-nx-fork`; remotes `origin =
+https://github.com/Hellsing/libultraship-nx.git`, `upstream =
+https://github.com/MintCarasique/libultraship-nx.git`; upstream base
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`. **19 local commits above the upstream base are not
+pushed**; a fresh remote clone cannot reproduce the pin until publication is authorized.
+
+- Migration commits 1-7: `386cb9e3` portable UAM private-symbol/COMDAT rename generator;
+  `1b737a56` OpenGL template LF normalization; `95273da2` Fast3D prim-depth/alpha-cutoff
+  corrections; `e48720dd` generic optional `LUS_ENABLE_RENDER_DIAGNOSTICS` hooks (default OFF,
+  bounded 4,096/channel); `c8c7cd7b` SDK-owned Switch build/dependency compatibility;
+  `fdf072d6` standalone SDK tests/docs/minimal consumer; `ad84bf64` SDL2/devkitPro link-root
+  propagation.
+- RDP follow-up: `f62622cb` extract pure combiner generation (`include/fast/combiner_generation.h`,
+  `src/fast/combiner_generation.cpp`, `CONFIGURE_DEPENDS`, preserved `union Gfx` forward
+  declaration) for real host tests; four independent RED/GREEN pairs:
+  - A first-cycle alpha: `03bb19bb` RED (`FIRST-CYCLE alpha` tests fail 4/265) ->
+    `a18373b4` GREEN (`265/0`) preserves cycle-0 alpha when 2-cycle `AC_THRESHOLD`/`AC_DITHER`
+    is active.
+  - B cycle-0 compare reference: `d47afe45` RED (`309` checks, `89` failures) ->
+    `d401a5b8` GREEN (`309/0`) captures wrapped/clamped cycle-0 alpha into `alpha_compare` in all
+    four templates and compares against it while preserving final-cycle output.
+  - C dither + OpenGL uniforms: `a3e0f4bb` RED (`341` checks, `16` failures) ->
+    `31a98782` GREEN (`341/0`) replaces dither alpha multiply with random-threshold fragment
+    discard and refreshes OpenGL `frame_count`/`noise_scale` per draw.
+  - D coverage separation: `f760ea11` RED (`370` checks, `16` failures) ->
+    `d4198518` GREEN (`370/0`) adds `N64AlphaCompare` (None=0, Threshold=1, Dither=3) and
+    separate `coverage_modulation` (`CVG_X_ALPHA`), `alpha_coverage_select` (`ALPHA_CVG_SEL`),
+    `aa_coverage` (`AA_EN`); stops forcing `alpha_threshold` for `CVG_X_ALPHA` + XLU with
+    `G_AC_NONE`.
+- Diagnostics hardening: `2b11a199` RED (disabled API link failure; PUBLIC-definition contract
+  fail) -> `894fb788` GREEN (inline inert OFF API, PUBLIC compile definition when ON, documented
+  callback-lifetime caveat, disabled trace bookkeeping compiled out).
+- Docs/portability: `ebc73baf` (final pin) documents RDP/coverage semantics and limitations,
+  makes the host test runner POSIX-capable, selects the devkitA64 executable suffix per host,
+  fixes the `cmake/Platform/NintendoSwitch.cmake` path case and refreshes DX11 comments.
+- Final-pin SDK tests: `python -m unittest discover -s tests/tools` -> **21 tests OK**
+  (2 optional real-object skips); `run_render_diagnostics_test.py` -> enabled **17/0**, OFF
+  variant no-symbol/inert-API PASS; `run_render_semantics_host_test.py` -> **370 checks, 0
+  failures**, legacy negative control **7/0**; standalone Switch library build and minimal
+  consumer link `build/switch-minimal/lus_switch_minimal.elf` PASS.
+- Pin verification (`switch/native/pins.cmake`) now rejects staged or unstaged changes against
+  `HEAD` (`git diff --ignore-cr-at-eol HEAD --quiet`) and any untracked non-ignored file
+  (`git status --porcelain --untracked-files=all`); `test_sdk_consumer.py` mirrors this and no
+  longer skips when the fork checkout is absent.
+
+### SSSV-NX consumer state
+
+`switch/native/pins.cmake` pins
+`ebc73bafaa2d0db882be5a9da3d30d8d76f079ec` (`SSSVNX_LUS_PIN`; upstream base `90af8e5...`).
+SSSV-NX consumes the SDK directly by `add_subdirectory(..., EXCLUDE_FROM_ALL)`, applies no SDK
+patches and performs no SDK/ImGui staging. Retired consumer files (`stage_lus.py`,
+`stage_imgui.py`, `patches/*`, `compat/annex_k.h`, old patch tests) are absent. The
+diagnostic-only consumer bridge (`switch/native/src/lus_diag_bridge.{h,cpp}`) maps all 28 generic
+SDK stages to existing SSSV snapshot slots/owners and the three trace prefixes; production
+compiles it out. `test_sdk_consumer.py` and `test_snapshot_contract.py` cover pin/no-staging,
+bridge mapping and strict clean checks. Host-side scripts that consume the SDK now point at the
+fork pin read from `pins.cmake` (`build_gu_compat_host_test.py`,
+`build_lookat_pointer_host_test.py`, `build_mtx_layout_host_test.py`,
+`test_crash_log_gate_contract.py`). `README.md`, `docs/README.md`, `docs/deps.lock.md`,
+`docs/licensing/position.md` and `switch/native/tests/README.md` were updated for the fork and
+retired ImGui workaround.
+
+### Final build, audit and hardware evidence
+
+- Production candidate `out/native/build-m04a-sdkfinal-s42` (build ID
+  `sssv-nx-20261216-s42-sdkfinal`, `DIAGNOSTIC=OFF`, `LINK_GAME=ON`, `OVERLAY2_LINKED=ON`,
+  fresh stage `out/native/staged/sssv-sdkfinal-s42`): NRO
+  `0F798824D2C53E32B6DD0684F9FB3763D479BE50318738F8689E64E9FFD34C0B` (13,544,715 B), ELF
+  `7E540D0ED22CD3EBAB2CC429FDF0C7E4472AB419014A298E3DC68817FAB7177A` (33,897,144 B), map
+  `8920339D4450FC740962186E40AEE503F2CE317835787985D937E5F0F641958D` (16,479,441 B), NACP
   `DDAD6FCA4D99500DBBABEA19F7D73C93C71B4BBAA6B2E224B48FD7A767A5ED88`.
-  Audits: `audit_link` PASS bytes=16289140; UAM isolation PASS 13/0 (3,630 renames, 696/696 groups,
-  DominatorTree slots 0x771910/0x771930, Function dtor 0x6f7e40, trace markers absent);
-  `audit_artifact --profile full-native` PASS errors=0 `nro_bytes=13544715 mapped=0x116d000
-  rela=638 relr_entries=984 relr_targets=32737`; `nm -u` 0; no diagnostic marker strings in ELF;
-  SDK checkout clean at pin after build.
-- **Hardware parity (non-restarting, D-79):** preflight `ready`
-  `recovery-20261216-211241-h6x6` ok=true canTransfer=true state=sphaira-visible uptime=196,397 s
-  battery 99%. One bounded `production_run.py` run `nxlink-20261216-s40-sdkfork` deployed candidate
-  to canonical `/switch/sssv-game/sssv-nx.nro` (on-card/local SHA matched; args `--seconds=120
-  --stall-seconds=30`; elapsed 126,735.03 ms; nxlink exit 0): **PASS**, `RESULT: PASS`,
-  `APP_EXIT=clean`, inputCleared=true, no timeout/crash/fatal/restart; 6,383 presented frames,
-  0 failed; PRECHECK PASS `frames_run=8215 game_frames=6383 dma=0 rom=0`; `observerComplete=true`,
-  `finalLogIdentityValid=true`, `missingStages=[]`. Six sceneVerified captures: trademark 173,290 B
-  `9EF35451...018D` byte-identical S39; overlay2_intro 41,024 B `2EE476FC...77EB` timing phase;
-  post_intro 40,556 B `01619D3D...FCCD` byte-identical; newscaster 99,502 B `6814914C...7FAB`
-  byte-identical; title_screen 122,738 B `B6ECF29E...E58F` timing phase; press_start 120,656 B
-  `76F44243...258F` byte-identical. `native-diag.log` 3,708 B SHA
-  `2A9237870AC4980FBDAE613106109BE650FEB6F5E69254D8EB8036FEC283D9EF`. Non-restarting restore
-  `recovery-20261216-211513-w0nx` ok=true ready=true canTransfer=true state=netloader-ready
-  screen=home inputCleared=true uptime=196,549 s continuous (no restart). Evidence:
-  `out/native/evidence/session40/` and raw run `out/hil/runs/nxlink-20261216-s40-sdkfork/`.
-- **Remaining RDP findings (separate future SDK commits, after parity):** (A) first-cycle alpha
-  elimination in `GenerateCC` when cycle 2 does not consume combined alpha but alpha compare does;
-  (B) two-cycle alpha compare must use first-cycle alpha reference while preserving cycle-2
-  color/alpha output; (C) alpha dither must be random-threshold rejection, not multiply; (D)
-  distinguish actual alpha compare mode from `CVG_X_ALPHA`, `ALPHA_CVG_SEL`, coverage rejection and
-  GPU blending (do not force threshold when `G_AC_NONE`). References: parallel-rdp
-  `combiner.h`/`shading.h` @ `1cecd042...`; RT64 `rt64_color_combiner.h`/`RasterPS.hlsl` @
-  `d9817c68...`; SSSV call sites `overlay2_7558F0.c`, `dynamic_tail.c`, `ui_main_menu.c`.
-  Add real combiner-generation RED regression tests before fixes; preserve migration parity commit
-  separation. Also remaining: SDK diagnostic build verification on target bridge; publication of SDK
-  commits not authorized; human visual/N08 acceptance NOT VERIFIED; R64/R65 remain open.
-- **Open:** no push/release/milestone closure; console left verified netloader-ready. Next action
-  below.
+  Build's `audit_link` PASS `bytes=16289429`; UAM isolation PASS `checks=13 failures=0`
+  (3,630 renames, 696/696 groups, DominatorTree slots `0x771650`/`0x771670`, Function destructor
+  `0x6f7b80`, trace markers absent); `audit_artifact.py --profile full-native` PASS `errors=0
+  nro_bytes=13544715 mapped=0x116d000 rela=638 relr_entries=984 relr_targets=32737`; `nm -u`
+  empty; production ELF contains none of `SSSV_NATIVE_SHADER_TRACE`, `INTERP_TRACE`, `DK_TRACE`,
+  `SNAP_STAGE`, `sssv_native_diag_lus_stage`, `LUS_ENABLE_RENDER_DIAGNOSTICS`,
+  `RenderDiagTraceMessage`.
+- Diagnostic candidate `out/native/build-m04a-diag-sdkfinal-s42` (`...-s42-sdkfinal-diag`):
+  build PASS with `audit_link bytes=16331520`; UAM isolation PASS 13/0 and diagnostic markers
+  present; `audit_artifact` PASS `errors=0 nro_bytes=13589771 mapped=0x1179000 rela=638
+  relr=984/32743`; linked SDK symbols `Fast::SetRenderDiagnostics`,
+  `Fast::SetRenderDiagChannelEnabled` and consumer `sssv_native_diag_lus_stage` present.
+- Hardware (bounded, non-restarting, D-79): preflight `ready --no-reboot --timeout 180`
+  `recovery-20261216-223842-8xrs` (`ok=true`, `canTransfer=true`, `state=sphaira-visible`,
+  `screen=sphaira`, uptime 201,558 s). One `production_run.py` run
+  `nxlink-20261216-s42-sdkfinal`, canonical `/switch/sssv-game/sssv-nx.nro`, on-card/local SHA
+  matched `0F798824...34C0B`, args `--seconds=120 --stall-seconds=30`, elapsed **125,378.76
+  ms**, nxlink exit 0, `timedOut=false`, `processLeaked=false`, **PASS**, `RESULT: PASS`,
+  `APP_EXIT=clean`, `inputCleared=true`, no crash/fatal/restart. `SSSV_NATIVE_GFX_REPORT
+  accepted=6386 translated=6386 executed=6386 presented=6386 dropped=0 rejected=0 failed=0`;
+  `PRECHECK PASS frames_run=8218 game_frames=6386 dma=0 rom=0`; observer
+  `observerComplete=true`, `finalLogIdentityValid=true`, `missingStages=[]`,
+  `finalSceneAnomalies=[]`; six sceneVerified captures:
+  trademark frame 1, 173,290 B `9EF35451...BE018D`; overlay2_intro frame 263, 76,760 B
+  `1CC4A1D0...D6CB5D`; post_intro frame 2987, 493,853 B `490B2C27...CFACFE`; newscaster
+  frame 3423, 99,619 B `3542EB0A...5E0E3E`; title_screen frame 1102, 121,974 B
+  `57D271C2...99994C`; press_start frame 1102, 119,663 B `229AD7DB...62EF85`. These capture
+  bytes/hashes differ from the migration-pin parity run because the RDP alpha fixes change
+  fragment output; observer scene verification and frame/exit checks passed, while human
+  visual/N08 acceptance remains NOT VERIFIED. `native-diag.log` 3,711 B SHA
+  `1DE6E4AE39E44A58867461A35A24F8193F9C72E85033331A157003D27FADF649`, verdict PASS.
+  Non-restarting restore `recovery-20261216-224055-n175`: `ok=true`, `state=netloader-ready`,
+  `screen=home`, `inputCleared=true`, `restartAuthorized=false`, uptime 201,691 s continuous.
+- Offline SSSV checks: native Python discovery **172 tests OK**; HIL offline **148 tests OK**;
+  `switch_hil.py self-check` **37/37**; hygiene **PASS references=0 broken_links=0**; host GU
+  compat **62/0 + 178/0 + 29/0 (MSVC/UBSan)**, LookAt **45/0**, matrix layout **295/0**.
+- Evidence: `out/native/evidence/session40/` (including `sdk-rdp-{A,B,C,D}-{red,green}.txt`,
+  `sdk-diag-api-*`, `sdk-*-final.txt`, `sdkfinal-artifact-identities.json`, final logs) and raw
+  runs `out/hil/runs/nxlink-20261216-s42-sdkfinal/`, `out/hil/runs/nxlink-20261216-s40-sdkfork/`.
+
+### Independent review status
+
+Initial read-only ECC agents: `cpp-reviewer` APPROVE with medium findings; `architect`,
+`code-reviewer`, `tdd-guide`, `security-reviewer` REQUEST CHANGES on docs/pin strictness,
+portability, TDD history/assertions and stale references. Their findings were addressed in the
+clean history above (strict clean pin, `CONFIGURE_DEPENDS`, independent RED/GREEN commits,
+stronger runtime/SFINAE checks, OpenGL per-draw uniforms, diagnostics API hardening, accurate
+docs, fork-pin host tests, POSIX runner/toolchain suffix), then re-reviewed before this handoff.
+Final verdicts and remaining residual findings are recorded in
+`out/native/evidence/session40/reviews-final.md`.
+
+### Remaining limits / open items
+
+- **Publication not authorized:** all 19 SDK fork commits are local; no push, remote change,
+  release or milestone closure was performed. A fresh checkout cannot fetch pin `ebc73baf...`
+  until owner authorizes publication (or supplies a bundle/patch).
+- GPU shader execution/readback was not performed; host tests process templates structurally
+  with real Prism and test real combiner-generation matrices. Fast3D still has no per-pixel
+  coverage buffer, non-blended `CVG_X_ALPHA` keeps the legacy 0.19 approximation, and the
+  two-cycle compare clamp range (`[-0.51, 1.51]`) differs from cycle-1 `SHADER_COMBINED` wrap
+  (`[-1.01, 1.01]`) as documented in the SDK docs.
+- Human visual/N08 acceptance is **NOT VERIFIED**; N08 remains open. R56/R59/R60 remain open;
+  R64 is reduced to residual GPU/compile/coverage approximations rather than the fixed
+  compare/dither/coverage state defects; R65 2D/3D aspect needs an owner policy decision.
+- `docs/progress` next action is publication authorization; do not restart the console under
+  D-79.
 
 ## Next action (one)
 
-Implement the four independently verified RDP correctness findings A-D in the
-`Hellsing/libultraship-nx` SDK fork as separate commits with real combiner-generation RED tests
-and GREEN fixes: preserve first-cycle alpha in `Interpreter::GenerateCC` when `G_AC_THRESHOLD`/
-`G_AC_DITHER` is active in 2-cycle mode; capture first-cycle alpha reference in the four shader
-templates for two-cycle alpha compare; change `G_AC_DITHER` to random-threshold fragment rejection
-using the existing `random()` noise facility; split `n64_derive_rdp_state` flags for actual
-alpha-compare mode vs `CVG_X_ALPHA`/`ALPHA_CVG_SEL`/coverage rejection/GPU blending without forcing
-threshold under `G_AC_NONE`. Verify host SDK tests (including real Prism generation),
-standalone SDK builds, then update the SSSV-NX pin if appropriate. Do not restart the console
-(D-79).
+Request owner authorization to push the 19 local `Hellsing/libultraship-nx` `switch` commits to
+`origin`, then verify a fresh clone at `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec` reproduces the
+SDK tests and SSSV-NX production build. Do not push before authorization and do not restart the
+console (D-79).
 
 ## Owner no-restart directive (binding)
 

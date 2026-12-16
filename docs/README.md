@@ -2,7 +2,7 @@
 
 `sssv-nx` is a native Nintendo Switch port of *Space Station Silicon Valley* (N64, US 1.0).
 The production path (ADR 0004) compiles original game C from the pinned `mkst/sssv` checkout for
-ARM64 Horizon OS and hosts it on `MintCarasique/libultraship-nx`. The earlier Recompile artifact
+ARM64 Horizon OS and hosts it on the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultraship-nx`). The earlier Recompile artifact
 is retained as a frozen legacy target and regression oracle.
 
 **For current state, start with [PROGRESS.md](PROGRESS.md); for the last session, read
@@ -70,7 +70,7 @@ exceptions.
 | VI rate | 60 Hz, fixed |
 | Graphics path | Native: F3DEX/Sprite2D translation to Fast3D/deko3d. Legacy: RT64 HLE (frozen) |
 | Native game pin | `mkst/sssv` `1ed404c` |
-| Native host pin | `libultraship-nx` `90af8e5` |
+| Native host pin | `Hellsing/libultraship-nx` fork (`switch`) at exact pin in `switch/native/pins.cmake`; upstream base `90af8e5` |
 | Legacy upstream pin | `a4dbfe4` |
 | Legacy RT64 pin | `9166076` (fork, not upstream; frozen) |
 | Canonical game folder | `/switch/sssv-game/` |

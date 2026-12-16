@@ -8,7 +8,8 @@
 
 `sssv-nx` compiles the original game C from the pinned [`mkst/sssv`](https://github.com/mkst/sssv)
 decompilation checkout for ARM64 Horizon OS and hosts it on
-[`MintCarasique/libultraship-nx`](https://github.com/MintCarasique/libultraship-nx). It is not an
+[`Hellsing/libultraship-nx`](https://github.com/Hellsing/libultraship-nx) (an SDK fork descended
+from `MintCarasique/libultraship-nx`). It is not an
 emulator, not a Linux/Android port and not a recompilation rewrite. No game code, ROM data or
 ROM-derived files are committed to this repository; the build stages the pinned source out-of-tree.
 
@@ -22,8 +23,10 @@ ROM-derived files are committed to this repository; the build stages the pinned 
 ## How it works
 
 - **Game:** original game C compiled for AArch64 Horizon from pinned `mkst/sssv` (`1ed404c`).
-- **Host/runtime:** pinned `libultraship-nx` (`90af8e5`) with Fast3D/deko3d presentation and the
-  project's compat layer, scheduler, input, diagnostic logging and scene observation.
+- **Host/runtime:** pinned `Hellsing/libultraship-nx` SDK fork (`switch` branch) with
+  Fast3D/deko3d presentation and the project's compat layer, scheduler, input, diagnostic logging
+  and scene observation. The current fork pin is committed locally and is **not yet pushed**; see
+  [`docs/deps.lock.md`](docs/deps.lock.md) §10.3a.
 - **Assets:** generated at build time from the user's own verified US 1.0 ROM; nothing
   ROM-derived is tracked.
 - **Legacy:** the frozen Recompile target (`switch/game/`, `switch/experiments/`, `tools/m03/`,
@@ -39,8 +42,10 @@ ROM-derived files are committed to this repository; the build stages the pinned 
   `912a068aadb0d0c5`). See [`rom/README.md`](rom/README.md).
 - Pinned out-of-tree checkouts `..\sssv-native\sssv` (`mkst/sssv`) and
   `..\sssv-native\libultraship-nx-fork` (`Hellsing/libultraship-nx` SDK fork, branch `switch`);
-  pin verification runs at configure time. The SDK is consumed at an exact clean commit; no SDK
-  patches are applied during the build.
+  pin verification runs at configure time. The SDK is consumed at an exact clean commit (staged,
+  unstaged and untracked SDK changes are rejected); no SDK patches are applied during the build.
+  Because the fork commits are not yet published, a fresh remote clone cannot reproduce the pin
+  until publication is authorized.
 
 ## Build and verify
 

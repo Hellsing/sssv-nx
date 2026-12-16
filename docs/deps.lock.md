@@ -354,7 +354,7 @@ checkouts are **out-of-tree** and never committed.
 |---|---|
 | Game source | `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (`master`), CC0-1.0 (`LICENSE.md`) |
 | Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
-| Switch host (SDK fork) | `Hellsing/libultraship-nx` `ad84bf648740424c1d9a254ad49aaee419015ea1` (branch `switch`), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
+| Switch host (SDK fork) | `Hellsing/libultraship-nx` `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec` (branch `switch`), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
 | Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
 | Display-list/framebuffer reference | `paulodiasred/BM64Switch` `41ae3937a72963cc666fb9661bf82d9d7efe88a6`; no root licence at the pin - reference only |
 | Behaviour reference (optional improvements only) | `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort` `7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; no root licence at the pin; it is a fork of `SSSV_Recomp` (recompilation), **not** a source port |
@@ -386,18 +386,18 @@ and `switch-libdrm_nouveau 1.0.1-2` as dependencies. Already present:
 libultraship's CMake fetches ImGui, spdlog, tinyxml2, libzip, nlohmann_json,
 stb, prism, monocypher and ThreadPool itself.
 
-**ImGui pin and patch (verified 2026-12-13).** `common.cmake` declares
-`GIT_TAG v1.91.9b-docking` with no override; the fetched tree is exactly
-`4806a1924ff6181180bf5e4b8b79ab4394118875`. The canonical patch blob is
+**ImGui pin and patch (historical workaround retired in session 40).**
+`common.cmake` still declares `GIT_TAG v1.91.9b-docking` with no override; the
+fetched tree is exactly `4806a1924ff6181180bf5e4b8b79ab4394118875`. The
+canonical patch blob is
 `DBFC9D146C849A594C444BC4244F23DD631806BCC2AB79762AA8631E7458BFA8`
-(5033 B, LF only). This host's global `core.autocrlf=true` plus the absence of
-`.gitattributes` in libultraship-nx materialises it as CRLF
-(`9F3F01B0F197AA761A84D9D49F26ABCB052283049AC5E8F88A563581ADA96E80`,
-5145 B, 112 CR), and `git apply` then fails on all four LF targets. The build
-extracts the canonical blob with `git cat-file blob`, stages ImGui at the pin in
-`out/native/deps/imgui-staged`, applies and verifies it
-(`switch/native/tools/stage_imgui.py`), and points CMake at it with
-`FETCHCONTENT_SOURCE_DIR_IMGUI`. Neither pin is modified.
+(5033 B, LF only). The former consumer-side CRLF workaround (staging ImGui in
+`out/native/deps/imgui-staged` with `stage_imgui.py` and overriding
+`FETCHCONTENT_SOURCE_DIR_IMGUI`) was retired with the session-40 migration.
+The SDK fork now owns `.gitattributes`, `cmake/dependencies/git-patch.cmake`
+and `cmake/dependencies/normalize_patch.py`, which apply canonical patches
+from a build-owned LF-normalized copy without destructive resets and fail
+closed on dirty conflicts.
 
 **Data segments.** `switch/native/tools/stage_game_data.py` reproduces the
 decomp extraction (splat 0.40.1 + spimdisasm 1.40.3, two passes with
@@ -429,21 +429,52 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
 - SDK repository: `https://github.com/Hellsing/libultraship-nx` (branch `switch`).
 - Upstream base: `MintCarasique/libultraship-nx` `switch` at
   `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`.
-- SSSV-NX pinned SDK commit: `ad84bf648740424c1d9a254ad49aaee419015ea1`
+- SSSV-NX pinned SDK commit: `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec`
   (local commit, **not yet pushed**; a fresh remote clone cannot reproduce
   this pin until publication is authorized).
-- Fork commit series (oldest to newest): UAM symbol/COMDAT isolation;
-  OpenGL template LF normalization; Fast3D prim-depth/alpha corrections;
-  generic optional renderer diagnostics; generic Switch build/dependency
-  compatibility; standalone SDK regression suite/docs; SDL2 include and
-  devkitPro link-root propagation to SDK consumers.
+- Fork commit series (oldest to newest, 19 local commits, all **not yet pushed**):
+  1. `386cb9e3ffd5629d00ff1766181300d622c9d31f` UAM private symbol/COMDAT isolation.
+  2. `1b737a56c3fe57d870672e80449690d60585dee3` OpenGL template LF normalization.
+  3. `95273da2fbc06430cc5bacb535db545bc9d0cd1c` Fast3D prim-depth/alpha corrections.
+  4. `e48720dd427958e37d0bf575692b492514177a01` generic optional renderer diagnostics.
+  5. `c8c7cd7bbe75a63a054ee6c30e596839ae8809e8` generic Switch build/dependency compatibility.
+  6. `fdf072d62a78189cb9f0ce64b853252b0805b232` standalone SDK regression suite/docs/minimal consumer.
+  7. `ad84bf648740424c1d9a254ad49aaee419015ea1` SDL2/devkitPro link-root propagation.
+  8. `f62622cb14d4baf44e5987ca599a5407d0e5c095` extract pure combiner generation for host tests.
+  9. `03bb19bb922b2a666cf499cd9d38f803a1386760` RED: first-cycle alpha preservation regression.
+  10. `a18373b47db6e09298ebe1744fad805e144ce330` GREEN: preserve cycle-0 alpha for 2-cycle alpha compare.
+  11. `d47afe45045faa82f6d24a1ccf2aaca78bb6caea` RED: two-cycle alpha-reference template regression.
+  12. `d401a5b8c28a4469b295b2ae0c2aaf8ff893b742` GREEN: compare threshold against captured cycle-0 alpha.
+  13. `a3e0f4bb8b4f6a375f8ee69a49fc7f1200e11f63` RED: alpha-dither and OpenGL uniform regressions.
+  14. `31a98782275187aba210d01ecd72656a5d522515` GREEN: random-threshold alpha dither + OpenGL per-draw uniforms.
+  15. `f760ea1160e3abf5710a0e0f9b031d9ed225580a` RED: coverage/alpha-compare separation regressions.
+  16. `d4198518b3d7fce4612ea1ffcf4703b240c11d72` GREEN: separate alpha compare from coverage and GPU blending.
+  17. `2b11a199116f614c30364819f1f2ea3313f3a618` RED: disabled-diagnostics API and PUBLIC definition regressions.
+  18. `894fb788ead0eb632c1d86f80a2d870b9e8802bf` GREEN: inert OFF diagnostics API + PUBLIC option propagation.
+  19. `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec` docs/portable SDK test build path.
 - SSSV-NX consumes the fork directly from a clean checkout verified by
-  `switch/native/pins.cmake`; no patch application and no source-tree staging
-  by the consumer. Generic tests moved to the SDK (`tests/README.md`); SSSV-NX
-  retains consumer integration tests (`test_sdk_consumer.py`,
-  `test_snapshot_contract.py`, `test_uam_isolation.py` link-level baseline
-  negative controls).
-- Migration evidence: `out/native/evidence/session40/`.
+  `switch/native/pins.cmake`; the pin check rejects staged/unstaged changes
+  and untracked non-ignored files, no patch application or source-tree staging
+  occurs, and no consumer modifies SDK sources. Generic tests live in the SDK
+  (`tests/README.md`); SSSV-NX retains consumer integration tests
+  (`test_sdk_consumer.py`, `test_snapshot_contract.py`,
+  `test_uam_isolation.py` link-level baseline negative controls).
+- Final-pin verification (2026-12-16): SDK tools 21 OK (2 optional skips);
+  render diagnostics 17/0 + OFF no-symbol/inert-API PASS; render semantics
+  370/0 + legacy control 7/0; standalone Switch build and minimal consumer
+  `lus_switch_minimal.elf` link PASS. SSSV-NX production candidate
+  `out/native/build-m04a-sdkfinal-s42` (`sssv-nx-20261216-s42-sdkfinal`)
+  NRO `0F798824D2C53E32B6DD0684F9FB3763D479BE50318738F8689E64E9FFD34C0B`
+  (13,544,715 B), ELF `7E540D0ED22CD3EBAB2CC429FDF0C7E4472AB419014A298E3DC68817FAB7177A`
+  (33,897,144 B), map `8920339D4450FC740962186E40AEE503F2CE317835787985D937E5F0F641958D`
+  (16,479,441 B), NACP `DDAD6FCA...5ED88`; link/UAM/artifact audits PASS,
+  `nm -u` 0, production ELF diagnostic markers absent; diagnostic candidate
+  `out/native/build-m04a-diag-sdkfinal-s42` (`...-s42-sdkfinal-diag`) built
+  with SDK symbols/stage markers present and artifact audit PASS. Hardware
+  bounded run `nxlink-20261216-s42-sdkfinal` PASS, 6,386 presented frames/
+  0 failed, six sceneVerified captures, clean exit, non-restarting restore
+  (uptime continuous 201,558 -> 201,691 s). Details under
+  `out/native/evidence/session40/`.
 
 ### 10.4 Verification commands used 2026-12-13
 

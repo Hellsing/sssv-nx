@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,8 +29,16 @@ TOOLS = REPO / "switch" / "native" / "tools"
 TESTS = REPO / "switch" / "native" / "tests"
 PIN = REPO.parent / "sssv-native" / "sssv"
 PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
-LUS = REPO.parent / "sssv-native" / "libultraship-nx"
-LUS_PIN = "90af8e5d52e0999048d5a24256c2d242e5a3a4bc"
+LUS = REPO.parent / "sssv-native" / "libultraship-nx-fork"
+def _read_lus_pin() -> str:
+    text = (REPO / "switch" / "native" / "pins.cmake").read_text(encoding="utf-8")
+    match = re.search(r'set\(SSSVNX_LUS_PIN "([0-9a-f]{40})"', text)
+    if not match:
+        raise SystemExit("SSSVNX_LUS_PIN missing from pins.cmake")
+    return match.group(1)
+
+
+LUS_PIN = _read_lus_pin()
 VCVARS = os.environ.get(
     "SSSVNX_VCVARS",
     r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC"

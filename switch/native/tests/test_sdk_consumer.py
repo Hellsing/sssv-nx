@@ -96,8 +96,9 @@ class SdkConsumerTests(unittest.TestCase):
             self.assertNotIn(retired, script)
         self.assertIn("python", script)
 
-    @unittest.skipUnless(FORK.is_dir(), "SDK fork checkout not present locally")
     def test_fork_checkout_identity_and_pin(self):
+        self.assertTrue(FORK.is_dir(),
+                        f"required SDK fork checkout missing: {FORK}")
         pins = read(NATIVE / "pins.cmake")
         pin = re.search(r'set\(SSSVNX_LUS_PIN "([0-9a-f]{40})"', pins).group(1)
         head = subprocess.run(["git", "-C", str(FORK), "rev-parse", "HEAD"],
@@ -105,10 +106,16 @@ class SdkConsumerTests(unittest.TestCase):
         self.assertEqual(head.returncode, 0, head.stderr)
         self.assertEqual(head.stdout.strip(), pin)
         status = subprocess.run(["git", "-C", str(FORK), "status", "--porcelain",
-                                 "--untracked-files=no"],
+                                 "--untracked-files=all"],
                                 capture_output=True, text=True)
-        self.assertEqual(status.returncode, 0)
-        self.assertEqual(status.stdout.strip(), "")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(status.stdout.strip(), "",
+                         "SDK fork checkout must have no staged, unstaged or untracked changes")
+        diff = subprocess.run(["git", "-C", str(FORK), "diff", "--ignore-cr-at-eol",
+                               "HEAD", "--quiet"],
+                              capture_output=True, text=True)
+        self.assertEqual(diff.returncode, 0,
+                         "SDK fork checkout differs from pinned HEAD")
         remotes = subprocess.run(["git", "-C", str(FORK), "remote", "-v"],
                                  capture_output=True, text=True)
         self.assertIn("https://github.com/Hellsing/libultraship-nx.git", remotes.stdout)

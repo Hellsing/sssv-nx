@@ -35,7 +35,7 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
   /Fe:$out\overlay_dispatch_test.exe /Fo:$out\\"
 
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
-  /I switch/native/src /I ..\sssv-native\libultraship-nx\include ^
+  /I switch/native/src /I ..\sssv-native\libultraship-nx-fork\include ^
   switch/native/tests/f3dex_accept_test.cpp ^
   /Fe:$out\f3dex_accept_test.exe /Fo:$out\\"
 
@@ -92,7 +92,7 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /c /Gy /std:c17 /I switch\native\src ^
 
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
   /I switch/native/src /I out\native\staged\sssv\include ^
-  /I ..\sssv-native\libultraship-nx\include ^
+  /I ..\sssv-native\libultraship-nx-fork\include ^
   switch/native/src/gfx_translate.cpp ^
   switch/native/tests/sprite2d_producer.c ^
   switch/native/tests/sprite2d_path_test.cpp ^
@@ -165,7 +165,7 @@ cmd /c "`"$vcvars`" >nul && link /nologo /OUT:out\native\tests\native_snapshot_t
   out\native\tests\native_snapshot.obj out\native\tests\native_snapshot_test.obj /OPT:REF"
 
 REM Session 18/19 staged libultraship isolation+trace patch contract and real-object audit (Python).
-python -m unittest switch\native\tests\test_lus_stage.py switch\native\tests\test_uam_isolation.py
+python -m unittest switch\native\tests\test_sdk_consumer.py switch\native\tests\test_uam_isolation.py
 
 REM Session 14 policy: bounded non-truncating ROM path and Horizon priority mask.
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
@@ -252,8 +252,8 @@ RESULT: PASS mode=canary checks=4 failures=0   # dma_reject_host_test (session 2
 RESULT: PASS mode=asan   checks=19 failures=0  # dma_reject_host_test (session 25)
 ```
 
-Python: `test_lus_stage.py` + `test_uam_isolation.py` -> Ran 15 tests ... OK
-(session 19). `test_pos_staging.py` (6 tests, session 26) +
+Python: `test_sdk_consumer.py` + `test_uam_isolation.py` (session 40; replaces retired
+`test_lus_stage.py`, session 19 formerly 15 tests) -> OK. `test_pos_staging.py` (6 tests, session 26) +
 `test_mtx_staging.py` (6 tests, session 27) -> 12 tests OK. Full
 `python -m unittest discover -s switch\native\tests -p "test_*.py"`:
 **138 tests OK** (session 31 adds `test_snapshot_contract.py` and
@@ -283,8 +283,11 @@ git-patch tests, generic render-diagnostics enabled/disabled tests, and
 source-contract checks) lives in the SDK's `tests/` directory and runs without
 SSSV-NX or game data. Consumer-side tests kept here verify the exact fork pin,
 retired staging/patch paths, the diagnostic bridge from SDK generic stages to
-SSSV snapshot slots/stderr prefixes, and link-level UAM isolation negative
-controls (`audit_uam_isolation.py` against historical build artifacts).
+SSSV snapshot slots/stderr prefixes, strict exact/clean pin enforcement
+(staged, unstaged and untracked changes rejected), and link-level UAM
+isolation negative controls (`audit_uam_isolation.py` against historical
+build artifacts). Final pin `ebc73baf` adds the RDP alpha-compare/dither/
+coverage fixes and diagnostic API hardening; see `docs/deps.lock.md` §10.3a.
 
 Session 12 adds `control_core_test` (42 checks) and the Python validator suite
 `test_audit_artifact.py` (21 tests: synthetic malformed NRO/ELF fixtures,
@@ -506,7 +509,7 @@ append permission with 0x307202):
 
 | # | Guarantee |
 |---|---|
-| 1 | SSSV-NX pins `Hellsing/libultraship-nx` `switch` at an exact clean commit descending from upstream base `90af8e5`; fork remotes match origin/upstream roles |
+| 1 | SSSV-NX pins `Hellsing/libultraship-nx` `switch` at an exact clean commit descending from upstream base `90af8e5`; staged, unstaged and untracked SDK changes are rejected; fork remotes match origin/upstream roles |
 | 2 | No active SDK patch/staging files or CMake stages remain; SDK is consumed by direct `add_subdirectory`; retired consumer workarounds (Annex K, clonefile overrides, MSYS2 tool guard, prism PIC, glad include/link) are absent |
 | 3 | `LUS_ENABLE_RENDER_DIAGNOSTICS` follows `SSSVNX_NATIVE_DIAGNOSTIC`; `lus_diag_bridge.cpp` is compiled only in diagnostic builds and maps all generic SDK stages to SSSV snapshot slots/owners and the three trace prefixes without SDK-side game knowledge |
 | 4 | `lus_platform.cpp` registers/unregisters callbacks under the diagnostic guard; `gfx_submit.cpp` toggles first-overlay-2-job tracing through the bridge (no weak SDK hook) |
@@ -796,7 +799,8 @@ python switch\native\tests\build_lookat_pointer_host_test.py
 ```
 
 `build_lookat_pointer_host_test.py` validates both pinned checkouts
-(`mkst/sssv` and `libultraship-nx` HEAD plus clean tracked state), stages a
+(`mkst/sssv` and the `libultraship-nx-fork` SDK pin read from `pins.cmake`, plus clean
+state), stages a
 fresh pinned tree, asserts the exact corrected staged `hilites.c` statements
 (and no `0x1FFFFFFF`), and compiles `switch/native/tests/lookat_pointer_producer.c`
 as C against the staged 2.0I GBI headers with the production
@@ -840,7 +844,7 @@ default config and header sanitization. Expected:
 `RESULT: PASS checks=93 failures=0`. `test_snapshot_contract.py` pins
 diagnostic guards on all production hooks, no stdout/nxlink/heap allocation
 in snapshot code, HIL read-only allowlisting plus the 300000-byte snapshot
-capture budget, LUS patch SHA/targets/callsites/stage codes and guest
+capture budget, consumer generic-diagnostics bridge stage/owner mappings, pinned SDK pin/clean checkout and guest
 declaration signature equality. `crash_log_gate_test.cpp` links the real
 project diag/logging/run-state sources with fake nxlink/game-controller ops:
 `RESULT: PASS checks=10 failures=0` (NotStarted gate drops crash output,
@@ -1006,9 +1010,18 @@ python -m unittest switch\native\tests\test_glyph_widths.py
   checks, verifies optional ROM slice equality and SHA-256, rejects malformed /
   truncated inputs without writing output, and pins removal of the zero
   `D_80154370` stub plus staging/CMake wiring.
-- Migrated SDK harness (fork): compiles real `include/fast/n64_rdp.h` and
-  processes the real deko3d/OpenGL/DirectX/Metal templates with real Prism
-  under WSL GCC ASan+UBSan, `RESULT: PASS checks=253 failures=0`, plus a
-  pre-fix fixture negative control `NEGATIVE_CONTROL: PASS checks=7 failures=0`.
-  Host has no deko3d GPU execution; physical pixel comparison is recorded
-  separately in `out/native/evidence/session39/`.
+- Migrated SDK harness (fork): compiles real `include/fast/n64_rdp.h`,
+  `src/fast/combiner_generation.cpp` and processes the real
+  deko3d/OpenGL/DirectX/Metal templates with real Prism under GCC ASan+UBSan.
+  Final-pin results: `RESULT: PASS checks=370 failures=0`, legacy control
+  `NEGATIVE_CONTROL: PASS checks=7 failures=0`; SDK tools `21 tests OK`
+  (2 optional skips); diagnostics enabled `17/0` and OFF variant no-symbol/
+  inert-API PASS. Coverage: real `GenerateColorCombiner`/`gfx_cc_get_features`
+  first-cycle alpha preservation, captured/clamped cycle-0 alpha compare and
+  final output preservation in all four templates, random-threshold dither,
+  OpenGL per-draw uniform refresh contract, and separated
+  `N64AlphaCompare`/coverage flags. Host has no GPU shader execution or
+  readback; generated GLSL/HLSL/Metal math and shader compilation are not
+  executed. Physical captures are recorded in
+  `out/native/evidence/session39/` (migration parity pin) and
+  `out/native/evidence/session40/` (final pin `ebc73baf`).

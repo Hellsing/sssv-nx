@@ -216,23 +216,23 @@ class SnapshotContractTest(unittest.TestCase):
         # and owner; the SDK header defines the generic stage names.
         sdk_header = (REPO.parent / "sssv-native" / "libultraship-nx-fork"
                       / "include" / "fast" / "render_diagnostics.h")
-        if sdk_header.is_file():
-            sdk_text = sdk_header.read_text(encoding="utf-8")
-            generic_stages = []
-            in_enum = False
-            for line in sdk_text.splitlines():
-                if "enum class RenderDiagStage" in line:
-                    in_enum = True
-                    continue
-                if in_enum and "};" in line:
-                    break
-                if in_enum:
-                    match = re.match(r"\s*([A-Za-z0-9_]+)\s*=", line)
-                    if match and match.group(1) != "None":
-                        generic_stages.append(match.group(1))
-            self.assertGreater(len(generic_stages), 20)
-            for stage_name in generic_stages:
-                self.assertIn(f"RenderDiagStage::{stage_name}", bridge)
+        self.assertTrue(sdk_header.is_file(), f"SDK fork header missing: {sdk_header}")
+        sdk_text = sdk_header.read_text(encoding="utf-8")
+        generic_stages = []
+        in_enum = False
+        for line in sdk_text.splitlines():
+            if "enum class RenderDiagStage" in line:
+                in_enum = True
+                continue
+            if in_enum and "};" in line:
+                break
+            if in_enum:
+                match = re.match(r"\s*([A-Za-z0-9_]+)\s*=", line)
+                if match and match.group(1) != "None":
+                    generic_stages.append(match.group(1))
+        self.assertGreater(len(generic_stages), 20)
+        for stage_name in generic_stages:
+            self.assertIn(f"RenderDiagStage::{stage_name}", bridge)
         self.assertIn("Fast::SetRenderDiagnostics", bridge)
         self.assertIn("Fast::SetRenderDiagChannelEnabled", bridge)
         self.assertIn("sssv_native_diag_lus_stage", bridge)

@@ -64,9 +64,9 @@ re-verified unchanged.
   `out/native/evidence/session39/`.
 - **Review verdicts:** `code-reviewer` APPROVE on code with docs/commit gates addressed;
   `cpp-reviewer` initial REQUEST CHANGES (HIGH TEX_EDGE/threshold-0 plus ShaderIdUnmask/flush/
-  init/OGL/ROM-literal items) resolved and re-review requested; `tdd-guide` initial REQUEST
-  CHANGES (assertion/ordering/gap items) resolved and re-review requested. Substantiated findings
-  were fixed; remaining approximations are recorded in R64/R65.
+  init/OGL/ROM-literal items) resolved, final re-review APPROVE; `tdd-guide` initial REQUEST
+  CHANGES (assertion/ordering/gap items) resolved, final re-review APPROVE. Substantiated
+  findings were fixed; remaining approximations are recorded in R64/R65.
 - **Fresh production candidate** `out/native/build-m04a-renderfix2-s39` (build ID
   `sssv-nx-20261216-s39-renderfix2`, DIAGNOSTIC=OFF, LINK_GAME=ON, OVERLAY2_LINKED=ON, fresh
   isolated stages `sssv-renderfix2-s39` / `lus-staged-renderfix2-s39` /

@@ -175,6 +175,14 @@ class LusRenderPatchTests(unittest.TestCase):
             text)
         self.assertIn("-constexpr size_t SHADER_ID_SHIFT = 17;", text)
         self.assertIn("+constexpr size_t SHADER_ID_SHIFT = 18;", text)
+        self.assertIn("-constexpr int16_t ShaderIdUnmask(int id) {", text)
+        self.assertIn("+constexpr int16_t ShaderIdUnmask(uint64_t id) {", text)
+        self.assertIn(
+            "+    return static_cast<int16_t>((id >> SHADER_ID_SHIFT) & 0xFFFFu);",
+            text)
+        self.assertIn(
+            "+        cc_options |= (static_cast<uint64_t>(mShaderStack.top()) & 0xFFFFu) << SHADER_ID_SHIFT;",
+            text)
         # Bit 17 is now BLEND_ENABLE and the 16-bit custom shader id starts at
         # bit 18, so neither option bit can collide with shader id bits.
         self.assertIn("+    key.shader_id = 0;", text)

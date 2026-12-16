@@ -370,15 +370,23 @@ class Recovery:
         """Opt-in close only. No fallback from an unidentified or unreadable frame."""
         screen = self._unlock(self._frame("before"))
         if screen == "unknown":
-            # The S30/S31 project frame was identical in both runs. These are
-            # hashes of the live JPEG bytes computed locally by save_screenshot.
-            def matches(shot: dict) -> bool:
-                return (bool(shot.get("path")) and shot.get("bytes") == 28153 and
-                        shot.get("sha256") ==
-                        "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161")
+            # Exact live JPEG fingerprints of frozen game frames, computed
+            # locally by save_screenshot. Session 30/31 produced the first;
+            # Session 34 (m04a-frame562-20261216-s34, CmdType61 fix) produced
+            # the second. Both captures must match the SAME fingerprint.
+            rendered_frames = {
+                (28153, "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161"),
+                (25812, "CA1AAA94B3ED3B714899659203E1D74776E8E2030F2910DCB8B9FEBA15130D41"),
+            }
+
+            def frame_key(shot: dict):
+                if not shot.get("path"):
+                    return None
+                return (shot.get("bytes"), shot.get("sha256"))
 
             first = self.result.get("screenshot") or {}
-            if not matches(first):
+            first_key = frame_key(first)
+            if first_key not in rendered_frames:
                 self.result.update(state="screen-unverified", screen=screen, ok=False)
                 return
             first_at = time.monotonic()
@@ -400,7 +408,7 @@ class Recovery:
                 return
             confirm = self._frame("sssv-confirm")
             second = self.result.get("screenshot") or {}
-            if (confirm != "unknown" or not matches(second)
+            if (confirm != "unknown" or frame_key(second) != first_key
                     or first["path"] == second["path"]):
                 self.result.update(state="screen-unverified", screen=confirm, ok=False)
                 return

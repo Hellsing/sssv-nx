@@ -429,13 +429,19 @@ class RecoveryScenarios(unittest.TestCase):
         def shot(*args, **kwargs):
             result = capture(*args, **kwargs)
             kind = result["path"]
-            if kind not in {"sssv", "wrong-size", "wrong-hash", "same-path"}:
+            if kind not in {"sssv", "sssv-s34", "wrong-size", "wrong-hash",
+                            "same-path"}:
                 return result
             index = 1 if kind == "same-path" else self.client.captures
-            return {"path": f"capture-{index}.jpg",
-                    "bytes": 28152 if kind == "wrong-size" else 28153,
-                    "sha256": "0" * 64 if kind == "wrong-hash" else
-                    "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161"}
+            if kind == "sssv-s34":
+                size = 25812
+                digest = "CA1AAA94B3ED3B714899659203E1D74776E8E2030F2910DCB8B9FEBA15130D41"
+            else:
+                size = 28152 if kind == "wrong-size" else 28153
+                digest = "0" * 64 if kind == "wrong-hash" else \
+                    "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161"
+            return {"path": f"capture-{index}.jpg", "bytes": size,
+                    "sha256": digest}
 
         self.client.save_screenshot = shot
         rec.classify = lambda item: ("unknown" if item["path"].startswith("capture-")
@@ -455,6 +461,22 @@ class RecoveryScenarios(unittest.TestCase):
         self.assertEqual(self.client.restarts, 0)
         self.assertFalse(hil.LOCK_PATH.exists())
         self.probe.assert_called_once()
+
+    def test_sssv_close_accepts_session34_rendered_frame(self):
+        self._rendered_frames("sssv-s34", "sssv-s34", "home")
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.client.buttons, ["HOME"])
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_sssv_close_rejects_mixed_rendered_fingerprints(self):
+        self._rendered_frames("sssv", "sssv-s34")
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["state"], "screen-unverified")
+        self.assertEqual(self.client.buttons, [])
+        self.assertEqual(self.client.restarts, 0)
 
     def test_sssv_close_is_opt_in(self):
         self._rendered_frames("sssv")

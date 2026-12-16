@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
 """Multi-stage in-window screenshot observer for production native builds.
 
-Reuses the existing title/trademark trigger predicate and guarded screenshot
-rules from observe_trademark.py, and runs only through the existing
-nxlink_runner conditional callback under the exclusive device lock. It does not
-add a new hardware-control path and never takes a post-exit/HOME screenshot.
+Reuses the existing trademark trigger predicate and guarded screenshot rules
+from observe_trademark.py, and runs only through the existing nxlink_runner
+conditional callback under the exclusive device lock. It does not add a new
+hardware-control path and never takes a post-exit/HOME screenshot.
 
-Stages (all correlated to complete stdout lines after the unique RUN_ID line,
-with no terminal marker present):
-  * trademark      exact pre-existing frame 11..48 draws=1 rects=38 predicate
-  * overlay2_intro progress elapsed 10..29 with game_frames>0 after the level-36
-                    entry/return and overlay load=0, before overlay load=1
-  * post_562       progress elapsed>=30 after earlier progress>=20, overlay
-                    load=0 and level-36 return (post previously failing job 562
-                    in the diagnostic session-35 timeline)
-  * title_screen   at least 25 presented sprite frames (draws=1 rects>=50)
-                    after overlay load=1 (title screen after the DMA intro)
+Scene identity comes exclusively from the production read-only marker emitted
+by the native renderer after the presentation path returned success:
+
+  SSSV_NATIVE_SCENE_PRESENTED frame=.. seq=.. src=.. state=.. ...
+
+The marker carries a producer-side snapshot captured on thread 7 for the exact
+frame context that built the display list. Sprite counts, overlay load lines,
+and PROGRESS elapsed values are never used as scene identity.
+
+Stages:
+  * trademark       exact pre-existing frame 11..48 draws=1 rects=38 predicate
+  * overlay2_intro  presented overlay-2 scene with level=36 (DMA_INTRO), id=0
+  * post_intro      presented post-intro broadcast scene (state 1/2/9) after a
+                    presented overlay-2 level-36 scene (completion/continuation
+                    evidence beyond the former frame-562 failure)
+  * newscaster      presented newscaster scene (overlay-1 state 2, no spin)
+  * title_screen    presented actual title scene (overlay-1 state 3, no spin)
+  * press_start     presented title scene with PRESS START eligibility, a
+                    connected controller, and the exact draw branch taken
 """
 
 from __future__ import annotations
@@ -29,7 +38,10 @@ from pathlib import Path
 
 import observe_trademark as trademark
 
-STAGES = ("trademark", "overlay2_intro", "post_562", "title_screen")
+STAGES = ("trademark", "overlay2_intro", "post_intro", "newscaster",
+          "title_screen", "press_start")
+SCENE_STAGES = ("overlay2_intro", "post_intro", "newscaster",
+                "title_screen", "press_start")
 
 # Any of these lines ends the in-game observation window for every stage.
 TERMINAL_PREFIXES = (
@@ -37,6 +49,7 @@ TERMINAL_PREFIXES = (
     "SSSV_NATIVE_GFX_REPORT",
     "SSSV_NATIVE_GFX_TRANSLATE_FAIL",
     "SSSV_NATIVE_GAME failure",
+    "SSSV_NATIVE_LEVEL fail",
     "SSSV_NATIVE_VERDICT",
     "SSSV_NATIVE_RESULT",
     "RESULT:",
@@ -45,14 +58,15 @@ TERMINAL_PREFIXES = (
     "SSSV_NATIVE_PRECHECK",
 )
 
-_PROGRESS_RE = re.compile(
-    r"^SSSV_NATIVE_PROGRESS elapsed=(\d+) frames=(\d+) game_frames=(\d+)\r?$")
-_OVERLAY_RE = re.compile(
-    r"^SSSV_NATIVE_OVERLAY load=(\d+) state=([A-Za-z0-9_-]+) entry=(-?\d+)\r?$")
-_LEVEL_RETURN_RE = re.compile(r"^SSSV_NATIVE_LEVEL return level=36(?:\s|$)")
 _PRESENTED_RE = re.compile(
     r"^SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=(\d+) seq=(\d+) draws=(\d+) "
     r"rects=(\d+) arena_peak=(\d+)\r?$")
+_SCENE_RE = re.compile(
+    r"^SSSV_NATIVE_SCENE_PRESENTED frame=(\d+) seq=(\d+) src=(\d+) "
+    r"state=(\d+) overlay_state=(\d+) ctrl=(\d+) tcnt=(\d+) pwin=(\d+) "
+    r"pdrawn=(\d+) spin=(\d+) nidx=(\d+) timer=(\d+) level=(\d+) "
+    r"overlay_id=(\d+) progress=(\d+) input_mode=(\d+) attract=(\d+) "
+    r"camui=(\d+) menu0=(\d+) init=(\d+) c0426=(\d+)\r?$")
 
 
 def _complete_lines(text: str) -> list[str]:
@@ -64,6 +78,8 @@ def _strip_cr(line: str) -> str:
 
 
 def _tail_after_run_id(lines: list[str], run_id: str):
+    if not run_id:
+        return None
     ids = [(i, _strip_cr(s)) for i, s in enumerate(lines)
            if s.startswith("RUN_ID=")]
     if len(ids) != 1 or ids[0][1] != "RUN_ID=" + run_id:
@@ -82,162 +98,211 @@ def _has_terminal_after_run_id(lines: list[str], start: int) -> str | None:
     return _first_terminal_line(lines[start:])
 
 
-def _parse_progress(line: str):
-    m = _PROGRESS_RE.fullmatch(line)
+def _parse_scene(line: str):
+    m = _SCENE_RE.fullmatch(_strip_cr(line))
     if not m:
         return None
-    return {"elapsed": int(m.group(1)), "frames": int(m.group(2)),
-            "game_frames": int(m.group(3)), "line": _strip_cr(line)}
-
-
-def _parse_overlay(line: str):
-    m = _OVERLAY_RE.fullmatch(line)
-    if not m:
+    values = [int(m.group(i)) for i in range(1, 22)]
+    if values[0] < 1 or values[2] not in (0, 1, 2):
         return None
-    return {"load": int(m.group(1)), "state": m.group(2),
-            "entry": int(m.group(3)), "line": _strip_cr(line)}
+    return {
+        "line": _strip_cr(line),
+        "frame": values[0],
+        "seq": values[1],
+        "src": values[2],
+        "state": values[3],
+        "overlay_state": values[4],
+        "ctrl": values[5],
+        "tcnt": values[6],
+        "pwin": values[7],
+        "pdrawn": values[8],
+        "spin": values[9],
+        "nidx": values[10],
+        "timer": values[11],
+        "level": values[12],
+        "overlay_id": values[13],
+        "progress": values[14],
+        "input_mode": values[15],
+        "attract": values[16],
+        "camui": values[17],
+        "menu0": values[18],
+        "init": values[19],
+        "c0426": values[20],
+    }
 
 
-def _parse_presented(line: str):
-    m = _PRESENTED_RE.fullmatch(line)
-    if not m:
-        return None
-    return {"frame": int(m.group(1)), "seq": int(m.group(2)),
-            "draws": int(m.group(3)), "rects": int(m.group(4)),
-            "arena_peak": int(m.group(5)), "line": _strip_cr(line)}
+def _scene_stream(lines: list[str], start: int):
+    """Return (valid_records, anomalies, malformed).
 
-
-def _has_overlay_load1_after_overlay0(lines: list[str]) -> str | None:
-    overlay0_index = None
-    for i, line in enumerate(lines):
-        parsed = _parse_overlay(line)
-        if parsed is None:
+    Complete scene records must be strictly increasing in both frame and seq;
+    exact duplicates and stale/out-of-order records are ignored as evidence
+    (and recorded as anomalies) so they cannot create a second transition or
+    override the latest valid scene.
+    """
+    records = []
+    anomalies = []
+    malformed = False
+    last_frame = None
+    last_seq = None
+    seen = set()
+    for i in range(start, len(lines)):
+        raw = _strip_cr(lines[i])
+        if not raw.startswith("SSSV_NATIVE_SCENE_PRESENTED"):
             continue
-        if (overlay0_index is None and parsed["load"] == 0 and
-                parsed["entry"] == 2):
-            overlay0_index = i
-        elif overlay0_index is not None and parsed["load"] == 1:
-            return parsed["line"]
-    return None
+        rec = _parse_scene(raw)
+        if rec is None:
+            malformed = True
+            anomalies.append((i, "malformed"))
+            continue
+        key = (rec["frame"], rec["seq"])
+        if (key in seen or
+                (last_frame is not None and
+                 (rec["frame"] <= last_frame or rec["seq"] <= last_seq))):
+            anomalies.append((i, "stale-or-duplicate"))
+            continue
+        seen.add(key)
+        last_frame = rec["frame"]
+        last_seq = rec["seq"]
+        rec["line_index"] = i
+        records.append(rec)
+    return records, anomalies, malformed
+
+
+def _is_overlay2_intro(rec) -> bool:
+    return (rec["src"] == 2 and rec["level"] == 36 and
+            rec["overlay_id"] == 0)
+
+
+def _is_title_scene(rec) -> bool:
+    return rec["src"] == 1 and rec["state"] == 3 and rec["spin"] == 0
+
+
+def _is_press_start_drawn(rec) -> bool:
+    return (_is_title_scene(rec) and rec["pwin"] == 1 and
+            rec["ctrl"] == 1 and rec["pdrawn"] == 1 and rec["tcnt"] < 1800)
+
+
+def _is_newscaster_scene(rec) -> bool:
+    return rec["src"] == 1 and rec["state"] == 2 and rec["spin"] == 0
+
+
+def _is_post_intro_broadcast(rec) -> bool:
+    return (rec["src"] == 1 and rec["state"] in (1, 2, 9) and
+            rec["spin"] == 0)
+
+
+def _is_trademark_scene(rec) -> bool:
+    return rec["src"] == 1 and rec["state"] == 0 and rec["spin"] == 0
+
+
+def _scene_trigger(rec: dict, **extra) -> dict:
+    result = {
+        "triggerLine": rec["line"],
+        "triggerLineIndex": rec["line_index"],
+        "triggerFrame": rec["frame"],
+        "triggerSeq": rec["seq"],
+        "scene": dict(rec),
+    }
+    result.update(extra)
+    return result
+
+
+def _stage_matches_latest(stage_name: str, records: list[dict]) -> bool:
+    if not records:
+        return False
+    latest = records[-1]
+    if stage_name == "overlay2_intro":
+        return _is_overlay2_intro(latest)
+    if stage_name == "post_intro":
+        return (_is_post_intro_broadcast(latest) and
+                any(_is_overlay2_intro(r) and
+                    r["line_index"] < latest["line_index"] for r in records))
+    if stage_name == "newscaster":
+        return _is_newscaster_scene(latest)
+    if stage_name == "title_screen":
+        return _is_title_scene(latest)
+    if stage_name == "press_start":
+        return _is_press_start_drawn(latest)
+    return False
 
 
 def detect_stages(text: str, run_id: str) -> dict:
     """Return every stage whose exact trigger currently matches complete text."""
     lines = _complete_lines(text)
     found = {}
-
-    # Title/trademark stage: reusable exact predicate (already ignores partial
-    # lines, requires unique RUN_ID, and rejects its stop prefixes).
-    if trademark.eligible(text, run_id):
-        start = _tail_after_run_id(lines, run_id)
-        if start is not None and _has_terminal_after_run_id(lines, start) is None:
-            last_idx = None
-            for i in range(len(lines) - 1, -1, -1):
-                if lines[i].startswith("SSSV_NATIVE_GFX_SPRITE_PRESENTED "):
-                    last_idx = i
-                    break
-            latest = trademark.latest_presented(text)
-            if last_idx is not None and latest is not None:
-                found["trademark"] = {
-                    "triggerLine": latest["line"],
-                    "triggerLineIndex": last_idx,
-                    "triggerFrame": latest["frame"],
-                    "triggerSeq": latest["seq"],
-                    "triggerDraws": latest["draws"],
-                    "triggerRects": latest["rects"],
-                }
-
     start = _tail_after_run_id(lines, run_id)
     if start is None:
         return found
     if _has_terminal_after_run_id(lines, start) is not None:
         return found
 
-    # Non-title stages share the post-RUN_ID tail only.
-    tail_indices = list(range(start, len(lines)))
+    records, anomalies, malformed = _scene_stream(lines, start)
 
-    overlay_lines = []
-    level_return_indices = []
-    progress_entries = []
-    for i in tail_indices:
-        line = lines[i]
-        ov = _parse_overlay(line)
-        if ov is not None:
-            overlay_lines.append((i, ov))
-        if _LEVEL_RETURN_RE.match(line):
-            level_return_indices.append(i)
-        pr = _parse_progress(line)
-        if pr is not None:
-            progress_entries.append((i, pr))
-
-    overlay0 = next(((i, ov) for i, ov in overlay_lines
-                     if ov["load"] == 0 and ov["entry"] == 2), None)
-    # Production boot logs an early overlay1 (title/copyright) load=1 before
-    # the level-36 overlay0 load=0; only the load=1 that occurs after overlay0
-    # is the post-intro transition back to overlay1.
-    overlay1_after = next(
-        ((i, ov) for i, ov in overlay_lines
-         if ov["load"] == 1 and overlay0 is not None and i > overlay0[0]),
-        None)
-    level_return = next((i for i in level_return_indices
-                         if overlay0 is not None and i > overlay0[0]), None)
-
-    if (overlay0 is not None and level_return is not None and
-            overlay1_after is None):
-        for i, pr in progress_entries:
-            if (i > level_return and 10 <= pr["elapsed"] < 30 and
-                    pr["game_frames"] > 0):
-                found["overlay2_intro"] = {
-                    "triggerLine": pr["line"],
-                    "triggerLineIndex": i,
-                    "triggerProgress": pr,
-                    "overlayLoadLine": overlay0[1]["line"],
-                    "levelReturnLine": _strip_cr(lines[level_return]),
-                    "levelReturnLineIndex": level_return,
-                }
+    # Trademark keeps the exact pre-existing predicate. When authoritative
+    # scene records are present they must agree (overlay-1 state 0, no spin,
+    # recorded before the triggering presented frame).
+    if trademark.eligible(text, run_id):
+        last_idx = None
+        for i in range(len(lines) - 1, start - 1, -1):
+            if lines[i].startswith("SSSV_NATIVE_GFX_SPRITE_PRESENTED "):
+                last_idx = i
                 break
-
-    if overlay0 is not None and level_return is not None:
-        seen20_prior = False
-        for i, pr in progress_entries:
-            if i <= level_return or pr["elapsed"] < 20:
-                continue
-            if pr["elapsed"] < 30:
-                seen20_prior = True
-                continue
-            if (seen20_prior and pr["elapsed"] >= 30 and
-                    pr["game_frames"] > 0):
-                found["post_562"] = {
-                    "triggerLine": pr["line"],
-                    "triggerLineIndex": i,
-                    "triggerProgress": pr,
-                    "overlayLoadLine": overlay0[1]["line"],
-                    "levelReturnLine": _strip_cr(lines[level_return]),
-                    "overlayLoad1Seen": overlay1_after is not None,
-                }
-                break
-
-    if overlay0 is not None and level_return is not None and overlay1_after is not None:
-        post = []
-        for i in tail_indices:
-            if i <= overlay1_after[0]:
-                continue
-            parsed = _parse_presented(lines[i])
-            if parsed is not None and parsed["draws"] == 1 and parsed["rects"] >= 50:
-                post.append((i, parsed))
-        if len(post) >= 25:
-            i, parsed = post[-1]
-            found["title_screen"] = {
-                "triggerLine": parsed["line"],
-                "triggerLineIndex": i,
-                "triggerFrame": parsed["frame"],
-                "triggerSeq": parsed["seq"],
-                "triggerDraws": parsed["draws"],
-                "triggerRects": parsed["rects"],
-                "postLoad1SpriteFrames": len(post),
-                "overlayLoadLine": overlay1_after[1]["line"],
-                "overlayLoadLineIndex": overlay1_after[0],
+        latest_presented = trademark.latest_presented(text)
+        scene_ok = not malformed
+        if scene_ok and records:
+            scene_ok = (_is_trademark_scene(records[-1]) and
+                        records[-1]["line_index"] < last_idx)
+        if scene_ok and last_idx is not None and latest_presented is not None:
+            info = {
+                "triggerLine": latest_presented["line"],
+                "triggerLineIndex": last_idx,
+                "triggerFrame": latest_presented["frame"],
+                "triggerSeq": latest_presented["seq"],
+                "triggerDraws": latest_presented["draws"],
+                "triggerRects": latest_presented["rects"],
+                "sceneEvidence": ("scene-marker+exact-trademark-window"
+                                  if records else
+                                  "exact-trademark-sprite-window"),
             }
+            if records:
+                info["scene"] = dict(records[-1])
+            found["trademark"] = info
+
+    if malformed or not records:
+        return found
+
+    latest = records[-1]
+    if _is_overlay2_intro(latest):
+        found["overlay2_intro"] = _scene_trigger(latest)
+    if _is_post_intro_broadcast(latest):
+        proof = None
+        for rec in reversed(records[:-1]):
+            if _is_overlay2_intro(rec):
+                proof = rec
+                break
+        if proof is not None:
+            found["post_intro"] = _scene_trigger(
+                latest,
+                overlay2ProofLine=proof["line"],
+                overlay2ProofLineIndex=proof["line_index"],
+                overlay2ProofFrame=proof["frame"],
+                overlay2ProofSeq=proof["seq"])
+    if _is_newscaster_scene(latest):
+        found["newscaster"] = _scene_trigger(latest)
+    if _is_title_scene(latest):
+        found["title_screen"] = _scene_trigger(
+            latest,
+            pressStartEligible=bool(latest["pwin"] == 1),
+            controllerConnected=bool(latest["ctrl"] == 1),
+            pressStartDrawn=bool(latest["pdrawn"] == 1),
+            titleCounter=latest["tcnt"])
+    if _is_press_start_drawn(latest):
+        found["press_start"] = _scene_trigger(
+            latest,
+            pressStartEligible=True,
+            controllerConnected=True,
+            pressStartDrawn=True,
+            titleCounter=latest["tcnt"])
     return found
 
 
@@ -245,7 +310,7 @@ class ProductionObserver:
     """run_nxlink conditional callback with bounded per-stage captures."""
 
     def __init__(self, run_id: str, stdout_path, run_dir,
-                 timeout_s: int = 90, max_capture_timeout_s: float = 5.0,
+                 timeout_s: int = 150, max_capture_timeout_s: float = 5.0,
                  stages=STAGES):
         self.run_id = run_id
         self.stdout_path = Path(stdout_path)
@@ -266,6 +331,10 @@ class ProductionObserver:
                     "triggerLineIndex": None,
                     "terminatedBeforeCapture": False,
                     "transitionedBeforeCapture": False,
+                    "terminatedDuringCapture": False,
+                    "transitionedDuringCapture": False,
+                    "freshLogIdentityInvalid": False,
+                    "sceneVerified": False,
                     "terminationLine": None,
                     "transitionLine": None,
                     "latestFrameBeforeRequest": None,
@@ -281,6 +350,7 @@ class ProductionObserver:
                 for name in self.stages
             },
             "finalTerminationLine": None,
+            "finalLogIdentityValid": False,
         }
 
     def _write_record(self) -> None:
@@ -297,10 +367,50 @@ class ProductionObserver:
 
     def _fresh_text(self, fallback: str):
         try:
-            return self.stdout_path.read_text(encoding="utf-8", errors="replace")
+            return self.stdout_path.read_text(encoding="utf-8",
+                                              errors="replace")
         except OSError as exc:
             self.record["freshLogReadError"] = f"{type(exc).__name__}: {exc}"
             return None
+
+    def _validate_fresh(self, stage_name: str, fresh: str,
+                        trigger_index: int | None, trigger_line: str | None):
+        """Return (status, detail, lines).
+
+        statuses: ok, identity-invalid, mismatch, terminated, transitioned,
+        scene-invalid.
+        """
+        lines = _complete_lines(fresh)
+        start = _tail_after_run_id(lines, self.run_id)
+        if start is None:
+            return "identity-invalid", None, lines
+        if (trigger_index is None or trigger_index < start or
+                trigger_index >= len(lines) or
+                _strip_cr(lines[trigger_index]) != trigger_line):
+            return "mismatch", None, lines
+        term = _has_terminal_after_run_id(lines, start)
+        if term is not None:
+            return "terminated", term, lines
+        records, _anomalies, malformed = _scene_stream(lines, start)
+        if malformed:
+            return "scene-invalid", None, lines
+        for rec in records:
+            if rec["line_index"] > trigger_index:
+                return "transitioned", rec["line"], lines
+        if stage_name == "trademark":
+            if not trademark.eligible(fresh, self.run_id):
+                return "scene-invalid", None, lines
+            if records:
+                latest = records[-1]
+                if not (_is_trademark_scene(latest) and
+                        latest["line_index"] < trigger_index):
+                    return "scene-invalid", latest["line"], lines
+            return "ok", None, lines
+        if not records or records[-1]["line_index"] != trigger_index:
+            return "scene-invalid", None, lines
+        if not _stage_matches_latest(stage_name, records):
+            return "scene-invalid", records[-1]["line"], lines
+        return "ok", None, lines
 
     def __call__(self, client, text, elapsed_ms, marker_seen):
         return self.observe(client, text, elapsed_ms, marker_seen)
@@ -322,13 +432,14 @@ class ProductionObserver:
         trigger_mono = time.monotonic()
         trigger_utc = trademark.utc_now()
         trigger = dict(detected[stage_name])
+        trigger_line = trigger.pop("triggerLine", None)
+        trigger_index = trigger.pop("triggerLineIndex", None)
         stage.update({
             "triggerUtc": trigger_utc,
             "triggerElapsedMs": round(float(elapsed_ms), 2),
-            "triggerLine": trigger.pop("triggerLine", None),
-            "triggerLineIndex": trigger.pop("triggerLineIndex", None),
+            "triggerLine": trigger_line,
+            "triggerLineIndex": trigger_index,
         })
-        # Keep stage-specific trigger details from detect_stages.
         for key, value in trigger.items():
             stage[key] = value
         self._write_record()
@@ -338,54 +449,16 @@ class ProductionObserver:
             stage.update({
                 "outcome": "fresh-log-unavailable",
                 "freshLogUnavailable": True,
+                "sceneVerified": False,
             })
             self._write_record()
             return True
-        fresh_lines = _complete_lines(fresh)
-        fresh_start = _tail_after_run_id(fresh_lines, self.run_id)
-        if stage_name == "trademark":
-            term = trademark.termination_line(fresh)
-            if term is None and fresh_start is not None:
-                term = _has_terminal_after_run_id(fresh_lines, fresh_start)
-            elif term is None:
-                term = _first_terminal_line(fresh_lines)
-            if term is not None:
-                stage.update({
-                    "outcome": "terminated-before-capture",
-                    "terminatedBeforeCapture": True,
-                    "terminationLine": term,
-                    "latestFrameBeforeRequest": trademark.latest_presented(fresh),
-                })
-                self._write_record()
-                return True
-        else:
-            term = None
-            if fresh_start is not None:
-                term = _has_terminal_after_run_id(fresh_lines, fresh_start)
-            else:
-                term = _first_terminal_line(fresh_lines)
-            if term is not None:
-                stage.update({
-                    "outcome": "terminated-before-capture",
-                    "terminatedBeforeCapture": True,
-                    "terminationLine": term,
-                    "latestFrameBeforeRequest": trademark.latest_presented(fresh),
-                })
-                self._write_record()
-                return True
-            if stage_name == "overlay2_intro":
-                transition = _has_overlay_load1_after_overlay0(
-                    fresh_lines[fresh_start:] if fresh_start is not None
-                    else fresh_lines)
-                if transition is not None:
-                    stage.update({
-                        "outcome": "transitioned-before-capture",
-                        "transitionedBeforeCapture": True,
-                        "transitionLine": transition,
-                        "latestFrameBeforeRequest": trademark.latest_presented(fresh),
-                    })
-                    self._write_record()
-                    return True
+
+        status, detail, _lines = self._validate_fresh(
+            stage_name, fresh, trigger_index, trigger_line)
+        if status != "ok":
+            self._record_pre_capture_failure(stage, status, detail, fresh)
+            return True
 
         latest = trademark.latest_presented(fresh)
         stage["latestFrameBeforeRequest"] = latest
@@ -400,6 +473,7 @@ class ProductionObserver:
             stage.update({
                 "outcome": "timed-out-before-request",
                 "requestTimeoutS": None,
+                "sceneVerified": False,
             })
             self._write_record()
             return True
@@ -456,14 +530,39 @@ class ProductionObserver:
             else:
                 verified = False
             capture["localVerified"] = verified
+            capture["sceneVerified"] = False
+
+            # Post-capture bracket: a scene transition or application
+            # termination overlapping the asynchronous capture means the JPEG
+            # cannot be qualified as a verified capture of the trigger scene.
+            fresh_after = self._fresh_text(fresh)
+            post_status = "fresh-log-unavailable"
+            post_detail = None
+            if fresh_after is not None:
+                post_status, post_detail, _ = self._validate_fresh(
+                    stage_name, fresh_after, trigger_index, trigger_line)
+            scene_ok = (post_status == "ok")
+            capture["sceneVerified"] = bool(verified and scene_ok)
             stage.update({
                 "returnUtc": return_utc,
                 "returnElapsedMs": round(
                     float(elapsed_ms) + (return_mono - trigger_mono) * 1000.0,
                     2),
                 "capture": capture,
-                "outcome": "captured" if verified else "capture-unverified",
             })
+            if not verified:
+                stage.update({
+                    "outcome": "capture-unverified",
+                    "sceneVerified": False,
+                })
+            elif not scene_ok:
+                self._record_post_capture_failure(
+                    stage, post_status, post_detail)
+            else:
+                stage.update({
+                    "outcome": "captured",
+                    "sceneVerified": True,
+                })
         except Exception as exc:  # expected local capture failure: keep runner alive
             return_utc = trademark.utc_now()
             return_mono = time.monotonic()
@@ -477,12 +576,75 @@ class ProductionObserver:
                 "captureError": f"{type(exc).__name__}: {message}",
                 "guardRefused": refused,
                 "outcome": "guard-refused" if refused else "capture-error",
+                "sceneVerified": False,
             })
         finally:
             if has_old and isinstance(old_timeout, (int, float)):
                 client.timeout = old_timeout
         self._write_record()
         return True
+
+    def _record_pre_capture_failure(self, stage, status, detail, fresh):
+        if status == "identity-invalid":
+            stage.update({
+                "outcome": "fresh-log-identity-invalid",
+                "freshLogIdentityInvalid": True,
+                "sceneVerified": False,
+            })
+        elif status == "mismatch":
+            stage.update({
+                "outcome": "fresh-log-mismatch",
+                "sceneVerified": False,
+            })
+        elif status == "terminated":
+            stage.update({
+                "outcome": "terminated-before-capture",
+                "terminatedBeforeCapture": True,
+                "terminationLine": detail,
+                "latestFrameBeforeRequest": trademark.latest_presented(fresh),
+                "sceneVerified": False,
+            })
+        elif status == "transitioned":
+            stage.update({
+                "outcome": "transitioned-before-capture",
+                "transitionedBeforeCapture": True,
+                "transitionLine": detail,
+                "latestFrameBeforeRequest": trademark.latest_presented(fresh),
+                "sceneVerified": False,
+            })
+        else:
+            stage.update({
+                "outcome": "scene-invalid-before-capture",
+                "sceneVerified": False,
+            })
+        self._write_record()
+
+    def _record_post_capture_failure(self, stage, status, detail):
+        if status == "terminated":
+            stage.update({
+                "outcome": "terminated-during-capture",
+                "terminatedDuringCapture": True,
+                "terminationLine": detail,
+                "sceneVerified": False,
+            })
+        elif status in ("transitioned", "scene-invalid", "mismatch"):
+            stage.update({
+                "outcome": "transitioned-during-capture",
+                "transitionedDuringCapture": True,
+                "transitionLine": detail,
+                "sceneVerified": False,
+            })
+        elif status == "identity-invalid":
+            stage.update({
+                "outcome": "fresh-log-identity-invalid",
+                "freshLogIdentityInvalid": True,
+                "sceneVerified": False,
+            })
+        else:
+            stage.update({
+                "outcome": "scene-verification-unavailable",
+                "sceneVerified": False,
+            })
 
     def finalize(self):
         try:
@@ -492,7 +654,13 @@ class ProductionObserver:
             self.record["finalLogReadError"] = f"{type(exc).__name__}: {exc}"
             self._write_record()
             return self.record
-        self.record["finalTerminationLine"] = _first_terminal_line(
-            _complete_lines(final))
+        lines = _complete_lines(final)
+        start = _tail_after_run_id(lines, self.run_id)
+        self.record["finalLogIdentityValid"] = start is not None
+        if start is not None:
+            self.record["finalTerminationLine"] = _first_terminal_line(
+                lines[start:])
+        else:
+            self.record["finalTerminationLine"] = None
         self._write_record()
         return self.record

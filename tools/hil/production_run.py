@@ -21,10 +21,10 @@ import hil_switch as hil  # noqa: E402
 import nxlink_runner as nxr  # noqa: E402
 import observe_production as obs  # noqa: E402
 
-DEFAULT_REMOTE = "/switch/sssvnx-hil/sssvnx-native-prod-s36.nro"
-DEFAULT_ARGS = "--seconds=60 --stall-seconds=30"
+DEFAULT_REMOTE = "/switch/sssvnx-hil/sssvnx-native-scene-s37.nro"
+DEFAULT_ARGS = "--seconds=120 --stall-seconds=30"
 DEFAULT_LOG_PATH = "/switch/sssvnx-game/native-diag.log"
-DEFAULT_TIMEOUT = 90
+DEFAULT_TIMEOUT = 150
 
 
 def parse_args(argv=None):
@@ -119,6 +119,7 @@ def main(argv=None) -> int:
     stages_captured = [
         name for name in obs.STAGES
         if observer.record["stages"][name]["outcome"] == "captured"
+        and observer.record["stages"][name].get("sceneVerified") is True
     ]
     missing_stages = [
         name for name in obs.STAGES

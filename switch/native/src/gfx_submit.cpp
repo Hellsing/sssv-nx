@@ -38,6 +38,7 @@
 #include "gfx_translate.h"
 #include "run_state.h"
 #include "sssv_native_gfx_task.h"
+#include "sssvnx_scene_observe.h"
 #include "startup_diag.h"
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 #include "native_snapshot.h"
@@ -373,6 +374,10 @@ int RenderJob(const SssvNativeGfxJob& job) {
     ++g_executed;
     ++g_presented;
     ++g_game_frames;
+    /* Presentation-correlated scene evidence: emitted only after the renderer
+       returned from DrawAndRunGraphicsCommands()/EndFrame(). */
+    sssv_native_scene_emit_presented(&job.scene, job.sequence,
+                                     (uint32_t)g_game_frames);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_snap_note_presented();
 #endif
@@ -637,6 +642,11 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         g_arena_peak = translated.arena_peak_words;
     }
 
+    SssvSceneSnapshot scene;
+    std::memset(&scene, 0, sizeof(scene));
+    if (!sssv_native_scene_lookup(task.framebuffer, &scene)) {
+        std::memset(&scene, 0, sizeof(scene));
+    }
     SssvNativeGfxJob job;
     std::memset(&job, 0, sizeof(job));
     job.words = translated.words;
@@ -647,6 +657,7 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     job.sprite_draws = translated.sprite_draws;
     job.sprite_rectangles = translated.sprite_rectangles;
     job.arena_peak_words = (uint32_t)translated.arena_peak_words;
+    job.scene = scene;
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     job.diag_overlay2_tracked = diag_overlay2_task ? 1 : 0;
     if (diag_overlay2_task) {

@@ -95,24 +95,30 @@ class SceneObserveContractTest(unittest.TestCase):
         # Lookup happens on the scheduler worker keyed by the task framebuffer.
         self.assertIn("sssv_native_scene_lookup(task.framebuffer", self.gfx_submit)
         self.assertIn("job.scene = scene;", self.gfx_submit)
-        # Emission is after the successful DrawAndRunGraphicsCommands return,
-        # counters and presentation increment; the submission path never emits
-        # a presented-scene line.
-        emit = self.gfx_submit.index("sssv_native_scene_emit_presented(")
-        present = self.gfx_submit.index("++g_game_frames;")
-        draw = self.gfx_submit.index("DrawAndRunGraphicsCommands(")
-        submit = self.gfx_submit.index("sssv_native_gfx_submit_task(")
+        # Emission is inside RenderJob after the successful draw return and
+        # presentation counter increments; the failure early-return precedes it
+        # and the submission path never emits a presented-scene line.
+        render_start = self.gfx_submit.index("int RenderJob(const SssvNativeGfxJob& job) {")
+        render_end = self.gfx_submit.index("}  // namespace", render_start)
+        submit_start = self.gfx_submit.index(
+            'extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {')
+        emit = self.gfx_submit.index("sssv_native_scene_emit_presented(", render_start)
+        self.assertLess(emit, render_end)
+        present = self.gfx_submit.index("++g_game_frames;", render_start)
         self.assertLess(present, emit)
-        self.assertLess(draw, emit)
-        self.assertLess(submit, draw)
-        between = self.gfx_submit[present:emit]
-        self.assertIn("FRAME", between.upper()) if False else None
-        # The emit call must sit in the frame_ready success block, after the
-        # failure early-return for !frame_ready.
-        reject = self.gfx_submit.index('return Reject("frame-dropped", "draw", 0);')
+        production_draw = self.gfx_submit.index(
+            "window->DrawAndRunGraphicsCommands(", render_start)
+        self.assertLess(production_draw, emit)
+        reject = self.gfx_submit.index(
+            'return Reject("frame-dropped", "draw", 0);', render_start)
         self.assertLess(reject, emit)
-        # One lookup and one emit call in the whole source.
+        self.assertLess(emit, submit_start)
+        self.assertLess(render_start, submit_start)
+        # One lookup (worker) and one emit call (presenter) in the source.
         self.assertEqual(self.gfx_submit.count("sssv_native_scene_lookup("), 1)
+        lookup = self.gfx_submit.index("sssv_native_scene_lookup(")
+        self.assertGreater(lookup, submit_start)
+        self.assertLess(lookup, submit_start + 0x4000)
         self.assertEqual(self.gfx_submit.count("sssv_native_scene_emit_presented("), 1)
 
 
@@ -202,11 +208,12 @@ class SceneObserveTransformTest(unittest.TestCase):
         staged = self.stager.transform_thread6_production_scene(raw) \
             if hasattr(self.stager, "transform_thread6_production_scene") else ""
         self.assertTrue(staged, "thread6 production scene transform missing")
-        self.assertIn("sssv_native_scene_begin_frame(", staged)
-        self.assertLess(staged.index("gFrameContextPtr = temp_a0;"),
-                        staged.index("sssv_native_scene_begin_frame("))
-        self.assertLess(staged.index("sssv_native_scene_begin_frame("),
-                        staged.index("if (D_80152E9C == 0) {"))
+        call = "sssv_native_scene_begin_frame((const void *)gFrameContextPtr->framebuffer);"
+        self.assertIn(call, staged)
+        anchor = staged.index("        gFrameContextPtr = temp_a0;\n")
+        after = staged[anchor:]
+        self.assertIn(call, after)
+        self.assertLess(after.index(call), after.index("if (D_80152E9C == 0) {"))
         drifted = raw.replace("        gFrameContextPtr = temp_a0;\n",
                               "        gFrameContextPtr = temp_a0; DRIFT\n", 1)
         with self.assertRaises((SystemExit, ValueError)):

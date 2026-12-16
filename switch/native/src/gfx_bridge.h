@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "sssvnx_scene_observe.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -18,6 +20,7 @@ typedef struct {
     uint32_t sprite_draws;  /* Sprite2D draws expanded in this task */
     uint32_t sprite_rectangles; /* textured rectangles they produced */
     uint32_t arena_peak_words;  /* peak translator arena use for this task */
+    SssvSceneSnapshot scene;    /* producer snapshot bound to this task */
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     int32_t diag_overlay2_tracked; /* diagnostic-only tracked overlay-2 task */
 #endif

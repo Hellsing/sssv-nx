@@ -2771,6 +2771,163 @@ def transform_overlay2_frame_diag(text):
     return text
 
 
+TRANSFORM_THREAD6_BEGIN_FRAME_ANCHOR = "        gFrameContextPtr = temp_a0;\n"
+
+
+def transform_thread6_production_scene(text):
+    """Mark each thread-7 frame context unknown before overlay dispatch.
+
+    Production staging: the observer call only writes host-owned snapshot
+    state keyed by the frame's framebuffer pointer. Overlay1/overlay2 then
+    publish the scene state that generated the frame's display list. Exact
+    anchors fail closed on pinned drift.
+    """
+    text = _replace_count(
+        text,
+        "#include <ultra64.h>\n",
+        "#include <ultra64.h>\n"
+        "extern void sssv_native_scene_begin_frame(const void *framebuffer);\n",
+        1,
+        "thread6 scene declaration",
+    )
+    old = (TRANSFORM_THREAD6_BEGIN_FRAME_ANCHOR +
+           "        if (D_80152E9C == 0) {\n")
+    new = (TRANSFORM_THREAD6_BEGIN_FRAME_ANCHOR +
+           "        sssv_native_scene_begin_frame((const void *)gFrameContextPtr->framebuffer);\n"
+           "        if (D_80152E9C == 0) {\n")
+    text = _replace_count(text, old, new, 1, "thread7 scene begin")
+    return text
+
+
+def transform_scene_observe_overlay1(text):
+    """Read-only production scene snapshot inside render_title_screen_frame.
+
+    Captures the pre-switch gIntroSceneState, the PRESS START window and the
+    exact PRESS START draw branch, the tail logo-spin block flag, and metadata
+    into a host-owned snapshot keyed by the frame's framebuffer. It writes only
+    function-local sssvObs* variables; no original game state is assigned.
+    """
+    text = _replace_count(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_scene_observe.h"\n',
+        1,
+        "overlay1 scene header",
+    )
+    text = _replace_count(
+        text,
+        "void render_title_screen_frame(FrameContext *arg0) {\n",
+        "void render_title_screen_frame(FrameContext *arg0) {\n"
+        "    unsigned int sssvObsSceneState = 0;\n"
+        "    unsigned int sssvObsTitleCounter = 0;\n"
+        "    unsigned int sssvObsPressWindow = 0;\n"
+        "    unsigned int sssvObsPressDrawn = 0;\n"
+        "    unsigned int sssvObsSpin = 0;\n"
+        "    unsigned int sssvObsNewscaster = 0;\n"
+        "    unsigned int sssvObsTimer = 0;\n",
+        1,
+        "overlay1 scene locals",
+    )
+    old_capture = (
+        "    gControllerInput = &gControllerPads[D_801D9ED0];\n"
+        "\n"
+        "    switch (gIntroSceneState) {\n"
+    )
+    new_capture = (
+        "    gControllerInput = &gControllerPads[D_801D9ED0];\n"
+        "\n"
+        "    sssvObsSceneState = (unsigned int)gIntroSceneState;\n"
+        "    sssvObsTitleCounter = (unsigned int)D_80299E1C_63D4BC;\n"
+        "    sssvObsPressWindow = (unsigned int)((gIntroSceneState == 3) &&\n"
+        "        (D_80299E1C_63D4BC < 1800));\n"
+        "    sssvObsNewscaster = (unsigned int)D_80299FF0_63D690;\n"
+        "    sssvObsTimer = (unsigned int)D_80299E08_63D4A8;\n"
+        "\n"
+        "    switch (gIntroSceneState) {\n"
+    )
+    text = _replace_count(text, old_capture, new_capture, 1,
+                          "overlay1 scene capture")
+    text = _replace_count(
+        text,
+        "        if ((D_80299E1C_63D4BC < 1800) && (gControllerConnected != 0)) {\n"
+        "            // PRESS START\n"
+        "            display_text_centered(&gMainDL, get_message_address_by_id(MSG_PRESS_START), 0xA0, 0xC8, 16.0f, 16.0f);\n"
+        "        }\n",
+        "        if ((D_80299E1C_63D4BC < 1800) && (gControllerConnected != 0)) {\n"
+        "            // PRESS START\n"
+        "            display_text_centered(&gMainDL, get_message_address_by_id(MSG_PRESS_START), 0xA0, 0xC8, 16.0f, 16.0f);\n"
+        "            sssvObsPressDrawn = 1u;\n"
+        "        }\n",
+        1,
+        "overlay1 press start branch",
+    )
+    text = _replace_count(
+        text,
+        "    if (D_8029A020_63D6C0 != 0) {\n"
+        "        D_8029A030_63D6D0 = 0xFF;\n",
+        "    if (D_8029A020_63D6C0 != 0) {\n"
+        "        sssvObsSpin = 1u;\n"
+        "        D_8029A030_63D6D0 = 0xFF;\n",
+        1,
+        "overlay1 logo spin block",
+    )
+    old_tail = (
+        "    }\n"
+        "}\n"
+        "#undef D_8029A024_63D6C4\n"
+    )
+    new_tail = (
+        "    }\n"
+        "    sssv_native_scene_observe_overlay1(\n"
+        "        (const void *)arg0->framebuffer,\n"
+        "        sssvObsSceneState,\n"
+        "        (unsigned int)gOverlayState,\n"
+        "        (unsigned int)(gControllerConnected != 0),\n"
+        "        sssvObsTitleCounter,\n"
+        "        sssvObsPressWindow,\n"
+        "        sssvObsPressDrawn,\n"
+        "        sssvObsSpin,\n"
+        "        sssvObsNewscaster,\n"
+        "        sssvObsTimer);\n"
+        "}\n"
+        "#undef D_8029A024_63D6C4\n"
+    )
+    text = _replace_count(text, old_tail, new_tail, 1,
+                          "overlay1 scene observe call")
+    return text
+
+
+def transform_scene_observe_overlay2(text):
+    """Read-only production scene snapshot at overlay2 frame entry."""
+    text = _replace_count(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_scene_observe.h"\n',
+        1,
+        "overlay2 scene header",
+    )
+    old = "void func_80294E50_6A6500(void) {\n    s16 width;\n"
+    new = (
+        "void func_80294E50_6A6500(void) {\n"
+        "    s16 width;\n"
+        "\n"
+        "    sssv_native_scene_observe_overlay2(\n"
+        "        (const void *)gFrameContextPtr->framebuffer,\n"
+        "        (unsigned int)gGameState.level,\n"
+        "        (unsigned int)gOverlayState,\n"
+        "        (unsigned int)D_80152E90,\n"
+        "        (unsigned int)gLevelProgress,\n"
+        "        (unsigned int)gInputMode,\n"
+        "        (unsigned int)gAttractModeState,\n"
+        "        (unsigned int)gCameraUiState,\n"
+        "        (unsigned int)gOverlayMenuState.unk0,\n"
+        "        (unsigned int)gInitialisationState,\n"
+        "        (unsigned int)D_803C0426);\n"
+    )
+    text = _replace_count(text, old, new, 1, "overlay2 scene observe call")
+    return text
+
+
 def transform_thread6_diag(text):
     """Inject diagnostics-only guest-state observation into thread6.c.
 
@@ -3492,7 +3649,7 @@ def main():
     # The project address-model header is copied next to the game headers so
     # quoted includes from common.h and the patched files find it.
     for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h",
-                 "sssvnx_text.h", "sssvnx_level.h"):
+                 "sssvnx_text.h", "sssvnx_level.h", "sssvnx_scene_observe.h"):
         src = os.path.join(args.repo, "switch", "native", "compat", name)
         ensure(os.path.exists(src), "missing project header " + src)
         shutil.copyfile(src, os.path.join(stage, "include", name))
@@ -3738,6 +3895,7 @@ def main():
     patch_staged_text(
         "overlay1_6384F0.c",
         lambda text: transform_text_callers("src.us/overlay1_6384F0.c", text))
+    patch_staged_text("overlay1_6384F0.c", transform_scene_observe_overlay1)
 
     stage_code("core/audiomgr.c", [
         (
@@ -4048,6 +4206,7 @@ def main():
             "transition drain",
         ),
     ])
+    patch_staged_text("core/thread6.c", transform_thread6_production_scene)
 
     # objects.c converts a level-segment collision token in place. The original
     # test/cast narrows a host pointer to s32, which truncates on LP64 and makes
@@ -4202,9 +4361,12 @@ def main():
 
     standalone_files = []
     overlay2_code_files = []
-    if args.diagnostic and args.overlay2_linked:
-        stage_transformed("overlay2_6A6500.c", transform_overlay2_frame_diag)
+    if args.overlay2_linked:
+        stage_transformed("overlay2_6A6500.c", transform_scene_observe_overlay2)
         overlay2_code_files.append("src.us/overlay2_6A6500.c")
+        if args.diagnostic:
+            patch_staged_text("overlay2_6A6500.c", transform_overlay2_frame_diag)
+    if args.diagnostic and args.overlay2_linked:
         patch_staged_text("core/thread6.c", transform_thread6_diag)
     if args.overlay2_linked:
         # ON-only declaration/alias fixes for the residual overlay-2 pose and

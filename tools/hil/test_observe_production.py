@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from argparse import Namespace
@@ -488,6 +489,24 @@ class ObserverTest(unittest.TestCase):
         # press_start either.
         self.assertNotIn("press_start", op.detect_stages(text, RUN_ID))
 
+    def test_press_start_requires_connected_controller_marker(self):
+        title = title_scene(4700, tcnt=0, ctrl=0, pwin=1, pdrawn=0)
+        stages = op.detect_stages(
+            live_text(overlay2_scene(262),
+                      scene(1020, src=1, state=1, attract=10), title), RUN_ID)
+        self.assertIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+        record_title = stages["title_screen"]
+        self.assertTrue(record_title["pressStartEligible"])
+        self.assertFalse(record_title["controllerConnected"])
+        self.assertFalse(record_title["pressStartDrawn"])
+        drawn = title_scene(4700, tcnt=0, ctrl=1, pwin=1, pdrawn=1)
+        stages = op.detect_stages(
+            live_text(overlay2_scene(262),
+                      scene(1020, src=1, state=1, attract=10), drawn), RUN_ID)
+        self.assertIn("press_start", stages)
+        self.assertTrue(stages["press_start"]["pressStartDrawn"])
+
     def test_fresh_log_termination_and_transition_prevent_capture(self):
         # Title/trademark stage: fresh log has terminal marker, callback text
         # stale.
@@ -689,7 +708,7 @@ class ObserverFinalizeAndReplayTest(unittest.TestCase):
             return 0
         count = 0
         for line in lines[load1 + 1:]:
-            m = op.re.match(
+            m = re.match(
                 r"SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=(\d+) seq=(\d+) "
                 r"draws=(\d+) rects=(\d+) arena_peak=(\d+)", line.strip())
             if m and int(m.group(3)) == 1 and int(m.group(4)) >= 50:
@@ -762,7 +781,8 @@ class ObserverFinalizeAndReplayTest(unittest.TestCase):
                 lines[:idx] + [scene(1549, src=1, state=2, attract=0)] +
                 lines[idx:]) + "\n"
             stages = op.detect_stages(forged, run_id)
-            for name in op.SCENE_STAGES:
+            for name in ("title_screen", "press_start", "post_intro",
+                         "overlay2_intro"):
                 self.assertNotIn(name, stages)
 
 

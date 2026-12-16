@@ -539,9 +539,11 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
                 (stage / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["overlay2_groups"],
                              ["gorilla", "pose", "independent", "particles"])
-            self.assertEqual(len(manifest["overlay2_code_files"]), 5)
+            self.assertEqual(len(manifest["overlay2_code_files"]), 6)
+            self.assertIn("src.us/overlay2_6A6500.c",
+                          manifest["overlay2_code_files"])
             for rel in ("overlay2_7312E0.c", "overlay2_707310.c",
-                        "overlay2_6DCA10.c",
+                        "overlay2_6DCA10.c", "overlay2_6A6500.c",
                         "sssv/animals/rabbit.c", "sssv/animals/scorpion.c"):
                 self.assertTrue((stage / "src.us" / rel).is_file(), rel)
             for rel in ("sssv/hilites.c", "sssv/teleporters.c",

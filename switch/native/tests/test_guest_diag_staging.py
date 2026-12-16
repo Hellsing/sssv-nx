@@ -234,11 +234,25 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             prod_stage = root / "prod"
             proc = run_stage(["--overlay2-linked"], prod_stage)
             self.assertEqual(proc.returncode, 0, proc.stdout)
-            for rel in ("overlay2_6A6500.c", "overlay2_725D10.c",
-                        "overlay2_6D9AF0.c", "sssv/collist2.c"):
+            for rel in ("overlay2_725D10.c", "overlay2_6D9AF0.c",
+                        "sssv/collist2.c"):
                 self.assertFalse(
                     (prod_stage / "src.us" / rel).exists(),
                     "diagnostic-only staged file leaked into production: " + rel)
+            # overlay2_6A6500.c is staged in production for the read-only
+            # scene observation hook, but must carry no diagnostic hooks.
+            prod_ov2 = prod_stage / "src.us" / "overlay2_6A6500.c"
+            self.assertTrue(
+                prod_ov2.is_file(),
+                "production overlay2 scene observation file missing")
+            prod_ov2_text = prod_ov2.read_text(encoding="utf-8",
+                                               errors="replace")
+            self.assertIn("sssv_native_scene_observe_overlay2(", prod_ov2_text)
+            for forbidden in ("sssv_native_diag_guest_state",
+                              "sssv_native_diag_guest_checkpoint",
+                              "sssvnx_guest_diag.h", "sssvDiagOverlay2",
+                              "SSSV_NATIVE_OVERLAY2"):
+                self.assertNotIn(forbidden, prod_ov2_text)
             prod_collision = prod_stage / "src.us" / "sssv" / "collision.c"
             self.assertTrue(
                 prod_collision.is_file(),
@@ -276,8 +290,8 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                 (prod_stage / "manifest.json").read_text(encoding="utf-8"))
             prod_overlay = prod_manifest["overlay2_code_files"]
             self.assertEqual(len(prod_overlay), len(set(prod_overlay)))
-            for rel in ("src.us/overlay2_6A6500.c",
-                        "src.us/overlay2_725D10.c",
+            self.assertIn("src.us/overlay2_6A6500.c", prod_overlay)
+            for rel in ("src.us/overlay2_725D10.c",
                         "src.us/overlay2_6D9AF0.c",
                         "src.us/sssv/collist2.c",
                         "src.us/sssv/collision.c"):

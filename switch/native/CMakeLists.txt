@@ -334,6 +334,13 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             "staged declaration-compatible dan.h missing: "
             "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/dan.h")
     endif()
+    if(SSSVNX_NATIVE_OVERLAY2_LINKED)
+        if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/overlay2_6A6500.c")
+            message(FATAL_ERROR
+                "staged scene-observed overlay2_6A6500.c missing: "
+                "${SSSVNX_GAME_STAGE_DIR}/src.us/overlay2_6A6500.c")
+        endif()
+    endif()
     if(SSSVNX_NATIVE_DIAGNOSTIC AND SSSVNX_NATIVE_OVERLAY2_LINKED)
         foreach(_sssvnx_diag_rel IN ITEMS
                 overlay2_6A6500.c overlay2_725D10.c overlay2_6D9AF0.c
@@ -675,6 +682,7 @@ add_library(sssvnx_libultra_compat STATIC
     src/dma_contract.c
     src/run_state.c
     src/abi_game_contract.c
+    src/scene_observe.c
 )
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
 if(SSSVNX_NATIVE_OVERLAY2_LINKED)

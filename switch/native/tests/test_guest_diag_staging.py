@@ -202,6 +202,10 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                     encoding="utf-8", errors="replace")
                 self.assertIn(marker, staged, rel)
                 self.assertIn("sssv_native_diag_guest_checkpoint", staged, rel)
+                if rel == "sssv/collision.c":
+                    self.assertIn(
+                        "SSSV-NX N08 deleted-entity collision-cell guard",
+                        staged)
                 guards = diagnostic_guard_map(staged)
                 for i, line in enumerate(staged.splitlines()):
                     if ("sssv_native_diag_guest_checkpoint" in line or
@@ -231,11 +235,22 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             proc = run_stage(["--overlay2-linked"], prod_stage)
             self.assertEqual(proc.returncode, 0, proc.stdout)
             for rel in ("overlay2_6A6500.c", "overlay2_725D10.c",
-                        "overlay2_6D9AF0.c", "sssv/collist2.c",
-                        "sssv/collision.c"):
+                        "overlay2_6D9AF0.c", "sssv/collist2.c"):
                 self.assertFalse(
                     (prod_stage / "src.us" / rel).exists(),
                     "diagnostic-only staged file leaked into production: " + rel)
+            prod_collision = prod_stage / "src.us" / "sssv" / "collision.c"
+            self.assertTrue(
+                prod_collision.is_file(),
+                "production staging must include the guarded collision.c")
+            prod_collision_text = prod_collision.read_text(
+                encoding="utf-8", errors="replace")
+            self.assertIn(
+                "SSSV-NX N08 deleted-entity collision-cell guard",
+                prod_collision_text)
+            self.assertIn(
+                "if (arg0->collisionGridCells[0] == 0x7FFF) {",
+                prod_collision_text)
             for rel in ("overlay2_6DCA10.c", "overlay2_707310.c",
                         "core/thread6.c"):
                 text = (prod_stage / "src.us" / rel).read_text(

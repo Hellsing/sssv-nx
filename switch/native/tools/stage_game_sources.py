@@ -481,6 +481,49 @@ def transform_cmd61_little_endian(text):
     return text.replace(old, new, 1)
 
 
+def transform_collision_deleted_entity_guard(text):
+    """Enable the 1.1 (EU) 0x7FFF guard in the native US 1.0 collision code.
+
+    The pinned mkst/sssv US 1.0 source has the guard only under #ifdef
+    BUGFIX (the 1.1 EU fix, commented "prevents lockup during DMA intro").
+    remove_collision_list() leaves 0x7FFF in all four collisionGridCells[]
+    entries of a deleted entity, and check_collision_against_animals_6C8C7C()
+    otherwise uses collisionGridCells[0] as an index into the 40-entry
+    gCollisionGridHeads array. On the native LP64 layout CollisionNode widens
+    from 12 to 24 bytes, moving that out-of-bounds access into populated
+    BSS (the overlay-1 intro image buffer). Match the 1.1 source behavior for
+    both production and diagnostic staging; require the exact pinned block so
+    source drift fails closed.
+    """
+    old = (
+        "    tmp = arg0->collisionGridCells[0];\n"
+        "\n"
+        "#ifdef BUGFIX\n"
+        "    // This check only present in 1.1 (EU) - prevents lockup during DMA intro.\n"
+        "    if (arg0->collisionGridCells[0] == 0x7FFF) {\n"
+        "        return 0;\n"
+        "    }\n"
+        "#endif\n"
+    )
+    new = (
+        "    tmp = arg0->collisionGridCells[0];\n"
+        "\n"
+        "    /* SSSV-NX N08 deleted-entity collision-cell guard: the pinned US 1.0\n"
+        "       source omits the 1.1 (EU) guard; remove_collision_list leaves\n"
+        "       0x7FFF in cell 0, which must not index the 40-entry grid. */\n"
+        "    if (arg0->collisionGridCells[0] == 0x7FFF) {\n"
+        "        return 0;\n"
+        "    }\n"
+    )
+    ensure(new not in text,
+           "collision deleted-entity guard is already transformed")
+    count = text.count(old)
+    ensure(count == 1,
+           "expected exactly one collision deleted-entity guard block, found %d"
+           % count)
+    return text.replace(old, new, 1)
+
+
 def transform_gfxspecific_buffer(text):
     """Cover every levelObjects DMA in the native segment-5 buffer.
 
@@ -3963,6 +4006,8 @@ def main():
     stage_transformed("sssv/hilites.c", transform_hilites_kseg_pointers)
     stage_transformed("sssv/teleporters.c", transform_teleporters_kseg_pointers)
     stage_transformed("sssv/animals/tortoise.c", transform_tortoise_kseg_pointers)
+    stage_transformed("sssv/collision.c",
+                      transform_collision_deleted_entity_guard)
     # tortoise.c includes the unchanged sibling header by quoted name. Its
     # pinned directory is not on the game include path, so put the header next
     # to its staged source.
@@ -4157,10 +4202,14 @@ def main():
             ("overlay2_725D10.c", transform_overlay2_script_diag),
             ("overlay2_6D9AF0.c", transform_animal_update_diag),
             ("sssv/collist2.c", transform_collist2_diag),
-            ("sssv/collision.c", transform_collision_diag),
         ):
             stage_transformed(rel, transform)
             overlay2_code_files.append("src.us/" + rel)
+        # collision.c is already production-staged with the deleted-entity
+        # guard; layer the diagnostic markers on that copy instead of
+        # replacing it from the pinned tree.
+        patch_staged_text("sssv/collision.c", transform_collision_diag)
+        overlay2_code_files.append("src.us/sssv/collision.c")
         for rel, transform in (
             ("overlay2_6DCA10.c", transform_particle_diag),
             ("overlay2_707310.c", transform_707310_diag),
@@ -4186,7 +4235,7 @@ def main():
         "standalone_data_files": standalone_files,
         "overlay2_groups": overlay2_groups,
         "overlay2_code_files": overlay2_code_files,
-        "code_files": [
+        "code_files": list(dict.fromkeys([
             "src.us/main_C770.c",
             "src.us/main_10DC0.c",
             "src.us/overlay2_78E970.c",
@@ -4212,7 +4261,8 @@ def main():
             "src.us/sssv/hilites.c",
             "src.us/sssv/teleporters.c",
             "src.us/sssv/animals/tortoise.c",
-        ] + overlay2_code_files,
+            "src.us/sssv/collision.c",
+        ] + overlay2_code_files)),
         "dan_header": "src.us/sssv/dan.h",
     }
     with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as handle:

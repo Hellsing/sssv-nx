@@ -3118,3 +3118,47 @@ artifact with a named-owner panel observation of the title-sprite window; predic
 non-uniform 320x240 title sprite during the 238 sprite frames (seq 11..248); falsified by a valid
 observation/capture showing uniform black or absent title sprite despite presented frames; visible
 content remains NOT OBSERVED until proven.
+
+## 24. Session 33 - S31 observer snapshot recovered; overlay2 frame-562 localization; observer status report (2026-12-16)
+
+After verified non-restarting `close-app --sssv-frame`
+(`recovery-20261216-121837-jqd8`, `state=closed`, `screen=home`,
+`inputCleared=true`, no restart), the approved Session-31 logs were read under
+`hil.device_lock` in fresh dir `out/native/evidence/session33/attempt-1/`.
+`native-snapshot.log` (first read) is 62,776 B SHA
+`AFF0AA4EF9D2E3125EEC615FC23383500FAF1225387C6BFB7E24D9069CEB5B68` with exact
+`SSSV-SNAP v1` / `BUILD=m04a-snapdiag-20261216-s31` /
+`RUN=nxlink-20261216-104025-bjdi` / `PATH=/switch/sssvnx-game/native-snapshot.log`,
+68 complete records (lines 5-72), 0 partial tail bytes, 27,222 ms span; caps
+512 records / 262,144 bytes were not reached and no `stalled=1` or `stopped=1`
+record exists. `native-diag.log` (second read) is 5,337 B SHA
+`12AE580FBCD2673DABB5E94F90F9F73CF588E2FBE40057BD259B75D7AAD9F5DF` with exact
+`SSSV-DIAG v1` S31 identity, 91 records `#0..#90`, ending
+`OVERLAY2_GFX_PRESENT_SEQ=268`. The offline reader `--self-test`, `--run-dir`
+and `--snapshot` all exited 0. Session-32's initial 404s were stat failures;
+both startup store and observer file existed once the foreground closed.
+
+Lines 68-72 show presentation flat at 822 (`sched_ok=822`, `sched_fail=0`)
+while `main.sleep/enter` advances pgen 161,742->164,913 and loop
+2,114->2,274; gfxw/schedw froze at tick 158522598818854/158522598824635,
+guestf at tick 158522627450885 (frame 562, `v=[1,0,562,36,2,0,0,0,0,0,0,10,8]`)
+and guestc at tick 158522610719322 (loop 2299, overlay_state=2, overlay_id=0,
+c0426=0, c042a=0, input_mode=0 USER). Level 36 is DMA_INTRO; there is no
+`gOverlayState=3`, no 3->5 transition and no `load_overlay(1)`. The observer
+file ends at line 72 tick 158524354334687 without a stalled/stopped record
+(not a cap); its stop cause is unresolved. The narrowest supported interval
+is inside `func_80294E50_6A6500` frame 562 between the entry hook (staged
+`overlay2_6A6500.c:46`; pinned `src.us/overlay2_6A6500.c:28`) and the next
+hook (pinned 329/341/359 event 1 or frame end). No deko3d wait appears; the
+last valid shader is not causal (`S30` printed `PROGRESS 30` afterwards).
+
+Commit `9f998eddc173dc2de9024896d5872ed9ea81bf9a` implements the host-tested observer status report:
+coherent lock-free `SssvSnapStatus` with raw store `first_failure_rc/op`,
+final-flush rc captured at close, record/close counts, join timeout/busy
+refusal, prompt first-record publication and main change-only
+`SSSV_NATIVE_SNAPSHOT_STATUS` lines at a bounded 500 ms startup observation,
+10 s progress and shutdown. Observer code still writes no stdout/startup_diag
+and adds no socket/mutex/heap/per-frame I/O. Host evidence:
+`native_snapshot_test` 110/0 (MSVC + WSL GCC ASan/UBSan), new adapter/status
+test 68/0, contract 7/7, native Python 139 OK, supplied probe 13/13 before and
+after, target syntax-only diag/OFF rc 0. Not deployed; no new target run.

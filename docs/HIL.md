@@ -1507,3 +1507,65 @@ the pre-fix modules.
    post-run CLI close-app `recovery-20261215-221026-0gxt` succeeded
    autonomously; fatal listing held only old
    `01796973393_0100000000000023.log`.
+
+### 11.15 Session 33 frozen-frame close-app, evidence recovery and snapshot localization (2026-12-16)
+
+**R57 resolved.** The supplied Session-33 package (`sssv-nx-close.patch`,
+extracted outside the tree; zip 18,147 B SHA `94482C76...C49`) was reviewed,
+`git apply --check` passed, and the scoped change was integrated in `d448f74`
+with hardening (hard monotonic >=0.5 s gap check with deadline fail-closed,
+recognized Sphaira path retained, tests). Default `close-app` and `NO_FRAME`
+are unchanged; no caller-supplied hash exists. A fresh CLI
+`python tools/hil/switch_hil.py close-app --sssv-frame` run
+`recovery-20261216-121837-jqd8` (its own `close-app` lock; single silent UDP
+probe; auth enforced) captured two live JPEGs 578 ms apart, both 28,153 B SHA
+`A7AC8D8F...7161`, then warmed the virtual pad with a neutral stick and sent
+exactly HOME, X and A through verified `active`/`dialog` frames; final
+`close-after` jet 156,908 B SHA `0A068D42...2986` classified `home`;
+`state=closed`, `ok=true`, `inputCleared=true`, `restartAuthorized=false`,
+uptime continuous 158,626 -> 164,353 -> 164,392 s, no restart. Offline HIL
+tests 108 OK; `self-check` 31/31 (including the Windows PowerShell image
+oracle).
+
+**S31 evidence recovered.** First post-close locked retrieval `attempt-1`
+under `out/native/evidence/session33/` read snapshot first (62,776 B SHA
+`AFF0AA4E...5B68`, exact S31 header, 68 records, 0 partial bytes, 27,222 ms
+span, caps 512/262,144 not reached, no `stalled=1`/`stopped=1`) and diag
+second (5,337 B SHA `12AE580F...F5DF`, exact S31 identity, 91 records
+`#0..90`, ends `OVERLAY2_GFX_PRESENT_SEQ=268`). Session-32's initial reads
+were 404-at-stat. Offline reader `--self-test`, `--run-dir` and `--snapshot`
+passed.
+
+**Localization.** At lines 68-72 the snapshot shows presentation flat at
+`pres=822`/`sched_ok=822`/`sched_fail=0` while main `main.sleep/enter`
+advances pgen 161,742 -> 164,913 and loop 2,114 -> 2,274; gfxw
+`gfx.task/return` froze at tick 158522598818854 (loop 822/job 821), schedw
+wait froze at the same tick, guestf `guest.overlay_frame/point` froze at tick
+158522627450885 (frame 562, `v=[1,0,562,36,2,0,0,0,0,0,0,10,8]`) and guestc
+`guest.ctrl_loop/point` froze at tick 158522610719322 (loop 2299,
+`v=[2,0,2299,-1,2,0,0,0,0,0,0,10,0]`). The file ends after line 72 tick
+158524354334687 without a later/stalled/stopped record and without byte/record
+caps; observer stop cause is unresolved. Guest values show level 36 DMA_INTRO,
+`gOverlayState=2`, `D_80152E90=0`, `D_803C0426=0`, `D_803C042A=0`,
+`gInputMode=0` (USER), with no state 3, no 3->5 event and no
+`load_overlay(1)`; `overlay2_6A6500.c:314-346` and `thread6.c:267-302` were
+checked. The narrowest supported interval is inside `func_80294E50_6A6500`
+frame 562 between the entry hook (staged line 46; pinned
+`src.us/overlay2_6A6500.c:28`) and the next hook (pinned 329/341/359 event 1 or
+frame end). No deko3d wait appears in the final samples; last-shader-valid is
+not causal (S30 printed `PROGRESS elapsed=30` after the same program pair).
+
+**Observer status report (host-only).** Diagnostic-only commit `9f998eddc173dc2de9024896d5872ed9ea81bf9a` adds a coherent
+lock-free `SssvSnapStatus` (seqlock over 32-bit atomics), raw
+`SssvDiagStore.first_failure_rc/op` preservation, open/header/first-record/
+later/final-line/final-flush tracking, successful record count, single-close
+count and join timeout/busy refusal; main reports change-only
+`SSSV_NATIVE_SNAPSHOT_STATUS at=startup|progress|shutdown ...` after a bounded
+500 ms startup observation, at the 10 s progress checkpoint and after stop.
+Observer code still writes no stdout/startup_diag and adds no socket, mutex,
+heap or per-frame I/O. Tests: `native_snapshot_test` 110/0 (MSVC and WSL GCC
+ASan/UBSan), new adapter/status proof `native_snapshot_switch_test` 68/0,
+contract 7/7, native Python 139 OK, supplied 13-case probe 13/13 before and
+after, target syntax-only diag/OFF rc 0. **NOT deployed or hardware-tested.**
+No new target run: no reproducible defect was identified and the status
+report does not instrument the overlay2 frame interior.

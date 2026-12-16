@@ -283,7 +283,11 @@ and adds `audit_uam_isolation.py` real-object tests that FAIL on the
 drawtrace/prodcheck baselines and PASS on the shadertrace candidate. Isolation
 covers the union of defined external symbols (including GNU unique lowercase
 `u`) and private COMDAT `.group` signatures from `readelf --section-groups`,
-preserving public `_ZN3uam` APIs.
+preserving public `_ZN3uam` APIs. Session 39 adds the mandatory
+`lus-native-render-fix.patch` (primitives/alpha/shader semantics, 16 targets);
+the trace patch is a stacked diff on the render-patched interpreter/backend
+files, and `stage_lus.py` verifies per-profile exact hashes for all patched
+files (production 17 files, diagnostic 18 files).
 
 Session 12 adds `control_core_test` (42 checks) and the Python validator suite
 `test_audit_artifact.py` (21 tests: synthetic malformed NRO/ELF fixtures,
@@ -501,15 +505,15 @@ append permission with 0x307202):
 | 2 | The sequence mirrors pinned `Fast3dWindow::DrawAndRunGraphicsCommands` order: mouse StartFrame, Gui::StartDraw, Interpreter::StartFrame, Interpreter::Run, Gui::EndDraw, Interpreter::EndFrame |
 | 3 | Each of the six operations is bracketed by its enter/return trace marker in exact order |
 
-`test_lus_stage.py` + `test_uam_isolation.py` (session 19; 15 tests OK; RED test commit `866c234` -> GREEN `3bbe2a2`):
+`test_lus_stage.py` + `test_uam_isolation.py` (session 19; extended session 39; 14 stage tests + 3 audit tests):
 
 | # | Guarantee |
 |---|---|
-| 1 | `stage_lus.py`, `lus-native-uam-isolation.patch` and `lus-native-shader-trace.patch` exist |
-| 2 | Each patch is LF-only and targets only its separated file (`switch.cmake` vs `gfx_deko3d.cpp`); target tuples match stage_lus |
-| 3 | Isolation uses `nm --defined-only` without `-g`, covers lowercase GNU unique `u`, reads actual COMDAT `.group` signatures with `readelf --section-groups`, keeps `grep -v '^_ZN3uam'` and `objcopy --redefine-syms` |
+| 1 | `stage_lus.py`, `lus-native-uam-isolation.patch`, `lus-native-render-fix.patch` and `lus-native-shader-trace.patch` exist |
+| 2 | Each patch is LF-only and targets only its expected files (`switch.cmake`; 16 render targets; stacked trace targets); target tuples match stage_lus and isolation stays disjoint |
+| 3 | Isolation uses `nm --defined-only` without `-g`, covers lowercase GNU unique `u/v/w`, reads actual COMDAT `.group` signatures with `readelf --section-groups`, keeps `grep -v '^_ZN3uam'` and `objcopy --redefine-syms` |
 | 4 | Isolation contains no shader-trace code; trace contains all bounded worker/cache/prism/DKSH/first-draw/GPU markers and the compile-time `SSSVNX_NATIVE_SHADER_TRACE` guard, with no unsafe wait/SD write/thread/abort/exit |
-| 5 | Patch hash/CR rejection and target parsing are fail-closed; staging dir stays inside repo `out/`; expected patched hashes cover exact targets |
+| 5 | Patch hash/CR rejection and target parsing are fail-closed; staging dir stays inside repo `out/`; production and diagnostic expected patched hashes cover exact targets; pinned CRLF target normalization is limited to patch targets; CMake patch hashes match checked-in files |
 | 6 | Real-object audit CLI help advertises `--build-dir`, `--bin-dir`, `--expect-trace` |
 | 7 | Real drawtrace baseline fails audit with `result=FAIL`; prodcheck baseline fails with trace off; shadertrace candidate passes with trace on |
 
@@ -988,3 +992,37 @@ getter disassembly. Session-36 full native Python discovery: **158 tests OK**;
 HIL offline **128 tests OK**; self-check 31/31. Corrected candidate
 `out/native/build-m04a-cmd77-s36` (`m04a-cmd77-20261216-s36`) built/audited,
 NOT DEPLOYED; evidence `out/native/evidence/session36/`.
+
+## Session 39 glyph-width and LUS render-semantics regression
+
+```powershell
+python -m unittest switch\native\tests\test_glyph_widths.py
+python -m unittest switch\native\tests\test_lus_render_patch.py
+python -m unittest switch\native\tests\test_lus_stage.py
+python switch\native\tests\build_lus_render_fix_host_test.py
+python switch\native\tests\build_lus_render_fix_host_test.py --legacy-pinned
+```
+
+- `test_glyph_widths.py` (6 tests, synthetic fixtures no ROM bytes): generator
+  parses pinned `asm/data/2FA70.data.s` with strict ROM/VRAM/label/comment
+  checks, verifies optional ROM slice equality and SHA-256, rejects malformed /
+  truncated inputs without writing output, and pins removal of the zero
+  `D_80154370` stub plus staging/CMake wiring.
+- `test_lus_render_patch.py` (8 tests): LF-only 16-target render patch, pure
+  `include/fast/n64_rdp.h` prim-depth/alpha-threshold/derivation markers,
+  interpreter flush/order and shader-key invariants, backend uniform/blend
+  plumbing, and template dynamic thresholds without hard-coded 8/256 cutoffs.
+- `build_lus_render_fix_host_test.py` stages pinned libultraship through
+  `stage_lus.py`, compiles the real patched `n64_rdp.h` and processes the real
+  patched deko3d/OpenGL/DirectX/Metal templates with the real Prism processor
+  under WSL GCC ASan+UBSan. GREEN `RESULT: PASS checks=253 failures=0`; RED
+  baseline commit `634aec5` misses generator/patch (unit failures=19 errors=2;
+  host rc=1); `--legacy-pinned` negative control reproduces pinned opaque
+  fallback / hard-coded 8/256 and 0.19 deficiencies (`NEGATIVE_CONTROL: PASS
+  checks=7 failures=0`).
+- Coverage includes transparent nonzero-RGB texels, opaque/intermediate alpha,
+  AC_THRESHOLD with blending disabled, AC_NONE, TEX_EDGE-only, threshold-0
+  TEX_EDGE, XLU translucency, prim-depth far mapping/`gl_FragDepth`, discard
+  ordering before color/depth stores, and state transitions/repeated shader
+  generation determinism. Host has no deko3d GPU execution; physical pixel
+  comparison is recorded separately in `out/native/evidence/session39/`.

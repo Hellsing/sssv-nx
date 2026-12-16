@@ -205,6 +205,7 @@ class LusRenderPatchTests(unittest.TestCase):
                 for needle in expected_needles[target]:
                     self.assertIn(needle, added)
                 self.assertNotIn("8.0 / 256.0", added)
+                self.assertNotIn("!o_alpha_threshold", added)
 
     def test_patch_does_not_edit_pinned_isolation_or_include_trace_only_code(self):
         self.assertTrue(self.exists, f"missing {RENDER_PATCH}")

@@ -54,6 +54,23 @@ SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk4) == 6,
 SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk6) == 4,
                   "FracIntHelper.h.unk6 low half of w.unk4");
 
+/* CmdType61 operation bitfields. The pinned header declares unk0 then unk4
+   in CmdType61.unk7; on the big-endian N64 the first declared field is the
+   high nibble. The staged little-endian target swaps the declarations so unk0
+   still aliases the high nibble of the serialized operation byte and unk4 the
+   low nibble (see transform_cmd61_little_endian). A big-endian target would
+   invert the meaning again, so fail closed there. */
+#if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || \
+    __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "SSSV-NX staged CmdType61 bitfield layout requires a little-endian target"
+#endif
+SSSVNX_ABI_ASSERT(sizeof(CmdType61) == 8, "CmdType61 must be 8 bytes");
+SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk0) == 0, "CmdType61.unk0 offset");
+SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk2) == 2, "CmdType61.unk2 offset");
+SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk4) == 4, "CmdType61.unk4 offset");
+SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk6) == 6, "CmdType61.unk6 offset");
+SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk7) == 7, "CmdType61.unk7 offset");
+
 /* OSScTask is written by the game into FrameContext.tasks[taskIdx]. The slot
    must be at least one full OSScTask and the stride must equal the slot. */
 SSSVNX_ABI_ASSERT(sizeof(OSScTask) == 0xA0,

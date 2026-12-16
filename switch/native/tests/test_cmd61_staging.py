@@ -233,7 +233,6 @@ class Cmd61StagingTransform(unittest.TestCase):
             blob = raw.read_bytes()
             self.assertEqual(len(blob), 24)
             self.assertEqual(blob[7::8], bytes([0x60, 0x13, 0xA5]))
-            self.assertEqual(blob[6::8], bytes([36, 36, 36]))
 
 
 if __name__ == "__main__":

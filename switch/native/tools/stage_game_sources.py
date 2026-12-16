@@ -433,6 +433,51 @@ def transform_fracint_little_endian(text):
     return text.replace(old, new, 1)
 
 
+def transform_cmd61_little_endian(text):
+    """Make the staged CmdType61 operation bitfields match N64 bit order.
+
+    The pinned mkst/sssv header declares two consecutive 4-bit fields in
+    unk7 in the order unk0 then unk4. On the big-endian N64, the first declared
+    field occupies the high nibble of the byte; on little-endian AArch64 GCC
+    and Clang the first declared field occupies the low nibble. The command
+    executor treats unk0 as the first (high-nibble) operation and unk4 as the
+    optional second (low-nibble) operation. Swap only those two declarations
+    so the serialized operation byte is unchanged and field names retain their
+    original N64 meaning, keeping size 8, field offsets and all other bytes.
+    Require exactly one pinned definition so source drift fails closed.
+    """
+    old = (
+        "typedef struct {\n"
+        "    /* 0x0 */ s16 unk0;\n"
+        "    /* 0x2 */ s16 unk2;\n"
+        "    /* 0x4 */ s16 unk4;\n"
+        "    /* 0x6 */ u8 unk6;\n"
+        "    /* 0x7 */ struct {\n"
+        "                u8 unk0 : 4;\n"
+        "                u8 unk4 : 4;\n"
+        "              } unk7;\n"
+        "} CmdType61;"
+    )
+    new = (
+        "typedef struct {\n"
+        "    /* 0x0 */ s16 unk0;\n"
+        "    /* 0x2 */ s16 unk2;\n"
+        "    /* 0x4 */ s16 unk4;\n"
+        "    /* 0x6 */ u8 unk6;\n"
+        "    /* 0x7 */ struct {\n"
+        "                u8 unk4 : 4;\n"
+        "                u8 unk0 : 4;\n"
+        "              } unk7;\n"
+        "} CmdType61;"
+    )
+    ensure(new not in text,
+           "CmdType61 is already transformed or contains the native layout")
+    count = text.count(old)
+    ensure(count == 1,
+           "expected exactly one CmdType61 definition, found %d" % count)
+    return text.replace(old, new, 1)
+
+
 def transform_gfxspecific_buffer(text):
     """Cover every levelObjects DMA in the native segment-5 buffer.
 
@@ -2522,6 +2567,7 @@ def main():
         structs = handle.read()
     structs = transform_pos_little_endian(structs)
     structs = transform_fracint_little_endian(structs)
+    structs = transform_cmd61_little_endian(structs)
     structs = replace_once(
         structs,
         "/* 0x28 */ s32 object; // ptr?",

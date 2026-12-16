@@ -333,6 +333,60 @@ class LevelAllContracts(unittest.TestCase):
                         if table == "levelRgba16Textures":
                             self.assertLessEqual(usize, 5 * SLOT_800)
 
+    def test_intro_cmdtype61_contract(self):
+        """Actual INTRO tag-4 command table uses the CmdType61 nibble layout.
+
+        The raw record bytes stay big-endian wire data. The pinned executor
+        (overlay2_725D10.c case 0x3D) and svle both interpret the high nibble
+        as the first operation and the low nibble as the optional second.
+        """
+        names = self.pairs("levelData")
+        self.assertEqual(len(names), 36)
+        self.assertEqual(names[35], ("levels_INTRO", "levels_INTRO"))
+        stream = self.rnc_unpack(self.segment(*names[35]))
+        pos = 0
+        order = []
+        commands = None
+        while pos < len(stream):
+            tag = stream[pos]
+            pos += 1
+            order.append(tag)
+            if tag == 3:
+                break
+            self.assertEqual(stream[pos:pos + 3], b"RNC")
+            self.assertLessEqual(pos + 18, len(stream))
+            end = pos + 18 + int.from_bytes(stream[pos + 8:pos + 12], "big")
+            self.assertLessEqual(end, len(stream))
+            if tag == 4:
+                commands = self.rnc_unpack(stream[pos:end])
+            pos = end
+        self.assertEqual(order, LEVEL_ORDER)
+        self.assertIsNotNone(commands)
+        self.assertEqual(int.from_bytes(commands[:2], "big"), len(commands))
+        self.assertEqual((len(commands) - 2) % 10, 0)
+        records = list(struct.iter_unpack(">HhhhBB", commands[2:]))
+        self.assertEqual(len(records), 425)
+        cmd61 = [(i, rec) for i, rec in enumerate(records) if rec[0] == 61]
+        self.assertEqual(len(cmd61), 58)
+        unequal = sum((rec[5] >> 4) != (rec[5] & 15) for _, rec in cmd61)
+        self.assertEqual(unequal, 34)
+        progress = [(i, rec) for i, rec in cmd61 if rec[4] == 36]
+        self.assertEqual([i for i, _ in progress], [0, 391])
+        self.assertEqual(progress[0][1][1:], (8, 16, 0, 36, 0x60))
+        self.assertEqual(progress[1][1][1:],
+                         (0x7FA3, 0x0080, 0, 36, 0x60))
+        states = (PIN / "include" / "states.h").read_text(encoding="utf-8")
+        self.assertIn("#define CMD_LOGICAL_OR        6", states)
+        high = 0x60 >> 4
+        low = 0x60 & 15
+        self.assertEqual((high, low), (6, 0))
+        self.assertEqual(8 | 16, 24)
+        self.assertEqual(24 | 0x80, 152)
+        self.assertEqual(8 | 0x80, 136)
+        # The synthetic progress sample in the host regression matches the
+        # IDX 391 expression shape: current progress OR 0x80.
+        self.assertEqual((0x7FA3, 0x0080), (36 + 0x7F7F, 0x80))
+
     def test_c_contract_constants(self):
         header = (REPO / "switch" / "native" / "compat" / "sssvnx_level.h").read_text()
         header = header.replace("\\\n", " ")

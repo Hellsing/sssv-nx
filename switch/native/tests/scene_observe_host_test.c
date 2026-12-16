@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "sssvnx_scene_observe.h"
 
@@ -44,6 +45,43 @@ static SssvSceneSnapshot make_overlay1(unsigned int state) {
 static int format_line(const SssvSceneSnapshot* s, uint32_t seq, uint32_t frame,
                        char* out, size_t cap) {
     return sssv_native_scene_format_presented(s, seq, frame, out, cap);
+}
+
+static int capture_emit(const SssvSceneSnapshot* s, uint32_t seq,
+                        uint32_t frame, char* captured, size_t cap) {
+    int fds[2];
+    int saved;
+    int rc;
+    ssize_t n;
+    size_t used = 0;
+    if (pipe(fds) != 0) {
+        return -1;
+    }
+    saved = dup(STDOUT_FILENO);
+    if (saved < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
+    fflush(stdout);
+    if (dup2(fds[1], STDOUT_FILENO) < 0) {
+        close(saved);
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
+    close(fds[1]);
+    rc = sssv_native_scene_emit_presented(s, seq, frame);
+    fflush(stdout);
+    dup2(saved, STDOUT_FILENO);
+    close(saved);
+    while (used + 1u < cap &&
+           (n = read(fds[0], captured + used, cap - 1u - used)) > 0) {
+        used += (size_t)n;
+    }
+    captured[used] = '\0';
+    close(fds[0]);
+    return rc;
 }
 
 int main(void) {
@@ -203,6 +241,69 @@ int main(void) {
 
     /* Lookup validates output pointer. */
     check(sssv_native_scene_lookup(fb_a, NULL) == 0, "lookup null out");
+
+    /* Null framebuffer and null snapshot are inert. */
+    sssv_native_scene_begin_frame(NULL);
+    sssv_native_scene_observe_overlay1(NULL, 1u, 1u, 1u, 0u, 0u, 0u, 0u,
+                                       0u, 0u);
+    sssv_native_scene_observe_overlay2(NULL, 36u, 2u, 0u, 0u, 0u, 0u, 0u,
+                                       0u, 0u, 0u);
+    check(sssv_native_scene_lookup(fb_b, &out) == 1 && out.level == 36u,
+          "null framebuffer calls leave slots unchanged");
+    check(capture_emit(NULL, 0u, 1u, line, sizeof(line)) == 0,
+          "emit rejects null snapshot");
+
+    /* Actual emit function prints one exact newline-terminated line, dedups
+       repeats, re-emits transitions including A->B->A, and reset re-enables. */
+    sssv_native_scene_reset_emitter();
+    {
+        SssvSceneSnapshot a = make_overlay1(5u);
+        SssvSceneSnapshot b = make_overlay1(6u);
+        char expected[512];
+        char captured[512];
+        check(format_line(&a, 4u, 5u, expected, sizeof(expected)) == 1,
+              "format expected emitted line");
+        strncat(expected, "\n", sizeof(expected) - strlen(expected) - 1u);
+        check(capture_emit(&a, 4u, 5u, captured, sizeof(captured)) == 1,
+              "emit first state returns 1");
+        check(strcmp(captured, expected) == 0,
+              "emit first state exact newline-terminated line");
+        check(capture_emit(&a, 6u, 7u, captured, sizeof(captured)) == 0,
+              "emit duplicate snapshot suppressed");
+        check(captured[0] == '\0', "suppressed emit prints nothing");
+        check(capture_emit(&b, 8u, 9u, captured, sizeof(captured)) == 1,
+              "emit state transition returns 1");
+        check(strstr(captured, "frame=9 seq=8 ") != NULL &&
+                  strstr(captured, "state=6 ") != NULL,
+              "transition emit carries frame/state");
+        check(capture_emit(&a, 10u, 11u, captured, sizeof(captured)) == 1,
+              "emit A->B->A transition returns 1");
+        check(capture_emit(&a, 12u, 13u, captured, sizeof(captured)) == 0,
+              "A->B->A repeat suppressed");
+        sssv_native_scene_reset_emitter();
+        check(capture_emit(&a, 14u, 15u, captured, sizeof(captured)) == 1,
+              "reset emitter re-enables A");
+    }
+
+    /* More than four framebuffers replace slots round-robin. */
+    {
+        const void* fbs[5];
+        unsigned int i;
+        sssv_native_scene_reset_emitter();
+        for (i = 0; i < 5u; ++i) {
+            fbs[i] = (const void*)(uintptr_t)(0x33330000u + (i + 1u) * 0x1000u);
+            sssv_native_scene_begin_frame(fbs[i]);
+            sssv_native_scene_observe_overlay1(fbs[i], i, 1u, 1u, 0u, 0u, 0u,
+                                               0u, 0u, 0u);
+        }
+        check(sssv_native_scene_lookup(fbs[0], &out) == 0,
+              "fifth framebuffer evicts round-robin slot zero");
+        for (i = 1; i < 5u; ++i) {
+            check(sssv_native_scene_lookup(fbs[i], &out) == 1 &&
+                      out.scene_state == i,
+                  "surviving framebuffer slot retains its state");
+        }
+    }
 
     printf("RESULT: %s checks=%d failures=%d\n",
            g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

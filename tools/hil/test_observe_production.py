@@ -185,11 +185,14 @@ class StagePredicateTest(unittest.TestCase):
         self.assertEqual(stage["scene"]["src"], 2)
         self.assertEqual(stage["scene"]["level"], 36)
         self.assertEqual(stage["scene"]["overlay_id"], 0)
-        # Wrong level or overlay id is not the intro scene.
+        # Wrong level, overlay id, or overlay-1 source is not the intro scene.
         self.assertNotIn("overlay2_intro", op.detect_stages(
             live_text(overlay2_scene(262, level=1)), RUN_ID))
         self.assertNotIn("overlay2_intro", op.detect_stages(
             live_text(overlay2_scene(262, overlay_id=1)), RUN_ID))
+        self.assertNotIn("overlay2_intro", op.detect_stages(
+            live_text(scene(262, src=1, state=0, level=36, overlay_id=0,
+                            attract=10)), RUN_ID))
         # Terminal marker closes the stage.
         self.assertNotIn("overlay2_intro", op.detect_stages(
             live_text(overlay2_scene(262), "SSSV_NATIVE_APP_EXIT status=clean"),
@@ -218,14 +221,24 @@ class StagePredicateTest(unittest.TestCase):
         for name in ("post_intro", "title_screen", "press_start",
                      "newscaster", "overlay2_intro"):
             self.assertNotIn(name, stages)
+        # Broadcast states 1, 2 and 9 all establish post_intro after level 36.
+        for state in (1, 2, 9):
+            stages = op.detect_stages(live_text(
+                overlay2_scene(262),
+                scene(1020, src=1, state=state, attract=10)), RUN_ID)
+            self.assertIn("post_intro", stages, state)
+            self.assertEqual(stages["post_intro"]["scene"]["state"], state)
+        # Spin frames and loading state 6 are not post-intro content scenes.
+        self.assertNotIn("post_intro", op.detect_stages(
+            live_text(overlay2_scene(262),
+                      scene(1020, src=1, state=2, spin=1, attract=0)), RUN_ID))
+        self.assertNotIn("post_intro", op.detect_stages(
+            live_text(overlay2_scene(262),
+                      scene(1020, src=1, state=6, attract=10)), RUN_ID))
         # Overlay-1 scene before any overlay-2 intro is not post_intro.
         self.assertNotIn("post_intro", op.detect_stages(
             live_text(scene(1, src=1, state=0),
                       scene(500, src=1, state=1)), RUN_ID))
-        # Loading state 6 is not a post-intro content scene.
-        self.assertNotIn("post_intro", op.detect_stages(
-            live_text(overlay2_scene(262),
-                      scene(1020, src=1, state=6, attract=10)), RUN_ID))
 
     def test_title_predicate_is_authoritative_scene_not_sprite_heuristic(self):
         base = [OVERLAY1, scene(1, src=1, state=0), OVERLAY0, LEVEL_RETURN,
@@ -267,6 +280,23 @@ class StagePredicateTest(unittest.TestCase):
         self.assertNotIn("title_screen", op.detect_stages(
             live_text(*base, scene(4700, src=1, state=3, spin=1,
                                    tcnt=0, pwin=1, pdrawn=1)), RUN_ID))
+        # Overlay-2 source can never satisfy the overlay-1 title predicate.
+        stages = op.detect_stages(live_text(
+            *base, scene(4700, src=2, state=3, spin=0, tcnt=0, pwin=1,
+                         pdrawn=1)), RUN_ID)
+        self.assertNotIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+        # A spinning newscaster frame is neither newscaster nor a title scene.
+        spin = scene(1500, src=1, state=2, spin=1, attract=0)
+        stages = op.detect_stages(live_text(*base, spin), RUN_ID)
+        self.assertNotIn("newscaster", stages)
+        self.assertNotIn("post_intro", stages)
+        self.assertNotIn("title_screen", stages)
+        self.assertNotIn("press_start", stages)
+        # A spinning trademark scene record cannot satisfy trademark.
+        self.assertNotIn("trademark", op.detect_stages(
+            live_text(scene(1, src=1, state=0, spin=1), presented(11)),
+            RUN_ID))
 
     def test_title_and_press_start_are_distinct_and_controller_gated(self):
         base = [overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
@@ -295,11 +325,29 @@ class StagePredicateTest(unittest.TestCase):
         self.assertNotIn("press_start", stages)
         self.assertEqual(stages["title_screen"]["scene"]["ctrl"], 0)
         self.assertEqual(stages["title_screen"]["scene"]["pdrawn"], 0)
-        # Inconsistent marker claiming pr_ess drawn without controller is not
+        # Inconsistent marker claiming press drawn without controller is not
         # accepted as verified.
         fake = title_scene(4700, tcnt=0, ctrl=0, pwin=1, pdrawn=1)
         stages = op.detect_stages(live_text(*base, fake), RUN_ID)
         self.assertNotIn("press_start", stages)
+        # Each PRESS START conjunct is independently necessary: eligibility
+        # window, exact draw branch, timer <1800, and title source/state.
+        for label, marker in (
+                ("pwin0-drawn1", title_scene(4700, tcnt=0, ctrl=1,
+                                             pwin=0, pdrawn=1)),
+                ("pwin1-drawn0", title_scene(4700, tcnt=0, ctrl=1,
+                                             pwin=1, pdrawn=0)),
+                ("tcnt1800", title_scene(6500, tcnt=1800, ctrl=1,
+                                         pwin=1, pdrawn=1)),
+                ("state2", scene(4700, src=1, state=2, ctrl=1, tcnt=0,
+                                 pwin=1, pdrawn=1)),
+                ("src2", scene(4700, src=2, state=3, ctrl=1, tcnt=0,
+                               pwin=1, pdrawn=1))):
+            stages = op.detect_stages(live_text(*base, marker), RUN_ID)
+            self.assertNotIn("press_start", stages, label)
+            if label in ("pwin1-drawn0", "pwin0-drawn1"):
+                # The title remains valid even when PRESS START is not drawn.
+                self.assertIn("title_screen", stages, label)
 
     def test_duplicate_stale_malformed_and_unpresented_records(self):
         base = [overlay2_scene(262), scene(1020, src=1, state=1, attract=10)]
@@ -332,11 +380,14 @@ class StagePredicateTest(unittest.TestCase):
         submit_line = "SSSV_NATIVE_SCENE_SUBMIT " + title.split(" ", 1)[1]
         stages = op.detect_stages(live_text(*base, submit_line), RUN_ID)
         self.assertNotIn("title_screen", stages)
-        # A malformed complete scene marker fails scene stages closed.
-        bad = title.replace("state=3", "state=x")
-        stages = op.detect_stages(live_text(*base, bad), RUN_ID)
-        self.assertNotIn("title_screen", stages)
-        self.assertNotIn("press_start", stages)
+        # A malformed complete scene marker fails scene stages closed,
+        # including zero frame and out-of-range source fields.
+        for bad in (title.replace("state=3", "state=x"),
+                    title.replace("frame=4700", "frame=0"),
+                    title.replace("src=1", "src=3")):
+            stages = op.detect_stages(live_text(*base, bad), RUN_ID)
+            self.assertNotIn("title_screen", stages)
+            self.assertNotIn("press_start", stages)
 
     def test_run_identity_required_in_callback_text(self):
         body = (scene(1, src=1, state=0), presented(11), overlay2_scene(262))

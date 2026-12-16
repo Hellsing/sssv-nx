@@ -1179,9 +1179,10 @@ int main() {
         }
         {
             /* Exact state-5 first-frame logo values from
-               overlay1_6384F0.c: scale_x 8+4=12, scale_y 2+2=4 with a
-               256x128 subimage. Both SCALEFLIP values are 21845/32768. */
-            InitSprite(256, 128, 256, G_IM_FMT_RGBA, G_IM_SIZ_16b);
+               overlay1_6384F0.c: stride 256, width 256, height 128,
+               scale_x 8+4=12, scale_y 2+2=4; SCALEFLIP values 21845/32768
+               and destination origin (616, 372). */
+            InitSprite(256, 256, 128, G_IM_FMT_RGBA, G_IM_SIZ_16b);
             Gfx packets[4];
             std::memset(packets, 0, sizeof(packets));
             (void)sssvnx_test_sprite_commands(packets, &g_descriptor,
@@ -1191,6 +1192,87 @@ int main() {
             AppendEnd(&list);
             const Result r = Translate(list, Microcode::SPRITE2D);
             Check(r.ok, "state-5 first logo sprite translates");
+            if (r.ok) {
+                const std::vector<Piece> pieces =
+                    ParsePieces(PacketsOf(r.translated));
+                Check(!pieces.empty(),
+                      "state-5 first logo sprite has visible pieces");
+                int32_t min_x = 4096, max_x = -1, min_y = 4096, max_y = -1;
+                for (const Piece& piece : pieces) {
+                    Check(piece.r.dsdx == 21845 && piece.r.dtdy == 32767,
+                          "state-5 logo piece carries the saturated delta");
+                    if (piece.r.ulx < min_x) min_x = piece.r.ulx;
+                    if (piece.r.lrx > max_x) max_x = piece.r.lrx;
+                    if (piece.r.uly < min_y) min_y = piece.r.uly;
+                    if (piece.r.lry > max_y) max_y = piece.r.lry;
+                }
+                Check(!pieces.empty() && min_x == 616 && max_x == 665 &&
+                          min_y == 372 && max_y == 388,
+                      "state-5 logo spans 49x16 pixels at (616,372)");
+            }
+        }
+        {
+            /* Scale boundary cases: 0x7FFF is already representable as a
+               signed s16 delta; 0xFFFF saturates to +32767 and flipped
+               0x8000/0xFFFF saturate to -32768. */
+            InitSprite(16, 16, 16, G_IM_FMT_RGBA, G_IM_SIZ_16b);
+            Gfx packets[4];
+            std::memset(packets, 0, sizeof(packets));
+            (void)sssvnx_test_sprite_commands(packets, &g_descriptor,
+                                              32767, 32767, 0, 0, 0, 0);
+            List list;
+            list.GfxPackets(packets, 3);
+            AppendEnd(&list);
+            Result r = Translate(list, Microcode::SPRITE2D);
+            std::vector<Piece> pieces = r.ok ? ParsePieces(PacketsOf(r.translated))
+                                             : std::vector<Piece>{};
+            Check(r.ok && pieces.size() == 1 &&
+                      pieces[0].r.dsdx == 32767 && pieces[0].r.dtdy == 32767,
+                  "scale 0x7FFF does not saturate");
+
+            Gfx flip_packets[4];
+            std::memset(flip_packets, 0, sizeof(flip_packets));
+            (void)sssvnx_test_sprite_commands(flip_packets, &g_descriptor,
+                                              65535, 65535, 0, 0, 0, 0);
+            List max_list;
+            max_list.GfxPackets(flip_packets, 3);
+            AppendEnd(&max_list);
+            r = Translate(max_list, Microcode::SPRITE2D);
+            pieces = r.ok ? ParsePieces(PacketsOf(r.translated))
+                          : std::vector<Piece>{};
+            Check(r.ok && pieces.size() == 1 &&
+                      pieces[0].r.dsdx == 32767 && pieces[0].r.dtdy == 32767,
+                  "scale 0xFFFF saturates to +32767");
+
+            Gfx flipped_packets[4];
+            std::memset(flipped_packets, 0, sizeof(flipped_packets));
+            (void)sssvnx_test_sprite_commands(flipped_packets, &g_descriptor,
+                                              32768, 32768, 1, 1, 0, 0);
+            List flipped_list;
+            flipped_list.GfxPackets(flipped_packets, 3);
+            AppendEnd(&flipped_list);
+            r = Translate(flipped_list, Microcode::SPRITE2D);
+            pieces = r.ok ? ParsePieces(PacketsOf(r.translated))
+                          : std::vector<Piece>{};
+            Check(r.ok && pieces.size() == 1 &&
+                      pieces[0].r.dsdx == -32768 &&
+                      pieces[0].r.dtdy == -32768,
+                  "flipped scale 0x8000 saturates to -32768");
+
+            Gfx flipped_max_packets[4];
+            std::memset(flipped_max_packets, 0, sizeof(flipped_max_packets));
+            (void)sssvnx_test_sprite_commands(flipped_max_packets, &g_descriptor,
+                                              65535, 65535, 1, 1, 0, 0);
+            List flipped_max_list;
+            flipped_max_list.GfxPackets(flipped_max_packets, 3);
+            AppendEnd(&flipped_max_list);
+            r = Translate(flipped_max_list, Microcode::SPRITE2D);
+            pieces = r.ok ? ParsePieces(PacketsOf(r.translated))
+                          : std::vector<Piece>{};
+            Check(r.ok && pieces.size() == 1 &&
+                      pieces[0].r.dsdx == -32768 &&
+                      pieces[0].r.dtdy == -32768,
+                  "flipped scale 0xFFFF saturates to -32768");
         }
     }
 

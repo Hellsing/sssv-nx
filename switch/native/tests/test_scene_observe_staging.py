@@ -8,6 +8,7 @@ switch/native/src/gfx_submit.cpp.
 
 from __future__ import annotations
 
+import difflib
 import importlib.util
 import json
 import re
@@ -43,6 +44,24 @@ def run_stage(args, root: Path) -> subprocess.CompletedProcess:
          "--pin", PIN_COMMIT, "--repo", str(REPO)] + args,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace")
+
+
+def assert_insertions_only(testcase, raw: str, staged: str) -> list[str]:
+    """Assert the transform never edits or deletes a pinned source line."""
+    raw_lines = raw.splitlines()
+    staged_lines = staged.splitlines()
+    inserted: list[str] = []
+    matcher = difflib.SequenceMatcher(
+        None, raw_lines, staged_lines, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        testcase.assertEqual(
+            tag, "insert",
+            f"transform changed source lines {i1}:{i2} -> {j1}:{j2}: "
+            f"{raw_lines[i1:i2]!r}")
+        inserted.extend(staged_lines[j1:j2])
+    return inserted
 
 
 class SceneObserveContractTest(unittest.TestCase):
@@ -147,11 +166,64 @@ class SceneObserveTransformTest(unittest.TestCase):
         self.assertIn("sssvObsTimer = (unsigned int)D_80299E08_63D4A8;", staged)
         injected = staged[staged.index("render_title_screen_frame(FrameContext *arg0) {"):
                           staged.index("void render_intro_overlay_frame_63BF88(void) {")]
+        # Raw-vs-staged diff: every original line is preserved verbatim and
+        # every inserted non-blank line belongs to the observer scaffolding.
+        inserted = assert_insertions_only(self, raw, staged)
+        self.assertTrue(inserted)
+        allowed_exact = {
+            '#include "sssvnx_scene_observe.h"',
+            "sssvObsSceneState = (unsigned int)gIntroSceneState;",
+            "sssvObsTitleCounter = (unsigned int)D_80299E1C_63D4BC;",
+            "sssvObsPressWindow = (unsigned int)((gIntroSceneState == 3) &&",
+            "(D_80299E1C_63D4BC < 1800));",
+            "sssvObsNewscaster = (unsigned int)D_80299FF0_63D690;",
+            "sssvObsTimer = (unsigned int)D_80299E08_63D4A8;",
+            "sssvObsPressDrawn = 1u;",
+            "sssvObsSpin = 1u;",
+        }
+        for line in (text.strip() for text in inserted):
+            if not line:
+                continue
+            self.assertTrue(
+                line in allowed_exact or
+                re.fullmatch(r"unsigned int sssvObs[A-Za-z0-9_]+ = 0;", line) or
+                line in {
+                    "sssv_native_scene_observe_overlay1(",
+                    "(const void *)arg0->framebuffer,",
+                    "sssvObsSceneState,",
+                    "(unsigned int)gOverlayState,",
+                    "(unsigned int)(gControllerConnected != 0),",
+                    "sssvObsTitleCounter,",
+                    "sssvObsPressWindow,",
+                    "sssvObsPressDrawn,",
+                    "sssvObsSpin,",
+                    "sssvObsNewscaster,",
+                    "sssvObsTimer);",
+                },
+                f"unexpected inserted line: {line!r}")
+        # Exact argument order is pinned independently of the transform code.
+        self.assertIn(
+            "    sssv_native_scene_observe_overlay1(\n"
+            "        (const void *)arg0->framebuffer,\n"
+            "        sssvObsSceneState,\n"
+            "        (unsigned int)gOverlayState,\n"
+            "        (unsigned int)(gControllerConnected != 0),\n"
+            "        sssvObsTitleCounter,\n"
+            "        sssvObsPressWindow,\n"
+            "        sssvObsPressDrawn,\n"
+            "        sssvObsSpin,\n"
+            "        sssvObsNewscaster,\n"
+            "        sssvObsTimer);\n", staged)
         # Only the observer locals are assigned by injected lines (verified
         # against the known staged observer assignments).
         assignments = set(re.findall(r"(sssvObs[A-Za-z0-9_]+)\s*=", injected))
         self.assertTrue(assignments)
         self.assertTrue(all(name.startswith("sssvObs") for name in assignments))
+        # The only new assignments in the raw-vs-staged diff target sssvObs.
+        for line in inserted:
+            match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+            if match:
+                self.assertTrue(match.group(1).startswith("sssvObs"), line)
         # Press-start drawn flag is only set inside the exact source branch.
         press = injected.index("sssvObsPressDrawn = 1u;")
         branch = injected.index(
@@ -166,11 +238,14 @@ class SceneObserveTransformTest(unittest.TestCase):
             "    gControllerInput = &gControllerPads[D_801D9ED0];\n",
             "        if ((D_80299E1C_63D4BC < 1800) && (gControllerConnected != 0)) {\n",
             "    if (D_8029A020_63D6C0 != 0) {\n",
-            "    render_intro_overlay_frame_63BF88",
+            '#include "common.h"\n',
+            "void render_title_screen_frame(FrameContext *arg0) {\n",
+            "#undef D_8029A024_63D6C4\n",
         )
-        for anchor in anchors[:3]:
+        for anchor in anchors:
+            self.assertEqual(raw.count(anchor), 1, anchor)
             drifted = raw.replace(anchor, "DRIFTED_ANCHOR\n", 1)
-            with self.assertRaises((SystemExit, ValueError)):
+            with self.assertRaises((SystemExit, ValueError), msg=anchor):
                 self.stager.transform_scene_observe_overlay1(drifted)
 
     def test_overlay2_transform_injects_read_only_entry_observation(self):
@@ -182,17 +257,41 @@ class SceneObserveTransformTest(unittest.TestCase):
         self.assertIn("sssv_native_scene_observe_overlay2(", staged)
         call = staged.index("sssv_native_scene_observe_overlay2(")
         self.assertLess(call, staged.index("if (gInitialisationState != 0) {"))
-        for expr in ("(unsigned int)gGameState.level",
-                     "(unsigned int)gOverlayState",
-                     "(unsigned int)D_80152E90",
-                     "(unsigned int)gLevelProgress",
-                     "(unsigned int)gInputMode",
-                     "(unsigned int)gAttractModeState",
-                     "(unsigned int)gCameraUiState",
-                     "(unsigned int)gOverlayMenuState.unk0",
-                     "(unsigned int)gInitialisationState",
-                     "(unsigned int)D_803C0426"):
-            self.assertIn(expr, staged)
+        inserted = assert_insertions_only(self, raw, staged)
+        self.assertTrue(inserted)
+        for line in (text.strip() for text in inserted):
+            if not line:
+                continue
+            self.assertTrue(
+                line in {
+                    '#include "sssvnx_scene_observe.h"',
+                    "sssv_native_scene_observe_overlay2(",
+                    "(const void *)gFrameContextPtr->framebuffer,",
+                    "(unsigned int)gGameState.level,",
+                    "(unsigned int)gOverlayState,",
+                    "(unsigned int)D_80152E90,",
+                    "(unsigned int)gLevelProgress,",
+                    "(unsigned int)gInputMode,",
+                    "(unsigned int)gAttractModeState,",
+                    "(unsigned int)gCameraUiState,",
+                    "(unsigned int)gOverlayMenuState.unk0,",
+                    "(unsigned int)gInitialisationState,",
+                    "(unsigned int)D_803C0426);",
+                },
+                f"unexpected inserted line: {line!r}")
+        self.assertIn(
+            "    sssv_native_scene_observe_overlay2(\n"
+            "        (const void *)gFrameContextPtr->framebuffer,\n"
+            "        (unsigned int)gGameState.level,\n"
+            "        (unsigned int)gOverlayState,\n"
+            "        (unsigned int)D_80152E90,\n"
+            "        (unsigned int)gLevelProgress,\n"
+            "        (unsigned int)gInputMode,\n"
+            "        (unsigned int)gAttractModeState,\n"
+            "        (unsigned int)gCameraUiState,\n"
+            "        (unsigned int)gOverlayMenuState.unk0,\n"
+            "        (unsigned int)gInitialisationState,\n"
+            "        (unsigned int)D_803C0426);\n", staged)
         drifted = raw.replace(
             "void func_80294E50_6A6500(void) {\n    s16 width;\n",
             "void func_80294E50_6A6500(void) {\n    s16 width = 0;\n",
@@ -214,10 +313,23 @@ class SceneObserveTransformTest(unittest.TestCase):
         after = staged[anchor:]
         self.assertIn(call, after)
         self.assertLess(after.index(call), after.index("if (D_80152E9C == 0) {"))
-        drifted = raw.replace("        gFrameContextPtr = temp_a0;\n",
-                              "        gFrameContextPtr = temp_a0; DRIFT\n", 1)
-        with self.assertRaises((SystemExit, ValueError)):
-            self.stager.transform_thread6_production_scene(drifted)
+        inserted = assert_insertions_only(self, raw, staged)
+        self.assertEqual(
+            [line.strip() for line in inserted if line.strip()],
+            ["extern void sssv_native_scene_begin_frame(const void *framebuffer);",
+             call])
+        pair = "        gFrameContextPtr = temp_a0;\n        if (D_80152E9C == 0) {\n"
+        self.assertEqual(raw.count(pair), 1)
+        self.assertEqual(raw.count("        gFrameContextPtr = temp_a0;\n"), 1)
+        self.assertGreaterEqual(raw.count("        if (D_80152E9C == 0) {\n"), 1)
+        for drifted in (
+                raw.replace("        gFrameContextPtr = temp_a0;\n",
+                            "DRIFTED_ANCHOR\n", 1),
+                raw.replace(pair,
+                            "        gFrameContextPtr = temp_a0;\n"
+                            "        if (D_80152E9C != 0) {\n", 1)):
+            with self.assertRaises((SystemExit, ValueError)):
+                self.stager.transform_thread6_production_scene(drifted)
 
     def test_production_and_diagnostic_staging_outputs(self):
         tests_dir = REPO / "out" / "native" / "tests"

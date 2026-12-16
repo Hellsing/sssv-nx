@@ -1,0 +1,758 @@
+diff --git a/include/fast/backends/gfx_deko3d.h b/include/fast/backends/gfx_deko3d.h
+index b4966761..27cd98b8 100644
+--- a/include/fast/backends/gfx_deko3d.h
++++ b/include/fast/backends/gfx_deko3d.h
+@@ -77,6 +77,7 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI {
+     void SetSrgbMode() override;
+     ImTextureID GetTextureById(int id) override;
+     void SetCurrentPrimDepth(float depth) override;
++    void SetAlphaThreshold(float threshold) override;
+ 
+     // ImGui renderer (called by Fast3dGui for FAST3D_SDL_DEKO3D)
+     void ImGuiInit();
+diff --git a/include/fast/backends/gfx_direct3d_common.h b/include/fast/backends/gfx_direct3d_common.h
+index d5215c2a..190f0406 100644
+--- a/include/fast/backends/gfx_direct3d_common.h
++++ b/include/fast/backends/gfx_direct3d_common.h
+@@ -29,8 +29,10 @@ struct PerDrawCB {
+ 
+ struct PerPrimDepthCB {
+     float prim_depth;
+-    float _pad[3]; // 16-byte CB alignment
++    float alpha_threshold;
++    float _pad[2]; // 16-byte CB alignment
+ };
++static_assert(sizeof(PerPrimDepthCB) == 16, "PerPrimDepthCB must stay 16 bytes");
+ 
+ struct Coord {
+     int x, y;
+@@ -89,6 +91,7 @@ class GfxRenderingAPIDX11 final : public GfxRenderingAPI {
+     void SetSamplerParameters(int sampler, bool linear_filter, uint32_t cms, uint32_t cmt) override;
+     void SetDepthTestAndMask(bool depth_test, bool z_upd) override;
+     void SetCurrentPrimDepth(float depth) override;
++    void SetAlphaThreshold(float threshold) override;
+     void SetZmodeDecal(bool decal) override;
+     void SetViewport(int x, int y, int width, int height) override;
+     void SetScissor(int x, int y, int width, int height) override;
+@@ -158,7 +161,7 @@ class GfxRenderingAPIDX11 final : public GfxRenderingAPI {
+ 
+     PerFrameCB mPerFrameCbData;
+     PerDrawCB mPerDrawCbData;
+-    PerPrimDepthCB mPerPrimDepthCbData;
++    PerPrimDepthCB mPerPrimDepthCbData{};
+ 
+     std::map<std::pair<uint64_t, uint32_t>, struct ShaderProgramD3D11> mShaderProgramPool;
+ 
+diff --git a/include/fast/backends/gfx_metal.h b/include/fast/backends/gfx_metal.h
+index 1d452102..600682d5 100644
+--- a/include/fast/backends/gfx_metal.h
++++ b/include/fast/backends/gfx_metal.h
+@@ -120,6 +120,7 @@ struct FrameUniforms {
+ struct DrawUniforms {
+     simd::int1 textureFiltering[SHADER_MAX_TEXTURES];
+     simd::float1 prim_depth;
++    simd::float1 alpha_threshold;
+ };
+ 
+ struct CoordUniforms {
+@@ -144,6 +145,7 @@ class GfxRenderingAPIMetal final : public GfxRenderingAPI {
+     void SetSamplerParameters(int sampler, bool linear_filter, uint32_t cms, uint32_t cmt) override;
+     void SetDepthTestAndMask(bool depth_test, bool z_upd) override;
+     void SetCurrentPrimDepth(float depth) override;
++    void SetAlphaThreshold(float threshold) override;
+     void SetZmodeDecal(bool decal) override;
+     void SetViewport(int x, int y, int width, int height) override;
+     void SetScissor(int x, int y, int width, int height) override;
+diff --git a/include/fast/backends/gfx_opengl.h b/include/fast/backends/gfx_opengl.h
+index 8c960d51..18afaff5 100644
+--- a/include/fast/backends/gfx_opengl.h
++++ b/include/fast/backends/gfx_opengl.h
+@@ -39,6 +39,7 @@ struct ShaderProgram {
+     GLint frameCountLocation;
+     GLint noiseScaleLocation;
+     GLint prim_depth_location;
++    GLint alpha_threshold_location;
+     GLint texture_width_location;
+     GLint texture_height_location;
+     GLint texture_filtering_location;
+@@ -77,6 +78,7 @@ class GfxRenderingAPIOGL final : public GfxRenderingAPI {
+     void SetSamplerParameters(int sampler, bool linear_filter, uint32_t cms, uint32_t cmt) override;
+     void SetDepthTestAndMask(bool depth_test, bool z_upd) override;
+     void SetCurrentPrimDepth(float depth) override;
++    void SetAlphaThreshold(float threshold) override;
+     void SetZmodeDecal(bool decal) override;
+     void SetViewport(int x, int y, int width, int height) override;
+     void SetScissor(int x, int y, int width, int height) override;
+diff --git a/include/fast/backends/gfx_rendering_api.h b/include/fast/backends/gfx_rendering_api.h
+index 3eb09961..ecb47365 100644
+--- a/include/fast/backends/gfx_rendering_api.h
++++ b/include/fast/backends/gfx_rendering_api.h
+@@ -79,6 +79,7 @@ class GfxRenderingAPI {
+     virtual void SetSrgbMode() = 0;
+     virtual ImTextureID GetTextureById(int id) = 0;
+     virtual void SetCurrentPrimDepth(float depth) = 0;
++    virtual void SetAlphaThreshold(float threshold) = 0;
+ 
+   protected:
+     int8_t mCurrentDepthTest = 0;
+@@ -90,5 +91,7 @@ class GfxRenderingAPI {
+     bool mSrgbMode = false;
+     float mCurrentPrimDepth = 0.0f;
+     bool mPrimDepthDirty = true;
++    float mCurrentAlphaThreshold = 0.0f;
++    bool mAlphaThresholdDirty = true;
+ };
+ } // namespace Fast
+diff --git a/include/fast/interpreter.h b/include/fast/interpreter.h
+index 4c6a705c..f0f60a92 100644
+--- a/include/fast/interpreter.h
++++ b/include/fast/interpreter.h
+@@ -80,7 +80,7 @@ enum class ShaderOpts {
+     TEXEL0_BLEND,
+     TEXEL1_BLEND,
+     PRIM_DEPTH,
+-    PRISM_SHADER, // 16-bit width
++    BLEND_ENABLE, // GPU SrcAlpha/InvSrcAlpha blending, independent of alpha compute
+     MAX
+ };
+ 
+@@ -105,6 +105,7 @@ struct ColorCombinerKey {
+ struct CCFeatures {
+     int c[2][2][4];
+     bool opt_alpha;
++    bool opt_blend;
+     bool opt_fog;
+     bool opt_texture_edge;
+     bool opt_noise;
+@@ -135,9 +136,9 @@ class GfxRenderingAPI;
+ class GfxWindowBackend;
+ 
+ constexpr size_t MAX_SEGMENT_POINTERS = 16;
+-constexpr size_t SHADER_ID_SHIFT = 17;
+-constexpr int16_t ShaderIdUnmask(int id) {
+-    return (id >> SHADER_ID_SHIFT) & 0xFFFF;
++constexpr size_t SHADER_ID_SHIFT = 18;
++constexpr int16_t ShaderIdUnmask(uint64_t id) {
++    return static_cast<int16_t>((id >> SHADER_ID_SHIFT) & 0xFFFFu);
+ }
+ 
+ struct GfxExecStack {
+diff --git a/include/fast/n64_rdp.h b/include/fast/n64_rdp.h
+new file mode 100644
+index 00000000..895d2a03
+--- /dev/null
++++ b/include/fast/n64_rdp.h
+@@ -0,0 +1,97 @@
++#pragma once
++
++#include <stdint.h>
++
++#include "lus_gbi.h"
++
++namespace Fast {
++
++// Derived N64 RDP renderer state shared by the Fast3D interpreter and the host
++// regression harness. Alpha computation (shader vec4 inputs and alpha math) is
++// deliberately independent from GPU blending: G_AC_THRESHOLD needs the
++// combiner alpha even when the render mode has no alpha blend, while opaque
++// G_RM_*_TEX_EDGE modes must not enable SrcAlpha/InvSrcAlpha blending.
++struct N64RdpRenderState {
++    bool alpha_compute;
++    bool blend_enable;
++    bool fog;
++    bool blend_color_fog;
++    bool texture_edge;
++    bool noise;
++    bool two_cycle;
++    bool alpha_threshold;
++    bool invisible;
++    bool grayscale;
++    bool prim_depth;
++};
++
++// N64 prim depth is 15-bit (0 near, 0x7FFF far). Normalizing by 32768 keeps
++// the far value strictly below the 1.0 depth clear, matching RT64's
++// (z & 0x7FFF) / 32768.0f; dividing by 32767 mapped 0x7FFF to 1.0, which the
++// strict-less depth test rejected against the 1.0 clear (missing backgrounds).
++inline constexpr uint16_t N64_PRIM_DEPTH_MASK = 0x7FFFu;
++inline constexpr float N64_PRIM_DEPTH_SCALE = 32768.0f;
++
++inline float n64_prim_depth_to_clip(uint16_t prim_depth) {
++    return static_cast<float>(prim_depth & N64_PRIM_DEPTH_MASK) / N64_PRIM_DEPTH_SCALE;
++}
++
++// G_AC_THRESHOLD compares the combiner pixel alpha against the 8-bit
++// blend_color.a register and passes when alpha >= threshold (parallel-rdp and
++// RT64 semantics). The comparison is independent of whether color blending is
++// enabled.
++inline float n64_alpha_threshold_from_blend_color(uint8_t blend_color_alpha) {
++    return static_cast<float>(blend_color_alpha) / 255.0f;
++}
++
++inline bool n64_alpha_compare_passes(float alpha, uint8_t blend_color_alpha) {
++    return !(alpha < n64_alpha_threshold_from_blend_color(blend_color_alpha));
++}
++
++inline N64RdpRenderState n64_derive_rdp_state(uint32_t other_mode_l, uint32_t other_mode_h, bool grayscale) {
++    N64RdpRenderState state = {};
++
++    const uint8_t blend_src = static_cast<uint8_t>(other_mode_l >> 30);
++    state.blend_color_fog = blend_src == G_BL_CLR_BL;
++    state.fog = blend_src == G_BL_CLR_FOG || state.blend_color_fog;
++
++    // Existing Fast3D XLU fast path (single SrcAlpha/InvSrcAlpha GPU blend):
++    // only the two N64 MEM/1MA alpha-blender combinations use GPU blending.
++    state.blend_enable =
++        ((other_mode_l & (3u << 20)) == (static_cast<uint32_t>(G_BL_CLR_MEM) << 20) &&
++         (other_mode_l & (3u << 16)) == (static_cast<uint32_t>(G_BL_1MA) << 16)) ||
++        ((other_mode_l & (3u << 22)) == (static_cast<uint32_t>(G_BL_CLR_MEM) << 22) &&
++         (other_mode_l & (3u << 18)) == (static_cast<uint32_t>(G_BL_1MA) << 18));
++
++    const bool cvg_x_alpha = (other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA;
++    const uint32_t alpha_compare = other_mode_l & (3u << G_MDSFT_ALPHACOMPARE);
++    state.noise = alpha_compare == G_AC_DITHER;
++    state.two_cycle = (other_mode_h & (3u << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE;
++    state.alpha_threshold = alpha_compare == G_AC_THRESHOLD;
++    state.invisible =
++        (other_mode_l & (3u << 24)) == (static_cast<uint32_t>(G_BL_0) << 24) &&
++        (other_mode_l & (3u << 20)) == (static_cast<uint32_t>(G_BL_CLR_MEM) << 20);
++    state.grayscale = grayscale;
++    state.prim_depth = (other_mode_l & G_ZS_PRIM) != 0;
++
++    if (cvg_x_alpha) {
++        if (state.blend_enable) {
++            // Keep the historical XLU + CVG_X_ALPHA edge cutout, now driven by
++            // the real blend_color.a threshold instead of a fake 8/256 value.
++            state.alpha_threshold = true;
++            state.texture_edge = false;
++        } else {
++            // TEX_EDGE coverage cutout is independent of G_AC_THRESHOLD (its
++            // threshold may be 0, where alpha >= 0 passes compare but the AA
++            // coverage gate still rejects zero/low alpha). The shader evaluates
++            // the dynamic threshold first, then this legacy 0.19 approximation.
++            state.texture_edge = true;
++        }
++    }
++
++    state.alpha_compute =
++        state.blend_enable || state.alpha_threshold || state.texture_edge || state.noise || state.invisible;
++    return state;
++}
++
++} // namespace Fast
+diff --git a/src/fast/backends/gfx_deko3d.cpp b/src/fast/backends/gfx_deko3d.cpp
+index c973b140..ce184904 100644
+--- a/src/fast/backends/gfx_deko3d.cpp
++++ b/src/fast/backends/gfx_deko3d.cpp
+@@ -76,7 +76,7 @@ constexpr uint32_t kNumSamplers = 33; // 2 filters x 4 wrap S x 4 wrap T, + the
+ constexpr uint32_t kImGuiSampler = 32;
+ constexpr uint32_t kSwapchainImages = 3;
+ // DKSH cache key: bump when the template conventions, uam or its patches change
+-constexpr const char* kShaderCacheTag = "soh-dk1/uam1.1.0-p7";
++constexpr const char* kShaderCacheTag = "soh-dk1/uam1.1.0-p8";
+ // Temporary: shader debug visualisation for the texture investigation
+ constexpr int kDkDebugMode = 0;
+ 
+@@ -424,7 +424,7 @@ struct FsParams {
+     int32_t frameCount;
+     float noiseScale;
+     float primDepth;
+-    float pad0;
++    float alphaThreshold;
+     int32_t texSize[4];
+     int32_t texFiltering[4];
+ };
+@@ -557,6 +557,7 @@ struct GfxRenderingAPIDeko3d::Impl {
+     bool depthTest = false, depthMask = false, decal = false, useAlpha = false;
+     int8_t boundDepthState = -1, boundDecal = -1, boundBlend = -1;
+     float primDepth = 0.0f;
++    float alphaThreshold = 0.0f;
+     int vpX = 0, vpY = 0, vpW = 0, vpH = 0;
+     int scX = 0, scY = 0, scW = 0, scH = 0;
+     bool viewportDirty = true, scissorDirty = true;
+@@ -1720,6 +1721,7 @@ struct GfxRenderingAPIDeko3d::Impl {
+         // Textures and their per-draw uniforms
+         FsParams p = fsParams;
+         p.primDepth = primDepth;
++        p.alphaThreshold = alphaThreshold;
+         DkResHandle handles[SHADER_MAX_TEXTURES];
+         for (int i = 0; i < SHADER_MAX_TEXTURES; i++) {
+             uint32_t id = curTexIds[i];
+@@ -2259,6 +2261,10 @@ void GfxRenderingAPIDeko3d::SetCurrentPrimDepth(float depth) {
+     mImpl->primDepth = depth;
+ }
+ 
++void GfxRenderingAPIDeko3d::SetAlphaThreshold(float threshold) {
++    mImpl->alphaThreshold = threshold;
++}
++
+ void GfxRenderingAPIDeko3d::ImGuiInit() {
+     // Resources are created on the first ImGui draw: the window and GUI start before Init()
+ }
+diff --git a/src/fast/backends/gfx_direct3d11.cpp b/src/fast/backends/gfx_direct3d11.cpp
+index b986332d..ededfd55 100644
+--- a/src/fast/backends/gfx_direct3d11.cpp
++++ b/src/fast/backends/gfx_direct3d11.cpp
+@@ -493,7 +493,7 @@ struct ShaderProgram* GfxRenderingAPIDX11::CreateAndLoadNewShader(uint64_t shade
+     D3D11_BLEND_DESC blend_desc;
+     ZeroMemory(&blend_desc, sizeof(D3D11_BLEND_DESC));
+ 
+-    if (cc_features.opt_alpha) {
++    if (cc_features.opt_blend) {
+         blend_desc.RenderTarget[0].BlendEnable = true;
+         blend_desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+         blend_desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+@@ -637,6 +637,13 @@ void GfxRenderingAPIDX11::SetCurrentPrimDepth(float depth) {
+     }
+ }
+ 
++void GfxRenderingAPIDX11::SetAlphaThreshold(float threshold) {
++    if (threshold != mCurrentAlphaThreshold) {
++        mCurrentAlphaThreshold = threshold;
++        mAlphaThresholdDirty = true;
++    }
++}
++
+ void GfxRenderingAPIDX11::SetZmodeDecal(bool zmode_decal) {
+     mCurrentZmodeDecal = zmode_decal;
+ }
+@@ -768,15 +775,17 @@ void GfxRenderingAPIDX11::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, siz
+         mContext->Unmap(mPerDrawCb.Get(), 0);
+     }
+ 
+-    // G_ZS_PRIM: upload prim_depth cbuffer when it changed
+-    if (mPrimDepthDirty) {
++    // G_ZS_PRIM / alpha compare: upload per-draw prim depth + threshold when changed
++    if (mPrimDepthDirty || mAlphaThresholdDirty) {
+         mPerPrimDepthCbData.prim_depth = mCurrentPrimDepth;
++        mPerPrimDepthCbData.alpha_threshold = mCurrentAlphaThreshold;
+         D3D11_MAPPED_SUBRESOURCE ms;
+         ZeroMemory(&ms, sizeof(D3D11_MAPPED_SUBRESOURCE));
+         mContext->Map(mPerPrimDepthCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms);
+         memcpy(ms.pData, &mPerPrimDepthCbData, sizeof(PerPrimDepthCB));
+         mContext->Unmap(mPerPrimDepthCb.Get(), 0);
+         mPrimDepthDirty = false;
++        mAlphaThresholdDirty = false;
+     }
+ 
+     // Set vertex buffer data
+diff --git a/src/fast/backends/gfx_metal.cpp b/src/fast/backends/gfx_metal.cpp
+index 00eaedbc..abe3377c 100644
+--- a/src/fast/backends/gfx_metal.cpp
++++ b/src/fast/backends/gfx_metal.cpp
+@@ -244,7 +244,7 @@ struct ShaderProgram* GfxRenderingAPIMetal::CreateAndLoadNewShader(uint64_t shad
+     pipeline_descriptor->colorAttachments()->object(0)->setPixelFormat(mSrgbMode ? MTL::PixelFormatBGRA8Unorm_sRGB
+                                                                                  : MTL::PixelFormatBGRA8Unorm);
+     pipeline_descriptor->setDepthAttachmentPixelFormat(MTL::PixelFormatDepth32Float);
+-    if (cc_features.opt_alpha) {
++    if (cc_features.opt_blend) {
+         pipeline_descriptor->colorAttachments()->object(0)->setBlendingEnabled(true);
+         pipeline_descriptor->colorAttachments()->object(0)->setSourceRGBBlendFactor(MTL::BlendFactorSourceAlpha);
+         pipeline_descriptor->colorAttachments()->object(0)->setDestinationRGBBlendFactor(
+@@ -413,6 +413,13 @@ void GfxRenderingAPIMetal::SetCurrentPrimDepth(float depth) {
+     }
+ }
+ 
++void GfxRenderingAPIMetal::SetAlphaThreshold(float threshold) {
++    if (threshold != mCurrentAlphaThreshold) {
++        mCurrentAlphaThreshold = threshold;
++        mAlphaThresholdDirty = true;
++    }
++}
++
+ void GfxRenderingAPIMetal::SetZmodeDecal(bool zmode_decal) {
+     mCurrentZmodeDecal = zmode_decal;
+ }
+@@ -532,10 +539,12 @@ void GfxRenderingAPIMetal::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, si
+         }
+     }
+ 
+-    if (textures_changed || mPrimDepthDirty) {
++    if (textures_changed || mPrimDepthDirty || mAlphaThresholdDirty) {
+         mDrawUniforms.prim_depth = mCurrentPrimDepth;
++        mDrawUniforms.alpha_threshold = mCurrentAlphaThreshold;
+         current_framebuffer.mCommandEncoder->setFragmentBytes(&mDrawUniforms, sizeof(DrawUniforms), 1);
+         mPrimDepthDirty = false;
++        mAlphaThresholdDirty = false;
+     }
+ 
+     if (current_framebuffer.mLastShaderProgram != mShaderProgram) {
+diff --git a/src/fast/backends/gfx_opengl.cpp b/src/fast/backends/gfx_opengl.cpp
+index 16fe5a36..28aa6acb 100644
+--- a/src/fast/backends/gfx_opengl.cpp
++++ b/src/fast/backends/gfx_opengl.cpp
+@@ -73,6 +73,7 @@ void GfxRenderingAPIOGL::SetUniforms(ShaderProgram* prg) const {
+ 
+ void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+     glUniform1f(mCurrentShaderProgram->prim_depth_location, mCurrentPrimDepth);
++    glUniform1f(mCurrentShaderProgram->alpha_threshold_location, mCurrentAlphaThreshold);
+ 
+     if (mCurrentShaderProgram->usedTextures[0] || mCurrentShaderProgram->usedTextures[1]) {
+         GLint filtering[2] = { textures[mCurrentTextureIds[0]].filtering, textures[mCurrentTextureIds[1]].filtering };
+@@ -520,6 +521,7 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
+     prg->frameCountLocation = glGetUniformLocation(shader_program, "frame_count");
+     prg->noiseScaleLocation = glGetUniformLocation(shader_program, "noise_scale");
+     prg->prim_depth_location = glGetUniformLocation(shader_program, "prim_depth");
++    prg->alpha_threshold_location = glGetUniformLocation(shader_program, "alpha_threshold");
+     prg->texture_width_location = glGetUniformLocation(shader_program, "texture_width");
+     prg->texture_height_location = glGetUniformLocation(shader_program, "texture_height");
+     prg->texture_filtering_location = glGetUniformLocation(shader_program, "texture_filtering");
+@@ -646,6 +648,10 @@ void GfxRenderingAPIOGL::SetCurrentPrimDepth(float depth) {
+     }
+ }
+ 
++void GfxRenderingAPIOGL::SetAlphaThreshold(float threshold) {
++    mCurrentAlphaThreshold = threshold;
++}
++
+ void GfxRenderingAPIOGL::SetZmodeDecal(bool zmode_decal) {
+     mCurrentZmodeDecal = zmode_decal;
+ }
+diff --git a/src/fast/interpreter.cpp b/src/fast/interpreter.cpp
+index 88e53214..6efcceeb 100644
+--- a/src/fast/interpreter.cpp
++++ b/src/fast/interpreter.cpp
+@@ -30,6 +30,7 @@
+ #include <string>
+ 
+ #include "fast/interpreter.h"
++#include "fast/n64_rdp.h"
+ #include "fast/lus_gbi.h"
+ #include "fast/backends/gfx_window_manager_api.h"
+ #include "fast/backends/gfx_rendering_api.h"
+@@ -133,12 +134,13 @@ void GfxSetInstance(std::shared_ptr<Interpreter> gfx) {
+     mInstance = gfx;
+ }
+ 
+-// N64 prim_depth is 15-bit (0 near, 0x7FFF far).
+-static constexpr float N64_PRIM_DEPTH_MAX = 32767.0f;
+-
+ void Interpreter::Flush() {
+     if (mBufVboLen > 0) {
+-        mRapi->SetCurrentPrimDepth((float)mRdp->prim_depth / N64_PRIM_DEPTH_MAX);
++        // N64 prim depth is 15-bit (0 near, 0x7FFF far); normalize by 32768 so
++        // the far value stays strictly below the 1.0 depth clear (see n64_rdp.h).
++        mRapi->SetCurrentPrimDepth(n64_prim_depth_to_clip(mRdp->prim_depth));
++        // G_AC_THRESHOLD compares against the 8-bit blend_color.a register.
++        mRapi->SetAlphaThreshold(n64_alpha_threshold_from_blend_color(mRdp->blend_color.a));
+         mRapi->DrawTriangles(mBufVbo, mBufVboLen, mBufVboNumTris);
+         mBufVboLen = 0;
+         mBufVboNumTris = 0;
+@@ -1866,62 +1868,44 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+ 
+     uint64_t cc_id = mRdp->combine_mode;
+     uint64_t cc_options = 0;
+-    bool use_alpha = ((mRdp->other_mode_l & (3 << 20)) == (G_BL_CLR_MEM << 20) &&
+-                      (mRdp->other_mode_l & (3 << 16)) == (G_BL_1MA << 16)) ||
+-                     ((mRdp->other_mode_l & (3 << 22)) == (G_BL_CLR_MEM << 22) &&
+-                      (mRdp->other_mode_l & (3 << 18)) == (G_BL_1MA << 18));
+-    uint8_t blend_src = mRdp->other_mode_l >> 30;
+-    bool use_blend_color = blend_src == G_BL_CLR_BL;
+-    bool use_fog = blend_src == G_BL_CLR_FOG || use_blend_color;
+-    bool texture_edge = (mRdp->other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA;
+-    bool use_noise = (mRdp->other_mode_l & (3U << G_MDSFT_ALPHACOMPARE)) == G_AC_DITHER;
+-    bool use_2cyc = (mRdp->other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE;
+-    bool alpha_threshold = (mRdp->other_mode_l & (3U << G_MDSFT_ALPHACOMPARE)) == G_AC_THRESHOLD;
+-    bool invisible =
+-        (mRdp->other_mode_l & (3 << 24)) == (G_BL_0 << 24) && (mRdp->other_mode_l & (3 << 20)) == (G_BL_CLR_MEM << 20);
+-    bool use_grayscale = mRdp->grayscale;
+-    bool use_prim_depth = (mRdp->other_mode_l & G_ZS_PRIM) != 0;
+-
+-    if (texture_edge) {
+-        if (use_alpha) {
+-            alpha_threshold = true;
+-            texture_edge = false;
+-        }
+-        use_alpha = true;
+-    }
++    const N64RdpRenderState flags =
++        n64_derive_rdp_state(mRdp->other_mode_l, mRdp->other_mode_h, mRdp->grayscale);
+ 
+-    if (use_alpha) {
++    if (flags.alpha_compute) {
+         cc_options |= SHADER_OPT(ALPHA);
+     }
+-    if (use_fog) {
++    if (flags.fog) {
+         cc_options |= SHADER_OPT(FOG);
+     }
+-    if (texture_edge) {
++    if (flags.texture_edge) {
+         cc_options |= SHADER_OPT(TEXTURE_EDGE);
+     }
+-    if (use_noise) {
++    if (flags.noise) {
+         cc_options |= SHADER_OPT(NOISE);
+     }
+-    if (use_2cyc) {
++    if (flags.two_cycle) {
+         cc_options |= SHADER_OPT(_2CYC);
+     }
+-    if (alpha_threshold) {
++    if (flags.alpha_threshold) {
+         cc_options |= SHADER_OPT(ALPHA_THRESHOLD);
+     }
+-    if (invisible) {
++    if (flags.invisible) {
+         cc_options |= SHADER_OPT(INVISIBLE);
+     }
+-    if (use_grayscale) {
++    if (flags.grayscale) {
+         cc_options |= SHADER_OPT(GRAYSCALE);
+     }
+-    if (use_prim_depth) {
++    if (flags.prim_depth) {
+         cc_options |= SHADER_OPT(PRIM_DEPTH);
+     }
++    if (flags.blend_enable) {
++        cc_options |= SHADER_OPT(BLEND_ENABLE);
++    }
+ 
+     if (!mShaderStack.empty()) {
+-        cc_options |= (mShaderStack.top() << SHADER_ID_SHIFT);
++        cc_options |= (static_cast<uint64_t>(mShaderStack.top()) & 0xFFFFu) << SHADER_ID_SHIFT;
+     } else {
+-        cc_options |= -1 << SHADER_ID_SHIFT;
++        cc_options |= static_cast<uint64_t>(0xFFFFu) << SHADER_ID_SHIFT;
+     }
+ 
+     if (mRdp->loaded_texture[0].masked) {
+@@ -1940,6 +1924,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+     ColorCombinerKey key;
+     key.combine_mode = mRdp->combine_mode;
+     key.options = cc_options;
++    key.shader_id = 0;
+ 
+     ColorCombiner* comb = LookupOrCreateColorCombiner(key);
+ 
+@@ -2088,10 +2073,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+         mRapi->LoadShader(prg);
+         mRenderingState.mShaderProgram = prg;
+     }
+-    if (use_alpha != mRenderingState.alpha_blend) {
++    if (flags.blend_enable != mRenderingState.alpha_blend) {
+         Flush();
+-        mRapi->SetUseAlpha(use_alpha);
+-        mRenderingState.alpha_blend = use_alpha;
++        mRapi->SetUseAlpha(flags.blend_enable);
++        mRenderingState.alpha_blend = flags.blend_enable;
+     }
+     uint8_t numInputs;
+     bool usedTextures[2];
+@@ -2162,8 +2147,8 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+             }
+         }
+ 
+-        if (use_fog) {
+-            if (use_blend_color) {
++        if (flags.fog) {
++            if (flags.blend_color_fog) {
+                 // Shroud/blend mode: blend toward blend_color using fog alpha as factor
+                 mBufVbo[mBufVboLen++] = mRdp->blend_color.r / 255.0f;
+                 mBufVbo[mBufVboLen++] = mRdp->blend_color.g / 255.0f;
+@@ -2177,7 +2162,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+             }
+         }
+ 
+-        if (use_grayscale) {
++        if (flags.grayscale) {
+             mBufVbo[mBufVboLen++] = mRdp->grayscale_color.r / 255.0f;
+             mBufVbo[mBufVboLen++] = mRdp->grayscale_color.g / 255.0f;
+             mBufVbo[mBufVboLen++] = mRdp->grayscale_color.b / 255.0f;
+@@ -2187,7 +2172,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+         for (int j = 0; j < numInputs; j++) {
+             RGBA* color;
+             RGBA tmp;
+-            for (int k = 0; k < 1 + (use_alpha ? 1 : 0); k++) {
++            for (int k = 0; k < 1 + (flags.alpha_compute ? 1 : 0); k++) {
+                 switch (comb->shader_input_mapping[k][j]) {
+                         // Note: CCMUX constants and ACMUX constants used here have same value, which is why this works
+                         // (except LOD fraction).
+@@ -2262,7 +2247,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+                     mBufVbo[mBufVboLen++] = color->g / 255.0f;
+                     mBufVbo[mBufVboLen++] = color->b / 255.0f;
+                 } else {
+-                    if (use_fog && !use_blend_color && color == &v_arr[i]->color) {
++                    if (flags.fog && !flags.blend_color_fog && color == &v_arr[i]->color) {
+                         // Shade alpha is 100% for standard fog, blend color mode preserves
+                         // it since fog alpha is the blend factor
+                         mBufVbo[mBufVboLen++] = 1.0f;
+@@ -2804,6 +2789,11 @@ void Interpreter::GfxDpSetFogColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+ }
+ 
+ void Interpreter::GfxDpSetBlendColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
++    if (a != mRdp->blend_color.a) {
++        // G_AC_THRESHOLD reads blend_color.a at flush; keep pending triangles on
++        // the old threshold before installing the new register value.
++        Flush();
++    }
+     mRdp->blend_color.r = r;
+     mRdp->blend_color.g = g;
+     mRdp->blend_color.b = b;
+@@ -3823,7 +3813,13 @@ bool gfx_end_dl_handler_common(F3DGfx** cmd0) {
+ bool gfx_set_prim_depth_handler_rdp(F3DGfx** cmd) {
+     Interpreter* gfx = mInstance.lock().get();
+     uint32_t w1 = (*cmd)->words.w1;
+-    gfx->mRdp->prim_depth = (uint16_t)((w1 >> 16) & 0x7FFF); // Mask to 15 bits
++    const uint16_t depth = (uint16_t)((w1 >> 16) & 0x7FFF); // Mask to 15 bits
++    if (depth != gfx->mRdp->prim_depth) {
++        // Flush queued triangles before changing the prim-depth register so the
++        // previous batch keeps the depth that was current when it was issued.
++        gfx->Flush();
++        gfx->mRdp->prim_depth = depth;
++    }
+     return false;
+ }
+ 
+@@ -5423,6 +5419,7 @@ void gfx_cc_get_features(uint64_t shader_id0, uint64_t shader_id1, struct CCFeat
+     }
+ 
+     cc_features->opt_alpha = (shader_id1 & SHADER_OPT(ALPHA)) != 0;
++    cc_features->opt_blend = (shader_id1 & SHADER_OPT(BLEND_ENABLE)) != 0;
+     cc_features->opt_fog = (shader_id1 & SHADER_OPT(FOG)) != 0;
+     cc_features->opt_texture_edge = (shader_id1 & SHADER_OPT(TEXTURE_EDGE)) != 0;
+     cc_features->opt_noise = (shader_id1 & SHADER_OPT(NOISE)) != 0;
+diff --git a/src/fast/shaders/deko3d/default.shader.glsl b/src/fast/shaders/deko3d/default.shader.glsl
+index 278fe5ac..b97680f1 100644
+--- a/src/fast/shaders/deko3d/default.shader.glsl
++++ b/src/fast/shaders/deko3d/default.shader.glsl
+@@ -124,7 +124,7 @@
+         int frame_count;
+         float noise_scale;
+         float prim_depth;
+-        float fs_pad0;
++        float alpha_threshold;
+         ivec4 tex_size;      // w0, h0, w1, h1
+         ivec4 tex_filtering; // filtering mode of tile 0, tile 1
+     };
+@@ -261,6 +261,10 @@
+             @end
+         @end
+ 
++        @if(o_alpha && o_alpha_threshold)
++            if (texel.a < alpha_threshold) discard;
++        @end
++
+         @if(o_texture_edge && o_alpha)
+             if (texel.a > 0.19) texel.a = 1.0; else discard;
+         @end
+@@ -276,9 +280,6 @@
+         @end
+ 
+         @if(o_alpha)
+-            @if(o_alpha_threshold)
+-                if (texel.a < 8.0 / 256.0) discard;
+-            @end
+             @if(o_invisible)
+                 texel.a = 0.0;
+             @end
+diff --git a/src/fast/shaders/directx/default.shader.hlsl b/src/fast/shaders/directx/default.shader.hlsl
+index 3025a112..039ee174 100644
+--- a/src/fast/shaders/directx/default.shader.hlsl
++++ b/src/fast/shaders/directx/default.shader.hlsl
+@@ -98,12 +98,11 @@ float4 tex2D3PointFilter(in Texture2D tex, in SamplerState tSampler, in float2 t
+ }
+ @end
+ 
+-@if(o_prim_depth)
+ cbuffer PerPrimDepthCB : register(b2) {
+     float prim_depth;
+-    float3 _pad; // pad to 16-byte cbuffer alignment
++    float alpha_threshold;
++    float2 _pad; // pad to 16-byte cbuffer alignment
+ }
+-@end
+ 
+ PSInput VSMain(
+     float4 position : POSITION
+@@ -298,6 +297,10 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
+         @end
+     @end
+ 
++    @if(o_alpha && o_alpha_threshold)
++        if (texel.a < alpha_threshold) discard;
++    @end
++
+     @if(o_texture_edge && o_alpha)
+         if (texel.a > 0.19) texel.a = 1.0; else discard;
+     @end
+@@ -325,9 +328,6 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
+     @end
+ 
+     @if(o_alpha)
+-        @if(o_alpha_threshold)
+-            if (texel.a < 8.0 / 256.0) discard;
+-        @end
+         @if(o_invisible)
+             texel.a = 0.0;
+         @end
+diff --git a/src/fast/shaders/metal/default.shader.metal b/src/fast/shaders/metal/default.shader.metal
+index bf876398..9229ee31 100644
+--- a/src/fast/shaders/metal/default.shader.metal
++++ b/src/fast/shaders/metal/default.shader.metal
+@@ -11,9 +11,8 @@ struct FrameUniforms {
+ 
+ struct DrawUniforms {
+     int textureFiltering[6];
+-    @if(o_prim_depth)
+     float prim_depth;
+-    @end
++    float alpha_threshold;
+ };
+ 
+ struct FragOut {
+@@ -259,6 +258,10 @@ fragment FragOut fragmentShader(
+         @end
+     @end
+ 
++    @if(o_alpha && o_alpha_threshold)
++        if (texel.w < drawUniforms.alpha_threshold) discard_fragment();
++    @end
++
+     @if(o_texture_edge && o_alpha)
+         if (texel.w > 0.19) texel.w = 1.0; else discard_fragment();
+     @end
+@@ -288,9 +291,6 @@ fragment FragOut fragmentShader(
+ 
+     FragOut out;
+     @if(o_alpha)
+-        @if(o_alpha_threshold)
+-            if (texel.w < 8.0 / 256.0) discard_fragment();
+-        @end
+         @if(o_invisible)
+             texel.w = 0.0;
+         @end
+diff --git a/src/fast/shaders/opengl/default.shader.glsl b/src/fast/shaders/opengl/default.shader.glsl
+index 5309260..3a66705 100644
+--- a/src/fast/shaders/opengl/default.shader.glsl
++++ b/src/fast/shaders/opengl/default.shader.glsl
+@@ -125,6 +125,8 @@
+     uniform float prim_depth;
+     @end
+ 
++    uniform float alpha_threshold;
++
+     uniform int texture_width[2];
+     uniform int texture_height[2];
+     uniform int texture_filtering[2];
+@@ -260,6 +262,10 @@
+             @end
+         @end
+ 
++        @if(o_alpha && o_alpha_threshold)
++            if (texel.a < alpha_threshold) discard;
++        @end
++
+         @if(o_texture_edge && o_alpha)
+             if (texel.a > 0.19) texel.a = 1.0; else discard;
+         @end
+@@ -275,9 +281,6 @@
+         @end
+ 
+         @if(o_alpha)
+-            @if(o_alpha_threshold)
+-                if (texel.a < 8.0 / 256.0) discard;
+-            @end
+             @if(o_invisible)
+                 texel.a = 0.0;
+             @end

@@ -1,5 +1,5 @@
 diff --git a/src/fast/backends/gfx_deko3d.cpp b/src/fast/backends/gfx_deko3d.cpp
-index c973b140..3110874a 100644
+index ce184904..40f04ae1 100644
 --- a/src/fast/backends/gfx_deko3d.cpp
 +++ b/src/fast/backends/gfx_deko3d.cpp
 @@ -47,6 +47,49 @@ const char* gfx_get_shader(int16_t id);
@@ -177,7 +177,7 @@ index c973b140..3110874a 100644
          }
      }
  
-@@ -687,12 +775,14 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -688,12 +776,14 @@ struct GfxRenderingAPIDeko3d::Impl {
      }
  
      void CheckQueue(const char* where) {
@@ -192,7 +192,7 @@ index c973b140..3110874a 100644
      }
  
      // ------------------------------------------------------------------ swapchain
-@@ -815,11 +905,19 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -816,11 +906,19 @@ struct GfxRenderingAPIDeko3d::Impl {
      void StartFrame() {
          const uint32_t slotIdx = frameIndex % kFramesInFlight;
          cur = &slots[slotIdx];
@@ -212,7 +212,7 @@ index c973b140..3110874a 100644
          if (uboDiagFrames > 0 && slotFsUboCpu[slotIdx] != nullptr) {
              // What the GPU left in the fragment UBO after the frame two ago (push constants included)
              const int32_t* u = reinterpret_cast<const int32_t*>(slotFsUboCpu[slotIdx]);
-@@ -839,7 +937,17 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -840,7 +938,17 @@ struct GfxRenderingAPIDeko3d::Impl {
  
          CheckQueue("acquire");
          DKTRACE("acquire (frame %u)", frameIndex);
@@ -230,7 +230,7 @@ index c973b140..3110874a 100644
          DKTRACE("acquired slot %d", swapSlot);
          fbs[0].color = swapImages[swapSlot];
          fbs[0].hasColor = true;
-@@ -856,21 +964,27 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -857,21 +965,27 @@ struct GfxRenderingAPIDeko3d::Impl {
              const uint32_t savedTex = curTexIds[0];
              std::vector<PendingUpload> uploads;
              uploads.swap(pendingUploads);
@@ -259,7 +259,7 @@ index c973b140..3110874a 100644
              return;
          }
          // Debug screenshots over nxlink: every 15 s while the host log is connected, only when
-@@ -895,12 +1009,41 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -896,12 +1010,41 @@ struct GfxRenderingAPIDeko3d::Impl {
          CheckQueue("submit");
          DKTRACE("submit + present");
          DkCmdList list = dkCmdBufFinishList(cmdbuf);
@@ -301,7 +301,7 @@ index c973b140..3110874a 100644
              dkMemBlockFlushCpuCache(readback.block, 0, swapWidth * swapHeight * 4);
              SendScreenshot(readback.cpu, swapWidth, swapHeight);
          }
-@@ -911,6 +1054,8 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -912,6 +1055,8 @@ struct GfxRenderingAPIDeko3d::Impl {
              gDkTraceFrames--;
          }
          frameIndex++;
@@ -310,7 +310,7 @@ index c973b140..3110874a 100644
      }
  
      // Half-size RGB, base64, framed by marker lines; nxlink_screens.py on the PC turns it into PNGs
-@@ -950,13 +1095,19 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -951,13 +1096,19 @@ struct GfxRenderingAPIDeko3d::Impl {
          if (!Recording()) {
              return;
          }
@@ -330,7 +330,7 @@ index c973b140..3110874a 100644
      }
  
      // Read-backs: inside a frame they are recorded into the frame's commands (then flushed and
-@@ -986,7 +1137,9 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -987,7 +1138,9 @@ struct GfxRenderingAPIDeko3d::Impl {
          DkCmdList list = dkCmdBufFinishList(cmdbuf);
          dkQueueSubmitCommands(queue, list);
          dkQueueFlush(queue);
@@ -340,7 +340,7 @@ index c973b140..3110874a 100644
          phase = FramePhase::Idle;
      }
  
-@@ -1083,30 +1236,43 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1084,30 +1237,43 @@ struct GfxRenderingAPIDeko3d::Impl {
              return;
          }
          if (Recording()) {
@@ -385,7 +385,7 @@ index c973b140..3110874a 100644
          GuardTextureWrite(t);
  
          // A new image every time: the old one may still be read by queued GPU work
-@@ -1122,15 +1288,20 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1123,15 +1289,20 @@ struct GfxRenderingAPIDeko3d::Impl {
          ImageTileSizeFix(lm, h);
          DkImageLayout layout;
          dkImageLayoutInitialize(&layout, &lm);
@@ -407,7 +407,7 @@ index c973b140..3110874a 100644
              return;
          }
          memcpy(cpu, rgba, w * h * 4);
-@@ -1142,6 +1313,7 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1143,6 +1314,7 @@ struct GfxRenderingAPIDeko3d::Impl {
          RequestFullBarrier();
          WriteImageDescriptor(id, t.image);
          texturesDirty = true;
@@ -415,7 +415,7 @@ index c973b140..3110874a 100644
      }
  
      static uint8_t WrapIndex(uint32_t cm) {
-@@ -1523,6 +1695,10 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1524,6 +1696,10 @@ struct GfxRenderingAPIDeko3d::Impl {
      }
  
      std::string BuildShader(const CCFeatures& cc, bool vertex) {
@@ -426,7 +426,7 @@ index c973b140..3110874a 100644
          prism::Processor processor;
          prism::ContextItems ctx = {
              { "VERTEX_SHADER", vertex },
-@@ -1570,23 +1746,37 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1571,23 +1747,37 @@ struct GfxRenderingAPIDeko3d::Impl {
              { "dk_debug_mode", kDkDebugMode },
          };
          processor.populate(ctx);
@@ -466,7 +466,7 @@ index c973b140..3110874a 100644
              SPDLOG_CRITICAL("deko3d: shader code heap full");
              return false;
          }
-@@ -1596,16 +1786,23 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1597,16 +1787,23 @@ struct GfxRenderingAPIDeko3d::Impl {
          sm.control = dksh.data();
          dkShaderInitialize(&out, &sm);
          shaderCodeDirty = true;
@@ -490,7 +490,7 @@ index c973b140..3110874a 100644
          if (!dumpedTexturedShader && cc.usedTextures[0]) {
              dumpedTexturedShader = true;
              fprintf(stderr, "[dkdiag] textured VS:\n%s\n[dkdiag] textured FS:\n%s\n", vsSrc.c_str(), fsSrc.c_str());
-@@ -1679,10 +1876,16 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1680,10 +1877,16 @@ struct GfxRenderingAPIDeko3d::Impl {
          const auto fsBin = compiler.Get(uam::Stage::Fragment, fsSrc);
          DKTRACE("dksh vs %zu fs %zu", vsBin.size(), fsBin.size());
          prg.valid = !vsBin.empty() && !fsBin.empty() && LoadDksh(vsBin, prg.vs) && LoadDksh(fsBin, prg.fs);
@@ -507,7 +507,7 @@ index c973b140..3110874a 100644
          return &prg;
      }
  
-@@ -1818,16 +2021,35 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1820,16 +2023,35 @@ struct GfxRenderingAPIDeko3d::Impl {
  
      void DrawTriangles(float* vbo, size_t lenFloats, size_t numTris) {
          SWITCH_PROF_DK(PROF_GL_DRAW);
@@ -544,7 +544,7 @@ index c973b140..3110874a 100644
          if (!curProg->layoutChecked) {
              curProg->layoutChecked = true;
              const uint32_t vboFloats = (uint32_t)(lenFloats / (numTris * 3));
-@@ -1857,8 +2079,15 @@ struct GfxRenderingAPIDeko3d::Impl {
+@@ -1859,8 +2081,15 @@ struct GfxRenderingAPIDeko3d::Impl {
              }
          }
          FlushState();
@@ -641,12 +641,12 @@ index 586e63c4..d592ee09 100644
  
  void GfxWindowBackendSDL2::SwapBuffersEnd() {
 diff --git a/src/fast/interpreter.cpp b/src/fast/interpreter.cpp
-index 88e53214..148a1d7b 100644
+index 4ea36198..590eced9 100644
 --- a/src/fast/interpreter.cpp
 +++ b/src/fast/interpreter.cpp
-@@ -136,10 +136,45 @@ void GfxSetInstance(std::shared_ptr<Interpreter> gfx) {
- // N64 prim_depth is 15-bit (0 near, 0x7FFF far).
- static constexpr float N64_PRIM_DEPTH_MAX = 32767.0f;
+@@ -134,14 +134,49 @@ void GfxSetInstance(std::shared_ptr<Interpreter> gfx) {
+     mInstance = gfx;
+ }
  
 +#if defined(SSSVNX_NATIVE_SHADER_TRACE) && SSSVNX_NATIVE_SHADER_TRACE
 +extern "C" int sssv_native_diag_interp_trace_enabled(void) __attribute__((weak));
@@ -684,13 +684,17 @@ index 88e53214..148a1d7b 100644
  void Interpreter::Flush() {
      if (mBufVboLen > 0) {
 +        SSSV_NATIVE_INTERP_TRACE("flush_enter len=%zu tris=%zu", mBufVboLen, mBufVboNumTris);
-         mRapi->SetCurrentPrimDepth((float)mRdp->prim_depth / N64_PRIM_DEPTH_MAX);
+         // N64 prim depth is 15-bit (0 near, 0x7FFF far); normalize by 32768 so
+         // the far value stays strictly below the 1.0 depth clear (see n64_rdp.h).
+         mRapi->SetCurrentPrimDepth(n64_prim_depth_to_clip(mRdp->prim_depth));
+         // G_AC_THRESHOLD compares against the 8-bit blend_color.a register.
+         mRapi->SetAlphaThreshold(n64_alpha_threshold_from_blend_color(mRdp->blend_color.a));
          mRapi->DrawTriangles(mBufVbo, mBufVboLen, mBufVboNumTris);
 +        SSSV_NATIVE_INTERP_TRACE("flush_return len=%zu tris=%zu", mBufVboLen, mBufVboNumTris);
          mBufVboLen = 0;
          mBufVboNumTris = 0;
      }
-@@ -616,6 +651,8 @@ void Interpreter::ImportTextureRgba16(int tile, bool importReplacement) {
+@@ -618,6 +653,8 @@ void Interpreter::ImportTextureRgba16(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t line_size_bytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -699,7 +703,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(line_size_bytes, fullImageLineSizeBytes, sizeBytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -691,6 +728,8 @@ void Interpreter::ImportTextureRgba32(int tile, bool importReplacement) {
+@@ -693,6 +730,8 @@ void Interpreter::ImportTextureRgba32(int tile, bool importReplacement) {
      uint32_t full_image_line_size_bytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t line_size_bytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -708,7 +712,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(line_size_bytes, full_image_line_size_bytes, size_bytes,
                                                 mRdp->texture_tile[tile].line_size_bytes * 2);
-@@ -758,6 +797,8 @@ void Interpreter::ImportTextureIA4(int tile, bool importReplacement) {
+@@ -760,6 +799,8 @@ void Interpreter::ImportTextureIA4(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -717,7 +721,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -803,6 +844,8 @@ void Interpreter::ImportTextureIA8(int tile, bool importReplacement) {
+@@ -805,6 +846,8 @@ void Interpreter::ImportTextureIA8(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -726,7 +730,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t width = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                            mRdp->texture_tile[tile].line_size_bytes);
-@@ -845,6 +888,9 @@ void Interpreter::ImportTextureIA16(int tile, bool importReplacement) {
+@@ -847,6 +890,9 @@ void Interpreter::ImportTextureIA16(int tile, bool importReplacement) {
      uint32_t full_image_line_size_bytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t line_size_bytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -736,7 +740,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(line_size_bytes, full_image_line_size_bytes, size_bytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -895,6 +941,8 @@ void Interpreter::ImportTextureI4(int tile, bool importReplacement) {
+@@ -897,6 +943,8 @@ void Interpreter::ImportTextureI4(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -745,7 +749,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t widthBytes = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                                 mRdp->texture_tile[tile].line_size_bytes);
-@@ -947,6 +995,8 @@ void Interpreter::ImportTextureI8(int tile, bool importReplacement) {
+@@ -949,6 +997,8 @@ void Interpreter::ImportTextureI8(int tile, bool importReplacement) {
      uint32_t fullImageLineSizeBytes =
          mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].full_image_line_size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
@@ -754,7 +758,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t width = GetEffectiveLineSize(lineSizeBytes, fullImageLineSizeBytes, sizeBytes,
                                            mRdp->texture_tile[tile].line_size_bytes);
-@@ -988,6 +1038,9 @@ void Interpreter::ImportTextureCi4(int tile, bool importReplacement) {
+@@ -990,6 +1040,9 @@ void Interpreter::ImportTextureCi4(int tile, bool importReplacement) {
      uint32_t sizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].size_bytes;
      uint32_t lineSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].line_size_bytes;
      uint32_t palIdx = mRdp->texture_tile[tile].palette; // 0-15
@@ -764,7 +768,7 @@ index 88e53214..148a1d7b 100644
  
      const uint8_t* palette;
  
-@@ -1082,6 +1135,8 @@ void Interpreter::ImportTextureCi8(int tile, bool importReplacement) {
+@@ -1084,6 +1137,8 @@ void Interpreter::ImportTextureCi8(int tile, bool importReplacement) {
                      static_cast<const void*>(mRdp->palettes[1]));
          return;
      }
@@ -773,7 +777,7 @@ index 88e53214..148a1d7b 100644
  
      for (uint32_t i = 0, j = 0; i < sizeBytes; j += fullImageLineSizeBytes - lineSizeBytes) {
          for (uint32_t k = 0; k < lineSizeBytes; i++, k++, j++) {
-@@ -1151,6 +1206,8 @@ void Interpreter::ImportTextureImg(int tile, bool importReplacement) {
+@@ -1153,6 +1208,8 @@ void Interpreter::ImportTextureImg(int tile, bool importReplacement) {
  
      uint16_t width = metadata->width;
      uint16_t height = metadata->height;
@@ -782,7 +786,7 @@ index 88e53214..148a1d7b 100644
      mRapi->UploadTexture(addr, width, height);
  }
  
-@@ -1185,6 +1242,9 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
+@@ -1187,6 +1244,9 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
  
      uint32_t numLoadedBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].size_bytes;
      uint32_t numOriginallyLoadedBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].orig_size_bytes;
@@ -792,7 +796,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t resultOrigLineSize = mRdp->texture_tile[tile].line_size_bytes;
      switch (mRdp->texture_tile[tile].siz) {
-@@ -1256,6 +1316,14 @@ void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
+@@ -1258,6 +1318,14 @@ void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
      uint32_t tmemIdex = mRdp->texture_tile[tile].tmem_index;
      uint8_t paletteIndex = mRdp->texture_tile[tile].palette;
      uint32_t origSizeBytes = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].orig_size_bytes;
@@ -807,7 +811,7 @@ index 88e53214..148a1d7b 100644
  
      const RawTexMetadata* metadata = &mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].raw_tex_metadata;
      const uint8_t* origAddr =
-@@ -1580,6 +1648,9 @@ void Interpreter::AdjustWidthHeightForScale(uint32_t& width, uint32_t& height, u
+@@ -1582,6 +1650,9 @@ void Interpreter::AdjustWidthHeightForScale(uint32_t& width, uint32_t& height, u
  }
  
  void Interpreter::GfxSpVertex(size_t n_vertices, size_t dest_index, const F3DVtx* vertices) {
@@ -817,7 +821,7 @@ index 88e53214..148a1d7b 100644
      for (size_t i = 0; i < n_vertices; i++, dest_index++) {
          const F3DVtx_t* v = &vertices[i].v;
          const F3DVtx_tn* vn = &vertices[i].n;
-@@ -1765,6 +1836,7 @@ void Interpreter::GfxSpVertex(size_t n_vertices, size_t dest_index, const F3DVtx
+@@ -1767,6 +1838,7 @@ void Interpreter::GfxSpVertex(size_t n_vertices, size_t dest_index, const F3DVtx
              d->color.a = v->cn[3];
          }
      }
@@ -825,7 +829,7 @@ index 88e53214..148a1d7b 100644
  }
  
  void Interpreter::GfxSpModifyVertex(uint16_t vtx_idx, uint8_t where, uint32_t val) {
-@@ -1779,6 +1851,10 @@ void Interpreter::GfxSpModifyVertex(uint16_t vtx_idx, uint8_t where, uint32_t va
+@@ -1781,6 +1853,10 @@ void Interpreter::GfxSpModifyVertex(uint16_t vtx_idx, uint8_t where, uint32_t va
  }
  
  void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
@@ -836,8 +840,8 @@ index 88e53214..148a1d7b 100644
      struct LoadedVertex* v1 = &mRsp->loaded_vertices[vtx1_idx];
      struct LoadedVertex* v2 = &mRsp->loaded_vertices[vtx2_idx];
      struct LoadedVertex* v3 = &mRsp->loaded_vertices[vtx3_idx];
-@@ -1942,6 +2018,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
-     key.options = cc_options;
+@@ -1927,6 +2003,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+     key.shader_id = 0;
  
      ColorCombiner* comb = LookupOrCreateColorCombiner(key);
 +    SSSV_NATIVE_INTERP_TRACE("tri1_combiner combine=%016llx options=%016llx used_tex=%d,%d",
@@ -847,7 +851,7 @@ index 88e53214..148a1d7b 100644
  
      uint32_t tm = 0;
      uint32_t tex_width[2], tex_height[2], tex_width2[2], tex_height2[2];
-@@ -2079,8 +2159,13 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+@@ -2064,8 +2144,13 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
  
      struct ShaderProgram* prg = comb->prg[tm];
      if (prg == NULL) {
@@ -861,7 +865,7 @@ index 88e53214..148a1d7b 100644
      }
      if (prg != mRenderingState.mShaderProgram) {
          Flush();
-@@ -2097,6 +2182,9 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+@@ -2082,6 +2167,9 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
      bool usedTextures[2];
  
      mRapi->ShaderGetInfo(prg, &numInputs, usedTextures);
@@ -871,7 +875,7 @@ index 88e53214..148a1d7b 100644
  
      struct GfxClipParameters clip_parameters = mRapi->GetClipParameters();
  
-@@ -2282,8 +2370,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+@@ -2267,8 +2355,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
  
      if (++mBufVboNumTris == MAX_TRI_BUFFER) {
          // if (++mBufVbo_num_tris == 1) {
@@ -882,7 +886,7 @@ index 88e53214..148a1d7b 100644
  }
  
  void Interpreter::GfxSpGeometryMode(uint32_t clear, uint32_t set) {
-@@ -2419,6 +2509,8 @@ void Interpreter::GfxSpMovewordF3d(uint8_t index, uint16_t offset, uintptr_t dat
+@@ -2404,6 +2494,8 @@ void Interpreter::GfxSpMovewordF3d(uint8_t index, uint16_t offset, uintptr_t dat
              // The 31st bit is a flag that lights should be recalculated
              mRsp->current_num_lights = (data - 0x80000000U) / 32;
              mRsp->lights_changed = true;
@@ -891,7 +895,7 @@ index 88e53214..148a1d7b 100644
              break;
          case G_MW_FOG:
              mRsp->fog_mul = (int16_t)(data >> 16);
-@@ -2561,6 +2653,12 @@ void Interpreter::GfxDpLoadTlut(uint8_t tile, uint32_t high_index) {
+@@ -2546,6 +2638,12 @@ void Interpreter::GfxDpLoadTlut(uint8_t tile, uint32_t high_index) {
  }
  
  void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t dxt) {
@@ -904,7 +908,7 @@ index 88e53214..148a1d7b 100644
      SUPPORT_CHECK(uls == 0);
      SUPPORT_CHECK(ult == 0);
  
-@@ -2648,9 +2746,23 @@ void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint3
+@@ -2633,9 +2731,23 @@ void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint3
      }
  
      mRdp->textures_changed[mRdp->texture_tile[tile].tmem_index] = true;
@@ -928,7 +932,7 @@ index 88e53214..148a1d7b 100644
      SUPPORT_CHECK(tile == G_TX_LOADTILE);
  
      uint32_t word_size_shift = 0;
-@@ -2723,6 +2835,14 @@ void Interpreter::GfxDpLoadTile(uint8_t tile, uint32_t uls, uint32_t ult, uint32
+@@ -2708,6 +2820,14 @@ void Interpreter::GfxDpLoadTile(uint8_t tile, uint32_t uls, uint32_t ult, uint32
      mRdp->texture_tile[tile].lrt = lrt;
  
      mRdp->textures_changed[mRdp->texture_tile[tile].tmem_index] = true;
@@ -943,7 +947,7 @@ index 88e53214..148a1d7b 100644
  }
  
  /*static uint8_t color_comb_component(uint32_t v) {
-@@ -2823,6 +2943,8 @@ void Interpreter::GfxDpSetFillColor(uint32_t packed_color) {
+@@ -2813,6 +2933,8 @@ void Interpreter::GfxDpSetFillColor(uint32_t packed_color) {
  }
  
  void Interpreter::GfxDrawRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
@@ -952,7 +956,7 @@ index 88e53214..148a1d7b 100644
      uint32_t saved_other_mode_h = mRdp->other_mode_h;
      uint32_t cycle_type = (mRdp->other_mode_h & (3U << G_MDSFT_CYCLETYPE));
  
-@@ -2897,10 +3019,15 @@ void Interpreter::GfxDrawRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_
+@@ -2887,10 +3009,15 @@ void Interpreter::GfxDrawRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_
      if (cycle_type == G_CYC_COPY) {
          mRdp->other_mode_h = saved_other_mode_h;
      }
@@ -968,7 +972,7 @@ index 88e53214..148a1d7b 100644
      // printf("render %d at %d\n", tile, lrx);
      uint64_t saved_combine_mode = mRdp->combine_mode;
      if ((mRdp->other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_COPY) {
-@@ -2963,6 +3090,8 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
+@@ -2953,6 +3080,8 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
      }
      mRdp->first_tile_index = saved_tile;
      mRdp->combine_mode = saved_combine_mode;
@@ -977,7 +981,7 @@ index 88e53214..148a1d7b 100644
  }
  
  void Interpreter::GfxDpImageRectangle(int32_t tile, int32_t w, int32_t h, int32_t ulx, int32_t uly, int16_t uls,
-@@ -3015,6 +3144,9 @@ void Interpreter::GfxDpImageRectangle(int32_t tile, int32_t w, int32_t h, int32_
+@@ -3005,6 +3134,9 @@ void Interpreter::GfxDpImageRectangle(int32_t tile, int32_t w, int32_t h, int32_
  }
  
  void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
@@ -987,7 +991,7 @@ index 88e53214..148a1d7b 100644
      if (mRdp->color_image_address == mRdp->z_buf_address) {
          // Fullscreen Z clears are redundant — already done by glClear at frame start.
          bool isFullScreen = (ulx <= 0 && uly <= 0 && lrx >= (int32_t)(mNativeDimensions.width - 1) * 4 &&
-@@ -3082,6 +3214,8 @@ void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
+@@ -3072,6 +3204,8 @@ void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
  
      GfxDrawRectangle(ulx, uly, lrx, lry);
      mRdp->combine_mode = saved_combine_mode;
@@ -996,7 +1000,7 @@ index 88e53214..148a1d7b 100644
  }
  
  void Interpreter::GfxDpSetZImage(void* zBufAddr) {
-@@ -4882,6 +5016,12 @@ static void gfx_step() {
+@@ -4875,6 +5009,12 @@ static void gfx_step() {
      auto& cmd = g_exec_stack.currCmd();
      auto cmd0 = cmd;
      int8_t opcode = (int8_t)(cmd->words.w0 >> 24);
@@ -1009,7 +1013,7 @@ index 88e53214..148a1d7b 100644
  
  #ifdef USE_GBI_TRACE
      if (cmd->words.trace.valid &&
-@@ -5057,6 +5197,7 @@ bool Interpreter::ViewportMatchesRendererResolution() {
+@@ -5050,6 +5190,7 @@ bool Interpreter::ViewportMatchesRendererResolution() {
  }
  
  void Interpreter::StartFrame() {
@@ -1017,7 +1021,7 @@ index 88e53214..148a1d7b 100644
      mWapi->GetDimensions(&mGfxCurrentWindowDimensions.width, &mGfxCurrentWindowDimensions.height, &mCurWindowPosX,
                           &mCurWindowPosY);
      if (mCurDimensions.height == 0) {
-@@ -5105,6 +5246,7 @@ void Interpreter::StartFrame() {
+@@ -5098,6 +5239,7 @@ void Interpreter::StartFrame() {
      }
  
      mFbActive = false;
@@ -1025,7 +1029,7 @@ index 88e53214..148a1d7b 100644
  }
  
  GfxExecStack g_exec_stack = {};
-@@ -5150,6 +5292,8 @@ void Interpreter::RunGuiOnly() {
+@@ -5143,6 +5285,8 @@ void Interpreter::RunGuiOnly() {
  }
  
  void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_replacements) {
@@ -1034,7 +1038,7 @@ index 88e53214..148a1d7b 100644
      SpReset();
  
      mGetPixelDepthPending.clear();
-@@ -5159,15 +5303,20 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
+@@ -5152,15 +5296,20 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
  
      mRapi->UpdateFramebufferParameters(0, mGfxCurrentWindowDimensions.width, mGfxCurrentWindowDimensions.height, 1,
                                         false, true, true, !mRendersToFb);
@@ -1055,7 +1059,7 @@ index 88e53214..148a1d7b 100644
      while (!g_exec_stack.cmd_stack.empty()) {
          auto cmd = g_exec_stack.cmd_stack.top();
  
-@@ -5185,10 +5334,14 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
+@@ -5178,10 +5327,14 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
              }
              g_exec_stack.gfx_path.pop_back();
          }
@@ -1070,7 +1074,7 @@ index 88e53214..148a1d7b 100644
      mGfxFrameBuffer = 0;
      currentDir = std::stack<std::string>();
  
-@@ -5212,13 +5365,17 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
+@@ -5205,13 +5358,17 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
  
          assert(0 && "active framebuffer was never reset back to original");
      }

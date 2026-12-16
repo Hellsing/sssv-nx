@@ -4359,6 +4359,24 @@ def main():
               "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(static_lines))
 
+    # Comic Sans glyph advance widths (D_80154370): pinned asm/data/2FA70.data.s
+    # carries the 400-byte ROM table. The old libultra_native_extra.c stub was a
+    # zero-filled placeholder that collapsed centered text (PRESS START) into
+    # one overlapping glyph; stage the verified table into the build instead.
+    glyph_gen = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "gen_glyph_widths.py")
+    glyph_asm = os.path.join(args.sssv, "asm", "data", "2FA70.data.s")
+    ensure(os.path.isfile(glyph_asm),
+           "missing pinned glyph-width asm source: " + glyph_asm)
+    glyph_out = os.path.join(static_dir, "sssvnx_glyph_widths.c")
+    proc = subprocess.run(
+        [sys.executable, glyph_gen, "--asm", glyph_asm, "--out", glyph_out],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    ensure(proc.returncode == 0,
+           "glyph-width generation failed: " + proc.stderr.strip())
+    if proc.stdout.strip():
+        print(proc.stdout.strip())
+
     standalone_files = []
     overlay2_code_files = []
     if args.overlay2_linked:

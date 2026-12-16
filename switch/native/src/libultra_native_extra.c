@@ -69,11 +69,6 @@ s32 osAiSetFrequency(u32 frequency) {
     return (s32)frequency;
 }
 
-/* Font glyph widths are a ROM asset, not a generated data segment. The link
-   needs the symbol; boot text is not claimed correct until the asset pipeline
-   stages it. */
-u8 D_80154370[0x100] = { 0 };
-
 /* The host provides osWritebackDCacheAll / osInvalDCache / osInvalICache
    (libultraship os_cache.cpp). Only osSetIntMask is missing. */
 u32 osSetIntMask(u32 mask) {

@@ -267,9 +267,11 @@ if(SSSVNX_NATIVE_LINK_GAME)
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_standalone_data.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_dan_data.py"
         "${CMAKE_CURRENT_LIST_DIR}/tools/gen_overlay2_data.py"
+        "${CMAKE_CURRENT_LIST_DIR}/tools/gen_glyph_widths.py"
         "${SSSVNX_SSSV_SRC}/sssv.us.yaml"
         "${SSSVNX_SSSV_SRC}/sssv.us.ld"
         "${SSSVNX_SSSV_SRC}/symbol_addrs.us.txt"
+        "${SSSVNX_SSSV_SRC}/asm/data/2FA70.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/7C79C0.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/7C6F90.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/7B7C80.data.s"
@@ -507,6 +509,17 @@ add_library(sssvnx_game STATIC ${SSSVNX_SSSV_ALL_SOURCES})
 sssvnx_configure_game_target(sssvnx_game)
 # Compile-time game/ABI contract: packet, matrix, pad and task storage.
 target_sources(sssvnx_game PRIVATE src/abi_game_contract.c)
+if(SSSVNX_STAGE_GAME_SOURCES)
+    set(_sssvnx_glyph_widths
+        "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_glyph_widths.c")
+    if(NOT EXISTS "${_sssvnx_glyph_widths}")
+        message(FATAL_ERROR
+            "staged glyph-width table missing: ${_sssvnx_glyph_widths}. "
+            "It is generated from pinned asm/data/2FA70.data.s by "
+            "tools/gen_glyph_widths.py during source staging.")
+    endif()
+    target_sources(sssvnx_game PRIVATE "${_sssvnx_glyph_widths}")
+endif()
 # The pinned decomp ships its own libultra-era helpers in core/string.c with
 # IDO signatures and return conventions (void strncpy(u8*, u8*, s16);
 # void strcpy; s32 strcmp; void strcat; u16 rand).  As strong symbols they
@@ -916,15 +929,19 @@ if(SSSVNX_NATIVE_LUS)
     # -------------------------------------------------------------------------
     # libultraship staging (see tools/stage_lus.py).
     #
-    # Two checked-in LF patches are applied to a disposable local clone at the
-    # exact pin; the pinned checkout is never modified:
+    # Three checked-in LF patches are applied to a disposable local clone at
+    # the exact pin; the pinned checkout is never modified:
     #   * lus-native-uam-isolation.patch is mandatory in every build: it fixes
     #     UAM's private symbol and COMDAT group-signature rename list so UAM
     #     definitions cannot collide with linked libEGL members.
+    #   * lus-native-render-fix.patch is mandatory in every build: prim-depth
+    #     normalization/flush, independent alpha-vs-blend state, dynamic
+    #     blend_color.a alpha-threshold uniform across all four backends/templates.
     #   * lus-native-shader-trace.patch is diagnostic-only: it adds bounded
-    #     compile-time-gated shader/prism/cache/UAM/DKSH/GPU stderr markers.
+    #     compile-time-gated shader/prism/cache/UAM/DKSH/GPU stderr markers on
+    #     top of the render-fix tree.
     # Production and diagnostic builds use separate default staging directories
-    # so the isolation-only and diagnostic-trace trees never share state.
+    # so the production and diagnostic-trace trees never share state.
     # -------------------------------------------------------------------------
     if(SSSVNX_NATIVE_DIAGNOSTIC)
         set(_sssvnx_lus_stage_default
@@ -939,10 +956,14 @@ if(SSSVNX_NATIVE_LUS)
         "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-uam-isolation.patch")
     set(SSSVNX_LUS_ISOLATION_PATCH_SHA256
         "8C4952E9B5EF19E56F84270690FFA7DDBEA65FCBCDD7059BF3790A95D0D997E7")
+    set(SSSVNX_LUS_RENDER_PATCH
+        "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-render-fix.patch")
+    set(SSSVNX_LUS_RENDER_PATCH_SHA256
+        "48BD62F2D84BF7387ABB2F18AE0EC3B3152C5C87D464618A50028A9165089EF9")
     set(SSSVNX_LUS_TRACE_PATCH
         "${CMAKE_CURRENT_LIST_DIR}/patches/lus-native-shader-trace.patch")
     set(SSSVNX_LUS_TRACE_PATCH_SHA256
-        "B85E8043B20ED615FED5BE10FE856E85B9ECC3ECDA1A30CA3A3E9316F7BF0CE5")
+        "63F0E639C1A06ED88EA00A553EE484B81D5B8C653D108C11D2571E5EA54BC7B3")
     set(SSSVNX_LUS_EFFECTIVE_SRC "${SSSVNX_LIBULTRASHIP_SRC}")
     set(_sssvnx_lus_stage_args
         --git "${GIT_EXECUTABLE}"
@@ -950,7 +971,9 @@ if(SSSVNX_NATIVE_LUS)
         --stage "${SSSVNX_LUS_STAGE_DIR}"
         --lus-pin "${SSSVNX_LUS_PIN}"
         --isolation-patch "${SSSVNX_LUS_ISOLATION_PATCH}"
-        --expected-isolation-sha256 "${SSSVNX_LUS_ISOLATION_PATCH_SHA256}")
+        --expected-isolation-sha256 "${SSSVNX_LUS_ISOLATION_PATCH_SHA256}"
+        --render-patch "${SSSVNX_LUS_RENDER_PATCH}"
+        --expected-render-sha256 "${SSSVNX_LUS_RENDER_PATCH_SHA256}")
     if(SSSVNX_NATIVE_DIAGNOSTIC)
         list(APPEND _sssvnx_lus_stage_args
             --trace-patch "${SSSVNX_LUS_TRACE_PATCH}"
@@ -973,6 +996,7 @@ if(SSSVNX_NATIVE_LUS)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_LIST_DIR}/tools/stage_lus.py"
         "${SSSVNX_LUS_ISOLATION_PATCH}"
+        "${SSSVNX_LUS_RENDER_PATCH}"
         "${SSSVNX_LUS_TRACE_PATCH}")
 
     # Fast3D backend selection, ControlDeck, config/CVars, audio, ImGui and the

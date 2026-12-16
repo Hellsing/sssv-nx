@@ -11,80 +11,114 @@ artifact, frozen as the N06 regression oracle), **M04A `ACTIVE`** (native source
 path since ADR 0004 / D-73), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1;
 **D-79 console restart prohibited without fresh explicit owner instruction**).
 
-Session 38 (2026-12-16 UTC): repository cleanup, rebrand and canonical single-NRO policy on host;
-no console deployment, migration or restart. Starting HEAD `62bf00e` clean.
+Session 39 (2026-12-16 UTC): evidence-driven transparency/rendering correctness; host TDD,
+fresh production candidate, and one bounded hardware run; no restart. Starting HEAD
+`f33f05bfa8dde01f6535e141a658bf84773d7ede` clean; pins clean and unchanged
+(`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`, `libultraship-nx`
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`); baseline NRO
+`6118FA91C62E0C4574CA2C02A4A7D2891AE69FB09DEEA50BE2D684EF99F88911` and Session-38 evidence
+re-verified unchanged.
 
-- **Brand assets:** implemented original `assets/logo/sssv-nx-logo.svg`,
-  `sssv-nx-logo.png` and `sssv-nx-icon.jpg` (256x256, 3-component JPEG) with deterministic
-  `tools/brand/make_logo.py`; added `test_brand_assets.py` (assets, generator, CMake identity).
-- **NACP/icon/build:** `switch/native/CMakeLists.txt` now writes NACP name `sssv-nx`, author
-  `Hellsing`, version `0.1.0-m04a` (variant suffix preserved), embeds the icon via
-  `elf2nro --icon=...`, and emits `sssv-nx.nro` (ELF/map remain `sssvnx-native.elf/.map`).
-  `switch/CMakeLists.txt` stub NACP/icon updated too. `audit_artifact.py --profile full-native`
-  now checks non-empty icon/NACP, 256x256 3-component JPEG, NACP name/author/version, canonical
-  path presence and absence of old path/brand/NRO strings; tests cover all failure codes.
-- **Canonical paths:** added `switch/native/src/sssvnx_paths.h`; native ROM default
-  `sdmc:/switch/sssv-game/rom.z64`, assets `sdmc:/switch/sssv-game/data`, logs
-  `/switch/sssv-game/native-{diag,boot,snapshot}.log`; all native path tests updated.
-- **HIL policy:** `/switch/sssv-game/` is the only game folder; only
-  `/switch/sssv-game/sssv-nx.nro` is writable/deployable for game builds; alternate `.nro` names
-  and the old `/switch/sssvnx-game` root are denied; `default.sav`, legacy save and diagnostic logs
-  are read-only through HIL; ROM `.z64` remains write-only; game folder remains non-listable;
-  probe fixtures remain in `/switch/sssvnx-*`. `production_run.py` accepts only the canonical
-  remote and log path. New `tools/hil/test_deployment_policy.py` pins the contract.
-- **Docs/brand rename:** root `README.md` created (logo, Hellsing byline, honest status,
-  build/run/deploy, single-NRO table, legal scope); `docs/README.md` and `docs/PROJECT.md`
-  rewritten; `AGENTS.md`, `.opencode/*`, `opencode.jsonc`, `rom/README.md`, `THIRD_PARTY_NOTICES.md`,
-  `docs/licensing/position.md`, `docs/deps.lock.md`, `docs/env-setup.md` and active HIL/M04 helper
-  names updated. Historical evidence, legal patch notices and frozen legacy trees keep literal
-  old names/paths as documented exceptions. `tools/hygiene/check_references.py` passes with
-  `HYGIENE PASS references=0 broken_links=0`; `docs/HIL.md` §5.2 adds the owner-assisted
-  migration/cleanup runbook and D4 native save decision.
-- **Verification:** `switch_hil.py self-check` **37/37 PASS**; HIL offline **148 tests OK**;
-  native Python **173 tests OK**; 21 host executables PASS (19 original suites + crash_log_gate
-  10/0 + native_snapshot 118/0), including updated boot/store/policy/snapshot path suites.
-- **Fresh candidate** `out/native/build-sssv-nx` (`sssv-nx-20261216`, `DIAGNOSTIC=OFF`,
-  `LINK_GAME=ON`, `OVERLAY2_LINKED=ON`, isolated stages `sssv-sssv-nx` /
-  `lus-staged-sssv-nx` / `imgui-staged-sssv-nx`):
-  - NRO `6118FA91C62E0C4574CA2C02A4A7D2891AE69FB09DEEA50BE2D684EF99F88911` (13,548,811 B)
-  - ELF `5EF3B134A24A09CD82C083DBB85B9B6E702B0F9A646E74D12F630226E16B09FF` (33,895,184 B)
-  - map `F53D2F6EC156DB5CEBC9E36431512B667C461CE09AECC77A5C655A804F645080` (16,476,846 B)
+- **Research (read-only, investigations A–E under `out/native/evidence/session39/research/`):**
+  A verified exact N64 RDP title/post-intro state, alpha compare `>= blend_color.a` and prim-depth
+  semantics; B traced the complete Fast3D alpha path and source-confirmed alpha/threshold/blend
+  coupling; C audited translator/texture/asset integrity and the zero glyph-width stub; D verified
+  upstream solutions/licensing (parallel-rdp and RT64 MIT; no upstream LUS fix; no unlicensed code
+  copied); E verified Session-38 raw artifacts and identified the visual defects (missing title
+  starfield, collapsed PRESS START, post-intro opaque black cutout boxes; confirmed 2D/3D aspect
+  mix as a separate unresolved issue; trademark/newscaster faithful).
+- **Confirmed root causes fixed:**
+  1. **Title background / prim depth:** `space_background` prim depth `0xFFFF` masked to `0x7FFF`
+     was normalized by `32767.0f` to `1.0`, equal to the deko3d depth clear; strict-less depth
+     rejected every background fragment (logo `0xFDE8` passed). Fix: normalizes 15-bit depth by
+     `32768.0f` and flushes queued triangles before changing prim depth/blend-alpha state (guarded
+     on actual change).
+  2. **Alpha-cutout coupling (`G_AC_THRESHOLD`):** under `G_RM_OPA_SURF` `use_alpha=false` compiled
+     out the threshold branch so transparent RGBA16 texels wrote opaque black boxes; threshold was
+     hardcoded `8/256`/`0.19` instead of the actual `blend_color.a`, and alpha computation was tied
+     to GPU blending. Fix: independent alpha computation vs `BLEND_ENABLE`/`SetUseAlpha`; dynamic
+     `blend_color.a/255` per-draw uniform across deko3d/OpenGL/DX11/Metal; threshold evaluated
+     before TEX_EDGE clamp; non-blended `CVG_X_ALPHA` TEX_EDGE keeps its cutout (including
+     threshold 0), while blended XLU keeps alpha for blending; shader key bit layout updated
+     (`BLEND_ENABLE` bit 17, `SHADER_ID_SHIFT=18`, `uint64_t ShaderIdUnmask`), `key.shader_id=0`,
+     cache tag bumped.
+  3. **PRESS START glyph widths:** `libultra_native_extra.c` zero-filled `D_80154370[0x100]` was
+     replaced by a staged 400-byte `D_80154370` generated from pinned `asm/data/2FA70.data.s`
+     (strict validated, optional ROM-slice verified) via `switch/native/tools/gen_glyph_widths.py`
+     and wired into staging/CMake; no ROM-derived data is committed.
+- **Implementation/staging:** new checked-in LF
+  `switch/native/patches/lus-native-render-fix.patch` (SHA-256
+  `48bd62f2d84bf7387abb2f18ae0ec3b3152c5c87d464618a50028a9165089ef9`, 16 targets including
+  `include/fast/n64_rdp.h`); diagnostic `lus-native-shader-trace.patch` regenerated stacked on
+  the render-patched files (SHA `63f0e639...7b3`). `stage_lus.py` applies isolation+render
+  production or stacked trace diagnostic, verifies exact per-profile 17/18-file SHA-256 maps and
+  markers, fails closed on dirty trees, and normalizes CRLF bytes only for pinned patch targets
+  (OpenGL template) in the disposable clone. No pinned checkout modifications.
+- **TDD/verification:** RED `634aec5` (28 tests: failures=19 errors=2; host missing render patch
+  rc=1; verified in detached worktree) → GREEN `1d2b06c`; host regression compiles real patched
+  `n64_rdp.h` and runs real Prism on all four real templates: `RESULT: PASS checks=253
+  failures=0`, negative control on pinned templates `NEGATIVE_CONTROL: PASS checks=7 failures=0`.
+  Full native Python discovery **189 tests OK**; 21 existing host executables all PASS
+  (failures=0); HIL offline **148 tests OK**; `switch_hil.py self-check` **37/37 PASS**. TDD
+  evidence `out/native/evidence/session39/tdd-evidence.md`; raw outputs under
+  `out/native/evidence/session39/`.
+- **Review verdicts:** `code-reviewer` APPROVE on code with docs/commit gates addressed;
+  `cpp-reviewer` initial REQUEST CHANGES (HIGH TEX_EDGE/threshold-0 plus ShaderIdUnmask/flush/
+  init/OGL/ROM-literal items) resolved and re-review requested; `tdd-guide` initial REQUEST
+  CHANGES (assertion/ordering/gap items) resolved and re-review requested. Substantiated findings
+  were fixed; remaining approximations are recorded in R64/R65.
+- **Fresh production candidate** `out/native/build-m04a-renderfix2-s39` (build ID
+  `sssv-nx-20261216-s39-renderfix2`, DIAGNOSTIC=OFF, LINK_GAME=ON, OVERLAY2_LINKED=ON, fresh
+  isolated stages `sssv-renderfix2-s39` / `lus-staged-renderfix2-s39` /
+  `imgui-staged-renderfix2-s39`):
+  - NRO `17B8D8B6CDABB785A9C7B83D3E82E55411382B48C189BF3925565F8FF8508CB0` (13,548,811 B)
+  - ELF `47C3ABF7866E4F0CA63159CABD25E975C456432DC2C5D671BAE47151B5AEDAA6` (33,902,720 B)
+  - map `9848EAA931F48265430A1C230241853EC39F42B30BE703F555A880CA64A4FA3D` (16,478,831 B)
   - NACP `DDAD6FCA4D99500DBBABEA19F7D73C93C71B4BBAA6B2E224B48FD7A767A5ED88`
-  - audits: `audit_link` PASS bytes=16,286,861; UAM isolation 13/0 trace off;
-    `audit_artifact --profile full-native` PASS errors=0 mapped=0x116e000 rela=638
-    relr=984/32735; `nm -u` 0; parsed NACP name `sssv-nx`, author `Hellsing`, version
-    `0.1.0-m04a`, icon 256x256 JPEG; old path/brand/ROM/NRO strings 0 in NRO/ELF; canonical
-    `/switch/sssv-game` present; control stub NACP/icon verified.
-- **Hardware validation (performed after non-restarting ready `recovery-20261216-184506-2mnh`,
-  `ok=true`, `canTransfer=true`, `state=sphaira-visible`, uptime 187,543 s, no restart):**
-  uploaded verified ROM to `/switch/sssv-game/rom.z64` (`bytes=8388608`, XXH3
-  `912a068aadb0d0c5`, SHA-256 `B125BF0D...BA473`, on-card verified) and ran one bounded
-  `production_run.py` deployment `nxlink-20261216-s38-cleanup1` of the unchanged candidate to
-  `/switch/sssv-game/sssv-nx.nro` (on-card SHA matched), `--seconds=120 --stall-seconds=30`,
-  log `/switch/sssv-game/native-diag.log`: 128,648.13 ms, exit 0, **PASS**, `RESULT: PASS`,
-  `APP_EXIT=clean`, inputCleared=true, no timeout/crash/fatal, no restart; 5,751 presented
-  frames, 0 failed; stdout/diag old-root string count 0; ROM loaded 8,388,608 B `Silicon Valley`
-  country E, fresh `reset all data - 3..0`; observerComplete=true, finalLogIdentityValid=true,
-  anomalies=[]; all six scene stages verified: trademark frame1 `9EF35451...018D`, overlay2_intro
-  frame263 `9081B719...E40E`, post_intro frame1040 `AC94DC72...556E`, newscaster frame1476
-  `15ED6A84...BA2F`, **title_screen frame4165 state3 spin0 `FC070A32...4FC7`**, **press_start
-  frame4165 state3 ctrl1 pwin1 pdrawn1 `8CB3CA3A...141E`**; diag 3,698 B `2A5B220D...29F1`.
-  Non-restarting restore `recovery-20261216-184747-p455` returned `state=netloader-ready`,
-  `canTransfer=true`, `inputCleared=true`, uptime 187,703 s continuous (no restart). Owner-assisted
-  removal of stale legacy game NRO copies and human visual/N08 acceptance remain NOT VERIFIED
-  (HIL denies old root and exposes no delete/list; old saves untouched). Evidence under
-  `out/native/evidence/session38/` and raw run `out/hil/runs/nxlink-20261216-s38-cleanup1/`.
-  R56/R59/R60/R61/R62/R63 remain open; no push/release/milestone closure.
+  - build log `out/native/evidence/session39/build2.log` 191,148,590 B SHA
+    `0ED495DF0DB3A7D15B6F0D5FAEF08571EA7A07962A3B43BB6813739B1785956D`
+  - audits: `audit_link` PASS bytes=16,288,827; UAM isolation 13/0 (trace markers absent);
+    `audit_artifact --profile full-native` PASS errors=0 `nro_bytes=13548811 mapped=0x116e000
+    rela=638 relr_entries=984 relr_targets=32737`; `nm -u` 0; ELF `D_80154370` size `0x190`;
+    built-in deko3d template contains dynamic threshold before 0.19 edge clamp.
+- **Hardware validation (non-restarting, D-79):** preflight `ready`
+  `recovery-20261216-195236-kr8c` ok=true canTransfer=true state=netloader-ready FW 22.5.0 /
+  AMS 1.12.2 / sys-autopilot 1.6.0, uptime 191,592 s continuous. One bounded
+  `production_run.py` run `nxlink-20261216-s39-renderfix` deployed the candidate to canonical
+  `/switch/sssv-game/sssv-nx.nro` (on-card SHA matched local), args `--seconds=120
+  --stall-seconds=30`, timeout 150 s: elapsed 126,616.57 ms, nxlink exit 0, **PASS**,
+  `RESULT: PASS`, `APP_EXIT=clean`, inputCleared=true, no timeout/crash/fatal/restart; 6,290
+  presented frames, 0 failed; PRECHECK PASS `frames_run=8083 game_frames=6290 dma=0 rom=0`;
+  `observerComplete=true`, `finalLogIdentityValid=true`, `missingStages=[]`; all six
+  sceneVerified captures: trademark 173,290 B `9EF35451...018D` (byte-identical S38),
+  overlay2_intro 70,360 B `F0004C97...D845` (colored timing phase), post_intro 40,556 B
+  `01619D3D...FCCD`, newscaster 99,502 B `6814914C...7FAB`, title_screen 122,631 B
+  `22C6E289...3018`, press_start 120,656 B `76F44243...258F`.
+  - **Pixel evidence:** post_intro CH0 region black 80.1%→0.1%, gray 0→80.9%, green 13.9%
+    unchanged; lower volume bar black 99.7%→0.0%, green column runs 1→29 (all earlier
+    bars/dots preserved); title non-black 15.62%→60.91%, top starfield strip 0→25.6%;
+    PRESS START lower yellow text bbox x640..666 single blob→x490..789 (1831 px, readable
+    separate runs); trademark byte-identical; newscaster bounds/mean/art stats preserved.
+  - Non-restarting `netloader --restore` `recovery-20261216-195452-3v7i` returned ok=true
+    state=netloader-ready screen=home inputCleared=true, uptime 191,728 s continuous (no restart).
+  - Human visual/N08 acceptance **NOT VERIFIED** (no named human observer). `overlay2_intro`
+    timing/phase reference remains unresolved; 2D/3D aspect mismatch (R65) remains separate;
+    R64 lists remaining 2-cycle/dither/coverage/DX11-Metal-compile approximations.
+  - Evidence: `out/native/evidence/session39/` (hardware/ captures/logs, `final-evidence.txt`,
+    `pixel-analysis.txt`, `tdd-evidence.md`, research A–E, build/audit outputs) and raw run
+    `out/hil/runs/nxlink-20261216-s39-renderfix/`. No push/release/milestone closure.
 
 ## Next action (one)
 
-Owner: review the six session-38 in-window captures in `out/hil/runs/nxlink-20261216-s38-cleanup1/`
-(including `title_screen-184658-331843.jpg` `FC070A32...4FC7` and
-`press_start-184700-220456.jpg` `8CB3CA3A...141E`) for visual/N08 acceptance, and remove stale
-legacy game NRO copies from the old console folder via a card reader/owner workflow (HIL denies
-the old root and exposes no delete/list; preserve old saves). The canonical candidate remains
-deployed at `/switch/sssv-game/sssv-nx.nro`; no restart under D-79; R56/R59/R60/R61/R62/R63 remain
-separate.
+After this session, implement the remaining 2-cycle RDP alpha semantics in Fast3D: capture the
+alpha-compare reference after cycle 0 (with `CVG_X_ALPHA`/`ALPHA_CVG_SEL` coverage modulation) and
+replace `G_AC_DITHER`'s noise multiply with the hardware random-threshold compare, using
+parallel-rdp `shaders/combiner.h`/`shading.h`, RT64 `RasterPS.hlsl`/`rt64_color_combiner.h`, and
+SSSV call sites `overlay2_7558F0.c` / `dynamic_tail.c` / `ui_main_menu.c` as references; add
+deterministic host fixtures (cycle-0 vs final-cycle alpha, dither threshold) with a negative
+control, pass all existing suites/audits, then validate in one bounded hardware run. This is the
+highest-priority remaining transparency correctness gap (R64); the 2D/3D aspect transform (R65)
+requires an owner output-aspect policy decision first. Do not restart the console (D-79).
 
 ## Owner no-restart directive (binding)
 
@@ -115,5 +149,6 @@ verified non-restarting `close-app` path. Never bypass close-app gates with blin
   state-changing recovery until its operator restarts it.
 - No push, no release. Public source only (D-14). Raw logs, captures, binaries, ROMs, assets,
   saves and credentials stay local.
-- Evidence from session 38 is under `out/native/evidence/session38/` (build log, audit output,
-  doc update helper, stub rebuild log). The build tree is `out/native/build-sssv-nx/`.
+- Evidence from session 39 is under `out/native/evidence/session39/`; raw hardware run is
+  `out/hil/runs/nxlink-20261216-s39-renderfix/`. The final candidate build tree is
+  `out/native/build-m04a-renderfix2-s39/`; baseline build tree remains `out/native/build-sssv-nx/`.

@@ -65,6 +65,7 @@ SSSVNX_ABI_ASSERT(offsetof(FracIntHelper, h.unk6) == 4,
 #error "SSSV-NX staged CmdType61 bitfield layout requires a little-endian target"
 #endif
 SSSVNX_ABI_ASSERT(sizeof(CmdType61) == 8, "CmdType61 must be 8 bytes");
+SSSVNX_ABI_ASSERT(_Alignof(CmdType61) == 2, "CmdType61 alignment");
 SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk0) == 0, "CmdType61.unk0 offset");
 SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk2) == 2, "CmdType61.unk2 offset");
 SSSVNX_ABI_ASSERT(offsetof(CmdType61, unk4) == 4, "CmdType61.unk4 offset");

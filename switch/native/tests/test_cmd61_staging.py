@@ -134,6 +134,7 @@ class Cmd61StagingTransform(unittest.TestCase):
         abi = ABI.read_text(encoding="utf-8")
         for needle in (
                 "sizeof(CmdType61) == 8",
+                "_Alignof(CmdType61) == 2",
                 "offsetof(CmdType61, unk0) == 0",
                 "offsetof(CmdType61, unk2) == 2",
                 "offsetof(CmdType61, unk4) == 4",
@@ -143,6 +144,12 @@ class Cmd61StagingTransform(unittest.TestCase):
             self.assertIn(needle, abi)
         cmake = CMAKE.read_text(encoding="utf-8")
         self.assertIn("src/abi_game_contract.c", cmake)
+        game = cmake.index("add_library(sssvnx_game STATIC")
+        game_end = cmake.index("\n)", game)
+        self.assertIn("src/abi_game_contract.c", cmake[game:game_end])
+        compat = cmake.index("add_library(sssvnx_libultra_compat STATIC")
+        compat_end = cmake.index("\n)", compat)
+        self.assertIn("src/abi_game_contract.c", cmake[compat:compat_end])
 
     def test_stage_on_pinned_tree_has_fixed_cmd61(self):
         if not (PIN / "src.us").is_dir():

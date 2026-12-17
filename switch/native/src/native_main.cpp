@@ -171,14 +171,16 @@ int main(int argc, char** argv) {
     /* Logging (socket + nxlink) has exactly one owner: platform_init. */
     if (sssv_native_platform_init(&options) != 0) {
         sssv_run_state_fail("platform-init");
+        char init_reason[192] = "platform-init";
+        sssv_run_state_reason(init_reason, sizeof(init_reason));
         sssv_diag_record(SSSV_DIAG_SHUTDOWN_ENTER, 0, 0);
         sssv_diag_record(SSSV_DIAG_SHUTDOWN_RETURN, 0, 0);
         sssv_diag_record(SSSV_DIAG_VERDICT, SSSV_RUN_FAIL, 0);
         sssv_diag_note("VERDICT_NAME", "FAIL");
-        sssv_diag_note("FIRST_FAILURE", "platform-init");
+        sssv_diag_note("FIRST_FAILURE", init_reason);
         printf("SSSV_NATIVE_RESULT FAIL\n");
         printf("RESULT: FAIL\n");
-        printf("SSSV_NATIVE_FIRST_FAILURE platform-init\n");
+        printf("SSSV_NATIVE_FIRST_FAILURE %s\n", init_reason);
         fflush(stdout);
         sssv_diag_shutdown();
         return 1;
@@ -396,7 +398,7 @@ int main(int argc, char** argv) {
     facts.failure_reason = reason;
     UpdateDiagFacts(facts);
 
-    if (has_game && sssv_native_game_report != NULL) {
+    if (launch_valid && has_game && sssv_native_game_report != NULL) {
         sssv_native_game_report();
     }
     if (launch_valid && run_frame_failure == 0 && facts.boot_ok && has_game &&

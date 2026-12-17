@@ -81,12 +81,37 @@ static int valid_path_value(const char* value) {
     if (value == NULL || value[0] == '\0') {
         return 0;
     }
+    if (strncmp(value, "sdmc:/", 6) != 0) {
+        return 0;
+    }
     size_t len = 0;
     while (value[len] != '\0') {
         if (len >= SSSV_LAUNCH_PATH_MAX) {
             return 0;
         }
+        const unsigned char c = (unsigned char)value[len];
+        if (c < 0x20 || c == 0x7F || c == '\\') {
+            return 0;
+        }
         ++len;
+    }
+    if (len <= 6) {
+        return 0;
+    }
+    const char* p = value + 6;
+    while (*p != '\0') {
+        const char* start = p;
+        while (*p != '\0' && *p != '/') {
+            ++p;
+        }
+        const size_t seg = (size_t)(p - start);
+        if (seg == 0 || (seg == 1 && start[0] == '.') ||
+            (seg == 2 && start[0] == '.' && start[1] == '.')) {
+            return 0;
+        }
+        if (*p == '/') {
+            ++p;
+        }
     }
     return 1;
 }

@@ -57,6 +57,26 @@ static int fail(const char* reason) {
     return -1;
 }
 
+static void rom_sanitize_text(const char* input, size_t max, char* out,
+                              size_t capacity) {
+    if (out == NULL || capacity == 0u) {
+        return;
+    }
+    size_t n = 0;
+    for (size_t i = 0; input != NULL && i < max && input[i] != '\0' &&
+                       n + 1u < capacity;
+         ++i) {
+        const unsigned char c = (unsigned char)input[i];
+        out[n++] = (c >= 0x20u && c <= 0x7Eu) ? (char)c : '_';
+    }
+    out[n] = '\0';
+}
+
+static char rom_sanitize_char(char value) {
+    const unsigned char c = (unsigned char)value;
+    return (c >= 0x20u && c <= 0x7Eu) ? (char)c : '_';
+}
+
 static size_t rom_trimmed_length(const char* text, size_t max) {
     size_t length = 0;
     while (length < max && text[length] != '\0') {
@@ -148,14 +168,18 @@ int sssv_native_rom_load(void) {
         const size_t expected = rom_trimmed_length(SSSVNX_ROM_IMAGE_NAME,
                                                    sizeof(SSSVNX_ROM_IMAGE_NAME) - 1);
         if (actual != expected || memcmp(name, SSSVNX_ROM_IMAGE_NAME, expected) != 0) {
-            printf("SSSV_NATIVE_ROM_HEADER_REJECT reason=image-name got=%.*s expected=%.*s\n",
-                   (int)actual, name, (int)expected, SSSVNX_ROM_IMAGE_NAME);
+            char safe_name[24];
+            rom_sanitize_text(name, 0x14, safe_name, sizeof(safe_name));
+            printf("SSSV_NATIVE_ROM_HEADER_REJECT reason=image-name got=%s expected=%s\n",
+                   safe_name, SSSVNX_ROM_IMAGE_NAME);
             free(buffer);
             return fail("image-name");
         }
     }
     if (country != SSSVNX_ROM_COUNTRY_CODE) {
-        printf("SSSV_NATIVE_ROM_HEADER country=%c expected=%c\n", country, SSSVNX_ROM_COUNTRY_CODE);
+        printf("SSSV_NATIVE_ROM_HEADER country=%c expected=%c\n",
+               rom_sanitize_char(country),
+               rom_sanitize_char(SSSVNX_ROM_COUNTRY_CODE));
         free(buffer);
         return fail("country");
     }
@@ -164,8 +188,10 @@ int sssv_native_rom_load(void) {
     g_rom = buffer;
     g_rom_size = SSSVNX_ROM_SIZE;
     snprintf(g_rom_problem, sizeof(g_rom_problem), "ok");
+    char safe_name[24];
+    rom_sanitize_text(name, 0x14, safe_name, sizeof(safe_name));
     printf("SSSV_NATIVE_ROM loaded bytes=%u name=%s country=%c crc=%08X/%08X\n",
-           g_rom_size, name, country, crc1, crc2);
+           g_rom_size, safe_name, rom_sanitize_char(country), crc1, crc2);
     fflush(stdout);
     return 0;
 }
@@ -228,12 +254,14 @@ int sssv_native_rom_header_check(const void* bytes) {
     if (country != expected) {
         ++g_rom_failures;
         printf("SSSV_NATIVE_ROM_HEADER_REJECT reason=country got=%c expected=%c\n",
-               country, expected);
+               rom_sanitize_char(country), rom_sanitize_char(expected));
         fflush(stdout);
         return -1;
     }
+    char safe_name[24];
+    rom_sanitize_text(name, 0x14, safe_name, sizeof(safe_name));
     printf("SSSV_NATIVE_ROM_HEADER offset=0x20 bytes=32 name=%s country=%c region=%s\n",
-           name, country,
+           safe_name, rom_sanitize_char(country),
            country == 'E' ? "US" : (country == 'P' ? "EU" : (country == 'J' ? "JP" : "unknown")));
     fflush(stdout);
     return 0;

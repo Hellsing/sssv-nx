@@ -412,9 +412,13 @@ static int same_emission_key(const SssvSceneSnapshot* a,
         return 0;
     }
     if (a->source == SSSV_SCENE_SOURCE_OVERLAY1) {
+        /* Overlay-1 scene identity includes the news message index: each
+           message selects a different intro image/state in the broadcast
+           sequence. scene_timer changes every frame and is metadata only. */
         return a->scene_state == b->scene_state &&
                a->overlay_state == b->overlay_state &&
                a->logo_spin == b->logo_spin &&
+               a->newscaster_index == b->newscaster_index &&
                a->press_window == b->press_window &&
                a->press_drawn == b->press_drawn &&
                a->controller_connected == b->controller_connected &&

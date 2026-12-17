@@ -943,10 +943,11 @@ class ProductionRunValidationTest(unittest.TestCase):
         base.update(overrides)
         return Namespace(**base)
 
-    def validate(self, **overrides):
+    def validate(self, require_bounded=True, **overrides):
         with mock.patch.object(pr.hil, "REPO_ROOT", self.repo), \
                 mock.patch.object(pr.hil, "RUNS_DIR", self.runs):
-            return pr.validate_inputs(self.args(**overrides))
+            return pr.validate_inputs(self.args(**overrides),
+                                      require_bounded=require_bounded)
 
     def test_default_window_covers_source_backed_boot_to_title(self):
         self.assertIn("--seconds=120", pr.DEFAULT_ARGS)
@@ -1012,6 +1013,54 @@ class ProductionRunValidationTest(unittest.TestCase):
                     self.validate(args=bad)
         ok = self.validate(args="--seconds=120 --run-id=nxlink-test-run")
         self.assertEqual(ok["run_id"], "nxlink-test-run")
+
+    def test_validate_inputs_boundaries_and_normal_mode(self):
+        for good in (
+                "--seconds=60",
+                "--seconds=600",
+                "--seconds=60 --stall-seconds=2",
+                "--seconds=600 --stall-seconds=3600",
+                "--stall-seconds=30 --seconds=120"):
+            with self.subTest(good=good):
+                out = self.validate(args=good)
+                self.assertEqual(out["run_id"], "nxlink-test-run")
+        for bad in ("--seconds=59", "--seconds=601",
+                    "--seconds=120 --stall-seconds=1",
+                    "--seconds=120 --stall-seconds=3601"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(hil.HilError):
+                    self.validate(args=bad)
+
+        # Exact 255/256 boundary counts the appended run-id argument.
+        prefix = "--seconds=120"
+        suffix_len = len(" --run-id=nxlink-test-run")
+        at_limit = prefix + " " * (
+            pr.SSSV_MAX_SERIALIZED_ARGS - len(prefix) - suffix_len)
+        self.assertEqual(len(at_limit) + suffix_len,
+                         pr.SSSV_MAX_SERIALIZED_ARGS)
+        self.validate(args=at_limit)
+        with self.assertRaises(hil.HilError):
+            self.validate(args=at_limit + " ")
+        explicit = "--seconds=120 --run-id=nxlink-test-run"
+        self.validate(args=explicit + " " * (
+            pr.SSSV_MAX_SERIALIZED_ARGS - len(explicit)))
+        with self.assertRaises(hil.HilError):
+            self.validate(args=explicit + " " * (
+                pr.SSSV_MAX_SERIALIZED_ARGS - len(explicit) + 1))
+
+        # Normal mode accepts no test controls; the same length accounting
+        # applies to the single appended --run-id.
+        self.validate(require_bounded=False, args="")
+        self.validate(require_bounded=False,
+                      args="--run-id=nxlink-test-run")
+        for bad in ("--seconds=120", "--stall-seconds=30",
+                    "--run-id=other", "--run-id=",
+                    "--run-id=nxlink-test-run --run-id=nxlink-test-run",
+                    " " * 231):
+            with self.subTest(normal_bad=bad[:40]):
+                with self.assertRaises(hil.HilError):
+                    self.validate(require_bounded=False, args=bad)
+        self.validate(require_bounded=False, args=" " * 230)
 
     def test_main_wires_observer_lock_and_safety_flags(self):
         captured = {}

@@ -99,6 +99,8 @@ int main() {
     facts.end_reason = SSSV_RUN_END_PLATFORM_REQUEST;
     Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
           "bounded run ended by platform request fails closed");
+    Check(std::strcmp(reason, "run-ended-early") == 0,
+          "bounded platform early exit reason preserved");
 
     // Normal interactive mode has no deadline and passes only on a legitimate
     // user or platform exit request.
@@ -130,6 +132,22 @@ int main() {
     facts.game_frames = 0;
     Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
           "normal run with zero frames still fails");
+    Check(std::strcmp(reason, "no-run-frame") == 0,
+          "normal zero-frame reason is no-run-frame");
+    facts = NormalFacts();
+    facts.frames_run = 0;
+    facts.game_frames = 5;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "normal run without a loop frame fails");
+    Check(std::strcmp(reason, "no-run-frame") == 0,
+          "normal loop-frame missing reason preserved");
+    facts = NormalFacts();
+    facts.frames_run = 120;
+    facts.game_frames = 0;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "normal run without a game frame fails");
+    Check(std::strcmp(reason, "no-game-frame") == 0,
+          "normal missing game frame reason explicit");
     facts = NormalFacts();
     facts.failure_active = 1;
     facts.failure_reason = "game-gfx";
@@ -141,6 +159,8 @@ int main() {
     facts.stalled = 1;
     Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
           "explicit stall flag still fails in normal mode");
+    Check(std::strcmp(reason, "run-stalled") == 0,
+          "normal explicit stall reason preserved");
     Check(std::strcmp(sssv_run_end_reason_name(SSSV_RUN_END_BOUNDED_DEADLINE),
                       "bounded-deadline") == 0,
           "bounded deadline name");
@@ -150,6 +170,15 @@ int main() {
     Check(std::strcmp(sssv_run_end_reason_name(SSSV_RUN_END_PLATFORM_REQUEST),
                       "platform-exit") == 0,
           "platform exit name");
+    Check(std::strcmp(sssv_run_end_reason_name(SSSV_RUN_END_NONE),
+                      "none") == 0,
+          "no exit reason name");
+    Check(std::strcmp(sssv_run_end_reason_name((SssvRunEndReason)99),
+                      "none") == 0,
+          "unknown end reason name falls back");
+    Check(std::strcmp(sssv_run_verdict_name((SssvRunVerdict)99),
+                      "FAIL") == 0,
+          "unknown verdict name falls back to FAIL");
 
     // Boot failure dominates.
     facts = CleanFacts();
@@ -158,17 +187,84 @@ int main() {
           "boot failure fails");
     Check(std::strcmp(reason, "game-boot") == 0, "boot reason is explicit");
 
+    facts = CleanFacts();
+    facts.frames_run = 120;
+    facts.game_frames = 0;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "bounded run with no presented game frame fails");
+    Check(std::strcmp(reason, "no-game-frame") == 0,
+          "bounded missing game frame reason explicit");
+
     // The platform checkpoint is explicit and cannot be mistaken for a game run.
     facts = CleanFacts();
     facts.game_linked = 0;
     facts.frames_run = 0;
     Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
           "an unlinked game without --platform-checkpoint fails");
+    Check(std::strcmp(reason, "game-not-linked") == 0,
+          "unlinked game reason explicit");
     facts.platform_only = 1;
     Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_PLATFORM_ONLY,
           "--platform-checkpoint is reported separately");
+    Check(std::strcmp(reason, "platform-cutover-only") == 0,
+          "platform-only reason explicit");
     Check(std::strcmp(sssv_run_verdict_name(SSSV_RUN_PLATFORM_ONLY), "PLATFORM_ONLY") == 0,
           "platform verdict has its own name");
+    facts = CleanFacts();
+    facts.game_linked = 0;
+    facts.platform_only = 1;
+    facts.frames_run = 1;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "platform-only with loop frames is rejected");
+    facts = CleanFacts();
+    facts.bounded = 0;
+    facts.end_reason = SSSV_RUN_END_USER_REQUEST;
+    facts.game_linked = 0;
+    facts.platform_only = 1;
+    facts.frames_run = 0;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_PLATFORM_ONLY,
+          "normal unlinked platform checkpoint reports PLATFORM_ONLY");
+    facts = CleanFacts();
+    facts.platform_only = 1;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_PASS,
+          "platform flag cannot override a linked passing game");
+    Check(std::strcmp(reason, "ok") == 0,
+          "linked game reason remains ok");
+
+    // Null facts, null/short reason buffers and aliasing are memory safe.
+    {
+        char stale[32] = "stale";
+        Check(sssv_run_verdict(nullptr, stale, sizeof(stale)) == SSSV_RUN_FAIL,
+              "null facts fails closed");
+        Check(std::strcmp(stale, "no-facts") == 0,
+              "null facts reason replaces stale output");
+        Check(sssv_run_verdict(nullptr, nullptr, 0) == SSSV_RUN_FAIL,
+              "null reason and zero capacity are safe");
+        facts = CleanFacts();
+        Check(sssv_run_verdict(&facts, nullptr, 0) == SSSV_RUN_PASS,
+              "zero-capacity reason does not affect verdict");
+        char tiny[4] = { 'x', 'x', 'x', 'x' };
+        facts = CleanFacts();
+        facts.failure_active = 1;
+        facts.failure_reason = "long-failure-reason";
+        Check(sssv_run_verdict(&facts, tiny, sizeof(tiny)) == SSSV_RUN_FAIL,
+              "short reason buffer verdict fails closed");
+        Check(tiny[3] == '\0' && std::strncmp(tiny, "lon", 3) == 0,
+              "short reason buffer is null-terminated and truncated");
+        char alias[192] = "alias-first-failure";
+        facts = CleanFacts();
+        facts.failure_active = 1;
+        facts.failure_reason = alias;
+        Check(sssv_run_verdict(&facts, alias, sizeof(alias)) == SSSV_RUN_FAIL,
+              "aliased failure reason verdict fails");
+        Check(std::strcmp(alias, "alias-first-failure") == 0,
+              "aliased failure reason survives output clear");
+        char zero_buf[8] = "keepme";
+        Check(sssv_run_verdict(&facts, zero_buf, 0) == SSSV_RUN_FAIL,
+              "zero-capacity output with facts is safe");
+        Check(std::strcmp(zero_buf, "keepme") == 0,
+              "zero capacity does not modify reason buffer");
+    }
 
     // A linked game with a presented frame and the deadline reached passes even
     // when the last pump returned zero (idle pump is normal).

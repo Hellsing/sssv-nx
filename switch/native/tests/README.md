@@ -229,7 +229,7 @@ earlier baselines below):
 RESULT: PASS checks=173 failures=0     # gfx_translate_test (session 27: 68 -> 173)
 RESULT: PASS checks=220 failures=0     # sprite2d_path_test (session 20 adds the actual staged caller + registry/snapshot proof)
 RESULT: PASS checks=38  failures=0     # sched_core_test
-RESULT: PASS checks=54  failures=0     # run_verdict_test (session 42 normal/bounded exit semantics)
+RESULT: PASS checks=82  failures=0     # run_verdict_test (session 42 normal/bounded exit semantics)
 RESULT: PASS checks=32  failures=0     # dma_contract_test
 RESULT: PASS checks=4   failures=0     # overlay_dispatch_test
 RESULT: PASS checks=22  failures=0     # f3dex_accept_test
@@ -238,8 +238,8 @@ RESULT: PASS checks=61  failures=0     # platform_logging_test
 RESULT: PASS checks=66  failures=0     # platform_diag_store_test (initial RED 66/14; 13 append defects after test-harness cleanup)
 RESULT: PASS checks=104 failures=0     # boot_diag_test
 RESULT: PASS checks=76  failures=0     # early_boot_sequence_test
-RESULT: PASS checks=150 failures=0     # native_args_test (session 42 launch grammar)
-RESULT: PASS checks=69  failures=0     # native_exit_test (session 42 Minus+ZR hold policy)
+RESULT: PASS checks=343 failures=0     # native_args_test (session 42 launch grammar)
+RESULT: PASS checks=75  failures=0     # native_exit_test (session 42 Minus+ZR hold policy)
 RESULT: PASS checks=537 failures=0     # native_policy_test (session 14)
 RESULT: PASS checks=25  failures=0     # controller_bridge_test (session 15)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test

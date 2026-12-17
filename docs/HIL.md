@@ -1904,3 +1904,37 @@ nonzero slots with no visible RGB particles, V04 sheep dark-triangle wool
 artifacts (diagnosed/localized, not fixed; R74). Evidence:
 `out/native/evidence/session47/hardware/README.md` and raw runs
 `out/hil/runs/nxlink-20261217-s47-intro-*`.
+
+### 11.22 Session 48 sheep-morph intro-only hardware validation (2026-12-17)
+
+The Session 48 production candidate `out/native/build-m04a-s48-sheep`
+(`sssv-nx-20261217-s48-sheep`, NRO SHA-256
+`CF687F44B23FA12A52203BD77240560829CB8377BED32A7026A4A3A7B21A0614`,
+13,585,675 B; ELF `6458EF4F...CE99855`; map `FB6A30AC...8F9DD30`;
+NACP `DDAD6FCA...5ED88`) passed `audit_artifact --profile full-native`
+(errors=0 mapped=0x1178000 rela=638 relr=984/32737), `audit_link --phase
+native` (bytes=16,325,859), `audit_uam_isolation --expect-trace off` (13/0)
+and `nm -u` empty. Non-restarting preflight `ready`
+`recovery-20261217-220827-2gjw` was `sphaira-visible canTransfer=true`
+uptime 286,141 s. One bounded intro-profile run
+`nxlink-20261217-s48-intro-sheep-r1` (fresh isolated save
+`m04-s48-sheep-r1`, `--seconds=110 --stall-seconds=30`, empty input plan,
+canonical `/switch/sssv-game/sssv-nx.nro`) returned **PASS
+observerComplete=true 20/20 stages**, all `introChecks` true, final title
+frame 4149 `tcnt=0 pwin=1 pdrawn=1`, `finalSceneAnomalies=[]`,
+`finalIntroAnomalies=[]`, on-card SHA matched, nxlink exit 0, elapsed
+115,674.07 ms, `RESULT: PASS`, `APP_EXIT=clean`, final GFX report 5,786
+presented/0 failed, save report `mode=isolated id=m04-s48-sheep-r1` (fresh
+reads 4/read_fail 4, writes 6/write_fail 0). Non-restarting restore
+`recovery-20261217-221035-qjvk` was `ok=true state=netloader-ready
+canTransfer=true screen=home inputCleared=true restartAuthorized=false`
+uptime 286,268 s (+127 s continuous; no restart). Compared with Session 47
+fixed-r2, sheep-stage triggers match (`dma_sheep` frame 580 offset 330
+tick 334; `dma_sheep_closeup` frame 727 offset 480 tick 481);
+`dma_sheep_closeup` changed from `8F21525F...` 55,551 B to `F4F5F1C7...`
+58,164 B and shows compact intact wool silhouettes instead of stretched
+dark triangular sheets; `dma_sheep` is byte-identical because no sheep is
+in frame; static news full images/trademark/title/PRESS START remain intact.
+Agent-observed evidence only; named-human N08 visual acceptance remains NOT
+VERIFIED. Evidence `out/native/evidence/session48/hardware/README.md` and
+raw run `out/hil/runs/nxlink-20261217-s48-intro-sheep-r1/`.

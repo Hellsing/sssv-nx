@@ -1178,3 +1178,64 @@ python -m unittest switch\native\tests\test_glyph_widths.py
 - Session 47 final discovery: native Python **209 tests OK**, HIL **261 tests
   OK**, self-check 37/37, hygiene PASS. Full evidence:
   `out/native/evidence/session47/` (TDD, reviews, hardware summaries).
+
+## Session 48 S47-V04 sheep wool big-endian morph staging and regression
+
+```powershell
+python -m unittest switch\native\tests\test_sheep_morph_staging.py -v
+python switch\native\tests\build_sheep_morph_host_test.py
+python switch\native\tests\build_sheep_morph_host_test.py --legacy-producer
+python -m unittest discover -s switch\native\tests -p "test_*.py"
+```
+
+Pinned `src.us/sssv/animals/sheep.c:487-534` `func_803622DC_77398C` reads the
+template coordinates from raw big-endian `gfxanim` (offset `0x2F28`) through
+host-native `Vtx` fields, writes 52 target vertices (`0x29D0..0x2D0F`) as host
+little-endian into that still-big-endian buffer, and the existing `G_VTX`
+`CopyBigEndianVertices` swaps bytes 0..11 again. The Vtx layout is six 16-bit
+fields (0..11) + four independent 8-bit bytes (12..15); flag/tc (6..11) and
+alpha (15) are not written by the morph, normals bytes (12..14) are signed
+bytes, and the template plus the following 8 vertices at `0x2D10` must remain
+untouched. Session 48 adds `transform_sheep_morph_big_endian` in
+`stage_game_sources.py` (unconditional in default/prod/diag staging): exact
+unique function replacement with static byte-level
+`sssvnx_sheep_be16_load/store` + UB-free `sssvnx_sheep_phase` helper preserving
+the original tick guard (literal tick 0 skipped), 52 loop, SIN/COS index
+behavior, coordinate arithmetic and normal bytes, storing target coordinates
+big-endian. `sheep.h` is staged byte-identically next to `sheep.c`;
+`manifest["sheep_header"]` and CMake mandatory `sheep.c`/`sheep.h` gates
+(only when `STAGE_GAME_SOURCES AND LINK_GAME`). No translator, `game_glue`,
+SDK or pin changes; the three BE pool registrations (gfxdlist/gfxanim/
+gfxspecific) remain unchanged.
+
+- `test_sheep_morph_staging.py` (5 tests, part of discovery): exact transformed
+  output and helper body pins; fail-closed on missing/duplicate/drifted/extra
+  raw accesses/pre-transformed input and a simulated partial post-replacement
+  body; structural sheep.h copy path + manifest `code_files`/`sheep_header`;
+  CMake production mandatory entries; fresh CLI stage in default, prod
+  (`--overlay2-linked`) and diag (`--overlay2-linked --diagnostic`) profiles
+  with byte-identical sibling header and no diagnostic leakage; game_glue
+  still exactly registers the three BE ranges.
+- `build_sheep_morph_host_test.py` (WSL GCC/G++ ASan+UBSan; manual harness):
+  stages a fresh pinned tree, compiles the actual staged `sheep.c` (positive;
+  positive now fails closed if staged source is missing or helper counts/raw
+  accesses drift), pinned `mtx.c` for real `gSineTable256`, real `gfx_token.c`/
+  `run_state.c`, production `gfx_translate.cpp`, `sheep_morph_producer.c`
+  (staged GBI/compat: segment 4 bind + exact target `gsSPVertex(0x040029D0,32)`
+  and `0x04002BD0,20` + `G_ENDDL`) and `sheep_morph_host_test.cpp` using
+  synthetic license-safe 16-byte BE vertices in an aligned 95,520-byte
+  `gfxanim` fixture. Independent reference covers ticks 0/1/2/8/16 and phases
+  0/1/8/16, all 52 vertices raw BE and translated host output, positive/
+  negative/zero/asymmetric coordinates, observed-value morph bounds, normals
+  bytes, preserved flags/tc/alpha/template/adjacent/full-buffer mutation mask,
+  same-tick guard, repeated updates, LE vertex-pool pass-through control, and
+  staged Vtx/Gfx layout probes. Positive: `RESULT: PASS checks=74 failures=0`;
+  `--legacy-producer` compiles the pinned unfixed `sheep.c`: `RESULT: FAIL
+  checks=74 failures=20` with exact decoded vertex-0
+  `(269,-325,19)` vs `(3330,-18744,29459)` and `NEGATIVE_CONTROL: PASS`.
+- Session 48 full discovery: native Python **214 tests OK**; HIL **261 OK**;
+  self-check **37/37**; hygiene PASS; `scene_observe_host_test` 131/0; intro
+  news-cache 16/0 + legacy 16/6; MSVC all 22 suites refresh PASS
+  (`gfx_translate_test` 182/0, `f3dex_accept_test` 23/0). Detailed evidence:
+  `out/native/evidence/session48/` (`TDD.md`, `reviews.md`,
+  `research-sheep-morph.md`, `hardware/README.md`).

@@ -18,10 +18,12 @@ ROM-derived files are committed to this repository; the build stages the pinned 
 > oracle. Session 42 hardware runs reached and documented the title screen / PRESS START and the
 > START -> BANK SELECT transition on the native route; Session 43 extends the validated route
 > through BANK SELECT and Smashing Start loading with isolated disposable saves, but the level-1
-> intro cutscene never releases player control (see [`docs/PROGRESS.md`](docs/PROGRESS.md) for
-> exact evidence and state). Formal named-human N08 acceptance remains pending. Audio remains
-> disabled; there are no binary releases. See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the
-> authoritative state and next action.
+> intro stalled before control release. Session 44 fixed the identified SDK combiner and
+> TMEM/mipmap rendering defects and the observer timeout at host level, advanced the SDK fork
+> pin, and built fresh audited candidates; bounded diagnostic hardware validation was launched
+> but the target pixel/control result remains pending. Formal named-human N08 acceptance remains
+> pending. Audio remains disabled; there are no binary releases. See
+> [`docs/PROGRESS.md`](docs/PROGRESS.md) for the authoritative state and next action.
 
 ## How it works
 

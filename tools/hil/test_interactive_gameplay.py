@@ -1,0 +1,642 @@
+"""Console-free regression tests for the autonomous gameplay HIL observer.
+
+FakeClient/Fake stdout logs exercise the complete state machine without any
+console access. Every input is required to follow a fresh guarded screenshot
+whose captured file and log state are locally verified; negative controls
+never permit input on failed preconditions.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hil_switch as hil  # noqa: E402
+import interactive_gameplay as ig  # noqa: E402
+import nxlink_runner as nxr  # noqa: E402
+import production_run as pr  # noqa: E402
+import test_observe_gameplay as tg  # noqa: E402
+import test_observe_production as top  # noqa: E402
+
+RUN_ID = "nxlink-20261217-s43-gameplay"
+SAVE_ID = "m04-s43-gameplay"
+SAVE_PATH = f"/switch/sssv-game/saves/{SAVE_ID}/default.sav"
+MINI_JPEG = bytes.fromhex("ffd8ffc000110800f0014003012200021101031101ffd9")
+
+
+def mode_line():
+    return f"SSSV_NATIVE_MODE mode=normal seconds=0 stall_seconds=0 run_id={RUN_ID}"
+
+
+def save_line():
+    return f"SSSV_NATIVE_SAVE mode=isolated id={SAVE_ID} path={SAVE_PATH} ok=1"
+
+
+def report_line(reads=5, read_fail=2, writes=5, write_fail=0, io_failed=0):
+    return (f"SSSV_NATIVE_SAVE_REPORT mode=isolated id={SAVE_ID} "
+            f"reads={reads} read_fail={read_fail} writes={writes} "
+            f"write_fail={write_fail} io_failed={io_failed} path={SAVE_PATH}")
+
+
+def terminal_lines(exit_reason="user-exit"):
+    return [
+        f"SSSV_NATIVE_EXIT_REQUEST reason={exit_reason}",
+        report_line(),
+        "SSSV_NATIVE_GFX_REPORT accepted=5000 translated=5000 executed=5000 "
+        "presented=5000 dropped=0 rejected=0 frames=5000 fb_cpu=untested "
+        "failed=0",
+        "SSSV_NATIVE_GAME_REPORT failures=0 first=ok dma=0 rom=0",
+        "SSSV_NATIVE_PRECHECK PASS reason=user-exit frames_run=6000 "
+        "game_frames=5000 dma=0 rom=0",
+        "SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=6000 "
+        "game_frames=5000 dma=0 rom=0",
+        "SSSV_NATIVE_RESULT PASS",
+        "RESULT: PASS",
+        "APP_EXIT=clean",
+        "SSSV_NATIVE_APP_EXIT status=clean",
+    ]
+
+
+def ready_scene(frame=1086):
+    return top.scene(frame, src=1, state=3, overlay_state=1, ctrl=1, tcnt=0,
+                     pwin=1, pdrawn=1, ready=1, pad=0)
+
+
+def gameplay_boot_lines():
+    return [
+        "RUN_ID=" + RUN_ID,
+        mode_line(),
+        save_line(),
+        "SSSV_NATIVE_SAVE_IO mode=isolated op=write ok=1 bytes=512",
+        "reset all data - 3",
+        "reset all data - 2",
+        "reset all data - 1",
+        "reset all data - 0",
+        ready_scene(),
+    ]
+
+
+class FakeClient:
+    def __init__(self, fail_capture_label=None, bad_sha_label=None,
+                 on_capture=None, tap_error=None):
+        self.timeout = 15.0
+        self.screenshots = []
+        self.taps = []
+        self.sticks = []
+        self.fail_capture_label = fail_capture_label
+        self.bad_sha_label = bad_sha_label
+        self.on_capture = on_capture
+        self.tap_error = tap_error
+
+    def save_screenshot(self, run_dir=None, label="screen", force=False):
+        self.screenshots.append({"label": label, "force": force,
+                                 "run_dir": str(run_dir)})
+        if self.fail_capture_label == label:
+            raise hil.HilError("HTTP 503 from /screenshot: unavailable")
+        folder = Path(run_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{label}.jpg"
+        path.write_bytes(MINI_JPEG)
+        if self.on_capture is not None:
+            self.on_capture(label, path)
+        return {
+            "path": str(path),
+            "bytes": len(MINI_JPEG),
+            "sha256": ("00" * 32 if self.bad_sha_label == label
+                       else hashlib.sha256(MINI_JPEG).hexdigest().upper()),
+        }
+
+    def tap(self, buttons, duration_ms=100):
+        self.taps.append({"buttons": list(buttons), "duration_ms": duration_ms})
+        if self.tap_error is not None:
+            raise self.tap_error
+        return {"ok": True, "buttons": list(buttons), "durationMs": duration_ms}
+
+    def stick(self, side, x, y, duration_ms=250):
+        self.sticks.append({"side": side, "x": x, "y": y,
+                            "duration_ms": duration_ms})
+        return {"ok": True, "side": side, "x": x, "y": y,
+                "durationMs": duration_ms}
+
+
+class Harness:
+    def __init__(self, root: Path, observer_kwargs=None, client_kwargs=None):
+        self.root = root
+        self.run_dir = root / "run"
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.stdout = self.run_dir / "nxlink.stdout.log"
+        self.stdout.write_text("", encoding="utf-8")
+        self.client = FakeClient(**(client_kwargs or {}))
+        kwargs = {
+            "timeout_s": 600,
+            "min_gameplay_s": 1.0,
+            "baseline_s": 1.0,
+            "soak_interval_s": 40.0,
+            "action_timeout_s": 15.0,
+        }
+        kwargs.update(observer_kwargs or {})
+        self.observer = ig.GameplayObserver(
+            RUN_ID, SAVE_ID, self.stdout, self.run_dir, **kwargs)
+
+    def append(self, *lines):
+        with self.stdout.open("a", encoding="utf-8") as fh:
+            for line in lines:
+                fh.write(line + "\n")
+
+    def replace(self, text):
+        self.stdout.write_text(text, encoding="utf-8")
+
+    def call(self, elapsed_ms):
+        text = self.stdout.read_text(encoding="utf-8")
+        return self.observer(self.client, text, elapsed_ms, True)
+
+    def boot(self):
+        self.append(*gameplay_boot_lines())
+
+    def to_bank_select(self):
+        self.boot()
+        self.call(35000.0)
+        self.append(
+            top.scene(1104, src=1, state=3, overlay_state=1, ctrl=1, tcnt=18,
+                      pwin=1, pdrawn=1, ready=1, pad=4096),
+            top.scene(1105, src=1, state=10, overlay_state=1, ctrl=1, tcnt=19,
+                      g00c=31, pad=4096),
+            top.scene(1136, src=1, state=10, overlay_state=1, ctrl=1, tcnt=19,
+                      pending=1, pad=0),
+            tg.bank_select_detail(1137, level=36))
+        self.call(36000.0)
+
+    def to_gameplay_fresh(self, start_ms=40000.0):
+        self.to_bank_select()
+        self.append(tg.bank_menu_detail(1140))
+        self.call(36200.0)
+        self.append(
+            tg.gameplay_ready_detail(1150),
+            tg.progress_line(1150))
+        self.call(start_ms)
+        return start_ms
+
+    def probe_and_confirm(self, start_ms):
+        self.append(tg.progress_line(1210, gtick=560))
+        self.call(start_ms + 1000.0)
+        self.append(tg.progress_line(1270, px=140, pz=-50, phead=70,
+                                     gtick=620, sx=60, sy=60))
+        self.call(start_ms + 1500.0)
+        self.append(
+            tg.progress_line(1330, px=145, pz=-50, phead=70, gtick=680,
+                             pad=0x8000, ga=0),
+            tg.progress_line(1331, px=147, pz=-50, phead=70, gtick=681,
+                             pad=0x8000, ga=1))
+        self.call(start_ms + 1800.0)
+
+
+class GameplayObserverTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        guard = mock.patch.object(ig.hil, "require_recent_capture")
+        self.require_recent = guard.start()
+        self.addCleanup(guard.stop)
+
+    def make(self, observer_kwargs=None, client_kwargs=None):
+        return Harness(Path(self.tmp.name), observer_kwargs, client_kwargs)
+
+    def finish_exit(self, h, elapsed_ms):
+        h.append(*terminal_lines())
+        h.call(elapsed_ms)
+
+    def test_full_fresh_save_gameplay_path_passes_with_evidence(self):
+        h = self.make()
+        h.boot()
+        h.call(35000.0)
+        self.assertEqual([t["buttons"] for t in h.client.taps], [["PLUS"]])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_start")
+        h.append(
+            top.scene(1104, src=1, state=3, overlay_state=1, ctrl=1, tcnt=18,
+                      pwin=1, pdrawn=1, ready=1, pad=4096),
+            top.scene(1105, src=1, state=10, overlay_state=1, ctrl=1, tcnt=19,
+                      g00c=31, pad=4096),
+            top.scene(1136, src=1, state=10, overlay_state=1, ctrl=1, tcnt=19,
+                      pending=1, pad=0),
+            tg.bank_select_detail(1137, level=36))
+        h.call(36000.0)
+        self.assertEqual([t["buttons"] for t in h.client.taps],
+                         [["PLUS"], ["A"]])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_bank_menu")
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        self.assertEqual([t["buttons"] for t in h.client.taps],
+                         [["PLUS"], ["A"], ["A"]])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_bank_confirm")
+        h.append(tg.gameplay_ready_detail(1150), tg.progress_line(1150))
+        h.call(40000.0)
+        self.assertEqual(h.client.screenshots[-1]["label"], "first_gameplay")
+        self.assertEqual(len(h.client.sticks), 0)
+        h.append(tg.progress_line(1210, gtick=560))
+        h.call(41000.0)
+        self.assertEqual(len(h.client.sticks), 1)
+        self.assertEqual(h.client.sticks[0]["side"], "left")
+        self.assertEqual(h.client.sticks[0]["duration_ms"], 1200)
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_stick")
+        h.append(tg.progress_line(1270, px=140, pz=-50, phead=70, gtick=620,
+                                  sx=60, sy=60))
+        h.call(41500.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_action_a")
+        h.append(
+            tg.progress_line(1330, px=145, pz=-50, phead=70, gtick=680,
+                             pad=0x8000, ga=0),
+            tg.progress_line(1331, px=147, pz=-50, phead=70, gtick=681,
+                             pad=0x8000, ga=1))
+        h.call(41800.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["MINUS", "ZR"])
+        self.assertEqual(h.client.taps[-1]["duration_ms"], 1800)
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_exit")
+        self.finish_exit(h, 41900.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        self.assertEqual(record["missingEvidence"], [])
+        self.assertTrue(record["gameplay"]["baseline"]["inputFree"])
+        self.assertGreaterEqual(record["gameplay"]["durationMs"], 1000.0)
+        for label in ("pre_start", "pre_bank_menu", "pre_bank_confirm",
+                      "first_gameplay", "pre_stick", "pre_action_a",
+                      "pre_exit"):
+            capture = next(c for c in record["captures"]
+                           if c["label"] == label)
+            self.assertTrue(capture["localVerified"], label)
+            self.assertTrue(capture["stateVerified"], label)
+            self.assertTrue(capture["sha256"], label)
+
+    def test_zone_select_and_mission_brief_path_covered(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(tg.detail(1145, menu0=1, mscreen=4, level=1, loaded=1,
+                           lready=1, bank=0, curlev=0, pok=0))
+        h.call(36500.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_zone_select")
+        h.append(tg.detail(1150, menu0=1, mscreen=10, level=1, loaded=1,
+                           lready=1, bank=0, curlev=0, pok=0))
+        h.call(36800.0)
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_mission_brief")
+        h.append(tg.gameplay_ready_detail(1160), tg.progress_line(1160))
+        h.call(40000.0)
+        self.assertEqual(h.client.screenshots[-1]["label"], "first_gameplay")
+        h.append(tg.progress_line(1210, gtick=560))
+        h.call(41000.0)
+        h.append(tg.progress_line(1270, px=140, pz=-50, phead=70, gtick=620,
+                                  sx=60, sy=60))
+        h.call(41500.0)
+        h.append(
+            tg.progress_line(1330, px=145, pz=-50, phead=70, gtick=680,
+                             pad=0x8000, ga=0),
+            tg.progress_line(1331, px=147, pz=-50, phead=70, gtick=681,
+                             pad=0x8000, ga=1))
+        h.call(41800.0)
+        self.finish_exit(h, 41900.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        names = [a["name"] for a in record["actions"]]
+        for required in ("start", "bank_menu", "bank_confirm", "zone_select",
+                         "mission_brief", "stick_probe", "action_a", "exit"):
+            self.assertIn(required, names)
+        self.assertEqual(len([t for t in h.client.taps
+                              if t["buttons"] == ["A"]]), 4)
+
+    def test_soak_actions_run_and_confirm(self):
+        h = self.make(observer_kwargs={"min_gameplay_s": 3.0,
+                                       "soak_interval_s": 0.5})
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        # action_a confirmed at start+1800ms; soak interval 500ms already
+        # elapsed -> first soak move is scheduled on the next callback.
+        h.call(start + 1900.0)
+        self.assertEqual(len(h.client.sticks), 2)
+        h.append(tg.progress_line(1390, px=130, pz=-60, phead=75, gtick=740,
+                                  sx=-60, sy=60))
+        h.call(start + 2000.0)
+        h.call(start + 2500.0)  # second soak action due
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
+        h.append(
+            tg.progress_line(1450, px=130, pz=-60, phead=75, gtick=800,
+                             pad=0x8000, ga=0),
+            tg.progress_line(1451, px=131, pz=-60, phead=75, gtick=801,
+                             pad=0x8000, ga=1))
+        h.call(start + 2600.0)
+        h.call(start + 3100.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["MINUS", "ZR"])
+        self.finish_exit(h, start + 3200.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        soak = [a for a in record["actions"] if a["name"].startswith("soak_")]
+        self.assertGreaterEqual(len(soak), 2)
+        self.assertTrue(all(a["status"] == "confirmed" for a in soak))
+
+    def test_no_input_when_save_isolation_policy_missing_or_default(self):
+        for bad_lines in (
+            ["SSSV_NATIVE_SAVE mode=default id=unset path=./default.sav ok=1"],
+            [f"SSSV_NATIVE_SAVE mode=isolated id={SAVE_ID} "
+             f"path=/switch/sssv-game/default.sav ok=1"],
+            [save_line().replace("ok=1", "ok=0")],
+            ["SSSV_NATIVE_SAVE_IO mode=isolated op=write ok=0 reason=open"],
+        ):
+            with self.subTest(bad=bad_lines[0]):
+                h = self.make()
+                h.append("RUN_ID=" + RUN_ID, mode_line(), *bad_lines,
+                         ready_scene())
+                h.call(35000.0)
+                h.call(36000.0)
+                self.assertEqual(h.client.taps, [])
+                self.assertEqual(h.client.screenshots, [])
+                record = h.observer.finalize()
+                self.assertFalse(record["observerComplete"])
+                self.assertTrue(record["missingEvidence"])
+
+    def test_pre_input_capture_failure_or_bad_sha_blocks_input_once(self):
+        for kwargs in ({"fail_capture_label": "pre_bank_menu"},
+                       {"bad_sha_label": "pre_bank_menu"}):
+            with self.subTest(kwargs=kwargs):
+                h = self.make(client_kwargs=kwargs)
+                h.to_bank_select()
+                self.assertEqual([t["buttons"] for t in h.client.taps],
+                                 [["PLUS"], ["A"]])
+                shots_after_failure = len(h.client.screenshots)
+                h.call(36500.0)
+                h.call(37000.0)
+                self.assertEqual([t["buttons"] for t in h.client.taps],
+                                 [["PLUS"], ["A"]])
+                self.assertEqual(len(h.client.screenshots),
+                                 shots_after_failure)
+                record = h.observer.finalize()
+                self.assertFalse(record["observerComplete"])
+                self.assertTrue(record["missingEvidence"])
+
+    def test_capture_overlap_transition_prevents_input(self):
+        h = self.make()
+
+        def on_capture(label, _path):
+            if label == "pre_start":
+                h.append("SSSV_NATIVE_FATAL test_overlap")
+
+        h.client.on_capture = on_capture
+        h.boot()
+        h.call(35000.0)
+        self.assertEqual(h.client.taps, [])
+        self.assertFalse(h.observer.record["actions"][0]["preCapture"]
+                         ["stateVerified"])
+
+    def test_stale_duplicate_malformed_and_identity_fail_closed(self):
+        h = self.make()
+        h.boot()
+        h.append(tg.bank_select_detail(1137, level=36),
+                 tg.bank_select_detail(1137, level=36))
+        h.call(35000.0)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertTrue(any("anomal" in item or "detail" in item
+                            for item in record["missingEvidence"]))
+        # Duplicate RUN_ID identity: no input and finalize identity invalid.
+        h2 = self.make()
+        h2.append("RUN_ID=" + RUN_ID, "RUN_ID=" + RUN_ID, mode_line(),
+                  save_line(), ready_scene())
+        h2.call(35000.0)
+        self.assertEqual(h2.client.taps, [])
+        rec2 = h2.observer.finalize()
+        self.assertFalse(rec2["finalLogIdentityValid"])
+        self.assertFalse(rec2["observerComplete"])
+
+    def test_intro_level_36_never_satisfies_gameplay(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.detail(1150, menu0=0, mscreen=4, level=36, loaded=36,
+                      lready=1, pok=1, pid=33, input_mode=0),
+            tg.progress_line(1150, level=36, loaded=36))
+        h.call(40000.0)
+        self.assertEqual(len(h.client.sticks), 0)
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_bank_confirm")
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertTrue(record["missingEvidence"])
+
+    def test_missing_stick_and_a_responses_fail_closed(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.append(tg.progress_line(1210, gtick=560))
+        h.call(start + 1000.0)
+        self.assertEqual(len(h.client.sticks), 1)
+        # No stick motion response; timeout the action.
+        h.append(tg.progress_line(1270, gtick=620, sx=0, sy=0))
+        h.call(start + 30000.0)
+        self.assertEqual([t["buttons"] for t in h.client.taps],
+                         [["PLUS"], ["A"], ["A"]])
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        stick_action = next(a for a in record["actions"]
+                            if a["name"] == "stick_probe")
+        self.assertEqual(stick_action["status"], "response-timeout")
+
+    def test_missing_processed_a_response_fails_closed(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.append(tg.progress_line(1210, gtick=560))
+        h.call(start + 1000.0)
+        h.append(tg.progress_line(1270, px=140, pz=-50, phead=70, gtick=620,
+                                  sx=60, sy=60))
+        h.call(start + 1500.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
+        # Raw A pad appears but the game never processes curAButton.
+        h.append(tg.progress_line(1330, px=145, pz=-50, phead=70, gtick=680,
+                                  pad=0x8000, ga=0))
+        h.call(start + 1900.0)
+        h.call(start + 20000.0)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        action_a = next(a for a in record["actions"]
+                        if a["name"] == "action_a")
+        self.assertEqual(action_a["status"], "response-timeout")
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+
+    def test_short_soak_blocks_exit_and_duplicate_terminal_fails(self):
+        h = self.make(observer_kwargs={"min_gameplay_s": 300.0})
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        h.call(start + 5000.0)
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertTrue(any("duration" in item or "exit" in item
+                            for item in record["missingEvidence"]))
+        # Duplicate terminal evidence fails even when the run had exit sent.
+        h2 = self.make()
+        start2 = h2.to_gameplay_fresh(40000.0)
+        h2.probe_and_confirm(start2)
+        h2.append(*terminal_lines(), "RESULT: PASS", "APP_EXIT=clean")
+        h2.call(start2 + 1900.0)
+        rec2 = h2.observer.finalize()
+        self.assertFalse(rec2["observerComplete"])
+        self.assertTrue(any("terminal" in item or "result" in item or
+                            "app-exit" in item or "verdict" in item
+                            for item in rec2["missingEvidence"]))
+
+    def test_missing_exit_and_save_report_failure_fail_closed(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        # Exit action sends chord; append terminal lines with a failed report
+        # and no APP_EXIT clean marker.
+        h.append("SSSV_NATIVE_EXIT_REQUEST reason=user-exit",
+                 report_line(io_failed=1, write_fail=1),
+                 "SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=1 "
+                 "game_frames=1 dma=0 rom=0",
+                 "SSSV_NATIVE_RESULT PASS", "RESULT: PASS")
+        h.call(start + 1950.0)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertTrue(any("save" in item for item in record["missingEvidence"]))
+        self.assertTrue(any("app-exit" in item for item in record["missingEvidence"]))
+
+    def test_unexpected_transition_after_gameplay_blocks_capture_and_exit(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        # Unexpected return to BANK SELECT before the pre-exit capture.
+        h.append(tg.bank_select_detail(1400, level=1))
+        h.call(start + 1900.0)
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+
+    def test_finalize_rederives_from_fresh_log(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        h.append(*terminal_lines())
+        h.call(start + 1900.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        # Remove the causal chain from the fresh final log; live metadata must
+        # not keep observerComplete true.
+        text = h.stdout.read_text(encoding="utf-8")
+        self.stdout.write_text(text.replace("state=10", "state=9"),
+                               encoding="utf-8")
+        record2 = h.observer.finalize()
+        self.assertFalse(record2["observerComplete"])
+        self.assertTrue(record2["missingEvidence"])
+
+    def test_frozen_gameplay_frame_is_rejected_as_stale(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        frozen = tg.progress_line(1331, px=900, gtick=999, sx=80, sy=80)
+        h.append("SSSV_NATIVE_EXIT_REQUEST reason=user-exit", report_line(),
+                 "SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=1 "
+                 "game_frames=1 dma=0 rom=0", "SSSV_NATIVE_RESULT PASS",
+                 "RESULT: PASS", "APP_EXIT=clean", frozen)
+        h.call(start + 1900.0)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertTrue(record["finalSceneAnomalies"])
+
+    def test_default_save_id_is_valid_and_deterministic(self):
+        sid = ig.default_save_id("nxlink-20261217-s43-gameplay")
+        self.assertEqual(sid, "m04-nxlink-20261217-s43-gameplay")
+        nxr.validate_save_id(sid)
+        self.assertTrue(ig.default_save_id("weird id!!!").startswith("m04-"))
+        nxr.validate_save_id(ig.default_save_id("weird id!!!"))
+
+
+class GameplayMainTest(unittest.TestCase):
+    def setUp(self):
+        guard = mock.patch.object(ig.hil, "require_recent_capture")
+        guard.start()
+        self.addCleanup(guard.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.runs = self.root / "runs"
+        self.repo.mkdir()
+        self.runs.mkdir()
+        self.nro = self.repo / "artifact.nro"
+        self.nro.write_bytes(b"fake-nro-bytes")
+        self.sha = hashlib.sha256(self.nro.read_bytes()).hexdigest().upper()
+
+    def test_main_wires_normal_mode_save_id_lock_and_observer(self):
+        captured = {}
+
+        class FakeClient:
+            timeout = 15.0
+
+            def save_screenshot(self, run_dir=None, label="screen", force=False):
+                return {"path": str(Path(run_dir) / (label + ".jpg")),
+                        "sha256": "", "bytes": 0}
+
+            def hash_file(self, path):
+                captured.setdefault("hashes", []).append(path)
+                return {"hash": "ab" * 32, "size": 512}
+
+        @contextlib.contextmanager
+        def fake_lock(name):
+            captured["lock"] = name
+            yield
+
+        def fake_run(client, **kwargs):
+            captured["kwargs"] = kwargs
+            kwargs["run_dir"].mkdir(parents=True, exist_ok=True)
+            return {"verdict": "PASS", "failureCategory": None,
+                    "inputCleared": True, "inputPlan": [],
+                    "elapsedMs": 1000.0}
+
+        argv = ["--nro", "artifact.nro", "--expected-sha256", self.sha,
+                "--save-id", SAVE_ID, "--run-id", RUN_ID,
+                "--timeout", "600"]
+        with mock.patch.object(ig.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(ig.hil, "RUNS_DIR", self.runs), \
+                mock.patch.object(ig.hil, "SwitchClient", FakeClient), \
+                mock.patch.object(ig.hil, "device_lock", fake_lock), \
+                mock.patch.object(ig.nxr, "run_nxlink", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            ig.main(argv)
+        kw = captured["kwargs"]
+        self.assertEqual(captured["lock"], "nxlink-interactive-gameplay")
+        self.assertTrue(kw["normal_mode"])
+        self.assertEqual(kw["args"], f"--save-id={SAVE_ID}")
+        self.assertIsNone(kw["input_plan"])
+        self.assertFalse(kw["restore"])
+        self.assertFalse(kw["post_capture"])
+        self.assertEqual(kw["remote_path"], "/switch/sssv-game/sssv-nx.nro")
+        self.assertIn("conditional", kw)
+        self.assertIn(SAVE_PATH, captured["hashes"])
+
+    def test_main_rejects_invalid_save_id_without_touching_console(self):
+        called = []
+        argv = ["--nro", "artifact.nro", "--expected-sha256", self.sha,
+                "--save-id", "not-m04", "--run-id", RUN_ID]
+        with mock.patch.object(ig.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(ig.hil, "RUNS_DIR", self.runs), \
+                mock.patch.object(ig.nxr, "run_nxlink",
+                                  lambda *a, **k: called.append(1)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = ig.main(argv)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(called, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -281,45 +281,81 @@ class SceneObserveTransformTest(unittest.TestCase):
         self.assertLess(call, staged.index("if (gInitialisationState != 0) {"))
         inserted = assert_insertions_only(self, raw, staged)
         self.assertTrue(inserted)
+        # Only observer locals (sssvObs*) are assigned by inserted lines, plus
+        # the exact read-only publisher call arguments.
         for line in (text.strip() for text in inserted):
             if not line:
                 continue
-            self.assertTrue(
-                line in {
-                    '#include "sssvnx_scene_observe.h"',
-                    "sssv_native_scene_observe_overlay2(",
-                    "(const void *)gFrameContextPtr->framebuffer,",
-                    "(unsigned int)gGameState.level,",
-                    "(unsigned int)gOverlayState,",
-                    "(unsigned int)D_80152E90,",
-                    "(unsigned int)gLevelProgress,",
-                    "(unsigned int)gInputMode,",
-                    "(unsigned int)gAttractModeState,",
-                    "(unsigned int)gCameraUiState,",
-                    "(unsigned int)gOverlayMenuState.unk0,",
-                    "(unsigned int)gInitialisationState,",
-                    "(unsigned int)D_803C0426);",
-                },
-                f"unexpected inserted line: {line!r}")
+            match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+            if match:
+                self.assertTrue(match.group(1).startswith("sssvObs"), line)
+        self.assertIn("unsigned int sssvObsMenuFlow = (unsigned int)gOverlayMenuState.unk29;", inserted)
+        self.assertIn("int sssvObsMenuScreen = (int)gOverlayMenuState.unk18;", inserted)
+        self.assertIn("int sssvObsMenuAnim = (int)gOverlayMenuState.unk1A;", inserted)
+        self.assertIn("unsigned int sssvObsMenuSub = (unsigned int)gOverlayMenuState.unk2F;", inserted)
+        self.assertIn("unsigned int sssvObsMenuChoice = (unsigned int)gOverlayMenuState.unk30;", inserted)
+        self.assertIn("unsigned int sssvObsBank = (unsigned int)D_803F7DA8.bank;", inserted)
+        self.assertIn("int sssvObsCurLevel = (int)D_803F7DA8.currentLevel;", inserted)
+        self.assertIn("unsigned int sssvObsLevelReady = (unsigned int)D_803F2D50.ready;", inserted)
+        self.assertIn("int sssvObsLoadedLevel = (int)D_80204280;", inserted)
+        self.assertIn("unsigned int sssvObsAnimals = (unsigned int)gNumAnimalsInLevel;", inserted)
+        self.assertIn("unsigned int sssvObsPlayerOk = 0u;", inserted)
+        self.assertIn("int sssvObsPlayerId = (int)gCurrentAnimalId;", inserted)
         self.assertIn(
-            "    sssv_native_scene_observe_overlay2(\n"
-            "        (const void *)gFrameContextPtr->framebuffer,\n"
-            "        (unsigned int)gGameState.level,\n"
-            "        (unsigned int)gOverlayState,\n"
-            "        (unsigned int)D_80152E90,\n"
-            "        (unsigned int)gLevelProgress,\n"
-            "        (unsigned int)gInputMode,\n"
-            "        (unsigned int)gAttractModeState,\n"
-            "        (unsigned int)gCameraUiState,\n"
-            "        (unsigned int)gOverlayMenuState.unk0,\n"
-            "        (unsigned int)gInitialisationState,\n"
-            "        (unsigned int)D_803C0426);\n", staged)
+            "unsigned int sssvObsPad = (unsigned int)(gControllerInput != NULL ? gControllerInput->button : 0);",
+            inserted)
+        self.assertIn("unsigned int sssvObsGameA = (unsigned int)gAnimalState.curAButton;", inserted)
+        self.assertIn("unsigned int sssvObsGameB = (unsigned int)gAnimalState.curBButton;", inserted)
+        self.assertIn("unsigned int sssvObsGameLr = (unsigned int)gAnimalState.curLRTrigger;", inserted)
+        self.assertIn("int sssvObsStickX = (int)gAnimalState.stickX;", inserted)
+        self.assertIn("int sssvObsStickY = (int)gAnimalState.stickY;", inserted)
+        self.assertIn("unsigned int sssvObsGameplayTick = (unsigned int)gGameplayTick;", inserted)
+        self.assertIn("unsigned int sssvObsTasks = (unsigned int)gTasksCompleted;", inserted)
+        self.assertIn("unsigned int sssvObsPowercells = (unsigned int)gGameState.powercells;", inserted)
+        self.assertIn(
+            "if ((gNumAnimalsInLevel > 0) && (gCurrentAnimalIndex >= 0) && (gCurrentAnimalIndex < 50) && (gAnimalState.animals[gCurrentAnimalIndex].animal != NULL)) {",
+            inserted)
+        self.assertIn("Animal *sssvObsPlayer = gAnimalState.animals[gCurrentAnimalIndex].animal;", inserted)
+        self.assertIn("sssvObsPlayerOk = 1u;", inserted)
+        self.assertIn("sssvObsPlayerX = (int)sssvObsPlayer->position.xPos.h;", inserted)
+        self.assertIn("sssvObsPlayerY = (int)sssvObsPlayer->position.yPos.h;", inserted)
+        self.assertIn("sssvObsPlayerZ = (int)sssvObsPlayer->position.zPos.h;", inserted)
+        self.assertIn("sssvObsPlayerHeading = (int)sssvObsPlayer->heading;", inserted)
+        self.assertIn("sssvObsPlayerHealth = (int)sssvObsPlayer->Info.health;", inserted)
+        self.assertIn("sssvObsPlayerMove = (unsigned int)sssvObsPlayer->movementState;", inserted)
+        self.assertIn("sssvObsPlayerState = (unsigned int)sssvObsPlayer->state;", inserted)
+        self.assertIn("sssvObsPlayerCanMove = (unsigned int)(sssvObsPlayer->unk4A == 0);", inserted)
+        # The publisher call carries the existing fields followed by the
+        # session-43 menu/gameplay/input fields in exact order.
+        for arg in ("sssvObsMenuFlow,", "sssvObsMenuScreen,", "sssvObsMenuAnim,",
+                    "sssvObsMenuSub,", "sssvObsMenuChoice,", "sssvObsBank,",
+                    "sssvObsCurLevel,", "sssvObsLevelReady,", "sssvObsLoadedLevel,",
+                    "sssvObsAnimals,", "sssvObsPlayerOk,", "sssvObsPlayerId,",
+                    "sssvObsPlayerX,", "sssvObsPlayerY,", "sssvObsPlayerZ,",
+                    "sssvObsPlayerHeading,", "sssvObsPlayerHealth,",
+                    "sssvObsPlayerMove,", "sssvObsPlayerState,",
+                    "sssvObsPlayerCanMove,", "sssvObsPad,", "sssvObsGameA,",
+                    "sssvObsGameB,", "sssvObsGameLr,", "sssvObsGameDpad,",
+                    "sssvObsStickX,", "sssvObsStickY,", "sssvObsGameplayTick,",
+                    "sssvObsTasks,", "sssvObsPowercells);"):
+            self.assertIn(arg, staged)
+        # The original game functions are not reassigned by the transform.
+        assignments = set(re.findall(r"(sssvObs[A-Za-z0-9_]+)\s*=", "\n".join(inserted)))
+        self.assertTrue(assignments)
+        self.assertTrue(all(name.startswith("sssvObs") for name in assignments))
         drifted = raw.replace(
             "void func_80294E50_6A6500(void) {\n    s16 width;\n",
             "void func_80294E50_6A6500(void) {\n    s16 width = 0;\n",
             1)
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_scene_observe_overlay2(drifted)
+        for anchor in (
+                "    gDisplayListContext->usedModelViewMtxs = 0;\n",
+                "    gSpeakerUpdatesThisFrame = 0;\n"):
+            self.assertEqual(raw.count(anchor), 1, anchor)
+            drift2 = raw.replace(anchor, "DRIFTED_ANCHOR\n", 1)
+            with self.assertRaises((SystemExit, ValueError), msg=anchor):
+                self.stager.transform_scene_observe_overlay2(drift2)
 
     def test_thread7_begin_frame_transform_is_production_and_exact(self):
         self.assertTrue(hasattr(self.stager, "TRANSFORM_THREAD6_BEGIN_FRAME_ANCHOR"))

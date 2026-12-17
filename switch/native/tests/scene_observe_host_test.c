@@ -183,7 +183,10 @@ int main(void) {
     /* Second frame context is independent. */
     sssv_native_scene_begin_frame(fb_b);
     sssv_native_scene_observe_overlay2(fb_b, 36u, 2u, 0u, 0x80u, 1u, 10u, 0u,
-                                       0u, 0u, 0u);
+                                       0u, 0u, 0u,
+                                       0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
+                                       0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
+                                       0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u);
     rc = sssv_native_scene_lookup(fb_b, &out);
     check(rc == 1 && out.valid == 1u &&
               out.source == SSSV_SCENE_SOURCE_OVERLAY2,
@@ -319,7 +322,10 @@ int main(void) {
     sssv_native_scene_observe_overlay1(NULL, 1u, 1u, 1u, 0u, 0u, 0u, 0u,
                                        0u, 0u, 0u, 0u, 0u, 0u, 0u);
     sssv_native_scene_observe_overlay2(NULL, 36u, 2u, 0u, 0u, 0u, 0u, 0u,
-                                       0u, 0u, 0u);
+                                       0u, 0u, 0u,
+                                       0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
+                                       0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
+                                       0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u);
     check(sssv_native_scene_lookup(fb_b, &out) == 1 && out.level == 36u,
           "null framebuffer calls leave slots unchanged");
     check(capture_emit(NULL, 0u, 1u, line, sizeof(line)) == 0,
@@ -411,6 +417,255 @@ int main(void) {
               "worst-case uint32 snapshot formats into 768 bytes");
         check(strlen(big) > 384u && strlen(big) < sizeof(big),
               "worst-case formatted line fits 768-byte buffer (481 bytes max)");
+    }
+
+    /* Session 43: overlay2 menu/gameplay fields roundtrip, detail marker,
+       gameplay progress marker, predicate negatives and frozen-frame control. */
+    {
+        const void* fb_menu = (const void*)(uintptr_t)0x55550000u;
+        const void* fb_play = (const void*)(uintptr_t)0x66660000u;
+        SssvSceneSnapshot menu;
+        SssvSceneSnapshot play;
+        char detail[768];
+        char progress_line[768];
+        char captured[4096];
+
+        memset(&menu, 0, sizeof(menu));
+        menu.valid = 1u;
+        menu.source = SSSV_SCENE_SOURCE_OVERLAY2;
+        menu.level = 36u;
+        menu.overlay_state = 2u;
+        menu.overlay_menu0 = 1u;
+        menu.menu_flow = 0u;
+        menu.menu_screen = 3;
+        menu.menu_anim = 7;
+        menu.menu_sub = 1u;
+        menu.menu_choice = 0u;
+        menu.bank = 0u;
+        menu.cur_level = 0;
+        menu.level_ready = 0u;
+        menu.loaded_level = 199;
+        menu.animals = 0u;
+        menu.player_ok = 0u;
+        menu.player_id = 27;
+        menu.pad = 0x8000u;
+        menu.game_a = 1u;
+        menu.game_b = 0u;
+        menu.game_lr = 2u;
+        menu.game_dpad = 5u;
+        menu.stick_x = 33;
+        menu.stick_y = -44;
+        menu.gameplay_tick = 12u;
+        menu.tasks = 3u;
+        menu.powercells = 4u;
+        menu.input_mode = 0u;
+        menu.initialisation_state = 0u;
+        check(sssv_native_scene_format_detail_presented(
+                  &menu, 9u, 10u, detail, sizeof(detail)) == 1,
+              "detail marker formats");
+        check(strstr(detail, "SSSV_NATIVE_SCENE_DETAIL_PRESENTED frame=10 seq=9 src=2") != NULL,
+              "detail marker header");
+        check(strstr(detail, "menu0=1 mflow=0 mscreen=3 manim=7 msub=1 mchoice=0 bank=0 curlev=0") != NULL,
+              "detail menu/bank fields");
+        check(strstr(detail, "pok=0 pid=27 pcan=0") != NULL,
+              "detail player guard fields");
+        check(strstr(detail, "input_mode=0 init=0 c0426=0") != NULL,
+              "detail input/init fields");
+        check(sssv_native_scene_is_gameplay(&menu) == 0,
+              "BANK SELECT is not gameplay");
+        check(sssv_native_scene_should_emit_detail(&menu) == 1,
+              "detail first state emits");
+        check(sssv_native_scene_should_emit_detail(&menu) == 0,
+              "detail identical state dedups");
+        menu.menu_sub = 2u;
+        check(sssv_native_scene_should_emit_detail(&menu) == 1,
+              "detail submenu transition emits");
+        menu.bank = 1u;
+        check(sssv_native_scene_should_emit_detail(&menu) == 1,
+              "detail bank change emits");
+        menu.player_x = 123; /* position-only metadata never detail-spams */
+        menu.gameplay_tick = 99u;
+        check(sssv_native_scene_should_emit_detail(&menu) == 0,
+              "detail ignores position/tick metadata");
+
+        memset(&play, 0, sizeof(play));
+        play.valid = 1u;
+        play.source = SSSV_SCENE_SOURCE_OVERLAY2;
+        play.level = 1u;
+        play.overlay_state = 2u;
+        play.overlay_menu0 = 0u;
+        play.input_mode = 0u;
+        play.initialisation_state = 0u;
+        play.level_ready = 1u;
+        play.loaded_level = 1;
+        play.animals = 3u;
+        play.player_ok = 1u;
+        play.player_id = 4;
+        play.player_x = 100;
+        play.player_y = 20;
+        play.player_z = -50;
+        play.player_heading = 64;
+        play.player_health = 127;
+        play.player_move = 1u;
+        play.player_state = 2u;
+        play.player_can_move = 1u;
+        play.pad = 0u;
+        play.stick_x = 0;
+        play.stick_y = 0;
+        play.gameplay_tick = 500u;
+        play.tasks = 1u;
+        play.powercells = 2u;
+        play.level_progress = 3;
+        check(sssv_native_scene_is_gameplay(&play) == 1,
+              "level 1 user frame is gameplay");
+        check(sssv_native_scene_format_gameplay_progress(
+                  &play, 20u, 21u, progress_line, sizeof(progress_line)) == 1,
+              "gameplay progress formats");
+        check(strstr(progress_line,
+                     "SSSV_NATIVE_GAMEPLAY_PROGRESS frame=21 seq=20 level=1 loaded=1") != NULL,
+              "gameplay progress header");
+        check(strstr(progress_line,
+                     "px=100 py=20 pz=-50 phead=64 phealth=127") != NULL,
+              "gameplay progress position/health fields");
+        check(strstr(progress_line,
+                     "gtick=500 tasks=1 pow=2") != NULL,
+              "gameplay progress counters");
+        {
+            SssvSceneSnapshot neg = play;
+            neg.level = 36u;
+            check(sssv_native_scene_is_gameplay(&neg) == 0,
+                  "DMA_INTRO level 36 is not gameplay");
+            neg = play;
+            neg.loaded_level = 199;
+            check(sssv_native_scene_is_gameplay(&neg) == 0,
+                  "unloaded level is not gameplay");
+            neg = play;
+            neg.level_ready = 0u;
+            check(sssv_native_scene_is_gameplay(&neg) == 0,
+                  "not-ready level is not gameplay");
+            neg = play;
+            neg.input_mode = 1u;
+            check(sssv_native_scene_is_gameplay(&neg) == 0,
+                  "demo input mode is not gameplay");
+            neg = play;
+            neg.overlay_menu0 = 1u;
+            check(sssv_native_scene_is_gameplay(&neg) == 0,
+                  "open menu is not gameplay");
+            neg = play;
+            neg.initialisation_state = 2u;
+            check(sssv_native_scene_is_gameplay(&neg) == 0,
+                  "initialising frame is not gameplay");
+            neg = play;
+            neg.source = SSSV_SCENE_SOURCE_OVERLAY1;
+            check(sssv_native_scene_is_gameplay(&neg) == 0,
+                  "overlay1 is not gameplay");
+        }
+
+        /* Emit path: scene marker stays unchanged; detail + progress markers
+           are appended only after presentation. */
+        sssv_native_scene_reset_emitter();
+        sssv_native_scene_begin_frame(fb_menu);
+        sssv_native_scene_observe_overlay2(
+            fb_menu, 36u, 2u, 0u, 0u, 0u, 0u, 0u, 1u, 0u, 17u,
+            0u, 3, 7, 1u, 0u, 0u, 0, 0u, 199, 0u, 0u, 27,
+            0, 0, 0, 0, 0, 0u, 0u, 1u,
+            0u, 1u, 0u, 2u, 5u, 33, -44, 12u, 3u, 4u);
+        check(sssv_native_scene_lookup(fb_menu, &out) == 1,
+              "overlay2 extended lookup present");
+        check(out.menu_screen == 3 && out.menu_sub == 1u &&
+                  out.bank == 0u && out.loaded_level == 199 &&
+                  out.pad == 0u &&
+                  out.stick_x == 33 && out.stick_y == -44 &&
+                  out.game_a == 1u && out.game_lr == 2u &&
+                  out.game_dpad == 5u && out.tasks == 3u &&
+                  out.powercells == 4u,
+              "overlay2 extended fields roundtrip");
+        check(capture_emit(&out, 30u, 31u, captured, sizeof(captured)) == 1,
+              "first menu emit returns 1");
+        check(strstr(captured, "SSSV_NATIVE_SCENE_PRESENTED frame=31 ") != NULL,
+              "base scene line preserved");
+        check(strstr(captured,
+                     "SSSV_NATIVE_SCENE_DETAIL_PRESENTED frame=31 seq=30 src=2") != NULL,
+              "detail line emitted on first menu state");
+        check(strstr(captured, "SSSV_NATIVE_GAMEPLAY_PROGRESS") == NULL,
+              "no gameplay progress while menu open");
+
+        /* Detail edge on an unchanged base scene key. */
+        {
+            SssvSceneSnapshot m2 = out;
+            m2.menu_sub = 2u;
+            check(capture_emit(&m2, 31u, 32u, captured, sizeof(captured)) == 1,
+                  "submenu change emits detail despite unchanged base key");
+            check(strstr(captured, "SSSV_NATIVE_SCENE_PRESENTED frame=32 ") == NULL,
+                  "base scene line stays deduped");
+            check(strstr(captured, "msub=2") != NULL,
+                  "detail line carries submenu change");
+            check(capture_emit(&m2, 32u, 33u, captured, sizeof(captured)) == 0,
+                  "identical detail suppressed");
+        }
+
+        /* Gameplay progress: first sample emits; same presented frame with
+           changed position/input must not emit (frozen-frame negative). */
+        sssv_native_scene_reset_emitter();
+        check(capture_emit(&play, 40u, 41u, captured, sizeof(captured)) == 1,
+              "first gameplay emit returns 1");
+        check(strstr(captured, "SSSV_NATIVE_GAMEPLAY_PROGRESS frame=41 seq=40 level=1 loaded=1") != NULL,
+              "first gameplay progress line emitted");
+        {
+            SssvSceneSnapshot moved = play;
+            moved.player_x = 400;
+            moved.pad = 0x8000u;
+            moved.game_a = 1u;
+            check(capture_emit(&moved, 40u, 41u, captured, sizeof(captured)) == 0,
+                  "frozen presented frame never emits new progress");
+            check(captured[0] == '\0',
+                  "frozen presented frame prints nothing");
+            check(capture_emit(&moved, 41u, 42u, captured, sizeof(captured)) == 1,
+                  "input change on a new presented frame emits progress");
+            check(strstr(captured, "pad=32768 ga=1 sx=0 sy=0") != NULL,
+                  "input change progress carries controller fields");
+            check(capture_emit(&moved, 42u, 43u, captured, sizeof(captured)) == 0,
+                  "input change de-dup emits on change only");
+            check(capture_emit(&moved, 43u, 44u, captured, sizeof(captured)) == 0,
+                  "steady input between heartbeats emits nothing");
+            check(capture_emit(&moved, 44u, 104u, captured, sizeof(captured)) == 1,
+                  "periodic heartbeat emits at frame interval");
+            check(strstr(captured, "frame=104 seq=44 ") != NULL,
+                  "heartbeat carries advancing presented frame");
+        }
+        /* Input-active cadence emits bounded intermediate movement samples. */
+        {
+            SssvSceneSnapshot held = play;
+            held.stick_x = 60;
+            held.player_x = 120;
+            check(capture_emit(&held, 50u, 110u, captured, sizeof(captured)) == 1,
+                  "stick start emits");
+            held.player_x = 140;
+            check(capture_emit(&held, 51u, 114u, captured, sizeof(captured)) == 0,
+                  "held stick respects minimum active cadence");
+            check(capture_emit(&held, 52u, 116u, captured, sizeof(captured)) == 1,
+                  "held stick emits within active cadence");
+            check(strstr(captured, "px=140") != NULL,
+                  "active progress shows moving position");
+        }
+
+        /* Worst-case formatter bounds for detail and progress lines. */
+        {
+            SssvSceneSnapshot maxs;
+            char big[768];
+            memset(&maxs, 0xFF, sizeof(maxs));
+            maxs.valid = 1u;
+            maxs.source = SSSV_SCENE_SOURCE_OVERLAY2;
+            check(sssv_native_scene_format_detail_presented(
+                      &maxs, UINT32_MAX, UINT64_MAX, big, sizeof(big)) == 1,
+                  "worst-case detail fits 768 bytes");
+            check(strlen(big) < sizeof(big), "detail length bounded");
+            check(sssv_native_scene_format_gameplay_progress(
+                      &maxs, UINT32_MAX, UINT64_MAX, big, sizeof(big)) == 1,
+                  "worst-case progress fits 768 bytes");
+            check(strlen(big) < sizeof(big), "progress length bounded");
+        }
+        (void)fb_play;
     }
 
     /* Concurrent single-producer / single-reader seqlock stress. */

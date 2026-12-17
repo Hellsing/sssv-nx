@@ -1092,3 +1092,45 @@ python -m unittest switch\native\tests\test_glyph_widths.py
   (MSVC, `/DSSSVNX_EEPROM_TEST_HOOK=1`), `scene_observe_host_test` **120/0**
   (WSL GCC ASan/UBSan, includes 1024-line progress cap), `native_args_test`
   **458/0**. Full evidence: `out/native/evidence/session43/`.
+
+## Session 46 dynamic billboard texture pointer KSEG fix and provenance
+
+- Session 45 job 8295 `G_SETIMG` `w1=0x0B6A4FED80` equals module base +
+  `0x80000000` + `img_D_0103ECB0_78580_i8__png` (`0x998D80`) + `0x1000`:
+  pinned `overlay2_6AE5A0.c:258` hard-codes `+ 0x80000000` on the LP64 host
+  image pointer instead of using the staged `OS_PHYSICAL_TO_K0` identity macro.
+  The validator resolved the bogus pointer and Fast3D's signature guard
+  (`OtrSignatureCheck` `strncmp`) faulted on it.
+- New staging regression: `python -m unittest discover -s switch\native\tests -p "test_kseg_pointer_staging.py" -v`
+  -> 5 tests OK (includes drift/duplicate/missing-anchor failure cases and
+  CMake mandatory staged-file check).
+- New producer-to-registry-to-translator regression:
+  `python switch\native\tests\build_billboard_pointer_host_test.py` stages a
+  fresh tree, extracts the exact staged `overlay2_6AE5A0.c` category-48
+  `gDPSetTextureImage` expression, and compiles it with the production headers,
+  real token registry and production translator:
+  `RESULT: PASS checks=21 failures=0` (diagnostic build; provenance checks
+  included). Negative control `--legacy-producer` compiles the pinned
+  `+ 0x80000000` expression and reports
+  `RESULT: FAIL checks=22 failures=5` (delta `0x80000000`), proving the
+  regression detects the historical defect.
+- Diagnostic-only `SSSV_NATIVE_TEX_ORIGIN` provenance (up to 4 G_SETIMG
+  commands per translated list: source list/offset, opcode, original token,
+  resolved host pointer, w0) is printed only for `job.sequence` 8200..8400 and
+  is absent from production builds.
+- Session 46 HIL in-level mission brief fix (RED `88e094f` -> GREEN `99eab3e`):
+  `observe_gameplay.is_inlevel_mission_brief` recognizes the source-backed
+  `mscreen=40` (`LEVEL_PROGRESS_FLAG_64`) screen; the gameplay observer excludes
+  it from `unexpectedMenu`, sends one guarded `inlevel_brief` A tap, and
+  requires the returning gameplay-ready detail and capture evidence. New tests:
+  predicate field matrix and full observer flow with `pre_inlevel_brief`
+  capture; evidence `out/native/evidence/session46/observer-brief/`.
+  Follow-up `172a25a` RED -> `09e6700` GREEN accepts a benign brief dismissal
+  during the pre-capture (status `already-dismissed`, no input sent, no
+  `inputFailure`, transition verified in finalize).
+- Session 46 final discovery: native Python **205 tests OK**, HIL **246 tests
+  OK**, self-check 37/37, hygiene PASS; `gfx_translate_test` **173/0**,
+  `sprite2d_path_test` **246/0**, `native_snapshot_test` **135/0**,
+  `lookat_pointer_path_test` **45/0** (+ legacy control **FAIL 45/15**),
+  `rom_identity_test` **11/0**, remaining MSVC suites PASS. Full evidence:
+  `out/native/evidence/session46/`.

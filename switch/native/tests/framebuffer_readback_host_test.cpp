@@ -35,10 +35,6 @@ void Check(bool condition, const char* what) {
     }
 }
 
-void CheckNear(bool condition, const char* what) {
-    Check(condition, what);
-}
-
 std::mutex g_failLock;
 std::string g_lastFailure;
 int g_failureCount = 0;
@@ -388,23 +384,14 @@ void TestCapacityBoundsAndErrors() {
     Check(CanaryIntact(captureBuf, 0, 0x66) &&
               CanaryIntact(captureBuf, 32 + SSSV_NATIVE_FB_BYTES, 0x77),
           "capture preserves destination canaries");
-    bool capture_match = true;
-    for (size_t i = 0; i < SSSV_NATIVE_FB_BYTES; ++i) {
-        /* Compare against a second direct conversion. */
-        std::vector<uint8_t> ref(SSSV_NATIVE_FB_BYTES, 0);
-        if (i == 0) {
-            if (sssv_native_fb_convert(fake.source.data(), &g, ref.data(),
-                                       ref.size(), reason, sizeof(reason)) != SSSV_FB_OK) {
-                capture_match = false;
-                break;
-            }
-        }
-        if (captureBuf[32 + i] != ref[i]) {
-            capture_match = false;
-            break;
-        }
-    }
-    Check(capture_match, "captured bytes equal direct conversion");
+    std::vector<uint8_t> direct_ref(SSSV_NATIVE_FB_BYTES, 0);
+    Check(sssv_native_fb_convert(fake.source.data(), &g, direct_ref.data(),
+                                 direct_ref.size(), reason,
+                                 sizeof(reason)) == SSSV_FB_OK,
+          "direct conversion for capture comparison");
+    Check(std::memcmp(captureBuf.data() + 32, direct_ref.data(),
+                      SSSV_NATIVE_FB_BYTES) == 0,
+          "captured bytes equal direct conversion");
 
     /* Capture failure paths leave destination untouched and skip invalidation. */
     struct FailureCase {
@@ -425,6 +412,9 @@ void TestCapacityBoundsAndErrors() {
     };
     for (const FailureCase& c : cases) {
         FakeBackend f = fake;
+        f.freeze_calls = 0;
+        f.read_calls = 0;
+        f.query_calls = 0;
         f.target = b.t;
         f.query_rc = c.query_rc;
         f.query_reason = "query-fail";

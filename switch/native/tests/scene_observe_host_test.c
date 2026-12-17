@@ -61,7 +61,8 @@ static void* stress_writer(void* arg) {
         sssv_native_scene_begin_frame(fb);
         sssv_native_scene_observe_overlay1(fb, i % 7u, 1u, 1u, i,
                                            (i % 7u) == 3u,
-                                           (i % 7u) == 3u, 0u, i, i);
+                                           (i % 7u) == 3u, 0u, i, i,
+                                           (i % 7u) == 3u, 0u, 0u, 0u, 0u);
     }
     atomic_store(&g_stress_done, 1);
     return NULL;
@@ -140,12 +141,12 @@ int main(void) {
         "SSSV_NATIVE_SCENE_PRESENTED frame=16 seq=15 src=0 state=0 "
         "overlay_state=0 ctrl=0 tcnt=0 pwin=0 pdrawn=0 spin=0 nidx=0 timer=0 "
         "level=0 overlay_id=0 progress=0 input_mode=0 attract=0 camui=0 "
-        "menu0=0 init=0 c0426=0";
+        "menu0=0 init=0 c0426=0 ready=0 pad=0 g00c=0 g020=0 pending=0";
     static const char kOverlay1Line[] =
         "SSSV_NATIVE_SCENE_PRESENTED frame=15 seq=14 src=1 state=2 "
         "overlay_state=1 ctrl=1 tcnt=0 pwin=0 pdrawn=0 spin=0 nidx=7 timer=120 "
         "level=0 overlay_id=0 progress=0 input_mode=0 attract=0 camui=0 "
-        "menu0=0 init=0 c0426=0";
+        "menu0=0 init=0 c0426=0 ready=0 pad=0 g00c=0 g020=0 pending=0";
     const void* fb_a = (const void*)(uintptr_t)0x11110000u;
     const void* fb_b = (const void*)(uintptr_t)0x22220000u;
     SssvSceneSnapshot out;
@@ -158,7 +159,8 @@ int main(void) {
 
     /* Producer publishes overlay1 snapshot keyed by framebuffer. */
     sssv_native_scene_begin_frame(fb_a);
-    sssv_native_scene_observe_overlay1(fb_a, 2u, 1u, 1u, 0u, 0u, 0u, 0u, 7u, 120u);
+    sssv_native_scene_observe_overlay1(fb_a, 2u, 1u, 1u, 0u, 0u, 0u, 0u, 7u, 120u,
+                                       0u, 0u, 0u, 0u, 0u);
     rc = sssv_native_scene_lookup(fb_a, &out);
     check(rc == 1, "lookup A present");
     check(out.valid == 1u && out.source == SSSV_SCENE_SOURCE_OVERLAY1,
@@ -296,7 +298,7 @@ int main(void) {
     /* Null framebuffer and null snapshot are inert. */
     sssv_native_scene_begin_frame(NULL);
     sssv_native_scene_observe_overlay1(NULL, 1u, 1u, 1u, 0u, 0u, 0u, 0u,
-                                       0u, 0u);
+                                       0u, 0u, 0u, 0u, 0u, 0u, 0u);
     sssv_native_scene_observe_overlay2(NULL, 36u, 2u, 0u, 0u, 0u, 0u, 0u,
                                        0u, 0u, 0u);
     check(sssv_native_scene_lookup(fb_b, &out) == 1 && out.level == 36u,
@@ -345,7 +347,7 @@ int main(void) {
             fbs[i] = (const void*)(uintptr_t)(0x33330000u + (i + 1u) * 0x1000u);
             sssv_native_scene_begin_frame(fbs[i]);
             sssv_native_scene_observe_overlay1(fbs[i], i, 1u, 1u, 0u, 0u, 0u,
-                                               0u, 0u, 0u);
+                                               0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
         }
         check(sssv_native_scene_lookup(fbs[0], &out) == 0,
               "fifth framebuffer evicts round-robin slot zero");

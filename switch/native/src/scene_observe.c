@@ -98,6 +98,11 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     SSSV_SCENE_STORE_FIELD(overlay_menu0);
     SSSV_SCENE_STORE_FIELD(initialisation_state);
     SSSV_SCENE_STORE_FIELD(c0426);
+    SSSV_SCENE_STORE_FIELD(start_ready);
+    SSSV_SCENE_STORE_FIELD(pad);
+    SSSV_SCENE_STORE_FIELD(guard00c);
+    SSSV_SCENE_STORE_FIELD(guard020);
+    SSSV_SCENE_STORE_FIELD(transition_pending);
 #undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
@@ -127,7 +132,12 @@ void sssv_native_scene_observe_overlay1(
     unsigned int press_drawn,
     unsigned int logo_spin,
     unsigned int newscaster_index,
-    unsigned int scene_timer) {
+    unsigned int scene_timer,
+    unsigned int start_ready,
+    unsigned int pad,
+    unsigned int guard00c,
+    unsigned int guard020,
+    unsigned int transition_pending) {
     SssvSceneSlot* slot;
     SssvSceneSnapshot snapshot;
     if (framebuffer == NULL) {
@@ -149,6 +159,11 @@ void sssv_native_scene_observe_overlay1(
     snapshot.logo_spin = logo_spin;
     snapshot.newscaster_index = newscaster_index;
     snapshot.scene_timer = scene_timer;
+    snapshot.start_ready = start_ready;
+    snapshot.pad = pad;
+    snapshot.guard00c = guard00c;
+    snapshot.guard020 = guard020;
+    snapshot.transition_pending = transition_pending;
     write_slot(slot, framebuffer, &snapshot);
 }
 
@@ -233,6 +248,11 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(overlay_menu0);
             SSSV_SCENE_LOAD_FIELD(initialisation_state);
             SSSV_SCENE_LOAD_FIELD(c0426);
+            SSSV_SCENE_LOAD_FIELD(start_ready);
+            SSSV_SCENE_LOAD_FIELD(pad);
+            SSSV_SCENE_LOAD_FIELD(guard00c);
+            SSSV_SCENE_LOAD_FIELD(guard020);
+            SSSV_SCENE_LOAD_FIELD(transition_pending);
 #undef SSSV_SCENE_LOAD_FIELD
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             s2 = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
@@ -269,7 +289,10 @@ static int same_emission_key(const SssvSceneSnapshot* a,
                a->logo_spin == b->logo_spin &&
                a->press_window == b->press_window &&
                a->press_drawn == b->press_drawn &&
-               a->controller_connected == b->controller_connected;
+               a->controller_connected == b->controller_connected &&
+               a->start_ready == b->start_ready &&
+               a->pad == b->pad &&
+               a->transition_pending == b->transition_pending;
     }
     if (a->source == SSSV_SCENE_SOURCE_OVERLAY2) {
         return a->level == b->level &&
@@ -321,7 +344,8 @@ int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
         "SSSV_NATIVE_SCENE_PRESENTED frame=%u seq=%u src=%u state=%u "
         "overlay_state=%u ctrl=%u tcnt=%u pwin=%u pdrawn=%u spin=%u "
         "nidx=%u timer=%u level=%u overlay_id=%u progress=%u input_mode=%u "
-        "attract=%u camui=%u menu0=%u init=%u c0426=%u",
+        "attract=%u camui=%u menu0=%u init=%u c0426=%u "
+        "ready=%u pad=%u g00c=%u g020=%u pending=%u",
         (unsigned)game_frame, (unsigned)task_seq,
         (unsigned)s->source, (unsigned)s->scene_state,
         (unsigned)s->overlay_state, (unsigned)s->controller_connected,
@@ -332,7 +356,9 @@ int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
         (unsigned)s->level_progress, (unsigned)s->input_mode,
         (unsigned)s->attract_state, (unsigned)s->camera_ui_state,
         (unsigned)s->overlay_menu0, (unsigned)s->initialisation_state,
-        (unsigned)s->c0426);
+        (unsigned)s->c0426, (unsigned)s->start_ready, (unsigned)s->pad,
+        (unsigned)s->guard00c, (unsigned)s->guard020,
+        (unsigned)s->transition_pending);
     if (written < 0 || (size_t)written >= sizeof(temp)) {
         return 0;
     }

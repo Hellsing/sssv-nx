@@ -42,6 +42,11 @@ typedef struct {
     uint32_t overlay_menu0;        /* gOverlayMenuState.unk0 metadata */
     uint32_t initialisation_state; /* gInitialisationState metadata */
     uint32_t c0426;                /* D_803C0426 metadata */
+    uint32_t start_ready;          /* state3 && guard00c==0 && guard020==0 */
+    uint32_t pad;                  /* gControllerInput->button at guard time */
+    uint32_t guard00c;             /* D_8029A00C_63D6AC at guard time */
+    uint32_t guard020;             /* D_8029A020_63D6C0 at guard time */
+    uint32_t transition_pending;   /* gIntroTransitionPending at frame tail */
 } SssvSceneSnapshot;
 
 /* Staged producer calls, thread 7 only. The key is the FrameContext
@@ -59,7 +64,12 @@ void sssv_native_scene_observe_overlay1(
     unsigned int press_drawn,
     unsigned int logo_spin,
     unsigned int newscaster_index,
-    unsigned int scene_timer);
+    unsigned int scene_timer,
+    unsigned int start_ready,
+    unsigned int pad,
+    unsigned int guard00c,
+    unsigned int guard020,
+    unsigned int transition_pending);
 void sssv_native_scene_observe_overlay2(
     const void* framebuffer,
     unsigned int level,

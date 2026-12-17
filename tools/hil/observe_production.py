@@ -63,7 +63,8 @@ _SCENE_RE = re.compile(
     r"state=(\d+) overlay_state=(\d+) ctrl=(\d+) tcnt=(\d+) pwin=(\d+) "
     r"pdrawn=(\d+) spin=(\d+) nidx=(\d+) timer=(\d+) level=(\d+) "
     r"overlay_id=(\d+) progress=(\d+) input_mode=(\d+) attract=(\d+) "
-    r"camui=(\d+) menu0=(\d+) init=(\d+) c0426=(\d+)\r?$")
+    r"camui=(\d+) menu0=(\d+) init=(\d+) c0426=(\d+) "
+    r"ready=(\d+) pad=(\d+) g00c=(\d+) g020=(\d+) pending=(\d+)\r?$")
 
 
 def _complete_lines(text: str) -> list[str]:
@@ -99,7 +100,7 @@ def _parse_scene(line: str):
     m = _SCENE_RE.fullmatch(_strip_cr(line))
     if not m:
         return None
-    values = [int(m.group(i)) for i in range(1, 22)]
+    values = [int(m.group(i)) for i in range(1, 27)]
     if values[0] < 1 or values[2] not in (0, 1, 2):
         return None
     return {
@@ -125,6 +126,11 @@ def _parse_scene(line: str):
         "menu0": values[18],
         "init": values[19],
         "c0426": values[20],
+        "start_ready": values[21],
+        "pad": values[22],
+        "guard00c": values[23],
+        "guard020": values[24],
+        "transition_pending": values[25],
     }
 
 

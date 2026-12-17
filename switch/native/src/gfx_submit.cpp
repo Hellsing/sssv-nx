@@ -30,8 +30,11 @@
 #include <ship/window/gui/Gui.h>
 #include <fast/Fast3dWindow.h>
 #include <fast/interpreter.h>
+#include <fast/backends/gfx_rendering_api.h>
 
 #include "controller_bridge.h"
+#include "framebuffer_readback.h"
+#include "framebuffer_sync.h"
 #include "f3dex_accept.h"
 #include "gfx_bridge.h"
 #include "gfx_draw_stages.h"
@@ -73,7 +76,11 @@ size_t g_arena_peak;
 int g_last_microcode = -1;
 int g_logged_microcode_transitions;
 int g_logged_tasks;
-int g_fb_notice;
+uint32_t g_fb_sync_attempts;
+uint32_t g_fb_sync_successes;
+uint32_t g_fb_sync_failures;
+bool g_fb_reported_success;
+char g_fb_failure[160];
 
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 extern "C" uint32_t sssv_native_gfx_diag_next_sequence(void);
@@ -93,6 +100,215 @@ bool DiagOverlay2BeginTask() {
 
 void* ResolveToken(void* /*user*/, uint32_t token) {
     return sssvnx_gfx_resolve(token);
+}
+
+struct ReadbackContext {
+    Fast::Interpreter* interpreter;
+    Fast::GfxRenderingAPI* rapi;
+    int framebuffer_id;
+    const char* source_name;
+    uint32_t source_width;
+    uint32_t source_height;
+};
+
+void ReadbackReason(char* reason, size_t reason_size, const char* text) {
+    if (reason == nullptr || reason_size == 0u) {
+        return;
+    }
+    std::snprintf(reason, reason_size, "%s", text != nullptr ? text : "");
+}
+
+/*
+ * Renderer-owner target selection. The pinned SDK renders directly to the
+ * swapchain (fb0) unless the window viewport differs from the renderer
+ * resolution or MSAA is requested; in those cases the pure game image is in
+ * mGameFb / mGameFbMsaaResolved. Dimensions are the actual target dimensions
+ * used by StartFrame so ReadFramebufferToCPU never silently clamps them.
+ */
+int ReadbackQueryTarget(void* user, SssvFramebufferTarget* out,
+                        char* reason, size_t reason_size) {
+    ReadbackContext* ctx = static_cast<ReadbackContext*>(user);
+    if (ctx == nullptr || out == nullptr) {
+        ReadbackReason(reason, reason_size, "readback-context");
+        return SSSV_FB_ERR;
+    }
+    if (g_game_frames == 0u) {
+        ReadbackReason(reason, reason_size, "no-presented-frame");
+        return SSSV_FB_ERR;
+    }
+    Ship::Context* context = Ship::Context::GetRawInstance();
+    if (context == nullptr) {
+        ReadbackReason(reason, reason_size, "no-context");
+        return SSSV_FB_ERR;
+    }
+    auto window = std::dynamic_pointer_cast<Fast::Fast3dWindow>(context->GetWindow());
+    if (window == nullptr) {
+        ReadbackReason(reason, reason_size, "no-window");
+        return SSSV_FB_ERR;
+    }
+    auto interpreter = window->GetInterpreterWeak().lock();
+    if (interpreter == nullptr) {
+        ReadbackReason(reason, reason_size, "no-interpreter");
+        return SSSV_FB_ERR;
+    }
+    Fast::GfxRenderingAPI* rapi = interpreter->GetCurrentRenderingAPI();
+    if (rapi == nullptr) {
+        ReadbackReason(reason, reason_size, "no-renderer");
+        return SSSV_FB_ERR;
+    }
+    const uint32_t view_w = interpreter->mCurDimensions.width;
+    const uint32_t view_h = interpreter->mCurDimensions.height;
+    if (view_w == 0u || view_h == 0u) {
+        ReadbackReason(reason, reason_size, "zero-view-dimensions");
+        return SSSV_FB_ERR;
+    }
+    const bool viewport_matches = interpreter->ViewportMatchesRendererResolution();
+    const bool window_target =
+        !interpreter->mRendersToFb ||
+        (interpreter->mMsaaLevel > 1u && viewport_matches);
+    int fb_id;
+    uint32_t target_w;
+    uint32_t target_h;
+    uint32_t vp_x;
+    uint32_t vp_y;
+    uint32_t vp_w;
+    uint32_t vp_h;
+    const char* source_name;
+    if (window_target) {
+        fb_id = 0;
+        target_w = interpreter->mGfxCurrentWindowDimensions.width;
+        target_h = interpreter->mGfxCurrentWindowDimensions.height;
+        if (target_w == 0u || target_h == 0u) {
+            target_w = window->GetWidth();
+            target_h = window->GetHeight();
+        }
+        vp_x = (uint32_t)interpreter->mGameWindowViewport.x;
+        vp_y = (uint32_t)interpreter->mGameWindowViewport.y;
+        vp_w = view_w;
+        vp_h = view_h;
+        source_name = "fb0";
+    } else {
+        fb_id = interpreter->mMsaaLevel > 1u ? interpreter->mGameFbMsaaResolved
+                                             : interpreter->mGameFb;
+        target_w = view_w;
+        target_h = view_h;
+        vp_x = 0u;
+        vp_y = 0u;
+        vp_w = target_w;
+        vp_h = target_h;
+        source_name = interpreter->mMsaaLevel > 1u ? "gamefb-msaa" : "gamefb";
+    }
+    if (fb_id < 0 || target_w == 0u || target_h == 0u) {
+        ReadbackReason(reason, reason_size, "invalid-target-framebuffer");
+        return SSSV_FB_ERR;
+    }
+    if (target_w > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS ||
+        target_h > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS ||
+        (uint64_t)target_w * target_h > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS) {
+        ReadbackReason(reason, reason_size, "source-too-large");
+        return SSSV_FB_ERR;
+    }
+    if ((uint64_t)vp_x + vp_w > target_w ||
+        (uint64_t)vp_y + vp_h > target_h) {
+        ReadbackReason(reason, reason_size, "viewport-out-of-target");
+        return SSSV_FB_ERR;
+    }
+    std::memset(out, 0, sizeof(*out));
+    out->framebuffer_id = fb_id;
+    out->source_width = target_w;
+    out->source_height = target_h;
+    out->view_width = view_w;
+    out->view_height = view_h;
+    out->viewport_x = vp_x;
+    out->viewport_y = vp_y;
+    out->viewport_width = vp_w;
+    out->viewport_height = vp_h;
+    ctx->interpreter = interpreter.get();
+    ctx->rapi = rapi;
+    ctx->framebuffer_id = fb_id;
+    ctx->source_name = source_name;
+    ctx->source_width = target_w;
+    ctx->source_height = target_h;
+    return SSSV_FB_OK;
+}
+
+int ReadbackReadFramebuffer(void* user, int framebuffer_id,
+                            uint32_t width, uint32_t height,
+                            uint16_t* rgba16_bottom_up,
+                            char* reason, size_t reason_size) {
+    ReadbackContext* ctx = static_cast<ReadbackContext*>(user);
+    if (ctx == nullptr || ctx->rapi == nullptr || rgba16_bottom_up == nullptr) {
+        ReadbackReason(reason, reason_size, "readback-invalid-argument");
+        return SSSV_FB_ERR;
+    }
+    if (framebuffer_id != ctx->framebuffer_id ||
+        width != ctx->source_width || height != ctx->source_height) {
+        ReadbackReason(reason, reason_size, "readback-target-mismatch");
+        return SSSV_FB_ERR;
+    }
+    ctx->rapi->ReadFramebufferToCPU(framebuffer_id, width, height,
+                                    rgba16_bottom_up);
+    return SSSV_FB_OK;
+}
+
+void ReadbackInvalidateTextureCache(void* user) {
+    ReadbackContext* ctx = static_cast<ReadbackContext*>(user);
+    if (ctx != nullptr && ctx->interpreter != nullptr) {
+        ctx->interpreter->TextureCacheClear();
+    }
+}
+
+int FramebufferReadbackService(void* /*user*/, void* destination,
+                               char* reason, size_t reason_size) {
+    ++g_fb_sync_attempts;
+    ReadbackContext ctx;
+    std::memset(&ctx, 0, sizeof(ctx));
+    SssvFramebufferReadbackOps ops;
+    std::memset(&ops, 0, sizeof(ops));
+    ops.user = &ctx;
+    ops.query_target = &ReadbackQueryTarget;
+    ops.read_framebuffer = &ReadbackReadFramebuffer;
+    ops.invalidate_texture_cache = &ReadbackInvalidateTextureCache;
+    char local_reason[160] = {0};
+    char* out_reason = (reason != nullptr && reason_size != 0u) ? reason : local_reason;
+    const size_t out_size =
+        (reason != nullptr && reason_size != 0u) ? reason_size : sizeof(local_reason);
+    const int rc = sssv_native_fb_capture(&ops, destination, out_reason, out_size);
+    if (rc != SSSV_FB_OK) {
+        ++g_fb_sync_failures;
+        std::snprintf(g_fb_failure, sizeof(g_fb_failure), "%s",
+                      out_reason[0] != '\0' ? out_reason : "capture-failed");
+        std::printf("SSSV_NATIVE_FB_SYNC fail reason=%s\n", g_fb_failure);
+        std::fflush(stdout);
+        return SSSV_FB_SYNC_FAILED;
+    }
+    ++g_fb_sync_successes;
+    uint32_t nonzero = 0u;
+    uint32_t fnv = 2166136261u;
+    const uint8_t* bytes = static_cast<const uint8_t*>(destination);
+    for (uint32_t i = 0; i < SSSV_NATIVE_FB_BYTES; i += 2u) {
+        const uint16_t value = (uint16_t)(((uint16_t)bytes[i] << 8) | bytes[i + 1u]);
+        if ((value & 0xFFFEu) != 0u) {
+            ++nonzero;
+        }
+        fnv ^= bytes[i];
+        fnv *= 16777619u;
+        fnv ^= bytes[i + 1u];
+        fnv *= 16777619u;
+    }
+    std::printf("SSSV_NATIVE_FB_SYNC ok source=%s src=%ux%u nonzero=%u fnv=%08X\n",
+                ctx.source_name != nullptr ? ctx.source_name : "?",
+                (unsigned)ctx.source_width, (unsigned)ctx.source_height,
+                (unsigned)nonzero, (unsigned)fnv);
+    if (!g_fb_reported_success) {
+        g_fb_reported_success = true;
+        std::printf("SSSV_NATIVE_GFX fb_cpu=coherent owner=fast3d source=%s "
+                    "size=%ux%u\n",
+                    ctx.source_name != nullptr ? ctx.source_name : "?",
+                    (unsigned)ctx.source_width, (unsigned)ctx.source_height);
+    }
+    std::fflush(stdout);
+    return SSSV_FB_SYNC_OK;
 }
 
 int Reject(const char* reason, const char* detail, uint32_t value) {
@@ -414,14 +630,6 @@ int RenderJob(const SssvNativeGfxJob& job) {
                     (unsigned)job.arena_peak_words);
         std::fflush(stdout);
     }
-    if (!g_fb_notice) {
-        g_fb_notice = 1;
-        /* Fast3D owns the presented framebuffer; the game's RDRAM framebuffer
-           is not written back. The transition code that copies the previous
-           frame is therefore not yet supported and must not be claimed. */
-        std::printf("SSSV_NATIVE_GFX fb_cpu=unavailable owner=fast3d\n");
-        std::fflush(stdout);
-    }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_snap_publish_job(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PRESENT,
                           SSSV_SNAP_PHASE_POINT, job.sequence,
@@ -433,6 +641,10 @@ int RenderJob(const SssvNativeGfxJob& job) {
 }
 
 }  // namespace
+
+extern "C" void sssv_native_framebuffer_install_service(void) {
+    sssv_native_framebuffer_sync_set_service(&FramebufferReadbackService, nullptr);
+}
 
 /*
  * Weak hook called by the Horizon scheduler worker (libultra_compat.c).
@@ -700,12 +912,21 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
     sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_WAIT,
                       SSSV_SNAP_PHASE_ENTER, nullptr);
 #endif
-    const int wait_rc = sssv_native_gfx_job_wait(&job, timeout_ns);
+    const bool fb_request_pending =
+        sssv_native_framebuffer_sync_has_request() != 0;
+    const int wait_rc = sssv_native_gfx_job_wait(
+        &job, fb_request_pending ? 0u : timeout_ns);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_PUMP_WAIT,
                       SSSV_SNAP_PHASE_RETURN, nullptr);
 #endif
     if (!wait_rc) {
+        /* Guest framebuffer consumers (thread 7) block until the renderer
+           owner reads the presented game image between frames. Service the
+           request only when no job is being rendered so ordering is exact. */
+        if (sssv_native_framebuffer_sync_service_one()) {
+            return 0;
+        }
         /* Idle: keep the window event queue drained even when the guest has no
            frame to submit (level loads can be long). */
         static int s_idle_calls = 0;
@@ -847,15 +1068,19 @@ extern "C" int sssv_native_game_frames(void) {
 
 /* Report the four distinguished stages, never a merged "ok". */
 extern "C" void sssv_native_gfx_report(void) {
+    const char* fb_state = g_fb_sync_successes > 0u
+                               ? "coherent"
+                               : (g_fb_sync_failures > 0u ? "failed" : "untested");
     std::printf("SSSV_NATIVE_GFX_REPORT accepted=%u translated=%u executed=%u presented=%u "
                 "dropped=%u rejected=%u frames=%u fb_cpu=%s failed=%d reason=%s "
                 "sprite_frames=%u sprite_draws=%u sprite_rects=%u rects_max=%u "
-                "arena_peak=%zu\n",
+                "arena_peak=%zu fb_sync_ok=%u fb_sync_fail=%u\n",
                 (unsigned)g_accepted, (unsigned)g_translated, (unsigned)g_executed,
                 (unsigned)g_presented, (unsigned)g_dropped, (unsigned)g_rejected,
-                (unsigned)g_game_frames, g_fb_notice ? "unavailable" : "untested",
+                (unsigned)g_game_frames, fb_state,
                 sssv_native_gfx_failed(), sssv_native_gfx_failure_reason(),
                 (unsigned)g_sprite_frames, (unsigned)g_sprite_draws,
-                (unsigned)g_sprite_rects, (unsigned)g_rects_max, g_arena_peak);
+                (unsigned)g_sprite_rects, (unsigned)g_rects_max, g_arena_peak,
+                (unsigned)g_fb_sync_successes, (unsigned)g_fb_sync_failures);
     std::fflush(stdout);
 }

@@ -92,7 +92,8 @@ class SceneObserveContractTest(unittest.TestCase):
                       "logo_spin", "newscaster_index", "scene_timer", "level",
                       "overlay_id", "level_progress", "input_mode",
                       "attract_state", "camera_ui_state", "overlay_menu0",
-                      "initialisation_state", "c0426"):
+                      "initialisation_state", "c0426", "start_ready", "pad",
+                      "guard00c", "guard020", "transition_pending"):
             self.assertIn(field, self.header)
 
     def test_module_is_linkable_in_production_and_has_no_game_writes(self):
@@ -180,6 +181,13 @@ class SceneObserveTransformTest(unittest.TestCase):
             "sssvObsTimer = (unsigned int)D_80299E08_63D4A8;",
             "sssvObsPressDrawn = 1u;",
             "sssvObsSpin = 1u;",
+            "sssvObsGuard00c = (unsigned int)D_8029A00C_63D6AC;",
+            "sssvObsGuard020 = (unsigned int)D_8029A020_63D6C0;",
+            "sssvObsPad = (unsigned int)(gControllerInput != NULL ? gControllerInput->button : 0);",
+            "sssvObsStartReady = (unsigned int)((gIntroSceneState == 3) &&",
+            "(D_8029A00C_63D6AC == 0) &&",
+            "(D_8029A020_63D6C0 == 0));",
+            "sssvObsTransitionPending = (unsigned int)gIntroTransitionPending;",
         }
         for line in (text.strip() for text in inserted):
             if not line:
@@ -198,7 +206,12 @@ class SceneObserveTransformTest(unittest.TestCase):
                     "sssvObsPressDrawn,",
                     "sssvObsSpin,",
                     "sssvObsNewscaster,",
-                    "sssvObsTimer);",
+                    "sssvObsTimer,",
+                    "sssvObsStartReady,",
+                    "sssvObsPad,",
+                    "sssvObsGuard00c,",
+                    "sssvObsGuard020,",
+                    "sssvObsTransitionPending);",
                 },
                 f"unexpected inserted line: {line!r}")
         # Exact argument order is pinned independently of the transform code.
@@ -213,7 +226,12 @@ class SceneObserveTransformTest(unittest.TestCase):
             "        sssvObsPressDrawn,\n"
             "        sssvObsSpin,\n"
             "        sssvObsNewscaster,\n"
-            "        sssvObsTimer);\n", staged)
+            "        sssvObsTimer,\n"
+            "        sssvObsStartReady,\n"
+            "        sssvObsPad,\n"
+            "        sssvObsGuard00c,\n"
+            "        sssvObsGuard020,\n"
+            "        sssvObsTransitionPending);\n", staged)
         # Only the observer locals are assigned by injected lines (verified
         # against the known staged observer assignments).
         assignments = set(re.findall(r"(sssvObs[A-Za-z0-9_]+)\s*=", injected))
@@ -238,6 +256,10 @@ class SceneObserveTransformTest(unittest.TestCase):
             "    gControllerInput = &gControllerPads[D_801D9ED0];\n",
             "        if ((D_80299E1C_63D4BC < 1800) && (gControllerConnected != 0)) {\n",
             "    if (D_8029A020_63D6C0 != 0) {\n",
+            "    if ((gControllerInput->button & START_BUTTON) &&\n"
+            "        (gIntroSceneState == 3) &&\n"
+            "        (D_8029A00C_63D6AC == 0) &&\n"
+            "        (D_8029A020_63D6C0 == 0)) {\n",
             '#include "common.h"\n',
             "void render_title_screen_frame(FrameContext *arg0) {\n",
             "#undef D_8029A024_63D6C4\n",

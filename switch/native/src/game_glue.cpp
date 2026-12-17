@@ -47,6 +47,9 @@ int sssv_native_gfx_failed(void);
 const char* sssv_native_gfx_failure_reason(void);
 /* controller_bridge.cpp */
 int sssv_native_input_preinit(void);
+/* framebuffer_sync.cpp / gfx_submit.cpp */
+void sssv_native_framebuffer_sync_reset(void);
+void sssv_native_framebuffer_install_service(void);
 /* ROM-loaded segment buffers (src.us/buffers). */
 extern unsigned char gfxdlist[320000];
 extern unsigned char gfxanim[95520];
@@ -54,6 +57,11 @@ extern unsigned char gfxspecific[SSSVNX_LEVEL_OBJECTS_CAPACITY];
 }
 
 extern "C" int sssv_native_game_boot(void) {
+    /* Reset the guest<->renderer framebuffer sync handshake and install the
+       renderer-owner readback service before any game thread can consume a
+       previous framebuffer. */
+    sssv_native_framebuffer_sync_reset();
+    sssv_native_framebuffer_install_service();
     /* LUS controller mappings are main-thread-owned state. Initialize them on
        this thread before func_80125950 spawns the game threads, so the guest
        osContInit path never mutates ControlDeck/ConsoleVariables while the

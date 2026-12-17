@@ -2824,7 +2824,12 @@ def transform_scene_observe_overlay1(text):
         "    unsigned int sssvObsPressDrawn = 0;\n"
         "    unsigned int sssvObsSpin = 0;\n"
         "    unsigned int sssvObsNewscaster = 0;\n"
-        "    unsigned int sssvObsTimer = 0;\n",
+        "    unsigned int sssvObsTimer = 0;\n"
+        "    unsigned int sssvObsStartReady = 0;\n"
+        "    unsigned int sssvObsPad = 0;\n"
+        "    unsigned int sssvObsGuard00c = 0;\n"
+        "    unsigned int sssvObsGuard020 = 0;\n"
+        "    unsigned int sssvObsTransitionPending = 0;\n",
         1,
         "overlay1 scene locals",
     )
@@ -2871,6 +2876,23 @@ def transform_scene_observe_overlay1(text):
         1,
         "overlay1 logo spin block",
     )
+    old_start_guard = (
+        "    if ((gControllerInput->button & START_BUTTON) &&\n"
+        "        (gIntroSceneState == 3) &&\n"
+        "        (D_8029A00C_63D6AC == 0) &&\n"
+        "        (D_8029A020_63D6C0 == 0)) {\n"
+    )
+    new_start_guard = (
+        "    sssvObsGuard00c = (unsigned int)D_8029A00C_63D6AC;\n"
+        "    sssvObsGuard020 = (unsigned int)D_8029A020_63D6C0;\n"
+        "    sssvObsPad = (unsigned int)(gControllerInput != NULL ? gControllerInput->button : 0);\n"
+        "    sssvObsStartReady = (unsigned int)((gIntroSceneState == 3) &&\n"
+        "        (D_8029A00C_63D6AC == 0) &&\n"
+        "        (D_8029A020_63D6C0 == 0));\n"
+        + old_start_guard
+    )
+    text = _replace_count(text, old_start_guard, new_start_guard, 1,
+                          "overlay1 START readiness capture")
     old_tail = (
         "    }\n"
         "}\n"
@@ -2878,6 +2900,7 @@ def transform_scene_observe_overlay1(text):
     )
     new_tail = (
         "    }\n"
+        "    sssvObsTransitionPending = (unsigned int)gIntroTransitionPending;\n"
         "    sssv_native_scene_observe_overlay1(\n"
         "        (const void *)arg0->framebuffer,\n"
         "        sssvObsSceneState,\n"
@@ -2888,7 +2911,12 @@ def transform_scene_observe_overlay1(text):
         "        sssvObsPressDrawn,\n"
         "        sssvObsSpin,\n"
         "        sssvObsNewscaster,\n"
-        "        sssvObsTimer);\n"
+        "        sssvObsTimer,\n"
+        "        sssvObsStartReady,\n"
+        "        sssvObsPad,\n"
+        "        sssvObsGuard00c,\n"
+        "        sssvObsGuard020,\n"
+        "        sssvObsTransitionPending);\n"
         "}\n"
         "#undef D_8029A024_63D6C4\n"
     )
@@ -2926,6 +2954,104 @@ def transform_scene_observe_overlay2(text):
     )
     text = _replace_count(text, old, new, 1, "overlay2 scene observe call")
     return text
+
+
+def transform_framebuffer_consumer_overlay1_63C310(text):
+    """Synchronize the source game framebuffer before the original title copy.
+
+    func_80298F1C_63C5BC is called from both state-3 transition paths (START
+    and title timeout). The host call fills arg0 with the last presented N64
+    framebuffer before the original 10x8 tiled copy runs unchanged.
+    """
+    text = _replace_count(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_framebuffer.h"\n',
+        1,
+        "overlay1_63C310 framebuffer header",
+    )
+    old = (
+        "    src = arg0;\n"
+        "    dst = arg1;\n"
+        "\n"
+        "    spE = 8;\n"
+    )
+    new = (
+        "    src = arg0;\n"
+        "    dst = arg1;\n"
+        "\n"
+        "    sssv_native_framebuffer_sync_consumer((void *)src);\n"
+        "\n"
+        "    spE = 8;\n"
+    )
+    return _replace_count(text, old, new, 1,
+                          "overlay1_63C310 framebuffer consumer sync")
+
+
+def transform_framebuffer_consumer_thread6(text):
+    """Synchronize the source plane before the original overlay fade copy."""
+    text = _replace_count(
+        text,
+        "#include <ultra64.h>\n",
+        "#include <ultra64.h>\n#include \"sssvnx_framebuffer.h\"\n",
+        1,
+        "thread6 framebuffer header",
+    )
+    old = (
+        "            func_8012A400();\n"
+        "            memcpy_sssv(gFrameContext[D_80152EB8].framebuffer, "
+        "gFrameContext[D_80152EB8 ^ 1].framebuffer, sizeof(gFramebuffer[0]));\n"
+    )
+    new = (
+        "            func_8012A400();\n"
+        "            sssv_native_framebuffer_sync_consumer((void *)"
+        "gFrameContext[D_80152EB8].framebuffer);\n"
+        "            memcpy_sssv(gFrameContext[D_80152EB8].framebuffer, "
+        "gFrameContext[D_80152EB8 ^ 1].framebuffer, sizeof(gFramebuffer[0]));\n"
+    )
+    return _replace_count(text, old, new, 1,
+                          "thread6 framebuffer fade consumer sync")
+
+
+def transform_framebuffer_consumer_overlay2(text):
+    """Synchronize source planes before the two overlay-2 CPU consumers."""
+    text = _replace_count(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_framebuffer.h"\n',
+        1,
+        "overlay2 framebuffer header",
+    )
+    old_pause = (
+        "            func_8012A400();\n"
+        "            // copy framebuffer?\n"
+        "            func_803925D0_7A3C80((u16*)D_8020428C->framebuffer, "
+        "D_800BA760 + 0xb2e0);\n"
+    )
+    new_pause = (
+        "            func_8012A400();\n"
+        "            // copy framebuffer?\n"
+        "            sssv_native_framebuffer_sync_consumer((void *)"
+        "D_8020428C->framebuffer);\n"
+        "            func_803925D0_7A3C80((u16*)D_8020428C->framebuffer, "
+        "D_800BA760 + 0xb2e0);\n"
+    )
+    text = _replace_count(text, old_pause, new_pause, 1,
+                          "overlay2 pause background consumer sync")
+    old_swap = (
+        "        func_8012A400(); // receive some messages?\n"
+        "        // swap frame buffer\n"
+        "        memcpy_sssv(\n"
+    )
+    new_swap = (
+        "        func_8012A400(); // receive some messages?\n"
+        "        // swap frame buffer\n"
+        "        sssv_native_framebuffer_sync_consumer((void *)"
+        "gFrameContext[D_80152EB8].framebuffer);\n"
+        "        memcpy_sssv(\n"
+    )
+    return _replace_count(text, old_swap, new_swap, 1,
+                          "overlay2 mission brief swap consumer sync")
 
 
 def transform_thread6_diag(text):
@@ -3649,7 +3775,8 @@ def main():
     # The project address-model header is copied next to the game headers so
     # quoted includes from common.h and the patched files find it.
     for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h",
-                 "sssvnx_text.h", "sssvnx_level.h", "sssvnx_scene_observe.h"):
+                 "sssvnx_text.h", "sssvnx_level.h", "sssvnx_scene_observe.h",
+                 "sssvnx_framebuffer.h"):
         src = os.path.join(args.repo, "switch", "native", "compat", name)
         ensure(os.path.exists(src), "missing project header " + src)
         shutil.copyfile(src, os.path.join(stage, "include", name))
@@ -3896,6 +4023,8 @@ def main():
         "overlay1_6384F0.c",
         lambda text: transform_text_callers("src.us/overlay1_6384F0.c", text))
     patch_staged_text("overlay1_6384F0.c", transform_scene_observe_overlay1)
+    stage_transformed("overlay1_63C310.c",
+                      transform_framebuffer_consumer_overlay1_63C310)
 
     stage_code("core/audiomgr.c", [
         (
@@ -4207,6 +4336,7 @@ def main():
         ),
     ])
     patch_staged_text("core/thread6.c", transform_thread6_production_scene)
+    patch_staged_text("core/thread6.c", transform_framebuffer_consumer_thread6)
 
     # objects.c converts a level-segment collision token in place. The original
     # test/cast narrows a host pointer to s32, which truncates on LP64 and makes
@@ -4381,6 +4511,8 @@ def main():
     overlay2_code_files = []
     if args.overlay2_linked:
         stage_transformed("overlay2_6A6500.c", transform_scene_observe_overlay2)
+        patch_staged_text("overlay2_6A6500.c",
+                          transform_framebuffer_consumer_overlay2)
         overlay2_code_files.append("src.us/overlay2_6A6500.c")
         if args.diagnostic:
             patch_staged_text("overlay2_6A6500.c", transform_overlay2_frame_diag)
@@ -4493,6 +4625,7 @@ def main():
             "src.us/main_10DC0.c",
             "src.us/overlay2_78E970.c",
             "src.us/overlay1_6384F0.c",
+            "src.us/overlay1_63C310.c",
             "src.us/overlay1_63C660.c",
             "src.us/overlay2_7A0DA0.c",
             "src.us/sssv/ui_main_menu.c",

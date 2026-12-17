@@ -320,7 +320,7 @@ endif()
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     foreach(_sssvnx_rel IN ITEMS
             main_C770.c main_10DC0.c overlay2_78E970.c overlay1_6384F0.c
-            overlay1_63C660.c overlay2_7A0DA0.c sssv/ui_main_menu.c
+            overlay1_63C310.c overlay1_63C660.c overlay2_7A0DA0.c sssv/ui_main_menu.c
             core/audiomgr.c main_7770.c core/string.c sssv/init.c
             sssv/animinit.c core/fontinit.c main_78F0.c core/dma.c
             core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c
@@ -698,6 +698,8 @@ add_library(sssvnx_libultra_compat STATIC
     src/run_state.c
     src/abi_game_contract.c
     src/scene_observe.c
+    src/framebuffer_readback.c
+    src/framebuffer_sync.cpp
 )
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
 if(SSSVNX_NATIVE_OVERLAY2_LINKED)
@@ -707,7 +709,9 @@ if(SSSVNX_NATIVE_DIAGNOSTIC)
     target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_NATIVE_DIAGNOSTIC=1)
 endif()
 target_compile_options(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_OPTIONS})
-set_target_properties(sssvnx_libultra_compat PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+set_target_properties(sssvnx_libultra_compat PROPERTIES
+    C_STANDARD 17 C_EXTENSIONS ON
+    CXX_STANDARD 17 CXX_EXTENSIONS OFF)
 # libultra_compat.c needs the game's SDK headers for exact ABI types, but not
 # the IDO libc headers (2.0I ships its own stdarg.h/stdlib.h/string.h, which
 # would shadow newlib's and break <stdio.h>). The SDK dirs are searched after

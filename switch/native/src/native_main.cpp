@@ -40,6 +40,7 @@ extern "C" int sssv_native_game_boot(void) __attribute__((weak));
 extern "C" int sssv_native_game_run_frame(void) __attribute__((weak));
 extern "C" int sssv_native_game_frames(void) __attribute__((weak));
 extern "C" void sssv_native_game_report(void) __attribute__((weak));
+extern "C" void sssv_native_framebuffer_sync_abort(void);
 
 namespace {
 
@@ -345,6 +346,9 @@ int main(int argc, char** argv) {
         facts.deadline_reached = 1;
     }
 
+    /* Wake any guest thread blocked on a renderer-owner framebuffer readback
+       before shutdown; abort is not reported as a run failure. */
+    sssv_native_framebuffer_sync_abort();
     facts.game_frames =
         (has_game && sssv_native_game_frames != NULL) ? sssv_native_game_frames() : 0;
     char reason[192] = "none";

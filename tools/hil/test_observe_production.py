@@ -59,7 +59,9 @@ def scene(frame: int, seq: int | None = None, src: int = 1, state: int = 0,
           pwin: int = 0, pdrawn: int = 0, spin: int = 0, nidx: int = 0,
           timer: int = 0, level: int = 0, overlay_id: int = 0,
           sprogress: int = 0, input_mode: int = 0, attract: int = 0,
-          camui: int = 0, menu0: int = 0, init: int = 0, c0426: int = 0) -> str:
+          camui: int = 0, menu0: int = 0, init: int = 0, c0426: int = 0,
+          ready: int = 0, pad: int = 0, g00c: int = 0, g020: int = 0,
+          pending: int = 0) -> str:
     if seq is None:
         seq = frame - 1
     return (f"SSSV_NATIVE_SCENE_PRESENTED frame={frame} seq={seq} src={src} "
@@ -67,7 +69,8 @@ def scene(frame: int, seq: int | None = None, src: int = 1, state: int = 0,
             f"tcnt={tcnt} pwin={pwin} pdrawn={pdrawn} spin={spin} "
             f"nidx={nidx} timer={timer} level={level} overlay_id={overlay_id} "
             f"progress={sprogress} input_mode={input_mode} attract={attract} "
-            f"camui={camui} menu0={menu0} init={init} c0426={c0426}")
+            f"camui={camui} menu0={menu0} init={init} c0426={c0426} "
+            f"ready={ready} pad={pad} g00c={g00c} g020={g020} pending={pending}")
 
 
 def overlay2_scene(frame: int, level: int = 36, overlay_state: int = 2,

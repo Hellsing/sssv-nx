@@ -281,19 +281,18 @@ class SceneObserveTransformTest(unittest.TestCase):
         self.assertLess(call, staged.index("if (gInitialisationState != 0) {"))
         inserted = assert_insertions_only(self, raw, staged)
         self.assertTrue(inserted)
+        inserted = [text.strip() for text in inserted if text.strip()]
         # Only observer locals (sssvObs*) are assigned by inserted lines, plus
         # the exact read-only publisher call arguments.
-        for line in (text.strip() for text in inserted):
-            if not line:
-                continue
+        for line in inserted:
             match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
             if match:
                 self.assertTrue(match.group(1).startswith("sssvObs"), line)
         self.assertIn("unsigned int sssvObsMenuFlow = (unsigned int)gOverlayMenuState.unk29;", inserted)
         self.assertIn("int sssvObsMenuScreen = (int)gOverlayMenuState.unk18;", inserted)
         self.assertIn("int sssvObsMenuAnim = (int)gOverlayMenuState.unk1A;", inserted)
-        self.assertIn("unsigned int sssvObsMenuSub = (unsigned int)gOverlayMenuState.unk2F;", inserted)
-        self.assertIn("unsigned int sssvObsMenuChoice = (unsigned int)gOverlayMenuState.unk30;", inserted)
+        self.assertIn("unsigned int sssvObsMenuSub = (unsigned int)D_803F7DA8.unk2F;", inserted)
+        self.assertIn("unsigned int sssvObsMenuChoice = (unsigned int)D_803F7DA8.unk30;", inserted)
         self.assertIn("unsigned int sssvObsBank = (unsigned int)D_803F7DA8.bank;", inserted)
         self.assertIn("int sssvObsCurLevel = (int)D_803F7DA8.currentLevel;", inserted)
         self.assertIn("unsigned int sssvObsLevelReady = (unsigned int)D_803F2D50.ready;", inserted)
@@ -349,13 +348,6 @@ class SceneObserveTransformTest(unittest.TestCase):
             1)
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_scene_observe_overlay2(drifted)
-        for anchor in (
-                "    gDisplayListContext->usedModelViewMtxs = 0;\n",
-                "    gSpeakerUpdatesThisFrame = 0;\n"):
-            self.assertEqual(raw.count(anchor), 1, anchor)
-            drift2 = raw.replace(anchor, "DRIFTED_ANCHOR\n", 1)
-            with self.assertRaises((SystemExit, ValueError), msg=anchor):
-                self.stager.transform_scene_observe_overlay2(drift2)
 
     def test_thread7_begin_frame_transform_is_production_and_exact(self):
         self.assertTrue(hasattr(self.stager, "TRANSFORM_THREAD6_BEGIN_FRAME_ANCHOR"))

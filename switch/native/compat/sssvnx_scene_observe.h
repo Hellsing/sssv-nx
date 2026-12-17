@@ -1,12 +1,18 @@
 /*
- * Production read-only scene observation for sssv-nx (M04A N08, session 37).
+ * Production read-only scene observation for sssv-nx (M04A N08, session 37;
+ * overlay2 menu/gameplay detail + progress telemetry session 43).
  *
  * The staged game code snapshots the original scene state on thread 7 at the
  * producer boundary, keyed by the task's framebuffer pointer. The scheduler
  * worker copies the matching snapshot into the job, and the renderer owner
- * emits an edge-triggered production marker only after the presentation path
+ * emits edge-triggered production markers only after the presentation path
  * returned success. No game state is written; no diagnostic-only module is
  * required.
+ *
+ * Markers (all emitted by the renderer owner only after presentation):
+ *   SSSV_NATIVE_SCENE_PRESENTED            unchanged session-37 baseline
+ *   SSSV_NATIVE_SCENE_DETAIL_PRESENTED     overlay2 menu/load/player state
+ *   SSSV_NATIVE_GAMEPLAY_PROGRESS          bounded gameplay/input telemetry
  */
 #pragma once
 
@@ -20,6 +26,12 @@ extern "C" {
 #define SSSV_SCENE_SOURCE_NONE 0u
 #define SSSV_SCENE_SOURCE_OVERLAY1 1u
 #define SSSV_SCENE_SOURCE_OVERLAY2 2u
+
+/* Gameplay progress cadence: heartbeat every 60 presented frames, faster
+   while input is active, hard-capped so logs remain bounded. */
+#define SSSV_GAMEPLAY_PROGRESS_INTERVAL 60u
+#define SSSV_GAMEPLAY_PROGRESS_ACTIVE_INTERVAL 6u
+#define SSSV_GAMEPLAY_PROGRESS_MAX_LINES 1024u
 
 typedef struct {
     uint32_t valid;
@@ -43,10 +55,41 @@ typedef struct {
     uint32_t initialisation_state; /* gInitialisationState metadata */
     uint32_t c0426;                /* D_803C0426 metadata */
     uint32_t start_ready;          /* state3 && guard00c==0 && guard020==0 */
-    uint32_t pad;                  /* gControllerInput->button at guard time */
+    uint32_t pad;                  /* overlay1: guard-time gControllerInput; overlay2: raw pad */
     uint32_t guard00c;             /* D_8029A00C_63D6AC at guard time */
     uint32_t guard020;             /* D_8029A020_63D6C0 at guard time */
     uint32_t transition_pending;   /* gIntroTransitionPending at frame tail */
+
+    /* Session 43 overlay2 menu / level-load / player / input fields. */
+    uint32_t menu_flow;            /* gOverlayMenuState.unk29 (0 menu, 1 pause) */
+    int32_t menu_screen;           /* gOverlayMenuState.unk18 (3 BANK, 4 ZONE, 10 BRIEF) */
+    int32_t menu_anim;             /* gOverlayMenuState.unk1A */
+    uint32_t menu_sub;             /* D_803F7DA8.unk2F (0 none, 1 select menu) */
+    uint32_t menu_choice;          /* D_803F7DA8.unk30 (0 SELECT, 1 COPY, 2 DELETE) */
+    uint32_t bank;                 /* D_803F7DA8.bank (0..3) */
+    int32_t cur_level;             /* D_803F7DA8.currentLevel */
+    uint32_t level_ready;          /* D_803F2D50.ready */
+    int32_t loaded_level;          /* D_80204280 (data loaded for this level) */
+    uint32_t animals;              /* gNumAnimalsInLevel */
+    uint32_t player_ok;            /* guarded current player animal present */
+    int32_t player_id;             /* gCurrentAnimalId */
+    int32_t player_x;              /* player->position.xPos.h */
+    int32_t player_y;              /* player->position.yPos.h */
+    int32_t player_z;              /* player->position.zPos.h */
+    int32_t player_heading;        /* player->heading */
+    int32_t player_health;         /* player->Info.health */
+    uint32_t player_move;          /* player->movementState */
+    uint32_t player_state;         /* player->state */
+    uint32_t player_can_move;      /* player->unk4A == 0 */
+    uint32_t game_a;               /* gAnimalState.curAButton */
+    uint32_t game_b;               /* gAnimalState.curBButton */
+    uint32_t game_lr;              /* gAnimalState.curLRTrigger */
+    uint32_t game_dpad;            /* bits 1/2/4/8 = up/down/left/right */
+    int32_t stick_x;               /* gAnimalState.stickX */
+    int32_t stick_y;               /* gAnimalState.stickY */
+    uint32_t gameplay_tick;        /* gGameplayTick (u16) */
+    uint32_t tasks;                /* gTasksCompleted */
+    uint32_t powercells;           /* gGameState.powercells */
 } SssvSceneSnapshot;
 
 /* Staged producer calls, thread 7 only. The key is the FrameContext
@@ -81,17 +124,57 @@ void sssv_native_scene_observe_overlay2(
     unsigned int camera_ui_state,
     unsigned int overlay_menu0,
     unsigned int initialisation_state,
-    unsigned int c0426);
+    unsigned int c0426,
+    unsigned int menu_flow,
+    int menu_screen,
+    int menu_anim,
+    unsigned int menu_sub,
+    unsigned int menu_choice,
+    unsigned int bank,
+    int cur_level,
+    unsigned int level_ready,
+    int loaded_level,
+    unsigned int animals,
+    unsigned int player_ok,
+    int player_id,
+    int player_x,
+    int player_y,
+    int player_z,
+    int player_heading,
+    int player_health,
+    unsigned int player_move,
+    unsigned int player_state,
+    unsigned int player_can_move,
+    unsigned int pad,
+    unsigned int game_a,
+    unsigned int game_b,
+    unsigned int game_lr,
+    unsigned int game_dpad,
+    int stick_x,
+    int stick_y,
+    unsigned int gameplay_tick,
+    unsigned int tasks,
+    unsigned int powercells);
 
 /* Worker-side read for the task's framebuffer pointer. Returns 1 on a valid
    snapshot, 0 when absent/invalid. Never reads game memory. */
 int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out);
 
-/* Renderer-owner edge-triggered presentation marker. */
+/* Renderer-owner edge-triggered presentation markers. */
 int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
                                        uint32_t task_seq, uint64_t game_frame,
                                        char* out, size_t out_len);
 int sssv_native_scene_should_emit(const SssvSceneSnapshot* snapshot);
+int sssv_native_scene_format_detail_presented(const SssvSceneSnapshot* snapshot,
+                                              uint32_t task_seq,
+                                              uint64_t game_frame,
+                                              char* out, size_t out_len);
+int sssv_native_scene_should_emit_detail(const SssvSceneSnapshot* snapshot);
+int sssv_native_scene_is_gameplay(const SssvSceneSnapshot* snapshot);
+int sssv_native_scene_format_gameplay_progress(const SssvSceneSnapshot* snapshot,
+                                               uint32_t task_seq,
+                                               uint64_t game_frame,
+                                               char* out, size_t out_len);
 int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
                                      uint32_t task_seq, uint64_t game_frame);
 void sssv_native_scene_reset_emitter(void);

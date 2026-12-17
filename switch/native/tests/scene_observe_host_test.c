@@ -52,6 +52,7 @@ static int format_line(const SssvSceneSnapshot* s, uint32_t seq, uint32_t frame,
 static atomic_int g_stress_done;
 static int g_stress_present;
 static int g_stress_bad;
+static char g_stress_first_bad[160];
 
 static void* stress_writer(void* arg) {
     const void* fb = (const void*)(uintptr_t)0x55550000u;
@@ -88,6 +89,15 @@ static void* stress_reader(void* arg) {
                     out.scene_state != out.newscaster_index % 7u ||
                     out.press_window != (out.scene_state == 3u ? 1u : 0u) ||
                     out.press_drawn != out.press_window) {
+                    if (g_stress_bad == 0) {
+                        snprintf(g_stress_first_bad, sizeof(g_stress_first_bad),
+                                 "v=%u s=%u os=%u cc=%u tc=%u pw=%u pd=%u ni=%u st=%u sc=%u",
+                                 out.valid, out.source, out.overlay_state,
+                                 out.controller_connected, out.title_counter,
+                                 out.press_window, out.press_drawn,
+                                 out.newscaster_index, out.scene_timer,
+                                 out.scene_state);
+                    }
                     ++g_stress_bad;
                 }
             }
@@ -422,8 +432,8 @@ int main(void) {
     /* Session 43: overlay2 menu/gameplay fields roundtrip, detail marker,
        gameplay progress marker, predicate negatives and frozen-frame control. */
     {
-        const void* fb_menu = (const void*)(uintptr_t)0x55550000u;
-        const void* fb_play = (const void*)(uintptr_t)0x66660000u;
+        const void* fb_menu = (const void*)(uintptr_t)0x77770000u;
+        const void* fb_play = (const void*)(uintptr_t)0x88880000u;
         SssvSceneSnapshot menu;
         SssvSceneSnapshot play;
         char detail[768];
@@ -467,9 +477,10 @@ int main(void) {
               "detail marker header");
         check(strstr(detail, "menu0=1 mflow=0 mscreen=3 manim=7 msub=1 mchoice=0 bank=0 curlev=0") != NULL,
               "detail menu/bank fields");
-        check(strstr(detail, "pok=0 pid=27 pcan=0") != NULL,
+        check(strstr(detail, "pok=0 pid=27 pstate=0 pmove=0 pcan=0") != NULL,
               "detail player guard fields");
-        check(strstr(detail, "input_mode=0 init=0 c0426=0") != NULL,
+        check(strstr(detail, "c0426=0 overlay_id=0 menu0=1") != NULL &&
+                  strstr(detail, "input_mode=0 init=0 progress=0") != NULL,
               "detail input/init fields");
         check(sssv_native_scene_is_gameplay(&menu) == 0,
               "BANK SELECT is not gameplay");
@@ -622,7 +633,7 @@ int main(void) {
                   "frozen presented frame prints nothing");
             check(capture_emit(&moved, 41u, 42u, captured, sizeof(captured)) == 1,
                   "input change on a new presented frame emits progress");
-            check(strstr(captured, "pad=32768 ga=1 sx=0 sy=0") != NULL,
+            check(strstr(captured, "pad=32768 ga=1 gb=0 glr=0 gdp=0 sx=0 sy=0") != NULL,
                   "input change progress carries controller fields");
             check(capture_emit(&moved, 42u, 43u, captured, sizeof(captured)) == 0,
                   "input change de-dup emits on change only");
@@ -675,6 +686,7 @@ int main(void) {
         atomic_store(&g_stress_done, 0);
         g_stress_present = 0;
         g_stress_bad = 0;
+        g_stress_first_bad[0] = '\0';
         check(pthread_create(&writer, NULL, stress_writer, NULL) == 0,
               "stress writer thread creates");
         check(pthread_create(&reader, NULL, stress_reader, NULL) == 0,
@@ -683,6 +695,10 @@ int main(void) {
         pthread_join(reader, NULL);
         check(g_stress_present > 0, "stress reader observed valid snapshots");
         check(g_stress_bad == 0, "seqlock stress observed no torn snapshot");
+        if (g_stress_bad != 0) {
+            printf("FIRST BAD %s\n", g_stress_first_bad);
+            g_stress_first_bad[0] = '\0';
+        }
     }
 
     printf("RESULT: %s checks=%d failures=%d\n",

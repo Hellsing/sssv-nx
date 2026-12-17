@@ -1,8 +1,9 @@
 /*
- * Production read-only scene observation (M04A N08, session 37).
+ * Production read-only scene observation (M04A N08, session 37; session 43
+ * overlay2 menu/gameplay detail + bounded progress telemetry).
  *
  * Owns only host-side snapshot slots keyed by FrameContext framebuffer
- * pointers and an edge-triggered presentation marker. Staged guest code reads
+ * pointers and edge-triggered presentation markers. Staged guest code reads
  * original game state on thread 7 and calls the publish functions; the
  * scheduler worker reads the matching slot and carries it in the job; the
  * renderer owner calls emit_presented only after a successful presentation.
@@ -26,6 +27,12 @@ static SssvSceneSlot g_slots[SSSV_SCENE_SLOTS];
 static unsigned int g_next_victim;
 static SssvSceneSnapshot g_last_emitted;
 static int g_have_last;
+static SssvSceneSnapshot g_last_detail;
+static int g_have_detail;
+static SssvSceneSnapshot g_last_progress;
+static uint64_t g_last_progress_frame;
+static uint32_t g_progress_count;
+static int g_have_progress;
 
 static SssvSceneSnapshot empty_snapshot(void) {
     SssvSceneSnapshot s;
@@ -103,6 +110,35 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     SSSV_SCENE_STORE_FIELD(guard00c);
     SSSV_SCENE_STORE_FIELD(guard020);
     SSSV_SCENE_STORE_FIELD(transition_pending);
+    SSSV_SCENE_STORE_FIELD(menu_flow);
+    SSSV_SCENE_STORE_FIELD(menu_screen);
+    SSSV_SCENE_STORE_FIELD(menu_anim);
+    SSSV_SCENE_STORE_FIELD(menu_sub);
+    SSSV_SCENE_STORE_FIELD(menu_choice);
+    SSSV_SCENE_STORE_FIELD(bank);
+    SSSV_SCENE_STORE_FIELD(cur_level);
+    SSSV_SCENE_STORE_FIELD(level_ready);
+    SSSV_SCENE_STORE_FIELD(loaded_level);
+    SSSV_SCENE_STORE_FIELD(animals);
+    SSSV_SCENE_STORE_FIELD(player_ok);
+    SSSV_SCENE_STORE_FIELD(player_id);
+    SSSV_SCENE_STORE_FIELD(player_x);
+    SSSV_SCENE_STORE_FIELD(player_y);
+    SSSV_SCENE_STORE_FIELD(player_z);
+    SSSV_SCENE_STORE_FIELD(player_heading);
+    SSSV_SCENE_STORE_FIELD(player_health);
+    SSSV_SCENE_STORE_FIELD(player_move);
+    SSSV_SCENE_STORE_FIELD(player_state);
+    SSSV_SCENE_STORE_FIELD(player_can_move);
+    SSSV_SCENE_STORE_FIELD(game_a);
+    SSSV_SCENE_STORE_FIELD(game_b);
+    SSSV_SCENE_STORE_FIELD(game_lr);
+    SSSV_SCENE_STORE_FIELD(game_dpad);
+    SSSV_SCENE_STORE_FIELD(stick_x);
+    SSSV_SCENE_STORE_FIELD(stick_y);
+    SSSV_SCENE_STORE_FIELD(gameplay_tick);
+    SSSV_SCENE_STORE_FIELD(tasks);
+    SSSV_SCENE_STORE_FIELD(powercells);
 #undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
@@ -178,7 +214,37 @@ void sssv_native_scene_observe_overlay2(
     unsigned int camera_ui_state,
     unsigned int overlay_menu0,
     unsigned int initialisation_state,
-    unsigned int c0426) {
+    unsigned int c0426,
+    unsigned int menu_flow,
+    int menu_screen,
+    int menu_anim,
+    unsigned int menu_sub,
+    unsigned int menu_choice,
+    unsigned int bank,
+    int cur_level,
+    unsigned int level_ready,
+    int loaded_level,
+    unsigned int animals,
+    unsigned int player_ok,
+    int player_id,
+    int player_x,
+    int player_y,
+    int player_z,
+    int player_heading,
+    int player_health,
+    unsigned int player_move,
+    unsigned int player_state,
+    unsigned int player_can_move,
+    unsigned int pad,
+    unsigned int game_a,
+    unsigned int game_b,
+    unsigned int game_lr,
+    unsigned int game_dpad,
+    int stick_x,
+    int stick_y,
+    unsigned int gameplay_tick,
+    unsigned int tasks,
+    unsigned int powercells) {
     SssvSceneSlot* slot;
     SssvSceneSnapshot snapshot;
     if (framebuffer == NULL) {
@@ -201,6 +267,36 @@ void sssv_native_scene_observe_overlay2(
     snapshot.overlay_menu0 = overlay_menu0;
     snapshot.initialisation_state = initialisation_state;
     snapshot.c0426 = c0426;
+    snapshot.menu_flow = menu_flow;
+    snapshot.menu_screen = menu_screen;
+    snapshot.menu_anim = menu_anim;
+    snapshot.menu_sub = menu_sub;
+    snapshot.menu_choice = menu_choice;
+    snapshot.bank = bank;
+    snapshot.cur_level = cur_level;
+    snapshot.level_ready = level_ready;
+    snapshot.loaded_level = loaded_level;
+    snapshot.animals = animals;
+    snapshot.player_ok = player_ok;
+    snapshot.player_id = player_id;
+    snapshot.player_x = player_x;
+    snapshot.player_y = player_y;
+    snapshot.player_z = player_z;
+    snapshot.player_heading = player_heading;
+    snapshot.player_health = player_health;
+    snapshot.player_move = player_move;
+    snapshot.player_state = player_state;
+    snapshot.player_can_move = player_can_move;
+    snapshot.pad = pad;
+    snapshot.game_a = game_a;
+    snapshot.game_b = game_b;
+    snapshot.game_lr = game_lr;
+    snapshot.game_dpad = game_dpad;
+    snapshot.stick_x = stick_x;
+    snapshot.stick_y = stick_y;
+    snapshot.gameplay_tick = gameplay_tick;
+    snapshot.tasks = tasks;
+    snapshot.powercells = powercells;
     write_slot(slot, framebuffer, &snapshot);
 }
 
@@ -253,8 +349,41 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(guard00c);
             SSSV_SCENE_LOAD_FIELD(guard020);
             SSSV_SCENE_LOAD_FIELD(transition_pending);
+            SSSV_SCENE_LOAD_FIELD(menu_flow);
+            SSSV_SCENE_LOAD_FIELD(menu_screen);
+            SSSV_SCENE_LOAD_FIELD(menu_anim);
+            SSSV_SCENE_LOAD_FIELD(menu_sub);
+            SSSV_SCENE_LOAD_FIELD(menu_choice);
+            SSSV_SCENE_LOAD_FIELD(bank);
+            SSSV_SCENE_LOAD_FIELD(cur_level);
+            SSSV_SCENE_LOAD_FIELD(level_ready);
+            SSSV_SCENE_LOAD_FIELD(loaded_level);
+            SSSV_SCENE_LOAD_FIELD(animals);
+            SSSV_SCENE_LOAD_FIELD(player_ok);
+            SSSV_SCENE_LOAD_FIELD(player_id);
+            SSSV_SCENE_LOAD_FIELD(player_x);
+            SSSV_SCENE_LOAD_FIELD(player_y);
+            SSSV_SCENE_LOAD_FIELD(player_z);
+            SSSV_SCENE_LOAD_FIELD(player_heading);
+            SSSV_SCENE_LOAD_FIELD(player_health);
+            SSSV_SCENE_LOAD_FIELD(player_move);
+            SSSV_SCENE_LOAD_FIELD(player_state);
+            SSSV_SCENE_LOAD_FIELD(player_can_move);
+            SSSV_SCENE_LOAD_FIELD(game_a);
+            SSSV_SCENE_LOAD_FIELD(game_b);
+            SSSV_SCENE_LOAD_FIELD(game_lr);
+            SSSV_SCENE_LOAD_FIELD(game_dpad);
+            SSSV_SCENE_LOAD_FIELD(stick_x);
+            SSSV_SCENE_LOAD_FIELD(stick_y);
+            SSSV_SCENE_LOAD_FIELD(gameplay_tick);
+            SSSV_SCENE_LOAD_FIELD(tasks);
+            SSSV_SCENE_LOAD_FIELD(powercells);
 #undef SSSV_SCENE_LOAD_FIELD
-            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            /* Full C11 ordering fence between the payload loads and the
+               closing seq load: an acquire fence alone only constrains
+               operations after it, while the closing check must observe
+               every payload load before sampling s2. */
+            __atomic_thread_fence(__ATOMIC_ACQ_REL);
             s2 = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
             if (s1 != s2 || (s2 & 1u) != 0u) {
                 continue;
@@ -322,6 +451,83 @@ int sssv_native_scene_should_emit(const SssvSceneSnapshot* snapshot) {
     return 1;
 }
 
+static int same_detail_key(const SssvSceneSnapshot* a,
+                           const SssvSceneSnapshot* b) {
+    if (a->valid != b->valid || a->source != b->source) {
+        return 0;
+    }
+    if (a->valid == 0u) {
+        return 1;
+    }
+    return a->level == b->level &&
+           a->overlay_id == b->overlay_id &&
+           a->overlay_state == b->overlay_state &&
+           a->overlay_menu0 == b->overlay_menu0 &&
+           a->menu_flow == b->menu_flow &&
+           a->menu_screen == b->menu_screen &&
+           a->menu_sub == b->menu_sub &&
+           a->menu_choice == b->menu_choice &&
+           a->bank == b->bank &&
+           a->cur_level == b->cur_level &&
+           a->level_ready == b->level_ready &&
+           a->loaded_level == b->loaded_level &&
+           a->input_mode == b->input_mode &&
+           a->initialisation_state == b->initialisation_state &&
+           a->c0426 == b->c0426 &&
+           a->player_ok == b->player_ok &&
+           a->player_id == b->player_id &&
+           a->player_can_move == b->player_can_move;
+}
+
+static int detail_matches_last(const SssvSceneSnapshot* snapshot) {
+    return g_have_detail && same_detail_key(&g_last_detail, snapshot);
+}
+
+static void commit_detail(const SssvSceneSnapshot* snapshot) {
+    g_last_detail = *snapshot;
+    g_have_detail = 1;
+}
+
+int sssv_native_scene_should_emit_detail(const SssvSceneSnapshot* snapshot) {
+    if (snapshot == NULL || snapshot->valid == 0u ||
+        snapshot->source != SSSV_SCENE_SOURCE_OVERLAY2) {
+        return 0;
+    }
+    if (detail_matches_last(snapshot)) {
+        return 0;
+    }
+    commit_detail(snapshot);
+    return 1;
+}
+
+int sssv_native_scene_is_gameplay(const SssvSceneSnapshot* s) {
+    if (s == NULL || s->valid == 0u ||
+        s->source != SSSV_SCENE_SOURCE_OVERLAY2) {
+        return 0;
+    }
+    if (s->overlay_state != 2u) {
+        return 0;
+    }
+    /* overlay_menu0 open (BANK SELECT / zone select / brief/pause) is not
+       gameplay; INPUT_MODE_USER==0; no initialisation/transition in flight. */
+    if (s->overlay_menu0 != 0u || s->input_mode != 0u ||
+        s->initialisation_state != 0u) {
+        return 0;
+    }
+    /* Playable level ID range 1..32 (SMASHING_START==1 .. SECRET_LEVEL==32);
+       DMA_INTRO==36, END_CREDITS==35 and 0/33/34 are never gameplay. */
+    if (s->level < 1u || s->level > 32u) {
+        return 0;
+    }
+    if (s->level_ready == 0u) {
+        return 0;
+    }
+    if (s->loaded_level != (int32_t)s->level) {
+        return 0;
+    }
+    return 1;
+}
+
 int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
                                        uint32_t task_seq, uint64_t game_frame,
                                        char* out, size_t out_len) {
@@ -370,27 +576,201 @@ int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
     return 1;
 }
 
+int sssv_native_scene_format_detail_presented(
+    const SssvSceneSnapshot* snapshot, uint32_t task_seq, uint64_t game_frame,
+    char* out, size_t out_len) {
+    char temp[768];
+    int written;
+    size_t length;
+    if (snapshot == NULL || out == NULL || out_len == 0u) {
+        return 0;
+    }
+    written = snprintf(
+        temp, sizeof(temp),
+        "SSSV_NATIVE_SCENE_DETAIL_PRESENTED frame=%llu seq=%u src=%u "
+        "state=%u overlay_state=%u level=%u loaded=%d lready=%u c0426=%u "
+        "overlay_id=%u menu0=%u mflow=%u mscreen=%d manim=%d msub=%u "
+        "mchoice=%u bank=%u curlev=%d animals=%u pok=%u pid=%d pstate=%u "
+        "pmove=%u pcan=%u input_mode=%u init=%u progress=%u",
+        (unsigned long long)game_frame, (unsigned)task_seq,
+        (unsigned)snapshot->source, (unsigned)snapshot->scene_state,
+        (unsigned)snapshot->overlay_state, (unsigned)snapshot->level,
+        (int)snapshot->loaded_level, (unsigned)snapshot->level_ready,
+        (unsigned)snapshot->c0426, (unsigned)snapshot->overlay_id,
+        (unsigned)snapshot->overlay_menu0, (unsigned)snapshot->menu_flow,
+        (int)snapshot->menu_screen, (int)snapshot->menu_anim,
+        (unsigned)snapshot->menu_sub, (unsigned)snapshot->menu_choice,
+        (unsigned)snapshot->bank, (int)snapshot->cur_level,
+        (unsigned)snapshot->animals, (unsigned)snapshot->player_ok,
+        (int)snapshot->player_id, (unsigned)snapshot->player_state,
+        (unsigned)snapshot->player_move, (unsigned)snapshot->player_can_move,
+        (unsigned)snapshot->input_mode,
+        (unsigned)snapshot->initialisation_state,
+        (unsigned)snapshot->level_progress);
+    if (written < 0 || (size_t)written >= sizeof(temp)) {
+        return 0;
+    }
+    length = (size_t)written;
+    if (out_len <= length) {
+        return 0;
+    }
+    memcpy(out, temp, length + 1u);
+    return 1;
+}
+
+int sssv_native_scene_format_gameplay_progress(
+    const SssvSceneSnapshot* snapshot, uint32_t task_seq, uint64_t game_frame,
+    char* out, size_t out_len) {
+    char temp[768];
+    int written;
+    size_t length;
+    if (snapshot == NULL || out == NULL || out_len == 0u) {
+        return 0;
+    }
+    written = snprintf(
+        temp, sizeof(temp),
+        "SSSV_NATIVE_GAMEPLAY_PROGRESS frame=%llu seq=%u level=%u loaded=%d "
+        "menu0=%u input_mode=%u init=%u lready=%u progress=%u animals=%u "
+        "pok=%u pid=%d px=%d py=%d pz=%d phead=%d phealth=%d pmove=%u "
+        "pstate=%u pcan=%u pad=%u ga=%u gb=%u glr=%u gdp=%u sx=%d sy=%d "
+        "gtick=%u tasks=%u pow=%u",
+        (unsigned long long)game_frame, (unsigned)task_seq,
+        (unsigned)snapshot->level, (int)snapshot->loaded_level,
+        (unsigned)snapshot->overlay_menu0, (unsigned)snapshot->input_mode,
+        (unsigned)snapshot->initialisation_state,
+        (unsigned)snapshot->level_ready, (unsigned)snapshot->level_progress,
+        (unsigned)snapshot->animals, (unsigned)snapshot->player_ok,
+        (int)snapshot->player_id, (int)snapshot->player_x,
+        (int)snapshot->player_y, (int)snapshot->player_z,
+        (int)snapshot->player_heading, (int)snapshot->player_health,
+        (unsigned)snapshot->player_move, (unsigned)snapshot->player_state,
+        (unsigned)snapshot->player_can_move, (unsigned)snapshot->pad,
+        (unsigned)snapshot->game_a, (unsigned)snapshot->game_b,
+        (unsigned)snapshot->game_lr, (unsigned)snapshot->game_dpad,
+        (int)snapshot->stick_x, (int)snapshot->stick_y,
+        (unsigned)snapshot->gameplay_tick, (unsigned)snapshot->tasks,
+        (unsigned)snapshot->powercells);
+    if (written < 0 || (size_t)written >= sizeof(temp)) {
+        return 0;
+    }
+    length = (size_t)written;
+    if (out_len <= length) {
+        return 0;
+    }
+    memcpy(out, temp, length + 1u);
+    return 1;
+}
+
+static int progress_input_changed(const SssvSceneSnapshot* s) {
+    const SssvSceneSnapshot* p = &g_last_progress;
+    return s->pad != p->pad || s->game_a != p->game_a ||
+           s->game_b != p->game_b || s->game_lr != p->game_lr ||
+           s->game_dpad != p->game_dpad || s->stick_x != p->stick_x ||
+           s->stick_y != p->stick_y;
+}
+
+static int progress_state_changed(const SssvSceneSnapshot* s) {
+    const SssvSceneSnapshot* p = &g_last_progress;
+    return s->player_ok != p->player_ok || s->player_id != p->player_id ||
+           s->player_can_move != p->player_can_move ||
+           s->player_health != p->player_health ||
+           s->player_move != p->player_move ||
+           s->player_state != p->player_state ||
+           s->tasks != p->tasks || s->powercells != p->powercells ||
+           s->animals != p->animals ||
+           s->level_progress != p->level_progress;
+}
+
+static int progress_input_active(const SssvSceneSnapshot* s) {
+    return s->pad != 0u || s->game_a != 0u || s->game_b != 0u ||
+           s->game_lr != 0u || s->game_dpad != 0u ||
+           s->stick_x != 0 || s->stick_y != 0;
+}
+
+static int progress_due(const SssvSceneSnapshot* s, uint64_t game_frame) {
+    uint64_t delta;
+    if (!sssv_native_scene_is_gameplay(s)) {
+        return 0;
+    }
+    if (g_progress_count >= SSSV_GAMEPLAY_PROGRESS_MAX_LINES) {
+        return 0;
+    }
+    if (!g_have_progress) {
+        return 1;
+    }
+    /* Strictly advancing presented frames only: a repeated/frozen presented
+       frame never produces new progress evidence. */
+    if (game_frame <= g_last_progress_frame) {
+        return 0;
+    }
+    delta = game_frame - g_last_progress_frame;
+    if (progress_input_changed(s) || progress_state_changed(s)) {
+        return 1;
+    }
+    if (progress_input_active(s) &&
+        delta >= SSSV_GAMEPLAY_PROGRESS_ACTIVE_INTERVAL) {
+        return 1;
+    }
+    if (delta >= SSSV_GAMEPLAY_PROGRESS_INTERVAL) {
+        return 1;
+    }
+    return 0;
+}
+
 int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
                                      uint32_t task_seq, uint64_t game_frame) {
     char line[768];
-    if (snapshot == NULL || snapshot_matches_last(snapshot)) {
+    int emitted = 0;
+    if (snapshot == NULL) {
         return 0;
     }
-    /* Format first and only commit the edge-trigger state after the line was
-       actually emitted, so a format/print failure cannot lose a transition. */
-    if (!sssv_native_scene_format_presented(snapshot, task_seq, game_frame,
-                                            line, sizeof(line))) {
-        return 0;
+    if (!snapshot_matches_last(snapshot)) {
+        /* Format first and only commit edge-trigger state after the line was
+           actually emitted, so a format/print failure cannot lose a transition. */
+        if (sssv_native_scene_format_presented(snapshot, task_seq, game_frame,
+                                               line, sizeof(line))) {
+            if (printf("%s\n", line) >= 0) {
+                fflush(stdout);
+                commit_emitted(snapshot);
+                emitted = 1;
+            }
+        }
     }
-    if (printf("%s\n", line) < 0) {
-        return 0;
+    if (snapshot->valid != 0u &&
+        snapshot->source == SSSV_SCENE_SOURCE_OVERLAY2 &&
+        !detail_matches_last(snapshot)) {
+        if (sssv_native_scene_format_detail_presented(
+                snapshot, task_seq, game_frame, line, sizeof(line))) {
+            if (printf("%s\n", line) >= 0) {
+                fflush(stdout);
+                commit_detail(snapshot);
+                emitted = 1;
+            }
+        }
     }
-    fflush(stdout);
-    commit_emitted(snapshot);
-    return 1;
+    if (progress_due(snapshot, game_frame)) {
+        if (sssv_native_scene_format_gameplay_progress(
+                snapshot, task_seq, game_frame, line, sizeof(line))) {
+            if (printf("%s\n", line) >= 0) {
+                fflush(stdout);
+                g_last_progress = *snapshot;
+                g_last_progress_frame = game_frame;
+                g_progress_count++;
+                g_have_progress = 1;
+                emitted = 1;
+            }
+        }
+    }
+    return emitted;
 }
 
 void sssv_native_scene_reset_emitter(void) {
     g_last_emitted = empty_snapshot();
     g_have_last = 0;
+    g_last_detail = empty_snapshot();
+    g_have_detail = 0;
+    g_last_progress = empty_snapshot();
+    g_last_progress_frame = 0;
+    g_progress_count = 0;
+    g_have_progress = 0;
 }

@@ -210,18 +210,65 @@ int main() {
         Check(config.rom_path == nullptr && config.asset_dir == nullptr,
               "malformed path override clears paths");
     }
-    Check(Parse({ "--rom=a", "--rom=b" }, &config) != 0, "duplicate rom override rejected");
+    const char* bad_paths[] = {
+        "--rom=relative.z64",
+        "--rom=/switch/sssv-game/rom.z64",
+        "--rom=sdmc:rom.z64",
+        "--rom=sdmc:/switch/../rom.z64",
+        "--rom=sdmc:/switch/sssv-game/../rom.z64",
+        "--rom=sdmc:/switch\\sssv-game\\rom.z64",
+        "--rom=sdmc:/switch/sssv-game/rom\n.z64",
+        "--rom=sdmc:/switch/sssv-game/rom\x7f.z64",
+        "--assets=relative",
+        "--assets=/switch/sssv-game/data",
+        "--assets=sdmc:data",
+        "--assets=sdmc:/switch/../data",
+        "--assets=sdmc:/switch\\data",
+        "--assets=sdmc:/switch/data\n",
+    };
+    for (const char* bad_path : bad_paths) {
+        const bool is_rom = std::string(bad_path).rfind("--rom=", 0) == 0;
+        std::memset(&config, 0xA5, sizeof(config));
+        Check(Parse({ bad_path }, &config) != 0,
+              (std::string("unsafe path override rejected: ") + bad_path).c_str());
+        Check(config.mode == SSSV_LAUNCH_INVALID &&
+                  std::strcmp(config.error,
+                              is_rom ? "invalid-rom" : "invalid-assets") == 0,
+              "unsafe path override reports stable token");
+        Check(config.rom_path == nullptr && config.asset_dir == nullptr,
+              "unsafe path override clears both paths");
+    }
+    Check(Parse({ "--rom=sdmc:/switch/sssv-game/rom.z64",
+                  "--rom=sdmc:/switch/sssv-game/rom-alt.z64" },
+                &config) != 0,
+          "duplicate rom override rejected");
     Check(config.mode == SSSV_LAUNCH_INVALID && config.rom_path == nullptr &&
               std::strcmp(config.error, "duplicate-rom") == 0,
           "duplicate rom clears override and reports token");
-    Check(Parse({ "--assets=a", "--assets=b" }, &config) != 0, "duplicate asset override rejected");
+    Check(Parse({ "--assets=sdmc:/switch/sssv-game/data",
+                  "--assets=sdmc:/switch/sssv-game/data-alt" },
+                &config) != 0,
+          "duplicate asset override rejected");
     Check(config.mode == SSSV_LAUNCH_INVALID && config.asset_dir == nullptr &&
               std::strcmp(config.error, "duplicate-assets") == 0,
           "duplicate assets clears override and reports token");
-    std::string max_rom = "--rom=" + std::string(255, 'r');
-    std::string long_rom = "--rom=" + std::string(256, 'r');
-    std::string max_assets = "--assets=" + std::string(255, 'a');
-    std::string long_assets = "--assets=" + std::string(256, 'a');
+    const std::string rom_prefix = "--rom=sdmc:/";
+    const std::string assets_prefix = "--assets=sdmc:/";
+    const std::string max_rom_value =
+        "sdmc:/" + std::string(255 - 6, 'r');
+    const std::string long_rom_value =
+        "sdmc:/" + std::string(256 - 6, 'r');
+    const std::string max_assets_value =
+        "sdmc:/" + std::string(255 - 6, 'a');
+    const std::string long_assets_value =
+        "sdmc:/" + std::string(256 - 6, 'a');
+    std::string max_rom = "--rom=" + max_rom_value;
+    std::string long_rom = "--rom=" + long_rom_value;
+    std::string max_assets = "--assets=" + max_assets_value;
+    std::string long_assets = "--assets=" + long_assets_value;
+    Check(max_rom_value.size() == 255 && long_rom_value.size() == 256 &&
+              max_assets_value.size() == 255 && long_assets_value.size() == 256,
+          "path boundary fixtures are exact value lengths");
     Check(Parse({ max_rom.c_str() }, &config) == 0,
           "255-char rom override accepted");
     Check(Parse({ long_rom.c_str() }, &config) != 0, "overlong rom override rejected");

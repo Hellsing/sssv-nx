@@ -351,6 +351,22 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertGreater(ig.DEFAULT_GAMEPLAY_STALL_TIMEOUT_S, 0.0)
         self.assertLess(ig.DEFAULT_GAMEPLAY_STALL_TIMEOUT_S, 30.0)
 
+    def test_control_release_and_stall_timeouts_must_be_finite_positive(self):
+        for kwargs in (
+            {"control_release_timeout_s": float("nan")},
+            {"control_release_timeout_s": float("inf")},
+            {"control_release_timeout_s": 0.0},
+            {"control_release_timeout_s": -5.0},
+            {"stall_timeout_s": float("nan")},
+            {"stall_timeout_s": float("inf")},
+            {"stall_timeout_s": float("-inf")},
+            {"stall_timeout_s": 0.0},
+            {"stall_timeout_s": -1.0},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    self.make(observer_kwargs=kwargs)
+
     def test_long_source_bounded_intro_then_control_release_passes(self):
         h = self.make()
         h.to_bank_select()
@@ -363,10 +379,12 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertEqual(h.client.screenshots[-1]["label"], "first_gameplay")
         frame = 1150
         tick = 500
-        # Source scripted intro minimum is 3441 ticks = 114.7 s (101.5 s
-        # scripted delays + 425 ticks NPC sync), realistic 125-140 s. Advance
-        # normally through 145 s of dialogue/cutscene without pcan, then let
-        # the script release control.
+        # Source scripted intro minimum is 3441 ticks = 114.7 s at 30 Hz
+        # (3016 ticks / 100.5 s scripted delays to first unlock + 425 ticks
+        # / 14.2 s serial NPC slot7 sync; script stop 3046 ticks / 101.5 s),
+        # realistic 125-140 s with movement/camera waits. Advance normally
+        # through 145 s of dialogue/cutscene without pcan, then let the
+        # script release control.
         for step in range(1, 30):
             frame += 150
             tick += 150
@@ -493,6 +511,10 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertFalse(record["observerComplete"])
         self.assertIn("input-response", record["missingEvidence"])
         self.assertIn("control-release-timeout", record["missingEvidence"])
+        record["controlRelease"]["lastFrame"] = -999
+        record2 = h.observer.finalize()
+        self.assertIn("control-release-evidence-mismatch",
+                      record2["missingEvidence"])
 
     def test_stalled_frame_output_after_progress_is_classified_stall(self):
         h = self.make()
@@ -548,6 +570,29 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertIn("input-response", record["missingEvidence"])
         self.assertIn("gameplay-stall", record["missingEvidence"])
         self.assertIn("main-thread-stall", record["missingEvidence"])
+        record["stall"]["lastHeartbeat"]["elapsed"] = -999
+        record2 = h.observer.finalize()
+        self.assertIn("stall-evidence-mismatch", record2["missingEvidence"])
+
+    def test_stale_progress_cannot_refresh_liveness(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        # Duplicate/stale marker is an anomaly and must not reset liveness.
+        h.append(tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0 + 10000.0)
+        self.assertFalse(h.observer.record["liveStallDetected"])
+        self.assertTrue(h.observer.record["sceneAnomalies"])
+        h.call(40000.0 + 12500.0)
+        self.assertTrue(h.observer.record["liveStallDetected"])
+        self.assertEqual(h.observer.record["failureClassification"],
+                         "main-thread-stall")
+        self.assertEqual(h.client.sticks, [])
 
     def test_malformed_progress_during_intro_fails_closed(self):
         h = self.make()
@@ -1153,6 +1198,177 @@ class GameplayMainTest(unittest.TestCase):
             rc = ig.main(argv)
         self.assertNotEqual(rc, 0)
         self.assertEqual(called, [])
+
+    def _main_argv(self):
+        return ["--nro", "artifact.nro", "--expected-sha256", self.sha,
+                "--save-id", SAVE_ID, "--run-id", RUN_ID,
+                "--timeout", "600"]
+
+    def test_main_timeout_final_observe_preserves_stall_classification(self):
+        class FakeClient:
+            timeout = 15.0
+
+            def save_screenshot(self, run_dir=None, label="screen", force=False):
+                folder = Path(run_dir)
+                folder.mkdir(parents=True, exist_ok=True)
+                path = folder / f"{label}.jpg"
+                path.write_bytes(MINI_JPEG)
+                return {
+                    "path": str(path),
+                    "bytes": len(MINI_JPEG),
+                    "sha256": hashlib.sha256(MINI_JPEG).hexdigest().upper(),
+                }
+
+            def tap(self, buttons, duration_ms=100):
+                return {"ok": True, "buttons": list(buttons),
+                        "durationMs": duration_ms}
+
+            def stick(self, side, x, y, duration_ms=250):
+                return {"ok": True, "side": side, "x": x, "y": y,
+                        "durationMs": duration_ms}
+
+            def hash_file(self, path):
+                return {"hash": "ab" * 32, "size": 512}
+
+        @contextlib.contextmanager
+        def fake_lock(name):
+            yield
+
+        def fake_run(client, **kwargs):
+            run_dir = Path(kwargs["run_dir"])
+            run_dir.mkdir(parents=True, exist_ok=True)
+            log = run_dir / "nxlink.stdout.log"
+            log.write_text("", encoding="utf-8")
+            callback = kwargs["conditional"]
+
+            def append(*lines):
+                with log.open("a", encoding="utf-8") as fh:
+                    for line in lines:
+                        fh.write(line + "\n")
+
+            def call(elapsed_ms):
+                callback(client, log.read_text(encoding="utf-8"),
+                         elapsed_ms, True)
+
+            append("RUN_ID=" + RUN_ID, mode_line(), save_line(),
+                   "SSSV_NATIVE_SAVE_IO mode=isolated op=write ok=1 bytes=512",
+                   "reset all data - 3", "reset all data - 2",
+                   "reset all data - 1", "reset all data - 0",
+                   ready_scene())
+            call(35000.0)
+            append(
+                top.scene(1104, src=1, state=3, overlay_state=1, ctrl=1,
+                          tcnt=18, pwin=1, pdrawn=1, ready=1, pad=4096),
+                top.scene(1105, src=1, state=10, overlay_state=1, ctrl=1,
+                          tcnt=19, g00c=31, pad=4096),
+                top.scene(1136, src=1, state=10, overlay_state=1, ctrl=1,
+                          tcnt=19, pending=1, pad=0),
+                tg.bank_select_detail(1137, level=36))
+            call(36000.0)
+            append(tg.bank_menu_detail(1140))
+            call(36200.0)
+            append(tg.gameplay_ready_detail(1150, pcan=0),
+                   tg.progress_line(1150, pcan=0, gtick=500))
+            call(40000.0)
+            # Production shape: elapsedMs lives under result["nxlink"].
+            return {"verdict": "FAIL", "failureCategory": "timeout",
+                    "inputCleared": True, "inputPlan": [],
+                    "nxlink": {"timedOut": True, "elapsedMs": 52500.0}}
+
+        with mock.patch.object(ig.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(ig.hil, "RUNS_DIR", self.runs), \
+                mock.patch.object(ig.hil, "SwitchClient", FakeClient), \
+                mock.patch.object(ig.hil, "device_lock", fake_lock), \
+                mock.patch.object(ig.nxr, "run_nxlink", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = ig.main(self._main_argv())
+        self.assertEqual(rc, 1)
+        summary_path = (self.runs / RUN_ID /
+                        "interactive-gameplay-summary.json")
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        observer = summary["observer"]
+        self.assertIsNone(observer.get("finalObserveError"))
+        self.assertEqual(observer["failureClassification"],
+                         "main-thread-stall")
+        self.assertEqual(observer["inputFailure"], "gameplay-stalled")
+        self.assertEqual(observer["stall"]["classification"],
+                         "main-thread-stall")
+        self.assertIn("main-thread-stall", observer["missingEvidence"])
+        self.assertNotIn("timeout", observer["missingEvidence"])
+
+    def test_main_timeout_without_gameplay_classifies_timeout(self):
+        class FakeClient:
+            timeout = 15.0
+
+            def hash_file(self, path):
+                return {"hash": "ab" * 32, "size": 512}
+
+        @contextlib.contextmanager
+        def fake_lock(name):
+            yield
+
+        def fake_run(client, **kwargs):
+            run_dir = Path(kwargs["run_dir"])
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "nxlink.stdout.log").write_text(
+                "RUN_ID=" + RUN_ID + "\n", encoding="utf-8")
+            return {"verdict": "FAIL", "failureCategory": "timeout",
+                    "inputCleared": True, "inputPlan": [],
+                    "nxlink": {"timedOut": True, "elapsedMs": 600000.0}}
+
+        with mock.patch.object(ig.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(ig.hil, "RUNS_DIR", self.runs), \
+                mock.patch.object(ig.hil, "SwitchClient", FakeClient), \
+                mock.patch.object(ig.hil, "device_lock", fake_lock), \
+                mock.patch.object(ig.nxr, "run_nxlink", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = ig.main(self._main_argv())
+        self.assertEqual(rc, 1)
+        summary_path = (self.runs / RUN_ID /
+                        "interactive-gameplay-summary.json")
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        observer = summary["observer"]
+        self.assertIsNone(observer.get("finalObserveError"))
+        self.assertEqual(observer["failureClassification"], "timeout")
+        self.assertIsNone(observer["inputFailure"])
+        self.assertIsNone(observer["stall"])
+        self.assertIn("timeout", observer["missingEvidence"])
+
+    def test_main_non_timeout_has_no_timeout_classification(self):
+        class FakeClient:
+            timeout = 15.0
+
+            def hash_file(self, path):
+                return {"hash": "ab" * 32, "size": 512}
+
+        @contextlib.contextmanager
+        def fake_lock(name):
+            yield
+
+        def fake_run(client, **kwargs):
+            run_dir = Path(kwargs["run_dir"])
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "nxlink.stdout.log").write_text(
+                "RUN_ID=" + RUN_ID + "\n", encoding="utf-8")
+            return {"verdict": "FAIL", "failureCategory": "precheck_fail",
+                    "inputCleared": True, "inputPlan": [],
+                    "nxlink": {"timedOut": False, "elapsedMs": 1000.0}}
+
+        with mock.patch.object(ig.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(ig.hil, "RUNS_DIR", self.runs), \
+                mock.patch.object(ig.hil, "SwitchClient", FakeClient), \
+                mock.patch.object(ig.hil, "device_lock", fake_lock), \
+                mock.patch.object(ig.nxr, "run_nxlink", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = ig.main(self._main_argv())
+        self.assertEqual(rc, 1)
+        summary_path = (self.runs / RUN_ID /
+                        "interactive-gameplay-summary.json")
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        observer = summary["observer"]
+        self.assertIsNone(observer.get("finalObserveError"))
+        self.assertIsNone(observer["failureClassification"])
+        self.assertNotIn("timeout", observer["missingEvidence"])
 
 
 if __name__ == "__main__":

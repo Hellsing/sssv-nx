@@ -216,6 +216,13 @@ int main() {
           "overlong run id rejected");
     Check(sssv_diag_parse_run_id(0, nullptr, parsed, sizeof(parsed)) == 0,
           "null argv handled");
+    char dup1[] = "--run-id=first";
+    char dup2[] = "--run-id=second";
+    char* argv_dup[] = { arg0, dup1, dup2, nullptr };
+    std::memset(parsed, 0x5A, sizeof(parsed));
+    Check(sssv_diag_parse_run_id(3, argv_dup, parsed, sizeof(parsed)) == 0,
+          "duplicate run id rejected");
+    Check(parsed[0] == '\0', "duplicate run id clears header id");
 
     // 5. Repeated init does not reopen/truncate or alter any recorded bytes.
     const int open_before = g_sink_instance.open_calls;
@@ -328,7 +335,8 @@ int main() {
     facts.boot_ok = 1;
     facts.frames_run = 10;
     facts.game_frames = 10;
-    facts.deadline_reached = 1;
+    facts.bounded = 1;
+    facts.end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
     facts.diag_failed = sssv_diag_failed();
     facts.diag_reason = sssv_diag_failure_reason();
     char reason[192];

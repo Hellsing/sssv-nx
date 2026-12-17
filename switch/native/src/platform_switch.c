@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "boot_diag.h"
+#include "native_exit.h"
 #include "platform.h"
 #include "platform_diag_store.h"
 #include "platform_logging.h"
@@ -360,6 +361,33 @@ void sssv_native_platform_shutdown(void) {
        was acquired. Handles partial initialization without double cleanup. */
     sssv_platform_log_shutdown(&g_logging);
     g_initialized = 0;
+}
+
+static PadState g_exit_pad;
+static int g_exit_pad_ready;
+static SssvExitCombo g_exit_combo;
+static int g_user_exit_latched;
+
+int sssv_native_platform_poll_user_exit(void) {
+    if (g_user_exit_latched) {
+        return 1;
+    }
+    if (!g_exit_pad_ready) {
+        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+        padInitializeDefault(&g_exit_pad);
+        sssv_exit_combo_reset(&g_exit_combo);
+        g_exit_pad_ready = 1;
+    }
+    padUpdate(&g_exit_pad);
+    const u64 buttons = padGetButtons(&g_exit_pad);
+    const int combo_held =
+        ((buttons & HidNpadButton_Minus) != 0) &&
+        ((buttons & HidNpadButton_ZR) != 0);
+    if (sssv_exit_combo_step(&g_exit_combo, combo_held) != 0) {
+        g_user_exit_latched = 1;
+        return 1;
+    }
+    return 0;
 }
 
 void sssv_native_request_exit(void) {

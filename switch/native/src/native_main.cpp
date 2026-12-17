@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <chrono>
+#include <cstdint>
 
 #include "boot_diag.h"
 #include "controller_bridge.h"
@@ -38,7 +39,7 @@
 
 extern "C" int sssv_native_game_boot(void) __attribute__((weak));
 extern "C" int sssv_native_game_run_frame(void) __attribute__((weak));
-extern "C" int sssv_native_game_frames(void) __attribute__((weak));
+extern "C" uint64_t sssv_native_game_frames(void) __attribute__((weak));
 extern "C" void sssv_native_game_report(void) __attribute__((weak));
 extern "C" void sssv_native_framebuffer_sync_abort(void);
 
@@ -122,43 +123,28 @@ int main(int argc, char** argv) {
     }
     sssv_diag_record(SSSV_DIAG_RUN_STATE_RESET_RETURN, 0, 0);
 
+    SssvLaunchConfig launch;
+    sssv_launch_config_defaults(&launch);
+    const int launch_rc = sssv_parse_launch_config(argc, argv, &launch);
+    const int launch_valid = launch_rc == 0 ? 1 : 0;
+    const int bounded = launch_valid && launch.mode == SSSV_LAUNCH_BOUNDED ? 1 : 0;
+    const char* run_id = launch.has_run_id ? launch.run_id : "";
+    if (!launch_valid) {
+        sssv_diag_note("ARGV_ERROR", launch.error);
+        sssv_run_state_fail("invalid-args");
+    }
+
     SssvNativeBootOptions options;
     memset(&options, 0, sizeof(options));
     options.route = "native-source";
     options.build_id = SSSVNX_BUILD_ID;
     options.sssv_pin = SSSVNX_SSSV_PIN;
     options.lus_pin = SSSVNX_LUS_PIN;
-    options.rom_path = SSSVNX_ROM_DEFAULT_PATH;
-    options.asset_dir = SSSVNX_GAME_ASSET_DIR;
-    options.seconds = 5;
-    int allow_platform_only = 0;
-    int stall_seconds = 20;
-    const char* run_id = "";
-
-    for (int i = 1; i < argc; ++i) {
-        if (strncmp(argv[i], "--seconds=", 10) == 0) {
-            options.seconds = sssv_parse_bounded_seconds(argv[i] + 10, options.seconds);
-        } else if (strncmp(argv[i], "--stall-seconds=", 16) == 0) {
-            stall_seconds = sssv_parse_bounded_seconds(argv[i] + 16, stall_seconds);
-        } else if (strncmp(argv[i], "--rom=", 6) == 0) {
-            options.rom_path = argv[i] + 6;
-        } else if (strncmp(argv[i], "--assets=", 9) == 0) {
-            options.asset_dir = argv[i] + 9;
-        } else if (strcmp(argv[i], "--platform-checkpoint") == 0) {
-            /* Explicit opt-in: the image has no game linked, so a PASS only
-               means the platform booted. Production runs must not set this. */
-            allow_platform_only = 1;
-        }
-    }
-    if (stall_seconds < 2) {
-        stall_seconds = 2;
-    }
-    /* Parse and validate the run ID exactly as userAppInit does, so the header,
-       durable note, RUN_ID marker and HOLD_START always agree. */
-    char parsed_run_id[65];
-    if (sssv_diag_parse_run_id(argc, argv, parsed_run_id, sizeof(parsed_run_id)) != 0) {
-        run_id = parsed_run_id;
-    }
+    options.rom_path = launch.rom_path != NULL ? launch.rom_path : SSSVNX_ROM_DEFAULT_PATH;
+    options.asset_dir = launch.asset_dir != NULL ? launch.asset_dir : SSSVNX_GAME_ASSET_DIR;
+    options.seconds = bounded ? launch.seconds : 0;
+    const int allow_platform_only = launch_valid ? launch.platform_checkpoint : 0;
+    const int stall_seconds = bounded ? launch.stall_seconds : 0;
     sssv_diag_note("RUN_ID", run_id[0] != '\0' ? run_id : "unset");
 
     const int rom_path_rc = sssv_native_rom_set_path(options.rom_path);
@@ -194,6 +180,14 @@ int main(int argc, char** argv) {
         printf("RUN_ID=%s\n", run_id);
         fflush(stdout);
     }
+    printf("SSSV_NATIVE_MODE mode=%s seconds=%d stall_seconds=%d run_id=%s\n",
+           !launch_valid ? "invalid" : (bounded ? "bounded" : "normal"),
+           options.seconds, stall_seconds,
+           run_id[0] != '\0' ? run_id : "unset");
+    if (!launch_valid) {
+        printf("SSSV_NATIVE_ARGS reject=%s\n", launch.error);
+    }
+    fflush(stdout);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     {
         const int snap_rc = sssv_native_snapshot_start(
@@ -212,10 +206,14 @@ int main(int argc, char** argv) {
 #endif
 
 #if defined(SSSVNX_WITH_LIBULTRASHIP)
-    printf("SSSV_NATIVE_ENGINE libultraship=on\n");
-    fflush(stdout);
-    if (sssv_native_lus_init() != 0) {
-        sssv_run_state_fail("libultraship-init");
+    if (!launch_valid) {
+        printf("SSSV_NATIVE_ENGINE libultraship=skipped reason=invalid-args\n");
+    } else {
+        printf("SSSV_NATIVE_ENGINE libultraship=on\n");
+        fflush(stdout);
+        if (sssv_native_lus_init() != 0) {
+            sssv_run_state_fail("libultraship-init");
+        }
     }
 #else
     printf("SSSV_NATIVE_ENGINE libultraship=off reason=build-option\n");
@@ -232,6 +230,8 @@ int main(int argc, char** argv) {
     facts.game_linked = has_game ? 1 : 0;
     facts.platform_only = allow_platform_only;
     facts.boot_ok = 1;
+    facts.bounded = bounded;
+    facts.end_reason = SSSV_RUN_END_NONE;
 
     if (!sssv_run_state_failed() && has_game) {
         sssv_diag_record(SSSV_DIAG_GAME_BOOT_ENTER, 0, 0);
@@ -247,21 +247,29 @@ int main(int argc, char** argv) {
     }
 
     const auto start = Clock::now();
-    const auto deadline = start + std::chrono::seconds(options.seconds);
+    const auto deadline = bounded
+                              ? start + std::chrono::seconds(options.seconds)
+                              : Clock::time_point::max();
     auto last_progress = start;
     auto last_report = start;
-    int last_game_frames = 0;
+    uint64_t last_game_frames = 0;
     int run_frame_failure = 0;
+    SssvRunEndReason end_reason = SSSV_RUN_END_NONE;
+    int exit_logged = 0;
 
-    if (facts.boot_ok && has_game && !sssv_run_state_failed() &&
+    if (launch_valid && facts.boot_ok && has_game && !sssv_run_state_failed() &&
         sssv_native_game_run_frame != NULL) {
         bool first_frame_entered = false;
         bool first_frame_returned = false;
-        while (Clock::now() < deadline) {
+        while (true) {
+            if (bounded && Clock::now() >= deadline) {
+                end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
+                break;
+            }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
             SssvSnapValues snap_values;
             memset(&snap_values, 0, sizeof(snap_values));
-            snap_values.loop_count = (uint64_t)facts.frames_run;
+            snap_values.loop_count = facts.frames_run;
             sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
                               SSSV_SNAP_PHASE_POINT, &snap_values);
             sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME,
@@ -287,7 +295,7 @@ int main(int argc, char** argv) {
             }
             ++facts.frames_run;
 
-            const int game_frames =
+            const uint64_t game_frames =
                 (sssv_native_game_frames != NULL) ? sssv_native_game_frames() : 0;
             if (game_frames > last_game_frames) {
                 last_game_frames = game_frames;
@@ -295,11 +303,34 @@ int main(int argc, char** argv) {
             }
 
             const auto now = Clock::now();
+            if (bounded && now >= deadline) {
+                end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
+                break;
+            }
+            int platform_exit = 0;
+#if defined(SSSVNX_WITH_LIBULTRASHIP)
+            platform_exit = sssv_native_lus_running() == 0 ? 1 : 0;
+#endif
+            if (platform_exit) {
+                end_reason = SSSV_RUN_END_PLATFORM_REQUEST;
+            } else if (sssv_native_platform_poll_user_exit() != 0) {
+                end_reason = SSSV_RUN_END_USER_REQUEST;
+            }
+            if (end_reason != SSSV_RUN_END_NONE) {
+                if (!exit_logged) {
+                    exit_logged = 1;
+                    const char* name = sssv_run_end_reason_name(end_reason);
+                    sssv_diag_note("EXIT_REQUEST", name);
+                    printf("SSSV_NATIVE_EXIT_REQUEST reason=%s\n", name);
+                    fflush(stdout);
+                }
+                break;
+            }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
             sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_STALL_CHECK,
                               SSSV_SNAP_PHASE_POINT, nullptr);
 #endif
-            if (last_game_frames > 0 &&
+            if (bounded && last_game_frames > 0 &&
                 std::chrono::duration_cast<std::chrono::seconds>(now - last_progress).count() >=
                     stall_seconds) {
                 facts.stalled = 1;
@@ -312,8 +343,10 @@ int main(int argc, char** argv) {
                 sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
                                   SSSV_SNAP_PHASE_ENTER, nullptr);
 #endif
-                printf("SSSV_NATIVE_PROGRESS elapsed=%lld frames=%d game_frames=%d\n",
-                       (long long)SecondsSince(start), facts.frames_run, last_game_frames);
+                printf("SSSV_NATIVE_PROGRESS elapsed=%lld frames=%llu game_frames=%llu\n",
+                       (long long)SecondsSince(start),
+                       (unsigned long long)facts.frames_run,
+                       (unsigned long long)last_game_frames);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
                 sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_PROGRESS_PRINT,
                                   SSSV_SNAP_PHASE_RETURN, nullptr);
@@ -337,14 +370,15 @@ int main(int argc, char** argv) {
                               SSSV_SNAP_PHASE_RETURN, nullptr);
 #endif
         }
-        facts.deadline_reached = Clock::now() >= deadline ? 1 : 0;
-    } else if (facts.boot_ok && !has_game && !sssv_run_state_failed()) {
-        svcSleepThread((u64)options.seconds * 1000000000ULL);
-        facts.deadline_reached = 1;
+    } else if (launch_valid && facts.boot_ok && !has_game && !sssv_run_state_failed()) {
+        if (bounded) {
+            svcSleepThread((u64)options.seconds * 1000000000ULL);
+            end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
+        }
     } else {
-        /* Boot/LUS failure: do not sleep the full run window. */
-        facts.deadline_reached = 1;
+        /* Invalid configuration, boot/LUS failure: do not sleep a test window. */
     }
+    facts.end_reason = end_reason;
 
     /* Wake any guest thread blocked on a renderer-owner framebuffer readback
        before shutdown; abort is not reported as a run failure. */
@@ -360,11 +394,12 @@ int main(int argc, char** argv) {
     if (has_game && sssv_native_game_report != NULL) {
         sssv_native_game_report();
     }
-    if (run_frame_failure == 0 && facts.boot_ok && has_game && facts.frames_run == 0) {
+    if (launch_valid && run_frame_failure == 0 && facts.boot_ok && has_game &&
+        facts.frames_run == 0) {
         sssv_run_state_fail("no-run-frame");
         facts.failure_active = 1;
         sssv_run_state_reason(reason, sizeof(reason));
-    } else if (run_frame_failure == 0 && facts.boot_ok && has_game &&
+    } else if (launch_valid && run_frame_failure == 0 && facts.boot_ok && has_game &&
                facts.game_frames == 0) {
         sssv_run_state_fail("no-game-frame");
         facts.failure_active = 1;
@@ -375,8 +410,10 @@ int main(int argc, char** argv) {
     const SssvRunVerdict precheck = sssv_run_verdict(&facts, reason, sizeof(reason));
     sssv_diag_record(SSSV_DIAG_PRECHECK, (int64_t)precheck, 0);
     sssv_diag_note("PRECHECK_REASON", reason);
-    printf("SSSV_NATIVE_PRECHECK %s reason=%s frames_run=%d game_frames=%d dma=%u rom=%u\n",
-           sssv_run_verdict_name(precheck), reason, facts.frames_run, facts.game_frames,
+    printf("SSSV_NATIVE_PRECHECK %s reason=%s frames_run=%llu game_frames=%llu dma=%u rom=%u\n",
+           sssv_run_verdict_name(precheck), reason,
+           (unsigned long long)facts.frames_run,
+           (unsigned long long)facts.game_frames,
            (unsigned)sssv_native_dma_failures(), (unsigned)sssv_native_rom_failures());
     fflush(stdout);
     /* Stop producers before destroying the renderer. The worker can only be
@@ -413,8 +450,10 @@ int main(int argc, char** argv) {
     verdict = sssv_run_verdict(&facts, reason, sizeof(reason));
     verdict_name = sssv_run_verdict_name(verdict);
 
-    printf("SSSV_NATIVE_VERDICT %s reason=%s frames_run=%d game_frames=%d dma=%u rom=%u\n",
-           verdict_name, reason, facts.frames_run, facts.game_frames,
+    printf("SSSV_NATIVE_VERDICT %s reason=%s frames_run=%llu game_frames=%llu dma=%u rom=%u\n",
+           verdict_name, reason,
+           (unsigned long long)facts.frames_run,
+           (unsigned long long)facts.game_frames,
            (unsigned)sssv_native_dma_failures(), (unsigned)sssv_native_rom_failures());
     printf("SSSV_NATIVE_RESULT %s\n", verdict_name);
     printf("RESULT: %s\n", verdict_name);

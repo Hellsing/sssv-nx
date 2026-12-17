@@ -158,6 +158,21 @@ extern "C" int sssv_native_lus_init(void) {
     return 0;
 }
 
+extern "C" int sssv_native_lus_running(void) {
+    if (g_context == nullptr) {
+        return 1;
+    }
+    auto window = g_context->GetWindow();
+    if (window == nullptr) {
+        return 1;
+    }
+    /* SDL's Switch video backend calls appletMainLoop() (SWITCH_PumpEvents)
+       and pushes SDL_QUIT on exit requests; the SDK applet hook and SDL
+       backend update Window::IsRunning(). Do not poll the applet service a
+       second time here. */
+    return window->IsRunning() ? 1 : 0;
+}
+
 extern "C" void sssv_native_lus_shutdown(void) {
     sssv_diag_record(SSSV_DIAG_LUS_SHUTDOWN_ENTER, 0, 0);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC

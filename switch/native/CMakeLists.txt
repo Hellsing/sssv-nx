@@ -761,6 +761,7 @@ endif()
 add_executable(sssvnx-native
     src/native_main.cpp
     src/native_args.c
+    src/native_exit.c
     src/platform_switch.c
     src/platform_diag_store.c
     src/platform_diag_store_switch.c

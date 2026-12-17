@@ -130,7 +130,7 @@ class Overlay2GfxDiagContractTest(unittest.TestCase):
                 for name in render_order]
         self.assertEqual(rpos, sorted(rpos))
         pump_slice = self.submit[self.submit.index("int sssv_native_gfx_pump"):
-                                 self.submit.index("int sssv_native_game_frames")]
+                                 self.submit.index("uint64_t sssv_native_game_frames")]
         self.assertLess(pump_slice.index("SSSV_NATIVE_OVERLAY2_GFX_DEQUEUED"),
                         pump_slice.index("const int status = RenderJob(job);"))
 

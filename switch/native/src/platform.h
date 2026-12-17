@@ -21,9 +21,18 @@ void sssv_native_platform_log(const char* fmt, const char* arg);
 void sssv_native_platform_shutdown(void);
 void sssv_native_request_exit(void);
 
+/* Polls the documented Minus+ZR hold shortcut on the main thread. Returns 1
+   once after 20 consecutive polls and remains latched until shutdown. */
+int sssv_native_platform_poll_user_exit(void);
+
 /* Implemented in lus_platform.cpp when SSSVNX_WITH_LIBULTRASHIP is defined. */
 int sssv_native_lus_init(void);
 void sssv_native_lus_shutdown(void);
+
+/* Returns 1 while the SDK window is still running. SDL's Switch backend owns
+   applet message pumping; the SDK applet hook and SDL_QUIT update this state.
+   Project code must not call appletMainLoop() a second time. */
+int sssv_native_lus_running(void);
 
 /* Implemented in libultra_compat.c. Closes libnx thread handles only for
    threads that signalled completion within a bounded wait. */

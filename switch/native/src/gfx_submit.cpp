@@ -1061,8 +1061,8 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
     return 1;
 }
 
-extern "C" int sssv_native_game_frames(void) {
-    return (int)g_game_frames;
+extern "C" uint64_t sssv_native_game_frames(void) {
+    return (uint64_t)g_game_frames;
 }
 
 /* Report the four distinguished stages, never a merged "ok". */

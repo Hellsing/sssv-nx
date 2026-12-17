@@ -9,6 +9,13 @@ static SssvRunVerdict fail(char* reason, size_t capacity, const char* text) {
     return SSSV_RUN_FAIL;
 }
 
+static SssvRunVerdict pass(char* reason, size_t capacity, const char* text) {
+    if (reason != NULL && capacity != 0) {
+        snprintf(reason, capacity, "%s", text);
+    }
+    return SSSV_RUN_PASS;
+}
+
 SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t capacity) {
     /* The caller may pass the same buffer as facts->failure_reason. Copy the
        first failure before clearing the output, so the reason cannot erase
@@ -53,22 +60,32 @@ SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t 
         }
         return fail(reason, capacity, "game-not-linked");
     }
-    if (facts->frames_run <= 0) {
+    if (facts->frames_run == 0) {
         return fail(reason, capacity, "no-run-frame");
     }
-    if (facts->game_frames <= 0) {
+    if (facts->game_frames == 0) {
         return fail(reason, capacity, "no-game-frame");
     }
     if (facts->stalled) {
         return fail(reason, capacity, "run-stalled");
     }
-    if (!facts->deadline_reached) {
-        return fail(reason, capacity, "run-ended-early");
+    if (facts->bounded) {
+        if (facts->end_reason != SSSV_RUN_END_BOUNDED_DEADLINE) {
+            return fail(reason, capacity, "run-ended-early");
+        }
+        return pass(reason, capacity, "ok");
     }
-    if (reason != NULL && capacity != 0) {
-        snprintf(reason, capacity, "%s", "ok");
+    switch (facts->end_reason) {
+        case SSSV_RUN_END_USER_REQUEST:
+            return pass(reason, capacity, "user-exit");
+        case SSSV_RUN_END_PLATFORM_REQUEST:
+            return pass(reason, capacity, "platform-exit");
+        case SSSV_RUN_END_BOUNDED_DEADLINE:
+            return fail(reason, capacity, "unexpected-deadline");
+        case SSSV_RUN_END_NONE:
+        default:
+            return fail(reason, capacity, "run-ended-without-exit");
     }
-    return SSSV_RUN_PASS;
 }
 
 const char* sssv_run_verdict_name(SssvRunVerdict verdict) {
@@ -79,5 +96,19 @@ const char* sssv_run_verdict_name(SssvRunVerdict verdict) {
             return "PLATFORM_ONLY";
         default:
             return "FAIL";
+    }
+}
+
+const char* sssv_run_end_reason_name(SssvRunEndReason reason) {
+    switch (reason) {
+        case SSSV_RUN_END_BOUNDED_DEADLINE:
+            return "bounded-deadline";
+        case SSSV_RUN_END_USER_REQUEST:
+            return "user-exit";
+        case SSSV_RUN_END_PLATFORM_REQUEST:
+            return "platform-exit";
+        case SSSV_RUN_END_NONE:
+        default:
+            return "none";
     }
 }

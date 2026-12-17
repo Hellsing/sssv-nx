@@ -131,10 +131,14 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src
   switch/native/tests/early_boot_sequence_test.cpp ^
   /Fe:$out\early_boot_sequence_test.exe /Fo:$out\\"
 
-REM Native strict decimal duration parser.
+REM Native strict launch configuration parser (normal vs bounded) and exit combo.
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
   switch/native/src/native_args.c switch/native/tests/native_args_test.cpp ^
   /Fe:$out\native_args_test.exe /Fo:$out\\"
+
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /I switch/native/src ^
+  switch/native/src/native_exit.c switch/native/tests/native_exit_test.cpp ^
+  /Fe:$out\native_exit_test.exe /Fo:$out\\"
 
 REM Session 15 controller bridge ownership: main-thread ControlDeck preinit,
 REM guest init consumes only the cached mask (fake libultraship headers).
@@ -201,6 +205,7 @@ python -m unittest switch\native\tests\test_audit_artifact.py
 .\out\native\tests\boot_diag_test.exe
 .\out\native\tests\early_boot_sequence_test.exe
 .\out\native\tests\native_args_test.exe
+.\out\native\tests\native_exit_test.exe
 .\out\native\tests\native_policy_test.exe
 .\out\native\tests\controller_bridge_test.exe
 .\out\native\tests\boot_store_integration_test.exe
@@ -224,16 +229,17 @@ earlier baselines below):
 RESULT: PASS checks=173 failures=0     # gfx_translate_test (session 27: 68 -> 173)
 RESULT: PASS checks=220 failures=0     # sprite2d_path_test (session 20 adds the actual staged caller + registry/snapshot proof)
 RESULT: PASS checks=38  failures=0     # sched_core_test
-RESULT: PASS checks=35  failures=0     # run_verdict_test
+RESULT: PASS checks=54  failures=0     # run_verdict_test (session 42 normal/bounded exit semantics)
 RESULT: PASS checks=32  failures=0     # dma_contract_test
 RESULT: PASS checks=4   failures=0     # overlay_dispatch_test
 RESULT: PASS checks=22  failures=0     # f3dex_accept_test
-RESULT: PASS checks=91  failures=0     # startup_diag_test
+RESULT: PASS checks=93  failures=0     # startup_diag_test
 RESULT: PASS checks=61  failures=0     # platform_logging_test
 RESULT: PASS checks=66  failures=0     # platform_diag_store_test (initial RED 66/14; 13 append defects after test-harness cleanup)
 RESULT: PASS checks=104 failures=0     # boot_diag_test
 RESULT: PASS checks=76  failures=0     # early_boot_sequence_test
-RESULT: PASS checks=17  failures=0     # native_args_test
+RESULT: PASS checks=150 failures=0     # native_args_test (session 42 launch grammar)
+RESULT: PASS checks=69  failures=0     # native_exit_test (session 42 Minus+ZR hold policy)
 RESULT: PASS checks=537 failures=0     # native_policy_test (session 14)
 RESULT: PASS checks=25  failures=0     # controller_bridge_test (session 15)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
@@ -390,10 +396,11 @@ against the staged 2.0I macros; the translator is the production
 |---|---|
 | 1 | One good frame followed by an error produces FAIL, not PASS |
 | 2 | The first failure reason is sticky and survives later reports |
-| 3 | Zero run frames, a stall after one frame, and an early exit all FAIL with distinct reasons |
-| 4 | `--platform-checkpoint` produces `PLATFORM_ONLY`, never a game PASS |
-| 5 | A diagnostic-log failure rejects PASS and PLATFORM_ONLY and propagates its reason |
-| 6 | An earlier diagnostic failure dominates a later game failure; the ordering marker never blocks boot/frame |
+| 3 | Zero run frames, a stall after one frame, and a bounded early/user/platform exit FAIL with distinct reasons |
+| 4 | Normal mode passes only on explicit user-exit or platform-exit; missing exit, zero frames, or a bounded deadline in normal mode FAIL |
+| 5 | `--platform-checkpoint` produces `PLATFORM_ONLY`, never a game PASS |
+| 6 | A diagnostic-log failure rejects PASS and PLATFORM_ONLY and propagates its reason |
+| 7 | An earlier diagnostic failure dominates a later game failure; the ordering marker never blocks boot/frame |
 
 `startup_diag_test` (portable diagnostic core with a fake durable sink):
 
@@ -472,7 +479,15 @@ append permission with 0x307202):
 
 | # | Guarantee |
 |---|---|
-| 1 | Strict unsigned decimal 0..3600 semantics; rejects signs, whitespace, trailing junk, hex/exponent and overflow, so host `--seconds` validation and the native parser agree on numeric values |
+| 1 | No args selects normal interactive mode with no deadline or stall window; `--run-id` alone is only an identity tag |
+| 2 | Explicit `--seconds=1..3600` selects bounded mode, default stall 20 s, optional `--stall-seconds=2..3600` |
+| 3 | Empty/zero/sign/whitespace/junk/hex/exponent/overflow seconds and stalls, duplicates, stall-without-seconds, invalid/duplicate run IDs, duplicate/invalid/overlong paths, duplicate platform flags and unknown args all fail closed as invalid (never normal/unbounded) |
+
+`native_exit_test`:
+
+| # | Guarantee |
+|---|---|
+| 1 | Minus+ZR triggers only after 20 consecutive held polls (D-53), stays latched while held, and a single released poll resets the hold count |
 
 `controller_bridge_test` (session 15; fake libultraship headers; RED = link failure for missing `sssv_native_input_preinit` before implementation):
 

@@ -484,7 +484,7 @@ int sssv_diag_parse_run_id(int argc, char** argv, char* out, size_t capacity) {
             continue;
         }
         const char* value = arg + j;
-        if (!sssv_diag_run_id_valid(value)) {
+        if (found || !sssv_diag_run_id_valid(value)) {
             out[0] = '\0';
             return 0;
         }

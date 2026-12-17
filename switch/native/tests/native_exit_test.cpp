@@ -36,7 +36,7 @@ int main() {
     Check(state.consecutive_polls == 0, "release resets poll count");
     Check(sssv_exit_combo_step(&state, 1) == 0,
           "rehold restarts the consecutive poll count");
-    for (int i = 1; i < SSSV_EXIT_COMBO_POLLS; ++i) {
+    for (int i = 2; i < SSSV_EXIT_COMBO_POLLS; ++i) {
         Check(sssv_exit_combo_step(&state, 1) == 0,
               "rehold below threshold does not trigger");
     }

@@ -140,7 +140,7 @@ extern "C" void sssv_native_text_fail(const char* reason) {
    worker publishes. A short timeout keeps the loop responsive without busy
    waiting. */
 extern "C" int sssv_native_game_run_frame(void) {
-    static int s_pump_calls = 0;
+    static uint64_t s_pump_calls = 0;
     ++s_pump_calls;
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME_BODY,
@@ -154,12 +154,14 @@ extern "C" int sssv_native_game_run_frame(void) {
         std::fflush(stdout);
     } else {
         if (s_pump_calls <= 3) {
-            std::printf("SSSV_NATIVE_PUMP call=%d enter\n", s_pump_calls);
+            std::printf("SSSV_NATIVE_PUMP call=%llu enter\n",
+                        (unsigned long long)s_pump_calls);
             std::fflush(stdout);
         }
         const int pump_rc = sssv_native_gfx_pump(2000000ULL); /* 2 ms */
         if (s_pump_calls <= 3) {
-            std::printf("SSSV_NATIVE_PUMP call=%d rc=%d\n", s_pump_calls, pump_rc);
+            std::printf("SSSV_NATIVE_PUMP call=%llu rc=%d\n",
+                        (unsigned long long)s_pump_calls, pump_rc);
             std::fflush(stdout);
         }
     }

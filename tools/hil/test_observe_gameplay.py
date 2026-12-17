@@ -192,6 +192,26 @@ class PredicateTest(unittest.TestCase):
         self.assertFalse(og.is_bank_select(dict(rec, mflow=1)))
         self.assertFalse(og.is_bank_select(dict(rec, src=1)))
 
+    def test_zone_and_brief_require_closed_submenu_transition(self):
+        # A loading/transition detail can carry mscreen=4 with msub=1 while
+        # leaving BANK SELECT; it is not the zone-select menu.
+        zone_transition = og.parse_detail(detail(
+            30, menu0=1, mscreen=4, level=36, loaded=36, lready=1,
+            msub=1, mchoice=0, bank=0, curlev=0))
+        self.assertFalse(og.is_zone_select(zone_transition))
+        zone_menu = og.parse_detail(detail(
+            31, menu0=1, mscreen=4, level=36, loaded=36, lready=1,
+            msub=0, mchoice=0, bank=0, curlev=0))
+        self.assertTrue(og.is_zone_select(zone_menu))
+        brief_transition = og.parse_detail(detail(
+            32, menu0=1, mscreen=10, level=1, loaded=1, lready=1,
+            msub=1, mchoice=0, bank=0, curlev=0))
+        self.assertFalse(og.is_mission_brief(brief_transition))
+        brief_menu = og.parse_detail(detail(
+            33, menu0=1, mscreen=10, level=1, loaded=1, lready=1,
+            msub=0, mchoice=0, bank=0, curlev=0))
+        self.assertTrue(og.is_mission_brief(brief_menu))
+
     def test_bank_menu_select_requires_option_zero_and_bank_zero(self):
         rec = og.parse_detail(bank_menu_detail(20))
         self.assertTrue(og.is_bank_menu_select(rec))

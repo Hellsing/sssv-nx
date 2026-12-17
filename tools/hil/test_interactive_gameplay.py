@@ -313,6 +313,92 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertEqual(len([t for t in h.client.taps
                               if t["buttons"] == ["A"]]), 5)
 
+    def test_cutscene_pcan_zero_waits_before_stick_probe(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        self.assertEqual(h.client.screenshots[-1]["label"],
+                         "first_gameplay")
+        h.append(tg.progress_line(1210, pcan=0, gtick=560))
+        h.call(41000.0)
+        h.call(42000.0)
+        self.assertEqual(h.client.sticks, [])
+        self.assertNotIn("pre_stick",
+                         [s["label"] for s in h.client.screenshots])
+        h.append(tg.progress_line(1270, pcan=1, gtick=620))
+        h.call(42050.0)
+        self.assertEqual(len(h.client.sticks), 1)
+        self.assertIn("pre_stick",
+                      [s["label"] for s in h.client.screenshots])
+        record = h.observer.finalize()
+        self.assertFalse(any(item == "unexpected-input-in-baseline"
+                             for item in record["missingEvidence"]))
+
+    def test_residual_menu_input_before_clean_baseline_is_allowed(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150),
+            tg.progress_line(1150, pad=0x8000, ga=0, gtick=500))
+        h.call(40000.0)
+        self.assertEqual(h.client.screenshots[-1]["label"],
+                         "first_gameplay")
+        self.assertEqual(h.client.sticks, [])
+        h.append(tg.progress_line(1151, gtick=501))
+        h.call(40200.0)
+        self.assertEqual(h.client.sticks, [])
+        h.append(tg.progress_line(1152, gtick=502))
+        h.call(41000.0)
+        self.assertEqual(h.client.sticks, [])
+        h.call(41250.0)
+        self.assertEqual(len(h.client.sticks), 1)
+        baseline = h.observer.record["baseline"]
+        self.assertTrue(baseline["inputFree"])
+        self.assertGreaterEqual(baseline["lastInputLineIndex"], 0)
+        self.assertEqual(baseline["sampleCount"], 2)
+
+    def test_title_menu_transition_screen2_not_unexpected(self):
+        h = self.make()
+        h.boot()
+        h.call(35000.0)
+        h.append(
+            top.scene(1104, src=1, state=3, overlay_state=1, ctrl=1, tcnt=18,
+                      pwin=1, pdrawn=1, ready=1, pad=4096),
+            top.scene(1105, src=1, state=10, overlay_state=1, ctrl=1, tcnt=19,
+                      g00c=31, pad=4096),
+            top.scene(1136, src=1, state=10, overlay_state=1, ctrl=1, tcnt=19,
+                      pending=1, pad=0),
+            tg.detail(4295, menu0=1, mscreen=2, manim=1, level=36, loaded=36,
+                      lready=1),
+            tg.bank_select_detail(4302, level=36))
+        h.call(36000.0)
+        h.append(tg.bank_menu_detail(4416))
+        h.call(36200.0)
+        h.append(tg.gameplay_ready_detail(4543), tg.progress_line(4543))
+        h.call(40000.0)
+        h.append(tg.progress_line(4603, gtick=560))
+        h.call(41000.0)
+        h.append(tg.progress_line(4663, px=140, pz=-50, phead=70, gtick=620,
+                                  sx=60, sy=60))
+        h.call(41500.0)
+        h.append(
+            tg.progress_line(4723, px=145, pz=-50, phead=70, gtick=680,
+                             pad=0x8000, ga=0),
+            tg.progress_line(4724, px=147, pz=-50, phead=70, gtick=681,
+                             pad=0x8000, ga=1))
+        h.call(41800.0)
+        self.finish_exit(h, 41900.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        self.assertNotIn("unexpected-menu", record["missingEvidence"])
+
     def test_soak_actions_run_and_confirm(self):
         h = self.make(observer_kwargs={"min_gameplay_s": 3.0,
                                        "soak_interval_s": 0.5})

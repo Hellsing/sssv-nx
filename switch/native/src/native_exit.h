@@ -20,10 +20,16 @@ typedef struct SssvExitCombo {
 
 void sssv_exit_combo_reset(SssvExitCombo* state);
 
-/* Returns 1 once when the combo has been held for SSSV_EXIT_COMBO_POLLS
- * consecutive polls; remains latched until the combo is released. A single
- * released poll resets the count. */
+/* Returns 1 on the SSSV_EXIT_COMBO_POLLS-th consecutive held poll and on every
+ * subsequent held poll while latched; a single released poll clears the latch
+ * and resets the count. */
 int sssv_exit_combo_step(SssvExitCombo* state, int combo_held);
+
+/* Pure raw-button predicate: both documented buttons must be held; all other
+ * button bits are ignored. The Switch platform layer supplies its HID masks. */
+int sssv_exit_combo_buttons_held(unsigned long long buttons,
+                                 unsigned long long minus_button,
+                                 unsigned long long zr_button);
 
 #ifdef __cplusplus
 }

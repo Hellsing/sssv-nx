@@ -380,9 +380,10 @@ int sssv_native_platform_poll_user_exit(void) {
     }
     padUpdate(&g_exit_pad);
     const u64 buttons = padGetButtons(&g_exit_pad);
-    const int combo_held =
-        ((buttons & HidNpadButton_Minus) != 0) &&
-        ((buttons & HidNpadButton_ZR) != 0);
+    const int combo_held = sssv_exit_combo_buttons_held(
+        (unsigned long long)buttons,
+        (unsigned long long)HidNpadButton_Minus,
+        (unsigned long long)HidNpadButton_ZR);
     if (sssv_exit_combo_step(&g_exit_combo, combo_held) != 0) {
         g_user_exit_latched = 1;
         return 1;

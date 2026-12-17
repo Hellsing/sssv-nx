@@ -31,3 +31,9 @@ int sssv_exit_combo_step(SssvExitCombo* state, int combo_held) {
     }
     return 0;
 }
+
+int sssv_exit_combo_buttons_held(unsigned long long buttons,
+                                 unsigned long long minus_button,
+                                 unsigned long long zr_button) {
+    return (buttons & minus_button) != 0 && (buttons & zr_button) != 0;
+}

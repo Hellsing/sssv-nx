@@ -40,16 +40,51 @@ OLD_LOOKUP = (
     "                        spC7 = 0xFF - "
     "gAsinDegreesQ8Table[D_80299E08_63D4A8 + 233];"
 )
-NEW_LOOKUP = (
-    "                        /* sssv-nx session 42: the free N64 layout places\n"
-    "                           gAsinDegreesQ8Table (0x208) + D_80152248 (0x108)\n"
-    "                           before gSineTable, so index counter + 233 resolves\n"
-    "                           to gSineTable[counter - 159]. The native layout is\n"
-    "                           not contiguous; use the original source table\n"
-    "                           entry explicitly without changing the fade. */\n"
-    "                        spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159];"
+NEW_LOOKUP_LINE = (
+    "                        spC7 = 0xFF - "
+    "gSineTable[D_80299E08_63D4A8 - 159];"
 )
 SAMPLE_COUNTERS = (10, 11, 160, 161, 170, 180, 200, 220, 240, 243, 244, 248, 249)
+
+
+def synthetic_fade_block() -> str:
+    return (
+        "                D_80299E08_63D4A8++;\n"
+        "                if ((D_80299E08_63D4A8 > 10) && "
+        "(D_80299E08_63D4A8 < 249)) {\n"
+        "                    spC7 = 0xFF;\n"
+        "                    if (D_80299E08_63D4A8 > 160) {\n"
+        + OLD_LOOKUP + "\n"
+        "                    }\n"
+        "                    if (spC7 == 0) {\n"
+        "                        D_80299E08_63D4A8 = 260;\n"
+        "                    }\n"
+        "                    init_sprite2d_render(&gMainDL, spC7, spC7, "
+        "spC7, 0xFF);\n"
+        "                }\n"
+    )
+
+
+def revert_lookup_transform(staged: str) -> str | None:
+    """Undo only the lookup line and any immediately preceding C comment."""
+    lines = staged.splitlines(keepends=True)
+    index = None
+    for i, line in enumerate(lines):
+        if line.strip() == NEW_LOOKUP_LINE.strip():
+            if index is not None:
+                return None  # duplicate transformed lookup
+            index = i
+    if index is None:
+        return None
+    start = index - 1
+    if start >= 0 and "*/" in lines[start]:
+        while start >= 0 and "/*" not in lines[start]:
+            start -= 1
+        if start >= 0 and "/*" in lines[start]:
+            del lines[start:index]
+            index = start
+    lines[index] = OLD_LOOKUP + "\n"
+    return "".join(lines)
 
 
 def load_stager():
@@ -91,8 +126,16 @@ class IntroTrademarkFadeTest(unittest.TestCase):
         cls.pinned_overlay = (cls.overlay.read_text(encoding="utf-8",
                                                     errors="replace")
                               if cls.overlay.is_file() else None)
-        cls.addrs = parse_symbol_addrs(PIN / "symbol_addrs.us.txt")
-        cls.sine = parse_sine_table(PIN / "src.us" / "core" / "mtx.h")
+        cls.pin_present = (PIN / "symbol_addrs.us.txt").is_file() and (
+            PIN / "src.us" / "core" / "mtx.h").is_file()
+        cls.addrs = (parse_symbol_addrs(PIN / "symbol_addrs.us.txt")
+                     if cls.pin_present else {})
+        cls.sine = (parse_sine_table(PIN / "src.us" / "core" / "mtx.h")
+                    if cls.pin_present else [])
+
+    def require_pin(self):
+        if not self.pin_present:
+            self.skipTest("pinned sssv checkout not present")
 
     def expected_intensity(self, counter: int) -> int | None:
         # render_title_screen_frame case 0 draws only for 11..248 inclusive.
@@ -103,6 +146,7 @@ class IntroTrademarkFadeTest(unittest.TestCase):
         return 0xFF - self.sine[counter - 159]
 
     def test_original_layout_derives_sine_table_lookup(self):
+        self.require_pin()
         asin_addr, asin_size = self.addrs["gAsinDegreesQ8Table"]
         mapping_addr, mapping_size = self.addrs["D_80152248"]
         sine_addr, _ = self.addrs["gSineTable"]
@@ -119,6 +163,7 @@ class IntroTrademarkFadeTest(unittest.TestCase):
         self.assertGreaterEqual(161 + 233, asin_size // 2)
 
     def test_expected_curve_is_monotonic_and_ends_at_black(self):
+        self.require_pin()
         samples = {
             counter: self.expected_intensity(counter)
             for counter in SAMPLE_COUNTERS
@@ -146,32 +191,52 @@ class IntroTrademarkFadeTest(unittest.TestCase):
         if self.pinned_overlay is None:
             self.skipTest("pinned checkout not present")
         self.assertEqual(self.pinned_overlay.count(OLD_LOOKUP), 1)
-        self.assertNotIn(NEW_LOOKUP, self.pinned_overlay)
+        self.assertNotIn(NEW_LOOKUP_LINE, self.pinned_overlay)
 
     def test_transform_is_exact_and_fails_closed(self):
-        untouched = (
-            "                D_80299E08_63D4A8++;\n"
-            "                if ((D_80299E08_63D4A8 > 10) && "
-            "(D_80299E08_63D4A8 < 249)) {\n"
-            "                    spC7 = 0xFF;\n"
-            "                    if (D_80299E08_63D4A8 > 160) {\n"
-            + OLD_LOOKUP + "\n"
-            "                    }\n"
-            "                    if (spC7 == 0) {\n"
-            "                        D_80299E08_63D4A8 = 260;\n"
-            "                    }\n"
-            "                    init_sprite2d_render(&gMainDL, spC7, spC7, "
-            "spC7, 0xFF);\n"
-            "                }\n"
-        )
-        blob = "header\n" + untouched + "footer\n"
+        blob = "header\n" + synthetic_fade_block() + "footer\n"
         staged = self.stager.transform_intro_trademark_fade(blob)
-        self.assertIn("spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159];",
-                      staged)
+        self.assertIn(NEW_LOOKUP_LINE, staged)
         self.assertNotIn(OLD_LOOKUP, staged)
-        self.assertEqual(staged.replace(NEW_LOOKUP, OLD_LOOKUP, 1), blob)
+        self.assertEqual(revert_lookup_transform(staged), blob)
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_intro_trademark_fade(staged)
+
+    def test_staged_lookup_reproduces_original_fade_curve(self):
+        self.require_pin()
+        blob = "header\n" + synthetic_fade_block() + "footer\n"
+        staged = self.stager.transform_intro_trademark_fade(blob)
+        match = re.search(
+            r"spC7 = 0xFF - gSineTable\[D_80299E08_63D4A8 ([+-]) (\d+)\];",
+            staged)
+        self.assertIsNotNone(match, "staged lookup expression missing")
+        sign, offset_text = match.group(1), match.group(2)
+        offset = int(offset_text)
+        self.assertEqual(sign, "-", "lookup must subtract the constant offset")
+        self.assertEqual(offset, 159, "offset must resolve to gSineTable[counter-159]")
+        self.assertIn("D_80299E08_63D4A8 = 260;", staged)
+        self.assertIn(
+            "init_sprite2d_render(&gMainDL, spC7, spC7, spC7, 0xFF);",
+            staged)
+
+        def intensity(counter: int) -> int:
+            index = counter - offset
+            if index < 0 or index >= len(self.sine):
+                raise IndexError(index)
+            return 0xFF - self.sine[index]
+
+        values = [intensity(c) for c in range(161, 245)]
+        self.assertEqual(values[0], 247)
+        self.assertEqual(values[-1], 0)
+        for counter, actual in zip(range(161, 245), values):
+            self.assertEqual(actual, self.expected_intensity(counter))
+            self.assertGreaterEqual(actual, 0)
+            self.assertLessEqual(actual, 255)
+        for a, b in zip(values, values[1:]):
+            self.assertLessEqual(b, a)
+        first_zero = values.index(0) + 161
+        self.assertEqual(first_zero, 244)
+        self.assertIn("spC7 == 0", staged)
 
     def test_transform_drift_fails_closed(self):
         bad_inputs = [
@@ -180,7 +245,12 @@ class IntroTrademarkFadeTest(unittest.TestCase):
             OLD_LOOKUP.replace("+ 233", "+ 232"),
             OLD_LOOKUP.replace("0xFF - ", "0xFF + "),
             OLD_LOOKUP + " // drift",
-            NEW_LOOKUP + "\n" + OLD_LOOKUP,
+            OLD_LOOKUP.replace("                        ", "   "),
+            OLD_LOOKUP.replace(" = ", "="),
+            OLD_LOOKUP,
+            NEW_LOOKUP_LINE + "\n" + OLD_LOOKUP + "\n",
+            NEW_LOOKUP_LINE + "\n" + NEW_LOOKUP_LINE + "\n" + OLD_LOOKUP + "\n",
+            "/* comment */\n" + NEW_LOOKUP_LINE + "\n" + OLD_LOOKUP + "\n",
         ]
         for bad in bad_inputs:
             with self.subTest(bad=bad[:96]):
@@ -208,7 +278,8 @@ class IntroTrademarkFadeTest(unittest.TestCase):
             staged = (stage / "src.us" / "overlay1_6384F0.c").read_text(
                 encoding="utf-8")
             self.assertNotIn(OLD_LOOKUP, staged)
-            self.assertIn(NEW_LOOKUP, staged)
+            self.assertIn(NEW_LOOKUP_LINE, staged)
+            self.assertEqual(staged.count(NEW_LOOKUP_LINE), 1)
 
 
 if __name__ == "__main__":

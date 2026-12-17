@@ -147,6 +147,24 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(stream["detail"][0]["line_index"], 1)
         self.assertEqual(stream["detail"][1]["line_index"], 4)
 
+    def test_stream_rejects_negative_frame_or_seq_as_malformed(self):
+        lines = [
+            "RUN_ID=" + RUN_ID,
+            detail(-5, -6),
+            progress_line(-5, -6),
+            detail(10, -1),
+            progress_line(10, -1),
+        ]
+        stream = og.stream_gameplay(lines, 1)
+        self.assertTrue(stream["malformed"])
+        self.assertEqual(stream["detail"], [])
+        self.assertEqual(stream["progress"], [])
+        self.assertIsNone(og.parse_detail(detail(-5, -6)))
+        self.assertIsNone(og.parse_progress(progress_line(10, -1)))
+        kinds = [kind for _index, kind in stream["anomalies"]]
+        self.assertIn("detail-malformed", kinds)
+        self.assertIn("progress-malformed", kinds)
+
     def test_stream_ignores_legacy_scene_markers_but_parses_them(self):
         lines = [
             "RUN_ID=" + RUN_ID,

@@ -156,7 +156,7 @@ def destination_root(remote: str) -> str:
     return f"/switch/{owner}/"
 
 
-def validate_nxlink_args(args: str) -> str:
+def validate_nxlink_args(args: str, *, allow_save_id: bool = False) -> str:
     args = args or ""
     if not isinstance(args, str):
         raise NxlinkError("invalid_args", "args must be a string")
@@ -169,6 +169,11 @@ def validate_nxlink_args(args: str) -> str:
     if SENSITIVE_RE.search(args):
         raise NxlinkError("invalid_args", "args appear to carry credentials")
     for token in args.split():
+        if (token == "--save-id" or token.startswith("--save-id")) and \
+                not allow_save_id:
+            raise NxlinkError(
+                "invalid_args",
+                "--save-id is only allowed for canonical game launches")
         if token.lower().startswith("--confirm-reboot"):
             raise NxlinkError(
                 "invalid_args",
@@ -198,8 +203,9 @@ def validate_game_launch_args(args: str, run_id: str, *,
     Serializes the single run-id marker if absent and enforces the 255-byte
     Sphaira argument limit on that final string. Bounded mode requires one
     --seconds=60..600 and optional --stall-seconds=2..3600; normal mode
-    accepts only the run-id. Path overrides, platform-checkpoint, duplicate,
-    malformed, unknown or credential-like arguments fail closed.
+    accepts only the run-id and an optional strict isolated --save-id=m04-*.
+    Path overrides, platform-checkpoint, duplicate, malformed, unknown or
+    credential-like arguments fail closed.
     """
     if not isinstance(args, str):
         raise NxlinkError("invalid_args", "launch args must be a string")
@@ -281,7 +287,7 @@ def validate_game_launch_args(args: str, run_id: str, *,
             "invalid_args",
             f"{kind} args exceed {SSSV_MAX_SERIALIZED_ARGS} bytes "
             f"(got {len(final_args)})")
-    return validate_nxlink_args(final_args)
+    return validate_nxlink_args(final_args, allow_save_id=True)
 
 
 DIAGNOSTIC_EVIDENCE_PATHS = (

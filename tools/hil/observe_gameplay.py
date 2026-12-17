@@ -56,6 +56,8 @@ def _parse(line: str, regex: re.Pattern, fields) -> dict | None:
     record = {"line": raw}
     for index, (name, _signed) in enumerate(fields):
         record[name] = int(match.group(index + 1))
+    if record["frame"] < 1 or record["seq"] < 0:
+        return None
     return record
 
 

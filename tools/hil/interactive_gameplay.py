@@ -91,25 +91,25 @@ def default_save_id(run_id: str) -> str:
     folder.
     """
     raw = str(run_id or "gameplay")
-    clean = re.sub(r"[^A-Za-z0-9._-]", "-", raw)
-    clean = clean.lstrip("._-")
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    clean = re.sub(r"[^A-Za-z0-9._-]", "-", raw).lstrip("._-")
     if len(clean) > 32:
-        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
-        suffix = clean[:23].rstrip("._-") + "-" + digest
-    else:
-        suffix = clean
+        clean = clean[:23].rstrip("._-") + "-" + digest[:8]
+    suffix = re.sub(r"\.{2,}", "-", clean).rstrip("._-")
     if not suffix or not re.match(r"[A-Za-z0-9]", suffix[0]):
-        suffix = "gameplay"
+        suffix = "gameplay-" + digest[:8]
     if len(suffix) > 32:
-        suffix = suffix[:32]
+        suffix = suffix[:32].rstrip("._-")
     candidate = "m04-" + suffix
-    if candidate.endswith(".") or ".." in candidate:
-        candidate = "m04-gameplay"
+    if (candidate.endswith(".") or ".." in candidate or len(suffix) > 32 or
+            not re.match(r"[A-Za-z0-9]", suffix[:1] or "")):
+        candidate = "m04-" + digest[:16]
     # Final fail-closed normalization; should always be valid above.
     try:
         nxr.validate_save_id(candidate)
     except nxr.NxlinkError:
-        candidate = "m04-gameplay"
+        candidate = "m04-" + digest[:16]
+        nxr.validate_save_id(candidate)
     return candidate
 
 
@@ -187,13 +187,13 @@ class GameplayObserver:
         self._baseline_complete = False
         self._baseline_reference = None
         self._exit_sent = False
+        self._exit_attempted = False
         self._exit_request_elapsed = None
         self._input_failure_elapsed = None
         self._soak_anchor_elapsed = None
         self._soak_index = 0
         self._last_progress_frame_seen = None
         self._last_new_progress_mono = None
-        self._capture_count = 0
 
     # ------------------------------------------------------------------ state
     def _write_record(self) -> None:
@@ -214,14 +214,6 @@ class GameplayObserver:
     @staticmethod
     def _lines_complete(text: str) -> list[str]:
         return op._complete_lines(text)
-
-    @staticmethod
-    def _tail(lines: list[str]):
-        start = op._tail_after_run_id(lines, "")
-        # Use explicit identity check below instead of the empty-run-id helper.
-        ids = [(i, op._strip_cr(s)) for i, s in enumerate(lines)
-               if s.startswith("RUN_ID=")]
-        return ids
 
     def _identity_start(self, lines: list[str], run_id: str):
         return op._tail_after_run_id(lines, run_id)
@@ -289,13 +281,23 @@ class GameplayObserver:
         if game_ready is not None:
             events["gameplayReady"] = self._detail_event(game_ready)
         # Unexpected menu state after bank selection stays visible in the
-        # event record (finalize rejects non-transitional screens).
+        # event record (finalize rejects non-transitional screens). Once
+        # gameplay is ready, any later non-gameplay detail (including a
+        # return to BANK SELECT) is an unexpected transition, even if it is a
+        # valid menu screen.
         unexpected = None
         for rec in detail:
             if rec["menu0"] == 1 and rec["mscreen"] not in (
                     3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
                 unexpected = self._detail_event(rec)
                 break
+        if unexpected is None and game_ready is not None:
+            for rec in detail:
+                if rec["line_index"] <= game_ready["line_index"]:
+                    continue
+                if not og.is_gameplay_ready_detail(rec):
+                    unexpected = self._detail_event(rec)
+                    break
         if unexpected is not None:
             events["unexpectedMenu"] = unexpected
         first_progress = next((r for r in progress
@@ -364,7 +366,6 @@ class GameplayObserver:
             "width": None,
             "height": None,
         }
-        self._capture_count += 1
         self.record["captures"].append(capture)
         remaining_ms = self.timeout_s * 1000.0 - float(elapsed_ms)
         # Guarded UDP probe (<=1.5s) plus HTTP plus post-capture recheck.
@@ -387,7 +388,14 @@ class GameplayObserver:
             local_ok = self._verify_capture_file(raw)
             capture.update(raw)
             capture["localVerified"] = bool(local_ok)
-            hil.require_recent_capture()
+            try:
+                hil.require_recent_capture()
+            except Exception as exc:
+                capture["captureError"] = f"{type(exc).__name__}: {exc}"
+                capture["guardRefused"] = True
+                capture["outcome"] = "guard-refused"
+                capture["stateVerified"] = False
+                return capture
             # Post-capture state bracket from a fresh read of the live log.
             fresh = self._fresh_text()
             state_ok = False
@@ -398,13 +406,16 @@ class GameplayObserver:
                 if fstart is not None:
                     terminal = op._first_terminal_line(flines[fstart:])
                     fstream = self._parse_stream(flines, fstart)
-                    if (terminal is None and not fstream["malformed"]):
+                    if (terminal is None and not fstream["malformed"] and
+                            not fstream["anomalies"]):
                         state_ok, detail = verify_fn(
                             flines, fstart, fstream, trigger)
                     elif terminal is not None:
                         detail = f"terminal:{terminal}"
-                    else:
+                    elif fstream["malformed"]:
                         detail = "scene-malformed"
+                    else:
+                        detail = "scene-anomalies"
             capture["stateVerified"] = bool(local_ok and state_ok)
             if not local_ok:
                 capture["outcome"] = "capture-unverified"
@@ -472,6 +483,10 @@ class GameplayObserver:
         }
         if extra:
             action.update(extra)
+        if name == "exit":
+            # One-shot: even a failed/aborted exit attempt must never retry
+            # another exit tap or any other input.
+            self._exit_attempted = True
         self.record["actions"].append(action)
         self._action_in_progress = True
         self._write_record()
@@ -497,10 +512,14 @@ class GameplayObserver:
                         "state-changed-during-capture", "guard-refused",
                         "timed-out-before-request")
                     else capture.get("outcome"))
+                if name != "exit" and self.record["inputFailure"] is None:
+                    self.record["inputFailure"] = name
+                    if self._input_failure_elapsed is None:
+                        self._input_failure_elapsed = float(elapsed_ms)
                 self._write_record()
                 return True
             # Fresh log must still satisfy the precondition immediately before
-            # input (no blind input after a state change).
+            # input (no blind input after a state change or log anomaly).
             fresh = self._fresh_text()
             pre_ok = False
             if fresh is not None:
@@ -509,12 +528,17 @@ class GameplayObserver:
                 if fstart is not None and op._first_terminal_line(
                         flines[fstart:]) is None:
                     fstream = self._parse_stream(flines, fstart)
-                    if not fstream["malformed"]:
+                    if (not fstream["malformed"] and
+                            not fstream["anomalies"]):
                         pre_ok, _detail = verify_capture_fn(
                             flines, fstart, fstream, trigger_rec)
             if not pre_ok:
                 action["preCapture"]["stateVerified"] = False
                 action["status"] = "precondition-lost-before-input"
+                if name != "exit" and self.record["inputFailure"] is None:
+                    self.record["inputFailure"] = name
+                    if self._input_failure_elapsed is None:
+                        self._input_failure_elapsed = float(elapsed_ms)
                 self._write_record()
                 return True
             try:
@@ -567,10 +591,6 @@ class GameplayObserver:
             self._action_in_progress = False
 
     # ------------------------------------------------- postcondition helpers
-    @staticmethod
-    def _capture_trigger_ok(flines, fstart, fstream, trigger_rec):
-        return False, None
-
     def _verify_title_ready(self, flines, fstart, fstream, trigger_rec):
         term = op._first_terminal_line(flines[fstart:])
         if term is not None:
@@ -627,6 +647,13 @@ class GameplayObserver:
         self._stream = stream
         events = self._derive_events(lines, start, stream)
         acted = False
+        before_external = json.dumps(
+            {"events": self.record["events"],
+             "anomalies": self.record["sceneAnomalies"],
+             "malformed": self.record["sceneMalformed"],
+             "policy": self.record["policy"],
+             "fatal": self.record["fatal"]},
+            sort_keys=True)
         # Update policy/identity metadata.
         tail = [op._strip_cr(raw) for raw in lines[start:]]
         mode_lines = [raw for raw in tail if raw.startswith("SSSV_NATIVE_MODE ")]
@@ -655,16 +682,24 @@ class GameplayObserver:
             if raw.startswith(_TERMINAL_FAIL_PREFIXES):
                 if self.record["fatal"] is None:
                     self.record["fatal"] = raw
-        # Update events and anomalies.
-        if self.record["events"] != events:
-            self.record["events"] = {
-                k: v for k, v in events.items() if v is not None}
-            acted = True
+        # Update events and anomalies. Store only visible events so repeated
+        # identical observations are not treated as a change.
+        visible_events = {k: v for k, v in events.items() if v is not None}
+        if self.record["events"] != visible_events:
+            self.record["events"] = visible_events
         anomaly_list = [{"lineIndex": index, "kind": kind}
                         for index, kind in stream["anomalies"]]
-        if self.record["sceneAnomalies"] != anomaly_list:
-            self.record["sceneAnomalies"] = anomaly_list
+        self.record["sceneAnomalies"] = anomaly_list
         self.record["sceneMalformed"] = bool(stream["malformed"])
+        after_external = json.dumps(
+            {"events": self.record["events"],
+             "anomalies": self.record["sceneAnomalies"],
+             "malformed": self.record["sceneMalformed"],
+             "policy": self.record["policy"],
+             "fatal": self.record["fatal"]},
+            sort_keys=True)
+        if before_external != after_external:
+            acted = True
         # Track live progress cadence/stall and exit request timing.
         progress = stream["progress"]
         if progress:
@@ -683,7 +718,13 @@ class GameplayObserver:
         self._confirm_sent_actions(stream, elapsed_ms, lines)
         self._check_timeouts(elapsed_ms)
         if self._can_act():
-            if self._maybe_act(client, stream, events, lines, elapsed_ms):
+            acted_here = self._maybe_act(
+                client, stream, events, lines, elapsed_ms)
+            if (not acted_here and not self._games_started and
+                    not self._exit_attempted):
+                acted_here = self._maybe_generic_failure_exit(
+                    client, stream, events, elapsed_ms)
+            if acted_here:
                 acted = True
         self._update_live_stall(elapsed_ms)
         if acted:
@@ -847,9 +888,12 @@ class GameplayObserver:
                         self._input_failure_elapsed = float(elapsed_ms)
 
     def _can_act(self) -> bool:
-        if self._action_in_progress or self._exit_sent:
+        if (self._action_in_progress or self._exit_sent or
+                self._exit_attempted):
             return False
         if self.record["fatal"] is not None:
+            return False
+        if self.record["sceneMalformed"] or self.record["sceneAnomalies"]:
             return False
         if self.record["policy"]["violations"]:
             return False
@@ -979,6 +1023,10 @@ class GameplayObserver:
                     client, "first_gameplay", trigger,
                     self._verify_gameplay_active, elapsed_ms)
                 if capture.get("outcome") != "captured":
+                    if self.record["inputFailure"] is None:
+                        self.record["inputFailure"] = "first_gameplay"
+                        self._input_failure_elapsed = float(elapsed_ms)
+                    self._write_record()
                     return True
                 self._games_started = True
                 self._gameplay_start_elapsed = float(elapsed_ms)
@@ -1062,15 +1110,17 @@ class GameplayObserver:
             return self._maybe_failure_exit(
                 client, events, latest_detail, progress, elapsed_ms)
 
-        # Soak schedule: periodic guarded movement/action probes.
+        # Soak schedule: periodic guarded movement/action probes. Never
+        # overlap a pending action and never continue input after a failure.
         self._soak_anchor_elapsed = self._soak_anchor_elapsed or (
             action_a.get("sentElapsedMs", gameplay_started_ms))
         if self._soak_index < len(_SOAK_PLAN):
+            if self._pending_actions():
+                return False
+            if self.record["inputFailure"] is not None:
+                return self._maybe_failure_exit(
+                    client, events, latest_detail, progress, elapsed_ms)
             last_soak_sent = self._soak_anchor_elapsed
-            if (gameplay_elapsed_ms >= self.min_gameplay_s * 1000.0 and
-                    float(elapsed_ms) - last_soak_sent >=
-                    self.soak_interval_s * 1000.0):
-                pass  # exit below has priority at the end of the soak
             if (float(elapsed_ms) - last_soak_sent >=
                     self.soak_interval_s * 1000.0 and
                     not self._exit_due(elapsed_ms, gameplay_elapsed_ms)):
@@ -1101,14 +1151,16 @@ class GameplayObserver:
                         extra={"reference": dict(ref),
                                "gameplay_input": True,
                                "soakIndex": self._soak_index})
-                if sent:
+                if sent and self.record["actions"] and \
+                        self.record["actions"][-1].get("status") == "sent":
                     self._soak_index += 1
                 return sent
 
         # Exit only with no unconfirmed input action pending, at/after the
         # configured in-level duration (or after a recorded input failure).
         if self._exit_due(elapsed_ms, gameplay_elapsed_ms):
-            if self._pending_actions():
+            if self._pending_actions() or self._exit_attempted or \
+                    self._action_by_name("exit") is not None:
                 return False
             if latest_detail is None or not og.is_gameplay_ready_detail(
                     latest_detail):
@@ -1137,11 +1189,12 @@ class GameplayObserver:
                             elapsed_ms) -> bool:
         # If an action timed out, still try one clean exit after 5 s so a
         # failed run can be inspected without leaving the console hung.
-        gameplay_started = self._gameplay_start_elapsed or 0.0
         if (self.record["inputFailure"] is not None and
                 self._input_failure_elapsed is not None and
                 float(elapsed_ms) - self._input_failure_elapsed >= 5000.0 and
-                not self._exit_sent and not self._pending_actions()):
+                not self._exit_attempted and not self._exit_sent and
+                not self._pending_actions() and
+                self._action_by_name("exit") is None):
             if latest_detail is None or not og.is_gameplay_ready_detail(
                     latest_detail):
                 return False
@@ -1151,6 +1204,48 @@ class GameplayObserver:
                 client, "exit", "tap", progress[-1],
                 self._verify_gameplay_active,
                 lambda c: c.tap(EXIT_BUTTONS, EXIT_HOLD_MS), elapsed_ms)
+        return False
+
+    def _maybe_generic_failure_exit(self, client, stream, events, elapsed_ms):
+        """Bound a pre-gameplay failure with one guarded app-exit chord.
+
+        Only a known, source-backed screen is accepted; unknown/malformed
+        state fails closed and leaves non-restarting operator close-app as
+        the recovery path.
+        """
+        if (self._games_started or self._exit_attempted or self._exit_sent or
+                self._action_by_name("exit") is not None or
+                self._action_in_progress or self._pending_actions()):
+            return False
+        if (self.record["inputFailure"] is None or
+                self._input_failure_elapsed is None or
+                float(elapsed_ms) - self._input_failure_elapsed < 5000.0):
+            return False
+        detail = stream["detail"]
+        progress = stream["progress"]
+        if (detail and progress and
+                og.is_gameplay_ready_detail(detail[-1]) and
+                og.is_gameplay_progress_ready(progress[-1])):
+            return self._send_action(
+                client, "exit", "tap", progress[-1],
+                self._verify_gameplay_active,
+                lambda c: c.tap(EXIT_BUTTONS, EXIT_HOLD_MS), elapsed_ms)
+        ready = events.get("ready")
+        if ready is not None and istart.is_start_ready_scene(ready["scene"]):
+            return self._send_action(
+                client, "exit", "tap", ready["scene"],
+                self._verify_title_ready,
+                lambda c: c.tap(EXIT_BUTTONS, EXIT_HOLD_MS), elapsed_ms)
+        if detail:
+            latest = detail[-1]
+            for pred in (og.is_bank_select, og.is_bank_menu_select,
+                         og.is_zone_select, og.is_mission_brief):
+                if pred(latest):
+                    return self._send_action(
+                        client, "exit", "tap", latest,
+                        self._verify_detail_predicate(pred),
+                        lambda c: c.tap(EXIT_BUTTONS, EXIT_HOLD_MS),
+                        elapsed_ms)
         return False
 
     # --------------------------------------------------------------- finalize
@@ -1188,6 +1283,43 @@ class GameplayObserver:
         tail = [op._strip_cr(raw) for raw in lines[start:]]
         events = self._derive_events(lines, start, stream)
         record["events"] = {k: v for k, v in events.items() if v is not None}
+
+        # Re-derive exit-action confirmation and exit time from the fresh log.
+        # The runner can stop on process exit before another live observe()
+        # callback; finalize must not depend on that lost callback.
+        exit_actions = [a for a in record["actions"] if a["name"] == "exit"]
+        exit_request_lines = [
+            (start + offset, raw) for offset, raw in enumerate(tail)
+            if raw.startswith("SSSV_NATIVE_EXIT_REQUEST ")]
+        unique_exit_request = (
+            exit_request_lines[0] if len(exit_request_lines) == 1 else None)
+        if len(exit_actions) == 1:
+            exit_action = exit_actions[0]
+            sent = exit_action.get("inputSent")
+            sent_after = exit_action.get("sentAfterLineIndex")
+            if (isinstance(sent, dict) and sent.get("ok") is True and
+                    isinstance(sent_after, int) and
+                    unique_exit_request is not None and
+                    unique_exit_request[0] > sent_after):
+                exit_action["postcondition"] = {
+                    "line": unique_exit_request[1],
+                    "line_index": unique_exit_request[0],
+                }
+                exit_action["status"] = "confirmed"
+                exit_action["confirmedElapsedMs"] = (
+                    exit_action.get("confirmedElapsedMs") or
+                    record["gameplay"].get("exitRequestElapsedMs"))
+        if (record["gameplay"].get("exitRequestElapsedMs") is None and
+                unique_exit_request is not None and exit_actions):
+            sent_elapsed = exit_actions[-1].get("sentElapsedMs")
+            if isinstance(sent_elapsed, (int, float)):
+                record["gameplay"]["exitRequestElapsedMs"] = round(
+                    float(sent_elapsed) + EXIT_HOLD_MS, 2)
+                record["gameplay"]["exitRequestElapsedSource"] = (
+                    "action-send-plus-hold-fresh-exit-request")
+        elif record["gameplay"].get("exitRequestElapsedMs") is not None:
+            record["gameplay"].setdefault(
+                "exitRequestElapsedSource", "live-observation")
 
         # Policy lines from fresh log.
         expected_mode = (f"SSSV_NATIVE_MODE mode=normal seconds=0 "
@@ -1293,16 +1425,23 @@ class GameplayObserver:
                 missing.append("baseline-duration")
             if baseline.get("sampleCount", 0) < 2:
                 missing.append("baseline-samples")
-            # Progress before the first gameplay input must be input-free.
+            # Re-derive baseline samples and input-free evidence from the
+            # fresh log up to the first guarded gameplay input trigger.
             first_input = next(
                 (a for a in record["actions"]
                  if a.get("name") == "stick_probe"), None)
             if first_input is not None:
                 trig = first_input.get("triggerLineIndex")
-                for rec in ready_progress:
-                    if trig is not None and rec["line_index"] <= trig:
-                        if og.progress_has_input(rec):
-                            missing.append("baseline-input")
+                if isinstance(trig, int):
+                    baseline_samples = [
+                        r for r in ready_progress
+                        if r["line_index"] <= trig]
+                    baseline["finalSampleCount"] = len(baseline_samples)
+                    if len(baseline_samples) < 2:
+                        missing.append("baseline-samples")
+                    if any(og.progress_has_input(r)
+                           for r in baseline_samples):
+                        missing.append("baseline-input")
 
         # Causal events re-derived from the final log.
         chain_order = ("ready", "startBitSeen", "transitionEntered",
@@ -1327,9 +1466,11 @@ class GameplayObserver:
             missing.append("missionBrief")
 
         # Save baseline/gameplay metadata and verify every action/capture.
-        record["saveReport"] = record.get("saveReport")
         actions = record["actions"]
         by_name = {a["name"]: a for a in actions}
+        exit_actions = [a for a in actions if a["name"] == "exit"]
+        if len(exit_actions) != 1:
+            missing.append("exit-action-count")
         required = ["start", "bank_menu", "bank_confirm", "stick_probe",
                     "action_a", "exit"]
         if events.get("zoneSelect") is not None:
@@ -1379,6 +1520,8 @@ class GameplayObserver:
                 ok = False
             if not ok:
                 missing.append(f"capture-{capture['label']}-file")
+            elif not self._capture_trigger_final_ok(capture, lines, stream):
+                missing.append(f"capture-{capture['label']}-trigger")
         first_capture = next((c for c in record["captures"]
                               if c["label"] == "first_gameplay"), None)
         if not (first_capture and first_capture.get("localVerified") and
@@ -1407,7 +1550,7 @@ class GameplayObserver:
         app_exits = [raw for raw in tail if raw.startswith("APP_EXIT=")]
         if len(app_exits) != 1 or app_exits[0] != "APP_EXIT=clean":
             missing.append("terminal-app-exit-clean")
-        exit_action = by_name.get("exit")
+        exit_action = (exit_actions[0] if len(exit_actions) == 1 else None)
         if exit_action is None or exit_action.get("status") != "confirmed":
             missing.append("exit-action")
         if events.get("unexpectedMenu") is not None:
@@ -1426,6 +1569,40 @@ class GameplayObserver:
         record["observerComplete"] = not deduped
         self._write_record()
         return record
+
+    def _capture_trigger_final_ok(self, capture: dict, lines: list[str],
+                                  stream: dict) -> bool:
+        """Re-verify a capture's trigger record against the fresh final log."""
+        index = capture.get("triggerLineIndex")
+        line = capture.get("triggerLine")
+        if (not isinstance(index, int) or index < 0 or index >= len(lines) or
+                op._strip_cr(lines[index]) != line):
+            return False
+        label = capture.get("label")
+        if label == "pre_start":
+            rec = next((r for r in stream["scene"]
+                        if r["line_index"] == index), None)
+            return rec is not None and istart.is_start_ready_scene(rec)
+        menu_preds = {
+            "pre_bank_menu": og.is_bank_select,
+            "pre_bank_confirm": og.is_bank_menu_select,
+            "pre_zone_select": og.is_zone_select,
+            "pre_mission_brief": og.is_mission_brief,
+        }
+        if label in menu_preds:
+            rec = next((r for r in stream["detail"]
+                        if r["line_index"] == index), None)
+            return rec is not None and bool(menu_preds[label](rec))
+        if label == "first_gameplay" or (isinstance(label, str) and
+                                         label.startswith("pre_")):
+            prog = next((r for r in stream["progress"]
+                         if r["line_index"] == index), None)
+            if prog is None or not og.is_gameplay_progress_ready(prog):
+                return False
+            details = [r for r in stream["detail"]
+                       if r["line_index"] <= index]
+            return bool(details) and og.is_gameplay_ready_detail(details[-1])
+        return False
 
     def _verify_action_final(self, action: dict, lines: list[str],
                              stream: dict, missing: list[str]) -> None:
@@ -1500,17 +1677,23 @@ class GameplayObserver:
             ref_rec = next((r for r in stream["progress"]
                             if r["line_index"] == ref.get("line_index")),
                            None)
-            if post_rec is None or ref_rec is None:
+            if (post_rec is None or ref_rec is None or
+                    not og.is_gameplay_progress_ready(post_rec) or
+                    not og.is_gameplay_progress_ready(ref_rec) or
+                    ref_rec.get("line") != ref.get("line") or
+                    ref_rec.get("frame") != ref.get("frame") or
+                    ref_rec.get("seq") != ref.get("seq")):
                 missing.append(f"action-{name}-response-evidence")
                 return
-            window = [r for r in stream["progress"]
-                      if ref_rec["frame"] < r["frame"] <=
-                      post_rec["frame"]]
+            ready_window = [
+                r for r in stream["progress"]
+                if (ref_rec["frame"] < r["frame"] <= post_rec["frame"] and
+                    og.is_gameplay_progress_ready(r))]
             if action["kind"] == "stick":
-                if not og.stick_response_observed(ref_rec, window):
+                if not og.stick_response_observed(ref_rec, ready_window):
                     missing.append(f"action-{name}-response-evidence")
             else:
-                if not og.a_response_observed(ref_rec, window):
+                if not og.a_response_observed(ref_rec, ready_window):
                     missing.append(f"action-{name}-response-evidence")
         elif name == "exit":
             event = next((v for v in [self.record["events"].get(
@@ -1519,6 +1702,15 @@ class GameplayObserver:
                     not op._strip_cr(lines[post_index]).startswith(
                         "SSSV_NATIVE_EXIT_REQUEST reason=user-exit"):
                 missing.append("action-exit-postcondition")
+            response = (sent.get("response")
+                        if isinstance(sent.get("response"), dict) else {})
+            if ("buttons" in response and
+                    response.get("buttons") != EXIT_BUTTONS):
+                missing.append("action-exit-chord")
+            if ("durationMs" in response and
+                    (not isinstance(response.get("durationMs"), (int, float))
+                     or float(response["durationMs"]) < EXIT_HOLD_MS)):
+                missing.append("action-exit-chord")
 
 
 def parse_args(argv=None):
@@ -1603,6 +1795,17 @@ def main(argv=None) -> int:
                     input_plan=None, conditional=observer,
                     post_capture=False, restore=False, normal_mode=True)
             finally:
+                try:
+                    final_elapsed = (result.get("elapsedMs")
+                                     if isinstance(result, dict) else None)
+                    final_text = observer._fresh_text()
+                    if (isinstance(final_elapsed, (int, float)) and
+                            final_text is not None):
+                        observer.observe(client, final_text,
+                                         float(final_elapsed), True)
+                except Exception as exc:
+                    observer.record["finalObserveError"] = (
+                        f"{type(exc).__name__}: {exc}")
                 observer.finalize()
             save_hash_after = probe_hash(save_remote)
     except Exception as exc:

@@ -451,8 +451,9 @@ class GameplayObserverTest(unittest.TestCase):
                  tg.progress_line(1210, gtick=560))
         h.call(start + 1000.0)
         self.assertEqual(h.client.sticks, [])
-        capture = h.observer.record["captures"][-1]
-        self.assertNotEqual(capture["outcome"], "captured")
+        labels = [c["label"] for c in h.observer.record["captures"]]
+        self.assertEqual(labels[-1], "first_gameplay")
+        self.assertNotIn("pre_stick", labels)
         record = h.observer.finalize()
         self.assertFalse(record["observerComplete"])
         self.assertTrue(any("anomal" in item
@@ -606,9 +607,75 @@ class GameplayObserverTest(unittest.TestCase):
         h.call(start + 1900.0)
         # Append a valid-order BANK SELECT detail after the gameplay window.
         h.append(tg.bank_select_detail(1500, level=1))
-        record = h.finalize()
+        record = h.observer.finalize()
         self.assertFalse(record["observerComplete"])
         self.assertIn("unexpected-menu", record["missingEvidence"])
+
+    def test_finalize_derives_exit_without_final_observe(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["MINUS", "ZR"])
+        exit_action = next(a for a in h.observer.record["actions"]
+                           if a["name"] == "exit")
+        self.assertEqual(exit_action["status"], "sent")
+        # Append terminal lines but do NOT call observe() again (process exit
+        # can end the runner loop right after the blocking exit tap).
+        h.append(*terminal_lines())
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        self.assertEqual(exit_action["status"], "confirmed")
+        self.assertEqual(record["gameplay"]["exitRequestElapsedSource"],
+                         "action-send-plus-hold-fresh-exit-request")
+        self.assertGreaterEqual(record["gameplay"]["durationMs"], 1000.0)
+
+    def test_failed_exit_tap_is_not_retried(self):
+        h = self.make()
+        original_tap = h.client.tap
+
+        def fail_exit(buttons, duration_ms=100):
+            if list(buttons) == ["MINUS", "ZR"]:
+                h.client.taps.append({"buttons": list(buttons),
+                                      "duration_ms": duration_ms})
+                return {"ok": False, "error": "injected"}
+            return original_tap(buttons, duration_ms)
+
+        h.client.tap = fail_exit
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        h.call(start + 7000.0)
+        h.call(start + 12000.0)
+        exit_actions = [a for a in h.observer.record["actions"]
+                        if a["name"] == "exit"]
+        self.assertEqual(len(exit_actions), 1)
+        self.assertEqual(exit_actions[0]["status"], "input-failed")
+        self.assertEqual(
+            sum(1 for t in h.client.taps
+                if t["buttons"] == ["MINUS", "ZR"]), 1)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertIn("exit-action", record["missingEvidence"])
+
+    def test_pre_gameplay_failure_attempts_one_guarded_exit(self):
+        h = self.make(client_kwargs={"fail_capture_label": "pre_start"})
+        h.boot()
+        h.call(35000.0)
+        self.assertEqual(h.client.taps, [])
+        h.call(40500.0)  # >= 5 s after the recorded input failure
+        self.assertEqual([t["buttons"] for t in h.client.taps],
+                         [["MINUS", "ZR"]])
+        self.assertEqual(
+            sum(1 for a in h.observer.record["actions"]
+                if a["name"] == "exit"), 1)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+
+    def test_repeated_identical_observe_is_not_acted(self):
+        h = self.make()
+        h.boot()
+        self.assertTrue(h.call(35000.0))
+        h.call(35050.0)
+        self.assertFalse(h.call(35100.0))
 
     def test_finalize_rederives_from_fresh_log(self):
         h = self.make()

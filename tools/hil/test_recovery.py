@@ -156,10 +156,64 @@ class NxlinkDurationPolicyTest(unittest.TestCase):
             "--seconds=0abc", "--seconds=-1", "--seconds=59", "--seconds=601",
             "--seconds=+240", "--seconds=240x", "--seconds=0x10",
             "--seconds=", "--seconds", "--seconds=240 --seconds=00",
+            " " * 256,
         ):
             with self.assertRaises(nxr.NxlinkError) as caught:
                 nxr.validate_nxlink_args(bad)
             self.assertEqual(caught.exception.category, "invalid_args")
+
+    def test_game_launch_grammar_is_shared_and_strict(self):
+        run_id = "probe"
+        self.assertEqual(
+            nxr.validate_game_launch_args(
+                "--seconds=120 --stall-seconds=30", run_id),
+            "--seconds=120 --stall-seconds=30 --run-id=probe")
+        self.assertEqual(
+            nxr.validate_game_launch_args(
+                "--seconds=120 --run-id=probe", run_id),
+            "--seconds=120 --run-id=probe")
+        self.assertEqual(
+            nxr.validate_game_launch_args("", run_id, require_bounded=False),
+            "--run-id=probe")
+        self.assertEqual(
+            nxr.validate_game_launch_args("--run-id=probe", run_id,
+                                          require_bounded=False),
+            "--run-id=probe")
+        bad_bounded = [
+            "", "--seconds=59", "--seconds=601", "--seconds=120 --seconds=120",
+            "--seconds=120 --stall-seconds=1",
+            "--seconds=120 --stall-seconds=3601",
+            "--seconds=120 --stall-seconds=30 --stall-seconds=30",
+            "--seconds=120 --unknown", "--seconds=120 --platform-checkpoint",
+            "--seconds=120 --rom=sdmc:/switch/sssv-game/rom.z64",
+            "--seconds=120 --assets=sdmc:/switch/sssv-game/data",
+            "--seconds=120 --run-id=other",
+            "--seconds=120 --run-id=probe --run-id=probe",
+            "--seconds=120 --run-id=probe TOKEN",
+        ]
+        for bad in bad_bounded:
+            with self.subTest(bad=bad[:64]):
+                with self.assertRaises(nxr.NxlinkError):
+                    nxr.validate_game_launch_args(bad, run_id)
+        bad_normal = [
+            "--seconds=120", "--stall-seconds=30", "--run-id=other",
+            "--run-id=", "--rom=x", "--unknown", "--run-id=probe --run-id=probe",
+        ]
+        for bad in bad_normal:
+            with self.subTest(normal_bad=bad):
+                with self.assertRaises(nxr.NxlinkError):
+                    nxr.validate_game_launch_args(bad, run_id,
+                                                  require_bounded=False)
+        suffix = len(" --run-id=probe")
+        at_limit = "--seconds=120" + " " * (
+            nxr.SSSV_MAX_SERIALIZED_ARGS - len("--seconds=120") - suffix)
+        self.assertEqual(len(nxr.validate_game_launch_args(at_limit, run_id)),
+                         nxr.SSSV_MAX_SERIALIZED_ARGS)
+        with self.assertRaises(nxr.NxlinkError):
+            nxr.validate_game_launch_args(at_limit + " ", run_id)
+        with self.assertRaises(nxr.NxlinkError):
+            nxr.validate_game_launch_args(" " * 230, run_id,
+                                          require_bounded=False)
 
 
 class DiagnosticEvidenceCaptureTest(unittest.TestCase):
@@ -806,12 +860,15 @@ class RecoveryScenarios(unittest.TestCase):
             self.assertTrue(mcp.tool_reboot({"confirm": "false"})["isError"])
         self.assertEqual(self.client.restarts, 0)
 
-    def run_probe(self, log, *, hang=False, **kwargs):
+    def run_probe(self, log, *, hang=False,
+                  remote_path="/switch/sssvnx-hil/probe.nro", **kwargs):
         nro = self.root / "probe.nro"
         nro.write_bytes(b"synthetic")
         self.client.hash_file = Mock(return_value={"sha256": hil.sha256_file(nro)})
+        captured = {}
 
         def launch(argv, stdout, **options):
+            captured["argv"] = list(argv)
             stdout.write(log.encode())
             stdout.flush()
             proc = Mock(pid=42, returncode=0, poll=Mock(return_value=None if hang else 0))
@@ -819,10 +876,39 @@ class RecoveryScenarios(unittest.TestCase):
             return proc
 
         with patch.object(nxr.subprocess, "Popen", launch):
-            return nxr.run_nxlink(
+            result = nxr.run_nxlink(
                 self.client, local_nro=nro, run_id="probe", nxlink_exe="nxlink",
-                remote_path="/switch/sssvnx-hil/probe.nro", timeout_s=10, **kwargs,
+                remote_path=remote_path, timeout_s=10, **kwargs,
             )
+        if isinstance(result, dict):
+            result["_argv"] = captured.get("argv", [])
+        return result
+
+    def test_generic_game_launch_requires_bounded_or_explicit_normal(self):
+        log = "Sending probe\nRUN_ID=probe\nRESULT: PASS\nAPP_EXIT=clean\n"
+        with self.assertRaises(nxr.NxlinkError) as caught:
+            self.run_probe(log, remote_path=hil.GAME_NRO_PATH)
+        self.assertEqual(caught.exception.category, "invalid_args")
+        with self.assertRaises(nxr.NxlinkError):
+            self.run_probe(log, remote_path=hil.GAME_NRO_PATH,
+                           args="--seconds=60 --platform-checkpoint")
+        with self.assertRaises(nxr.NxlinkError):
+            self.run_probe(log, remote_path=hil.GAME_NRO_PATH,
+                           args=" " * 230)
+        bounded = self.run_probe(
+            log, remote_path=hil.GAME_NRO_PATH, args="--seconds=60")
+        self.assertEqual(bounded["verdict"], "PASS")
+        argv = bounded["_argv"]
+        idx = argv.index("--args")
+        self.assertEqual(argv[idx + 1], "--seconds=60 --run-id=probe")
+        normal = self.run_probe(
+            log, remote_path=hil.GAME_NRO_PATH, normal_mode=True)
+        self.assertEqual(normal["verdict"], "PASS")
+        self.assertEqual(normal["_argv"][normal["_argv"].index("--args") + 1],
+                         "--run-id=probe")
+        with self.assertRaises(nxr.NxlinkError):
+            self.run_probe(log, remote_path=hil.GAME_NRO_PATH,
+                           args="--seconds=60", normal_mode=True)
 
     def test_run_reuses_post_exit_frame_and_persists_restore_in_same_result(self):
         self.client.screens = ["active", "dialog", "home"]

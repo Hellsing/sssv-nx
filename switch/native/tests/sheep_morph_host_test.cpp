@@ -478,6 +478,9 @@ void CheckScenario(const TickScenario& scenario, bool check_bounds) {
                   "tick %u phase %d: segment/G_VTX32/G_VTX20/ENDDL shape preserved",
                   scenario.tick, scenario.phase);
     Check(shape, label);
+    if (!shape || vtx0_ptr == nullptr || vtx1_ptr == nullptr) {
+        return;
+    }
 
     std::snprintf(label, sizeof(label),
                   "tick %u phase %d: both G_VTX operands are copied into the arena",
@@ -514,8 +517,7 @@ void CheckScenario(const TickScenario& scenario, bool check_bounds) {
             raw.tc1 != initial.tc1 || raw.alpha != initial.alpha) {
             raw_fields_ok = false;
         }
-        if (expected.x != tmpl.x || expected.y != tmpl.y ||
-            expected.z != tmpl.z) {
+        if (raw.x != tmpl.x || raw.y != tmpl.y || raw.z != tmpl.z) {
             animation_moved = true;
         }
 
@@ -525,6 +527,9 @@ void CheckScenario(const TickScenario& scenario, bool check_bounds) {
                 : static_cast<const uint8_t*>(vtx1_ptr) +
                       (i - kTargetFirstCount) * kVtxBytes;
         const SyntheticVtx host = LoadHostVtx(host_ptr);
+        if (host.x != tmpl.x || host.y != tmpl.y || host.z != tmpl.z) {
+            animation_moved = true;
+        }
         if (host.x != expected.x || host.y != expected.y ||
             host.z != expected.z || host.flag != initial.flag ||
             host.tc0 != initial.tc0 || host.tc1 != initial.tc1) {
@@ -538,15 +543,19 @@ void CheckScenario(const TickScenario& scenario, bool check_bounds) {
 
         if (check_bounds) {
             const int16_t src[3] = { tmpl.x, tmpl.y, tmpl.z };
-            const int16_t dst[3] = { expected.x, expected.y, expected.z };
+            const int16_t raw_coords[3] = { raw.x, raw.y, raw.z };
+            const int16_t host_coords[3] = { host.x, host.y, host.z };
             for (int k = 0; k < 3; ++k) {
                 const int abs_src = src[k] < 0 ? -static_cast<int>(src[k])
                                                : static_cast<int>(src[k]);
                 const int bound = (abs_src * 256 + 4095) / 4096;
-                const int delta = static_cast<int>(dst[k]) -
-                                  static_cast<int>(src[k]);
-                const int abs_delta = delta < 0 ? -delta : delta;
-                if (abs_delta > bound) {
+                const int raw_delta = static_cast<int>(raw_coords[k]) -
+                                      static_cast<int>(src[k]);
+                const int host_delta = static_cast<int>(host_coords[k]) -
+                                       static_cast<int>(src[k]);
+                const int abs_raw = raw_delta < 0 ? -raw_delta : raw_delta;
+                const int abs_host = host_delta < 0 ? -host_delta : host_delta;
+                if (abs_raw > bound || abs_host > bound) {
                     bounds_ok = false;
                 }
             }
@@ -575,12 +584,12 @@ void CheckScenario(const TickScenario& scenario, bool check_bounds) {
     Check(host_tail_ok, label);
     if (check_bounds) {
         std::snprintf(label, sizeof(label),
-                      "tick %u phase %d: coordinates stay within derived morph bounds",
+                      "tick %u phase %d: observed coordinates stay within derived morph bounds",
                       scenario.tick, scenario.phase);
         Check(bounds_ok, label);
     }
     std::snprintf(label, sizeof(label),
-                  "tick %u phase %d: morph moves coordinates from the rest pose",
+                  "tick %u phase %d: observed morph moves coordinates from the rest pose",
                   scenario.tick, scenario.phase);
     Check(animation_moved, label);
 

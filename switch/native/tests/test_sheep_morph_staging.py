@@ -16,12 +16,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
@@ -117,13 +117,17 @@ class SheepMorphStagingTest(unittest.TestCase):
         cls.pinned_text = (sheep.read_text(encoding="utf-8", errors="replace")
                            if sheep.is_file() else None)
         cls.sheep_h = PIN / "src.us" / "sssv" / "animals" / "sheep.h"
+        cls.pinned_header = (cls.sheep_h.read_bytes()
+                             if cls.sheep_h.is_file() else None)
 
     def test_transform_rewrites_only_the_morph_and_preserves_semantics(self):
         self.assertTrue(hasattr(self.stager, "transform_sheep_morph_big_endian"))
         blob = "/* header */\n\n" + OLD_MORPH + "\n/* tail */\n"
         staged = self.stager.transform_sheep_morph_big_endian(blob)
-        self.assertTrue(staged.startswith("/* header */\n\n"))
-        self.assertTrue(staged.endswith("\n/* tail */\n"))
+        self.assertEqual(
+            staged,
+            "/* header */\n\n" +
+            self.stager.SHEEP_MORPH_TRANSFORMED + "\n/* tail */\n")
         self.assertEqual(
             staged.count("static s16 sssvnx_sheep_be16_load("), 1)
         self.assertEqual(
@@ -132,6 +136,16 @@ class SheepMorphStagingTest(unittest.TestCase):
             staged.count("static s16 sssvnx_sheep_phase("), 1)
         for helper in HELPER_NAMES:
             self.assertIn(helper + "(", staged)
+        self.assertIn(
+            "const u16 raw = (u16)(((u16)p[0] << 8) | (u16)p[1]);",
+            staged)
+        self.assertIn("return (raw & 0x8000u) ? (s16)((s32)raw - 0x10000) : (s16)raw;", staged)
+        self.assertIn("const u16 raw = (u16)((u32)value & 0xFFFFu);", staged)
+        self.assertIn("p[0] = (u8)(raw >> 8);", staged)
+        self.assertIn("p[1] = (u8)(raw & 0xFF);", staged)
+        self.assertIn(
+            "const u16 raw = (u16)(((u32)temp_a3 << 3) +", staged)
+        self.assertIn("((u32)(u16)phase_timer << 3));", staged)
         self.assertNotIn("vtx1[i].n.ob[", staged)
         self.assertNotIn("vtx2[i].n.ob[", staged)
         self.assertIn("sssvnx_sheep_be16_load(src + 0)", staged)
@@ -187,6 +201,15 @@ class SheepMorphStagingTest(unittest.TestCase):
             with self.subTest(case=name):
                 with self.assertRaises((SystemExit, ValueError)):
                     transform(bad)
+        # Exercise the post-replacement partial-transformation guard by
+        # simulating a transformed body with one helper call missing.
+        partial = self.stager.SHEEP_MORPH_TRANSFORMED.replace(
+            "sssvnx_sheep_be16_store(dst + 0,",
+            "sssvnx_sheep_be16_other(dst + 0,", 1)
+        with mock.patch.object(self.stager, "SHEEP_MORPH_TRANSFORMED",
+                               partial):
+            with self.assertRaises((SystemExit, ValueError)):
+                transform(good)
 
     def test_pinned_function_matches_anchor_once(self):
         if self.pinned_text is None:
@@ -209,7 +232,17 @@ class SheepMorphStagingTest(unittest.TestCase):
             r'stage_transformed\("sssv/animals/sheep\.c",\s*'
             r'transform_sheep_morph_big_endian\)')
         self.assertIn('"src.us/sssv/animals/sheep.c"', self.stager_text)
-        self.assertIn('"sheep.h"', self.stager_text)
+        self.assertIn(
+            '"sheep_header": "src.us/sssv/animals/sheep.h",',
+            self.stager_text)
+        self.assertRegex(
+            self.stager_text,
+            r'sheep_header_src = os\.path\.join\(\s*args\.sssv, "src\.us", '
+            r'"sssv", "animals", "sheep\.h"\)')
+        self.assertRegex(
+            self.stager_text,
+            r'sheep_header_dst = os\.path\.join\(\s*code_dir, "sssv", '
+            r'"animals", "sheep\.h"\)')
 
         cmake = CMAKE.read_text(encoding="utf-8", errors="replace")
         start = cmake.index(
@@ -264,12 +297,16 @@ class SheepMorphStagingTest(unittest.TestCase):
                 self.assertNotIn("vtx1[i].n.ob[", text)
                 self.assertNotIn("sssv_native_diag", text)
                 self.assertNotIn("SSSV_DIAG_STAGE_GUEST", text)
+                self.assertIsNotNone(self.pinned_header, "pinned sheep.h missing")
                 self.assertEqual(staged_header.read_bytes(),
-                                 self.sheep_h.read_bytes(), name)
+                                 self.pinned_header, name)
                 manifest = json.loads((stage / "manifest.json").read_text())
                 self.assertEqual(
                     manifest["code_files"].count("src.us/sssv/animals/sheep.c"),
                     1, name)
+                self.assertEqual(
+                    manifest.get("sheep_header"),
+                    "src.us/sssv/animals/sheep.h", name)
 
 
 if __name__ == "__main__":

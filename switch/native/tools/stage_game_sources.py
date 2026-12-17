@@ -4996,7 +4996,7 @@ def main():
     # next to the staged source (same as tortoise.h below).
     sheep_header_src = os.path.join(
         args.sssv, "src.us", "sssv", "animals", "sheep.h")
-    ensure(os.path.exists(sheep_header_src),
+    ensure(os.path.isfile(sheep_header_src),
            "missing source " + sheep_header_src)
     sheep_header_dst = os.path.join(
         code_dir, "sssv", "animals", "sheep.h")
@@ -5286,6 +5286,7 @@ def main():
             "src.us/sssv/animals/sheep.c",
         ] + overlay2_code_files)),
         "dan_header": "src.us/sssv/dan.h",
+        "sheep_header": "src.us/sssv/animals/sheep.h",
     }
     with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2, sort_keys=True)

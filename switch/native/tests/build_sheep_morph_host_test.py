@@ -23,7 +23,6 @@ negative control and require the expected RESULT: FAIL failure count.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import shlex
 import shutil
@@ -39,7 +38,22 @@ COMPAT = REPO / "switch" / "native" / "compat"
 PIN = REPO.parent / "sssv-native" / "sssv"
 LUS = REPO.parent / "sssv-native" / "libultraship-nx-fork"
 EXPECTED_CHECKS = 74
-EXPECTED_LEGACY_FAILURES = 16
+EXPECTED_LEGACY_FAILURES = 20
+LEGACY_DETAIL_RAW = (
+    "DETAIL raw phase=0 vertex=0 expected=(269,-325,19) got=(3330,-18744,29459)")
+LEGACY_DETAIL_TRANSLATED = (
+    "DETAIL translated phase=0 vertex=0 expected=(269,-325,19) "
+    "got=(3330,-18744,29459)")
+LEGACY_FAILURE_LABELS = tuple(
+    "FAIL: tick %d phase %d: %s" % (tick, phase, label)
+    for tick, phase in ((1, 0), (2, 1), (8, 8), (16, 16))
+    for label in (
+        "all 52 raw target coordinates are BE and match reference",
+        "all 52 raw target normal bytes match reference",
+        "translated coordinates/flags/tc match reference",
+        "translated normals/alpha match reference",
+        "observed coordinates stay within derived morph bounds",
+    ))
 
 
 def _read_pins() -> tuple[str, str]:
@@ -126,16 +140,21 @@ def main(argv=None) -> int:
         print("sheep source: pinned (negative control)")
     elif staged_sheep.is_file():
         text = staged_sheep.read_text(encoding="utf-8", errors="replace")
-        if "sssvnx_sheep_be16_load(" not in text or "vtx2[i].n.ob[" in text:
+        if (text.count("sssvnx_sheep_be16_load(") != 4 or
+                text.count("sssvnx_sheep_be16_store(") != 4 or
+                text.count("sssvnx_sheep_phase(") != 2 or
+                "vtx1[i].n.ob[" in text or "vtx2[i].n.ob[" in text):
             raise SystemExit(
-                "staged sheep.c is not the corrected big-endian morph")
+                "staged sheep.c is not the corrected big-endian morph "
+                "(helper counts or raw coordinate accesses drifted)")
         if not staged_sheep_h.is_file():
             raise SystemExit("fresh stage missing sibling sheep.h")
         sheep_src = staged_sheep
         print("sheep source: staged (big-endian morph)")
     else:
-        sheep_src = pinned_sheep
-        print("sheep source: pinned (staged transform absent; RED expected)")
+        raise SystemExit(
+            "fresh stage missing transformed sheep.c; fix staging or use "
+            "--legacy-producer for the pinned negative control")
 
     mtx_src = sssv / "src.us" / "core" / "mtx.c"
     work = root / "work"
@@ -215,21 +234,24 @@ def main(argv=None) -> int:
     checks = int(result_match.group(2))
     failures = int(result_match.group(3))
     sanitizer_output = ("runtime error:" in output or
-                        "AddressSanitizer" in output or
-                        "ERROR: AddressSanitizer" in output)
+                        "AddressSanitizer" in output)
     if args.legacy_producer:
+        fail_lines = re.findall(r"^FAIL: .*$", output, re.MULTILINE)
+        labels_ok = all(label in output for label in LEGACY_FAILURE_LABELS)
         if (test_rc == 1 and verdict == "FAIL" and
                 checks == EXPECTED_CHECKS and
                 failures == EXPECTED_LEGACY_FAILURES and
-                "DETAIL raw phase=0 vertex=0" in output and
-                "DETAIL translated phase=0 vertex=0" in output):
-            print("NEGATIVE_CONTROL: PASS failures=%d checks=%d%s" %
-                  (failures, checks,
-                   " (sanitizer diagnostics observed)" if sanitizer_output
-                   else ""))
+                len(fail_lines) == EXPECTED_LEGACY_FAILURES and
+                labels_ok and
+                LEGACY_DETAIL_RAW in output and
+                LEGACY_DETAIL_TRANSLATED in output and
+                not sanitizer_output):
+            print("NEGATIVE_CONTROL: PASS failures=%d checks=%d" %
+                  (failures, checks))
             return 0
         print("FAIL: legacy producer control did not report expected "
-              "RESULT: FAIL checks=%d failures=%d" %
+              "RESULT: FAIL checks=%d failures=%d with exact decoded "
+              "coordinates/labels and no sanitizer output" %
               (EXPECTED_CHECKS, EXPECTED_LEGACY_FAILURES))
         return 1
     if (test_rc != 0 or verdict != "PASS" or checks != EXPECTED_CHECKS or

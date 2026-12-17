@@ -186,6 +186,9 @@ class GameplayObserver:
         self._gameplay_start_elapsed = None
         self._baseline_complete = False
         self._baseline_reference = None
+        self._gameplay_first_line_index = None
+        self._baseline_last_input_line = -1
+        self._baseline_clean_since_elapsed = None
         self._exit_sent = False
         self._exit_attempted = False
         self._exit_request_elapsed = None
@@ -280,18 +283,13 @@ class GameplayObserver:
                            if og.is_gameplay_ready_detail(r)), None)
         if game_ready is not None:
             events["gameplayReady"] = self._detail_event(game_ready)
-        # Unexpected menu state after bank selection stays visible in the
-        # event record (finalize rejects non-transitional screens). Once
-        # gameplay is ready, any later non-gameplay detail (including a
+        # Once gameplay is ready, any later non-gameplay detail (including a
         # return to BANK SELECT) is an unexpected transition, even if it is a
-        # valid menu screen.
+        # valid menu screen. Pre-gameplay menu transitions (e.g. the mscreen=2
+        # title->BANK SELECT frame and the mscreen=4 msub=1 loading frame)
+        # are legitimate animation/loading states, not failures.
         unexpected = None
-        for rec in detail:
-            if rec["menu0"] == 1 and rec["mscreen"] not in (
-                    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
-                unexpected = self._detail_event(rec)
-                break
-        if unexpected is None and game_ready is not None:
+        if game_ready is not None:
             for rec in detail:
                 if rec["line_index"] <= game_ready["line_index"]:
                     continue
@@ -1035,6 +1033,13 @@ class GameplayObserver:
                 self.record["gameplay"]["firstProgress"] = (
                     self._detail_event(ref))
                 self._baseline_reference = ref
+                self._gameplay_first_line_index = ref["line_index"]
+                if og.progress_has_input(ref):
+                    self._baseline_last_input_line = ref["line_index"]
+                    self._baseline_clean_since_elapsed = None
+                else:
+                    self._baseline_last_input_line = ref["line_index"] - 1
+                    self._baseline_clean_since_elapsed = float(elapsed_ms)
                 self._last_new_progress_mono = time.monotonic()
                 self._write_record()
                 return True
@@ -1047,28 +1052,65 @@ class GameplayObserver:
                 return False
             ready_progress = [r for r in progress
                               if og.is_gameplay_progress_ready(r)]
+            first_line = (self._gameplay_first_line_index
+                          if self._gameplay_first_line_index is not None
+                          else self._baseline_reference["line_index"])
             after_start = [r for r in ready_progress
-                           if r["line_index"] >=
-                           self._baseline_reference["line_index"]]
-            if any(og.progress_has_input(r) for r in after_start):
-                self._add_violation("unexpected-input-in-baseline")
-                return False
-            if (gameplay_elapsed_ms >= self.baseline_s * 1000.0 and
-                    len(ready_progress) >= 2):
-                baseline = {
-                    "durationMs": round(gameplay_elapsed_ms, 2),
-                    "startElapsedMs": round(gameplay_started_ms, 2),
-                    "endElapsedMs": round(float(elapsed_ms), 2),
-                    "sampleCount": len(ready_progress),
-                    "inputFree": True,
-                    "referenceFrame": ready_progress[-1]["frame"],
-                    "referenceLineIndex": ready_progress[-1]["line_index"],
-                }
-                self._baseline_complete = True
-                self._baseline_reference = dict(ready_progress[-1])
-                self.record["baseline"] = baseline
-                self.record["gameplay"]["baseline"] = baseline
-                self._write_record()
+                           if r["line_index"] >= first_line]
+            # Residual menu tap input can still appear on the first gameplay
+            # frames. Track the last input-bearing progress line; the
+            # input-free baseline begins strictly after it.
+            last_input_line = max(
+                (r["line_index"] for r in after_start
+                 if og.progress_has_input(r)),
+                default=self._baseline_last_input_line)
+            if last_input_line > self._baseline_last_input_line:
+                self._baseline_last_input_line = last_input_line
+                self._baseline_clean_since_elapsed = None
+            clean = [r for r in after_start
+                     if r["line_index"] > self._baseline_last_input_line]
+            if clean:
+                if self._baseline_clean_since_elapsed is None:
+                    self._baseline_clean_since_elapsed = float(elapsed_ms)
+                latest_clean = clean[-1]
+                # Wait for the level-intro cutscene/waypoint sequence to
+                # release player control (pcan=1) before probing movement.
+                if latest_clean.get("pcan") != 1:
+                    if (self.record["inputFailure"] is None and
+                            gameplay_elapsed_ms >= 60000.0):
+                        self.record["inputFailure"] = (
+                            "player-not-controllable")
+                        self._input_failure_elapsed = float(elapsed_ms)
+                        self._write_record()
+                        return self._maybe_failure_exit(
+                            client, events, latest_detail, progress,
+                            elapsed_ms)
+                    return False
+                clean_ms = (float(elapsed_ms) -
+                            float(self._baseline_clean_since_elapsed))
+                if (clean_ms >= self.baseline_s * 1000.0 and
+                        len(clean) >= 2):
+                    baseline = {
+                        "durationMs": round(clean_ms, 2),
+                        "startElapsedMs": round(
+                            float(self._baseline_clean_since_elapsed), 2),
+                        "endElapsedMs": round(float(elapsed_ms), 2),
+                        "sampleCount": len(clean),
+                        "inputFree": True,
+                        "lastInputLineIndex": self._baseline_last_input_line,
+                        "cleanStartLineIndex":
+                            self._baseline_last_input_line + 1,
+                        "referenceFrame": latest_clean["frame"],
+                        "referenceLineIndex": latest_clean["line_index"],
+                        "pcan": latest_clean.get("pcan"),
+                    }
+                    self._baseline_complete = True
+                    self._baseline_reference = dict(latest_clean)
+                    self.record["baseline"] = baseline
+                    self.record["gameplay"]["baseline"] = baseline
+                    self._write_record()
+                else:
+                    return False
             else:
                 return False
 
@@ -1432,10 +1474,11 @@ class GameplayObserver:
                  if a.get("name") == "stick_probe"), None)
             if first_input is not None:
                 trig = first_input.get("triggerLineIndex")
+                last_input_line = baseline.get("lastInputLineIndex", -1)
                 if isinstance(trig, int):
                     baseline_samples = [
                         r for r in ready_progress
-                        if r["line_index"] <= trig]
+                        if last_input_line < r["line_index"] <= trig]
                     baseline["finalSampleCount"] = len(baseline_samples)
                     if len(baseline_samples) < 2:
                         missing.append("baseline-samples")

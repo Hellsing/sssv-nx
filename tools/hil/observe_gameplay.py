@@ -153,9 +153,13 @@ def is_bank_menu_select(rec: dict) -> bool:
 
 
 def is_zone_select(rec: dict) -> bool:
+    # mscreen=4 also appears for one transition frame while the bank
+    # submenu is still open (msub=1); only the closed-submenu screen is the
+    # actual zone-select menu.
     return (rec.get("src") == 2 and rec.get("overlay_state") == 2 and
             rec.get("menu0") == 1 and rec.get("mflow") == 0 and
-            rec.get("mscreen") == 4 and rec.get("bank") == 0 and
+            rec.get("mscreen") == 4 and rec.get("msub") == 0 and
+            rec.get("mchoice") == 0 and rec.get("bank") == 0 and
             rec.get("curlev") == 0)
 
 
@@ -163,6 +167,7 @@ def is_mission_brief(rec: dict) -> bool:
     return (rec.get("src") == 2 and rec.get("overlay_state") == 2 and
             rec.get("menu0") == 1 and rec.get("mflow") == 0 and
             rec.get("mscreen") == 10 and rec.get("level") == 1 and
+            rec.get("msub") == 0 and rec.get("mchoice") == 0 and
             rec.get("bank") == 0 and rec.get("curlev") == 0)
 
 

@@ -39,6 +39,10 @@ What it does
      * sssv/collision.c   enables the source-backed 1.1 (EU) guard for the
                           deleted-entity 0x7FFF collision-grid sentinel
                           unconditionally in check_collision_against_animals
+     * sssv/animals/sheep.c
+                          decodes the big-endian gfxanim sheep template and
+                          stores the morphed target coordinates big-endian
+                          (Session 48 S47-V04)
 4. Copies every generated data/*.c and replaces address-position symbol
    operands with the original 32-bit N64 token. The pinned headers, the
    extracted asset fragments and all Vtx/Mtx/texture arrays are untouched.
@@ -2088,6 +2092,186 @@ def transform_tortoise_kseg_pointers(text):
     ensure("0x1FFFFFFF" not in text,
            "animals/tortoise.c still contains a KSEG pointer mask after staging")
     return text
+
+
+SHEEP_MORPH_ORIGINAL = (
+    "void func_803622DC_77398C(void) {\n"
+    "    s16 temp_s0;\n"
+    "    s16 temp_s1;\n"
+    "    s16 temp_s2;\n"
+    "    s16 temp_f6;\n"
+    "\n"
+    "    s16 i;\n"
+    "\n"
+    "    Vtx *vtx1;\n"
+    "    Vtx *vtx2;\n"
+    "\n"
+    "    s16 new_var2;\n"
+    "\n"
+    "    static u16 D_803F2EF0;\n"
+    "\n"
+    "    if (D_803F2EF0 != gGameplayTick) {\n"
+    "        D_803F2EF0 = gGameplayTick;\n"
+    "\n"
+    "        vtx1 = (Vtx*)(D_801D9EC4 + SEGMENT_OFFSET(D_04002F28_CA958));\n"
+    "        vtx2 = (Vtx*)(D_801D9EC4 + SEGMENT_OFFSET(D_040029D0_CA400));\n"
+    "\n"
+    "        for (i = 0; i < 52; i++) {\n"
+    "            u8 temp_a3 = (vtx1[i].n.ob[0] << 1) & 0xFF;\n"
+    "\n"
+    "            vtx2[i].n.ob[0] = vtx1[i].n.ob[0] + ((vtx1[i].n.ob[0] * (SIN((temp_a3 << 3) + (D_803D5540 << 3)) >> 7)) >> 0xC);\n"
+    "            vtx2[i].n.ob[1] = vtx1[i].n.ob[1] + ((vtx1[i].n.ob[1] * (SIN((temp_a3 << 3) + (D_803D5540 << 3)) >> 7)) >> 0xC);\n"
+    "            vtx2[i].n.ob[2] = vtx1[i].n.ob[2] + ((vtx1[i].n.ob[2] * (SIN((temp_a3 << 3) + (D_803D5540 << 3)) >> 7)) >> 0xC);\n"
+    "\n"
+    "            temp_s0 = vtx1[i].n.n[0];\n"
+    "            temp_s1 = vtx1[i].n.n[1];\n"
+    "            temp_s2 = vtx1[i].n.n[2];\n"
+    "\n"
+    "            temp_s0 += ((SIN((temp_a3 << 3) + (D_803D5540 << 3)) >> 7) >> 2);\n"
+    "            temp_s1 += ((COS((temp_a3 << 3) + (D_803D5540 << 3)) >> 7) >> 2);\n"
+    "            temp_s2 -= ((SIN((temp_a3 << 3) + (D_803D5540 << 3)) >> 7) >> 2);\n"
+    "\n"
+    "            temp_f6 = sqrtf(SQ(temp_s0) + SQ(temp_s1) + SQ(temp_s2));\n"
+    "\n"
+    "            temp_s0 = (temp_s0 * 0x7F)  / temp_f6;\n"
+    "            temp_s1 = (temp_s1 * 0x7F)  / temp_f6;\n"
+    "            temp_s2 = (temp_s2 * 0x7F)  / temp_f6;\n"
+    "\n"
+    "            vtx2[i].n.n[0] = temp_s0;\n"
+    "            vtx2[i].n.n[1] = temp_s1;\n"
+    "            vtx2[i].n.n[2] = temp_s2;\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+)
+
+SHEEP_MORPH_TRANSFORMED = (
+    "/* sssv-nx Session 48 S47-V04: gfxanim holds raw big-endian cartridge\n"
+    "   vertices and stays registered as a big-endian range for the display-list\n"
+    "   translator. Read template coordinates from big-endian bytes and encode\n"
+    "   the target coordinates back to big-endian bytes before applying the\n"
+    "   original morph arithmetic; the normal bytes and all other fields stay\n"
+    "   byte-wise. */\n"
+    "static s16 sssvnx_sheep_be16_load(const u8 *p) {\n"
+    "    const u16 raw = (u16)(((u16)p[0] << 8) | (u16)p[1]);\n"
+    "    return (raw & 0x8000u) ? (s16)((s32)raw - 0x10000) : (s16)raw;\n"
+    "}\n"
+    "\n"
+    "static void sssvnx_sheep_be16_store(u8 *p, s32 value) {\n"
+    "    const u16 raw = (u16)((u32)value & 0xFFFFu);\n"
+    "    p[0] = (u8)(raw >> 8);\n"
+    "    p[1] = (u8)(raw & 0xFF);\n"
+    "}\n"
+    "\n"
+    "static s16 sssvnx_sheep_phase(u8 temp_a3, s16 phase_timer) {\n"
+    "    const u16 raw = (u16)(((u32)temp_a3 << 3) +\n"
+    "                          ((u32)(u16)phase_timer << 3));\n"
+    "    return (raw & 0x8000u) ? (s16)((s32)raw - 0x10000) : (s16)raw;\n"
+    "}\n"
+    "\n"
+    "void func_803622DC_77398C(void) {\n"
+    "    s16 temp_s0;\n"
+    "    s16 temp_s1;\n"
+    "    s16 temp_s2;\n"
+    "    s16 temp_f6;\n"
+    "\n"
+    "    s16 i;\n"
+    "\n"
+    "    Vtx *vtx1;\n"
+    "    Vtx *vtx2;\n"
+    "\n"
+    "    s16 new_var2;\n"
+    "\n"
+    "    static u16 D_803F2EF0;\n"
+    "\n"
+    "    if (D_803F2EF0 != gGameplayTick) {\n"
+    "        D_803F2EF0 = gGameplayTick;\n"
+    "\n"
+    "        vtx1 = (Vtx*)(D_801D9EC4 + SEGMENT_OFFSET(D_04002F28_CA958));\n"
+    "        vtx2 = (Vtx*)(D_801D9EC4 + SEGMENT_OFFSET(D_040029D0_CA400));\n"
+    "\n"
+    "        for (i = 0; i < 52; i++) {\n"
+    "            const u8 *src = (const u8 *)&vtx1[i];\n"
+    "            u8 *dst = (u8 *)&vtx2[i];\n"
+    "            const s16 src_x = sssvnx_sheep_be16_load(src + 0);\n"
+    "            const s16 src_y = sssvnx_sheep_be16_load(src + 2);\n"
+    "            const s16 src_z = sssvnx_sheep_be16_load(src + 4);\n"
+    "            u8 temp_a3 = (u8)((((u16)src_x) << 1) & 0xFF);\n"
+    "            const s16 phase = sssvnx_sheep_phase(temp_a3, D_803D5540);\n"
+    "\n"
+    "            sssvnx_sheep_be16_store(dst + 0,\n"
+    "                src_x + ((src_x * (SIN(phase) >> 7)) >> 0xC));\n"
+    "            sssvnx_sheep_be16_store(dst + 2,\n"
+    "                src_y + ((src_y * (SIN(phase) >> 7)) >> 0xC));\n"
+    "            sssvnx_sheep_be16_store(dst + 4,\n"
+    "                src_z + ((src_z * (SIN(phase) >> 7)) >> 0xC));\n"
+    "\n"
+    "            temp_s0 = vtx1[i].n.n[0];\n"
+    "            temp_s1 = vtx1[i].n.n[1];\n"
+    "            temp_s2 = vtx1[i].n.n[2];\n"
+    "\n"
+    "            temp_s0 += ((SIN(phase) >> 7) >> 2);\n"
+    "            temp_s1 += ((COS(phase) >> 7) >> 2);\n"
+    "            temp_s2 -= ((SIN(phase) >> 7) >> 2);\n"
+    "\n"
+    "            temp_f6 = sqrtf(SQ(temp_s0) + SQ(temp_s1) + SQ(temp_s2));\n"
+    "\n"
+    "            temp_s0 = (temp_s0 * 0x7F)  / temp_f6;\n"
+    "            temp_s1 = (temp_s1 * 0x7F)  / temp_f6;\n"
+    "            temp_s2 = (temp_s2 * 0x7F)  / temp_f6;\n"
+    "\n"
+    "            vtx2[i].n.n[0] = temp_s0;\n"
+    "            vtx2[i].n.n[1] = temp_s1;\n"
+    "            vtx2[i].n.n[2] = temp_s2;\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+)
+
+
+def transform_sheep_morph_big_endian(text):
+    """Keep the in-place sheep wool morph on big-endian gfxanim storage.
+
+    Pinned sheep.c func_803622DC_77398C reads the template coordinates from
+    raw big-endian gfxanim bytes through host-native `short` fields and writes
+    the target coordinates back in host byte order. The display-list
+    translator then byte-swaps the target a second time at G_VTX because
+    gfxanim is registered as a big-endian range. Decode the template's three
+    signed 16-bit coordinates from explicit big-endian bytes, apply the
+    original arithmetic and SIN/COS phase behavior (with the original signed
+    shifts represented without signed-overflow UB), and store the target
+    coordinates back as big-endian bytes. Normals are independent signed
+    bytes and keep the original arithmetic; flag, tc and alpha bytes remain
+    untouched. The original tick guard and 52-vertex loop are preserved and
+    the transform fails closed on missing, duplicate, drifted or partially
+    transformed input.
+    """
+    ensure("sssvnx_sheep_be16_load(" not in text and
+           "sssvnx_sheep_be16_store(" not in text and
+           "sssvnx_sheep_phase(" not in text,
+           "sheep morph endianness is already transformed")
+    signature = "void func_803622DC_77398C(void) {"
+    ensure(text.count(signature) == 1,
+           "expected exactly one sheep morph definition, found %d" %
+           text.count(signature))
+    ensure(text.count("vtx1[i].n.ob[") == 7,
+           "expected 7 pinned sheep template coordinate reads, found %d" %
+           text.count("vtx1[i].n.ob["))
+    ensure(text.count("vtx2[i].n.ob[") == 3,
+           "expected 3 pinned sheep target coordinate writes, found %d" %
+           text.count("vtx2[i].n.ob["))
+    count = text.count(SHEEP_MORPH_ORIGINAL)
+    ensure(count == 1,
+           "expected exactly one pinned sheep morph body, found %d" % count)
+    result = text.replace(SHEEP_MORPH_ORIGINAL, SHEEP_MORPH_TRANSFORMED, 1)
+    ensure("vtx1[i].n.ob[" not in result and "vtx2[i].n.ob[" not in result,
+           "sheep morph transform left host-endian coordinate accesses behind")
+    ensure(result.count("sssvnx_sheep_be16_load(") == 4 and
+           result.count("sssvnx_sheep_be16_store(") == 4 and
+           result.count("sssvnx_sheep_phase(") == 2 and
+           result.count("void func_803622DC_77398C(void) {") == 1,
+           "sheep morph transform is partial or ambiguous")
+    return result
 
 
 def transform_overlay2_6ae5a0_kseg_pointers(text):
@@ -4804,6 +4988,20 @@ def main():
     stage_transformed("overlay2_6AE5A0.c", transform_overlay2_6ae5a0_kseg_pointers)
     stage_transformed("sssv/collision.c",
                       transform_collision_deleted_entity_guard)
+    # Session 48 S47-V04: the sheep wool morph mutates raw big-endian gfxanim
+    # target vertices in place. Keep the target big-endian on disk and let the
+    # existing G_VTX translator perform the single host conversion.
+    stage_transformed("sssv/animals/sheep.c", transform_sheep_morph_big_endian)
+    # sheep.c includes the unchanged sibling header by quoted name; put it
+    # next to the staged source (same as tortoise.h below).
+    sheep_header_src = os.path.join(
+        args.sssv, "src.us", "sssv", "animals", "sheep.h")
+    ensure(os.path.exists(sheep_header_src),
+           "missing source " + sheep_header_src)
+    sheep_header_dst = os.path.join(
+        code_dir, "sssv", "animals", "sheep.h")
+    os.makedirs(os.path.dirname(sheep_header_dst), exist_ok=True)
+    shutil.copyfile(sheep_header_src, sheep_header_dst)
     # tortoise.c includes the unchanged sibling header by quoted name. Its
     # pinned directory is not on the game include path, so put the header next
     # to its staged source.
@@ -5085,6 +5283,7 @@ def main():
             "src.us/sssv/animals/tortoise.c",
             "src.us/overlay2_6AE5A0.c",
             "src.us/sssv/collision.c",
+            "src.us/sssv/animals/sheep.c",
         ] + overlay2_code_files)),
         "dan_header": "src.us/sssv/dan.h",
     }

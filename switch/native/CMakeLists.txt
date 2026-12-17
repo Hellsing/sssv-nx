@@ -319,6 +319,8 @@ endif()
 # texture host pointer (Session 45 job 8295 G_SETIMG stall). sssv/collision.c
 # enables the source-backed 1.1 (EU) 0x7FFF sentinel guard for deleted
 # entities so collisionGridCells[0] cannot index gCollisionGridHeads[32767].
+# sssv/animals/sheep.c stores the morphed gfxanim target coordinates
+# big-endian (Session 48 S47-V04) and requires its sibling sheep.h.
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
     foreach(_sssvnx_rel IN ITEMS
             main_C770.c main_10DC0.c overlay2_78E970.c overlay1_6384F0.c
@@ -328,7 +330,7 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c
             buffers/gfxspecific.c core/rnc.c overlay2_72C680.c
             sssv/hilites.c sssv/teleporters.c sssv/animals/tortoise.c
-            overlay2_6AE5A0.c sssv/collision.c)
+            overlay2_6AE5A0.c sssv/collision.c sssv/animals/sheep.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "
@@ -339,6 +341,11 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
         message(FATAL_ERROR
             "staged declaration-compatible dan.h missing: "
             "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/dan.h")
+    endif()
+    if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/animals/sheep.h")
+        message(FATAL_ERROR
+            "staged sibling sheep.h missing: "
+            "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/animals/sheep.h")
     endif()
     if(SSSVNX_NATIVE_OVERLAY2_LINKED)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/overlay2_6A6500.c")

@@ -41,6 +41,8 @@ int main() {
     Check(config.platform_checkpoint == 0, "platform checkpoint defaults off");
     Check(config.has_run_id == 0, "defaults have no parsed run id");
     Check(config.run_id[0] == '\0', "run id defaults empty");
+    Check(config.has_save_id == 0, "defaults have no isolated save id");
+    Check(config.save_id[0] == '\0', "save id defaults empty");
     Check(config.rom_path == nullptr && config.asset_dir == nullptr,
           "paths default to build constants");
     Check(config.error[0] == '\0', "defaults have no error");
@@ -275,6 +277,62 @@ int main() {
     Check(Parse({ max_assets.c_str() }, &config) == 0,
           "255-char asset override accepted");
     Check(Parse({ long_assets.c_str() }, &config) != 0, "overlong asset override rejected");
+    // Isolated-save selector (--save-id): strict m04-* identifier only.
+    Check(Parse({ "--save-id=m04-s43-gameplay" }, &config) == 0,
+          "valid save id parses");
+    Check(config.mode == SSSV_LAUNCH_NORMAL && config.has_save_id == 1 &&
+              std::strcmp(config.save_id, "m04-s43-gameplay") == 0,
+          "valid save id stored in normal mode");
+    Check(Parse({ "--seconds=120", "--stall-seconds=30",
+                  "--save-id=m04-s43-gameplay" }, &config) == 0,
+          "save id parses with bounded mode");
+    Check(config.mode == SSSV_LAUNCH_BOUNDED && config.has_save_id == 1 &&
+              std::strcmp(config.save_id, "m04-s43-gameplay") == 0,
+          "save id stored in bounded mode");
+    const std::string max_save_id = "m04-" + std::string(32, 'a');
+    Check(Parse({ ("--save-id=" + max_save_id).c_str() }, &config) == 0,
+          "36-char save id accepted");
+    Check(config.has_save_id == 1 &&
+              std::strcmp(config.save_id, max_save_id.c_str()) == 0,
+          "36-char save id stored");
+    const char* bad_save_ids[] = {
+        "--save-id=", "--save-id", "--save-id=m04-", "--save-id=m04-.x",
+        "--save-id=m04-..", "--save-id=m04-a..b", "--save-id=m04-a/b",
+        "--save-id=m04-a\\b", "--save-id=m04-a b", "--save-id=m04-trail.",
+        "--save-id=s43-gameplay", "--save-id=M04-upper", "--save-id=../m04-x",
+        "--save-idm04-x",
+    };
+    for (const char* arg : bad_save_ids) {
+        std::memset(&config, 0xA5, sizeof(config));
+        Check(Parse({ arg }, &config) != 0,
+              (std::string("bad save id rejected: ") + arg).c_str());
+        Check(config.mode == SSSV_LAUNCH_INVALID,
+              "bad save id sets INVALID mode");
+        Check(std::strcmp(config.error, "invalid-save-id") == 0,
+              "bad save id exposes invalid-save-id token");
+        Check(config.has_save_id == 0 && config.save_id[0] == '\0',
+              "bad save id clears stored id");
+    }
+    std::string long_save_id = "--save-id=m04-" + std::string(33, 'a');
+    Check(Parse({ long_save_id.c_str() }, &config) != 0,
+          "overlong save id rejected");
+    Check(std::strcmp(config.error, "invalid-save-id") == 0,
+          "overlong save id error token");
+    Check(Parse({ "--save-id=m04-one", "--save-id=m04-one" }, &config) != 0,
+          "duplicate save id rejected");
+    Check(config.mode == SSSV_LAUNCH_INVALID && config.has_save_id == 0 &&
+              config.save_id[0] == '\0' &&
+              std::strcmp(config.error, "duplicate-save-id") == 0,
+          "duplicate save id clears stored id and reports token");
+    Check(Parse({ "--save-id=m04-one", "--save-id=m04-two" }, &config) != 0,
+          "duplicate save id with different value rejected");
+    Check(sssv_launch_save_id_valid("m04-a") == 1,
+          "direct save-id validator accepts minimal id");
+    Check(sssv_launch_save_id_valid("m04-") == 0,
+          "direct save-id validator rejects empty suffix");
+    Check(sssv_launch_save_id_valid("m04-a.") == 0,
+          "direct save-id validator rejects trailing dot");
+
     Check(Parse({ "--platform-checkpoint" }, &config) == 0, "platform checkpoint accepted");
     Check(config.platform_checkpoint == 1, "platform checkpoint recorded");
     Check(Parse({ "--platform-checkpoint", "--platform-checkpoint" }, &config) != 0,
@@ -319,7 +377,8 @@ int main() {
               "unknown/empty argument clears parsed fields");
     }
     Check(Parse({ "--seconds=60", "--run-id=stale", "--rom=sdmc:/x",
-                  "--assets=sdmc:/y", "--platform-checkpoint", "--unknown" },
+                  "--assets=sdmc:/y", "--save-id=m04-stale",
+                  "--platform-checkpoint", "--unknown" },
                 &config) != 0,
           "unknown argument after valid fields rejected");
     Check(config.mode == SSSV_LAUNCH_INVALID &&
@@ -327,6 +386,7 @@ int main() {
               config.seconds == 0 && config.stall_seconds == 0 &&
               config.has_run_id == 0 && config.run_id[0] == '\0' &&
               config.rom_path == nullptr && config.asset_dir == nullptr &&
+              config.has_save_id == 0 && config.save_id[0] == '\0' &&
               config.platform_checkpoint == 0,
           "unknown argument clears all previously parsed fields");
 

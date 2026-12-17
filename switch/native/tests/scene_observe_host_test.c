@@ -226,7 +226,13 @@ int main(void) {
         check(sssv_native_scene_should_emit(&s) == 1, "emit first state5");
         check(sssv_native_scene_should_emit(&s) == 0, "dedup identical state5");
         s.scene_timer = 2u;
+        check(sssv_native_scene_should_emit(&s) == 0,
+              "scene timer alone does not re-emit");
         s.newscaster_index = 9u;
+        check(sssv_native_scene_should_emit(&s) == 1,
+              "newscaster index change emits");
+        check(sssv_native_scene_should_emit(&s) == 0,
+              "repeated newscaster index suppressed");
         s.level_progress = 123u; /* metadata only */
         check(sssv_native_scene_should_emit(&s) == 0,
               "metadata does not re-emit");

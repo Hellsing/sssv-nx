@@ -54,6 +54,24 @@ int main() {
     // Threshold is explicit, not accidental.
     Check(SSSV_EXIT_COMBO_POLLS == 20, "exit combo threshold matches D-53");
 
+    // Raw button mask predicate: both documented buttons must be held, with
+    // any other button bits ignored.
+    const unsigned long long kMinus = 1ULL << 4;
+    const unsigned long long kZr = 1ULL << 7;
+    const unsigned long long kOther = 1ULL << 12;
+    Check(sssv_exit_combo_buttons_held(kMinus | kZr, kMinus, kZr) == 1,
+          "mask predicate accepts both documented buttons");
+    Check(sssv_exit_combo_buttons_held(kMinus | kZr | kOther, kMinus, kZr) == 1,
+          "mask predicate ignores unrelated held buttons");
+    Check(sssv_exit_combo_buttons_held(kMinus, kMinus, kZr) == 0,
+          "mask predicate rejects Minus alone");
+    Check(sssv_exit_combo_buttons_held(kZr, kMinus, kZr) == 0,
+          "mask predicate rejects ZR alone");
+    Check(sssv_exit_combo_buttons_held(kOther, kMinus, kZr) == 0,
+          "mask predicate rejects neither button");
+    Check(sssv_exit_combo_buttons_held(0, kMinus, kZr) == 0,
+          "mask predicate rejects empty input");
+
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

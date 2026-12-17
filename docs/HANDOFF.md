@@ -1,4 +1,4 @@
-# HANDOFF — session resume brief
+# HANDOFF - session resume brief
 
 Overwritten each handoff. Not a log. Authoritative state and next action: `docs/PROGRESS.md`.
 
@@ -8,221 +8,181 @@ Overwritten each handoff. Not a log. Authoritative state and next action: `docs/
 
 **M02 `DONE`**, **M03 `DONE` (owner accepted 2026-12-12)**, **M04 `ACTIVE`** (legacy Recompile
 artifact, frozen as the N06 regression oracle), **M04A `ACTIVE`** (native source route, production
-path since ADR 0004 / D-73), **HIL `OPERATIONAL`** (bounded hardware runs authorized, HIL §5.1;
-**D-79 console restart prohibited without fresh explicit owner instruction**).
+path since ADR 0004 / D-73), **HIL `OPERATIONAL`** (bounded hardware runs plus the session-42
+normal-mode matrix documented in `docs/HIL.md` §5.1/§5.3; **D-79 console restart prohibited
+without fresh explicit owner instruction**).
 
-Session 41 (2026-12-17 UTC): restored source-backed CPU framebuffer coherency, corrected the
-R65 aspect diagnosis, implemented read-only START guard/pad scene observation and a separate
-interactive START HIL mode, and validated a real title->BANK SELECT transition on hardware with
-one bounded non-restarting run after independent review hardening. Starting HEAD was
-`32a684beefe8534966ea6dd99f5f267fa6399fad`; pins unchanged (`mkst/sssv`
+Session 42 (2026-12-17 UTC): fixed the owner-reported standalone manual launch defect and
+trademark fade/flicker regression, hardened launch/exit/HIL/security with independent reviews,
+built and audited a fresh production NRO, and completed the hardware launch/exit/fade/BANK SELECT
+matrix A-F without restarting the console. Starting HEAD was
+`25f4616fe4ca82a9cfe978f3c43606e8b7b2eda8`; pins unchanged (`mkst/sssv`
 `1ed404c386dba09450502b96b631643e343b09e3`, SDK fork
-`ebc73bafaa2d0db882be5a9da3d30d8d76f079ec`, upstream base `90af8e5...`). No SDK change.
-Frozen baseline `out/native/build-m04a-sdkfinal-s42` NRO
-`0F798824D2C53E32B6DD0684F9FB3763D479BE50318738F8689E64E9FFD34C0B` (13,544,715 B) remains
-untouched and re-verified.
+`ebc73bafaa2d0db882be5a9da3d30d8d76f079ec`; no SDK change). Frozen baseline
+`out/native/build-m04a-sdkfinal-s42/sssv-nx.nro`
+`0F798824D2C53E32B6DD0684F9FB3763D479BE50318738F8689E64E9FFD34C0B` re-verified unchanged.
 
-### Session 41 commits
+### Session 42 commits (main)
 
-- `66d0e85ac42801526515ef8b3071fa9f46452234` **RED** `test: add framebuffer readback and sync
-  contract regression` (headers + host contract; missing production `.c/.cpp` exit 2).
-- `5b0a4b5` **GREEN** `fix: restore coherent CPU framebuffer and observe START transition`.
-- `1a6b01f` `fix: harden framebuffer sync and interactive evidence` (independent review
-  follow-up: consumer ownership/abort generation, matching int prototype, partial-readback
-  rejection, mandatory bracketed post-start capture, ordered causal/fresh-log evidence,
-  scene-field tests, report failure precedence).
-- Following docs commit records the review-hardened r2 candidate/run and evidence.
+`07363d4` fade layout RED; `3b314c8` fade staging fix; `525669a` fade endpoint pin;
+`9d654db` standalone launch/exit semantics RED; `bbec553` bounded HIL arg RED;
+`c9b160e` strict bounded HIL grammar + `normal_launch.py`; `5dccf9e` separate normal/bounded
+launch/exit (normal no deadline, strict parser, Minus+ZR, applet window exit, user/platform exit
+verdicts, 64-bit main counters, `native_exit.c/.h`); `0b9f36c` observer fail-closed RED;
+`cefd129` observer finalize fresh-log re-derivation GREEN; `a304677` launch-arg clearing RED;
+`4950cf5` launch-arg clearing GREEN; `3aa5f83` exit mask RED; `22b6995` exit mask GREEN;
+`628ea76` verdict/HIL boundary tests; `0184958` fade semantic/drift test hardening RED;
+`de76f16` duplicate transformed-lookup rejection GREEN; `a6d4e11` launch wiring/64-bit contract
+RED; `414ba5b` R-mask/poll-order RED; `288db02` exit chord N64-R suppression + 64-bit scene
+formatter + HID init ownership + diag run-id/64-bit/dead-code fixes; `45132ed` shared HIL game
+grammar RED; `1451617` normal-launch capture/input/terminal evidence RED; `6fa14c1` shared
+grammar + normal-launch safety GREEN; `b6310c6` unsafe path override RED; `1b2bf96` path
+validation/ROM header sanitization/sticky failure reason GREEN; `8a2dbd9` test README refresh;
+plus the final docs/evidence commit.
 
-### Framebuffer coherency (production path, on-demand only)
+### What changed
 
-- `switch/native/src/framebuffer_readback.c/.h`: computes the 4:3 active content rect from the
-  SDK target; validates/bounds dimensions; samples native pixel centres from the bottom-up
-  host-order RGBA5551 SDK readback, flips to top-down and writes exactly 153,600 bytes of
-  big-endian RGBA5551 into the game plane. Sentinel check rejects unchanged reads and
-  partial/clamped reads whose first or last pixel was untouched; failures never partially write.
-- `switch/native/src/framebuffer_sync.cpp/.h`: guest consumers serialize on an owner/generation
-  token; renderer-owner main pump services one request between frames; abort may be called from
-  any thread and lets an in-flight service finish before returning `SSSV_FB_SYNC_ABORTED`
-  without a sticky run failure. `compat/sssvnx_framebuffer.h` declares the matching `int`
-  consumer prototype.
-- `switch/native/src/gfx_submit.cpp`: `FramebufferReadbackService` selects fb0 (or
-  `mGameFbMsaaResolved`/`mGameFb` when rendering offscreen), holds the interpreter shared_ptr
-  through capture, calls `GfxRenderingAPI::ReadFramebufferToCPU` on the owner thread, converts,
-  and calls `TextureCacheClear()` after success. Failure marks
-  `sssv_native_gfx_mark_failure`. Markers: `SSSV_NATIVE_FB_SYNC ok|fail ...`, first
-  `SSSV_NATIVE_GFX fb_cpu=coherent owner=fast3d source=fb0 size=1280x720`, report
-  `fb_cpu=failed|coherent|untested` (failure takes precedence) `failed=... reason=...
-  fb_sync_ok=N fb_sync_fail=M`.
-- `switch/native/tools/stage_game_sources.py`: insertion-only hooks before the original
-  rendered-framebuffer CPU consumers: `func_80298F1C_63C5BC` (both START/timeout call sites),
-  `thread6.c` `func_8012A588` fade copy (`memcpy_sssv(src,dst)` source is the first argument),
-  `overlay2_6A6500.c` pause background and mission-brief copy. `overlay2_72C680.c` RNC/level
-  scratch is never written asynchronously. Texture cache clear precedes the guest CPU write;
-  for current consumers no renderer job sampling the rewritten storage is submitted until
-  after the guest frame completes (documented in `framebuffer_readback.h`).
-- `game_glue.cpp` resets/installs the sync service before game boot; `native_main.cpp` aborts the
-  handshake before shutdown.
+- **Launch modes (`native_args.c/.h`, `native_main.cpp`, `run_verdict.c/.h`, `platform.h`)**:
+  no-argument invocation is normal interactive mode with no native deadline/stall window; explicit
+  `--seconds=1..3600` is bounded test mode (stall `2..3600`, default 20). Strict parser rejects
+  malformed/zero/duplicate/conflicting/unknown/overlong/unsafe-path arguments as
+  `SSSV_LAUNCH_INVALID`, clearing every parsed field. `--rom`/`--assets` are structurally validated
+  (`sdmc:/`, no traversal/dot/empty segment/backslash/control bytes) and HIL production/generic
+  game path rejects overrides. Normal mode passes only on explicit `user-exit` or `platform-exit`;
+  bounded passes only on `bounded-deadline` (`ok`); early user/platform exits fail closed. New
+  stdout/durable markers: `SSSV_NATIVE_MODE mode=...`, `SSSV_NATIVE_EXIT_REQUEST reason=...`,
+  bounded/normal verdict reasons. Diagnostic RUN identity uses the same `sssv_diag_parse_run_id`
+  as the durable header; invalid launches skip game report.
+- **Exit chord and HID (`native_exit.c/.h`, `platform_switch.c`, `platform.h`,
+  `controller_bridge.cpp`, `lus_platform.cpp`)**: Minus+ZR held for 20 consecutive main-loop polls
+  requests clean exit; pure host-tested mask predicate; poll runs before each frame input pump;
+  platform init owns one SDL-compatible `padConfigureInput(8, HidNpadStyleSet_NpadStandard)` +
+  pad initialization before LUS/SDL (poll never reconfigures HID); while the chord is held the
+  input bridge strips N64 `R` (`0x0010`) from all published pads (A/Start preserved; R returns on
+  release). `sssv_native_lus_running()` reads `window->IsRunning()` without a second
+  `appletMainLoop()`. `g_game_frames` and scene-marker frame formatter are 64-bit.
+- **Fade (`stage_game_sources.py`, `test_intro_trademark_fade.py`)**: staged native lookup is
+  exactly `spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159];` (source line 932 in final stage),
+  preserving counters/duration/alpha/transitions; fail-closed duplicate/drift checks; semantic
+  tests evaluate the monotonic 247..0 curve and first zero at counter 244; pin-dependent tests
+  skip cleanly on clones without the out-of-tree checkout. No SDK change.
+- **HIL (`nxlink_runner.py`, `production_run.py`, `normal_launch.py`, `mcp_switch_server.py`,
+  `rom_loader.c`)**: shared strict `validate_game_launch_args` for canonical game launches;
+  final serialized args capped at 255 bytes; generic game NXLink launch requires bounded args
+  unless explicit `normal_mode=True` (reserved for `normal_launch.py`); MCP args maxLength 255.
+  `normal_launch.py` (NXLink normal-mode observer, distinct from physical manual launch) requires
+  exact normal-mode/run_id line, unique exact exit/verdict/SSSV_NATIVE_RESULT/RESULT/APP_EXIT
+  tokens, re-derives all evidence from the fresh final log, takes a fresh guarded screenshot
+  before one 1800 ms Minus+ZR tap, refuses taps in bounded/unknown mode or after capture failure,
+  and records `restorePerformed=false`, `restoreRequired=true`, `failureRecoveryRequired`.
+  ROM header/name/country prints are sanitized to printable ASCII; validation errors no longer
+  echo rejected token values.
 
-### Scene observation and interactive START mode
+### Verification (session 42, host/offline)
 
-- Read-only scene snapshot/marker appends `ready=%u pad=%u g00c=%u g020=%u pending=%u` after the
-  existing 22 fields (`ready` = state3 + both guard zeros; `pad` raw N64 button at guard time).
-  Formatter buffers raised to 768 bytes; worst-case line is 481 bytes; old-format scene markers
-  are intentionally rejected as malformed. Host test covers distinct nonzero fields and
-  worst-case formatting.
-- `tools/hil/interactive_start.py`: separate interactive mode reusing `production_run`
-  validation, `device_lock`, `nxlink_runner.run_nxlink` (canonical NRO, `input_plan=None`, no
-  restore), guarded screenshots and input cleanup. It triggers exactly one direct
-  `client.tap(["PLUS"], 100)` only on a source-backed start-ready marker, requires an explicit
-  `ok is True` response, derives ordered causal events (`ready < startBitSeen <= state10 <=
-  pending=1 <= overlay2`), reparses events/FB_SYNC from the final fresh log, requires nonzero
-  `SSSV_NATIVE_FB_SYNC ok` with line index between `ready` and `transitionEntered`, and requires
-  a verified `post_start` capture with fresh-log bracket before and after capture and latest
-  scene still the trigger overlay-2 record. Missing/failed/unverified/transition-during-capture
-  capture blocks `observerComplete`. The passive input path (`production_run.py`,
-  `input_plan=None`) is unchanged.
-
-### Verification (session 41, final r2)
-
-- TDD: host `build_framebuffer_readback_host_test.py` -> `NEGATIVE_CONTROL: PASS legacy naive
-  framebuffer copy rejected`, `RESULT: PASS checks=131 failures=0` (abort-in-flight, concurrent
-  consumers, partial-read rejection, oversized geometry); scene host `RESULT: PASS checks=64
-  failures=0`; staging contract 8 tests; observer tests 30 + interactive tests 13.
-- Python/offline: native Python **180 OK**, HIL **161 OK**, self-check 37/37, hygiene PASS
+- Native Python discovery **191 tests OK** (`out/native/evidence/session42/native-python-tests.txt`);
+  HIL **178 tests OK** (`hil-tests.txt`); `switch_hil.py self-check` 37/37; hygiene PASS
   references=0 broken_links=0.
-- Host C/C++ (logs under `out/native/evidence/session41/`): README MSVC block all PASS
-  (gfx_translate 173/0, sprite2d 246/0, native_snapshot 118/0, others per README); GU compat
-  62/0 + 178/0 + 29/0; LookAt 45/0; matrix 295/0; pos 71/0 canary+asan; first-load 7/0 + 6/0;
-  dma-reject 4/0 + 19/0; level compat 1254/0; loader 163/0 + 161/0; RNC 2045/0; overlay2 consumer
-  473/0; Dan 4697/0; deleted collision guard 75/0; cmd77 21391/0; cmd61 15/0; scene 64/0;
-  framebuffer 131/0.
-- Fresh isolated production candidate `out/native/build-m04a-fbsync-prod-s41-r2` (ID
-  `sssv-nx-20261217-s41-fbsync-prod-r2`, `DIAGNOSTIC=OFF`, `LINK_GAME=ON`,
-  `OVERLAY2_LINKED=ON`, fresh stage `out/native/staged/sssv-fbsync-prod-s41-r2`): NRO
-  `54011D79197A0FE67F8929521D078958C3253F2117446EBD9C71183CC8F9A45E` (13,552,907 B), ELF
-  `37323E2160B2CAECB9E2F945A94E03BAA2FC3AD70E3DE3B25AC826B2196EB3AD` (34,484,040 B), map
-  `8680B91A8F395642BE273BBBC5E8A8C59F8705D20155A72F2AE37342507B20D9` (16,494,312 B), NACP
-  `DDAD6FCA...5ED88`; link audit PASS bytes=16304117; UAM 13/0 trace absent; artifact audit PASS
-  errors=0 nro_bytes=13552907 mapped=0x116f000 rela=638 relr=984/32739; `nm -u` empty; ELF
-  contains new framebuffer/scene markers and no diagnostic marker strings. Diagnostic counterpart
-  `out/native/build-m04a-fbsync-s41-r2` (ID `sssv-nx-20261217-s41-fbsync-r2`): NRO
-  `53A2820FF5B8684C37CA17E1EE02E0BA6FE97417209AB83B5BB640D13F7AF153`, ELF
-  `18E153B6301634C1249DAE0AD0218356E5BED3748099D838AF1E348379AF460D`, map
-  `679BADCF272A97F4573D0B49DBE97E13DCCA2233FDE05310C764382B55B68A0C`; link PASS
-  bytes=16345573; UAM 13/0 trace present; artifact PASS errors=0 nro_bytes=13597963
-  mapped=0x117b000 rela=638 relr=984/32745; `nm -u` empty.
+- MSVC README suites PASS (`host-suites.txt`): gfx_translate 173/0, sprite2d 246/0, sched 38/0,
+  run_verdict 82/0, dma_contract 32/0, overlay_dispatch 4/0, f3dex 22/0, startup_diag 93/0,
+  platform_logging 61/0, platform_diag_store 66/0, boot_diag 104/0, early_boot_sequence 76/0,
+  native_args 386/0, native_exit 75/0, native_policy 537/0, controller_bridge 29/0,
+  boot_store 36/0, control_core 42/0, text_compat 80/0, gfx_draw_stages 5/0,
+  native_snapshot 118/0; audit_artifact Python tests 9 + 23 OK.
+- WSL GCC ASan/UBSan `build_scene_observe_host_test.py` **64/0** (64-bit frame formatter);
+  framebuffer readback host **131/0** + `NEGATIVE_CONTROL: PASS legacy naive framebuffer copy rejected`.
+- TDD RED/GREEN logs: fade-tests-red/green 7/7, normal-launch-red/green + harden-red/green 13/13,
+  launch-contract-red/green 4/4, native-args-red/green 343->386, native-args-path-red/green,
+  controller-bridge-red/green 29/0, nxlink-game-red.txt; mutant threshold-19 negative control
+  fails `RESULT: FAIL checks=75 failures=2` (`mutant/native-exit-mutant-result.txt`).
+- Independent ECC reviews: `architect`, `cpp-reviewer`, `code-reviewer`, `security-reviewer`,
+  `tdd-guide`; all findings/dispositions in `out/native/evidence/session42/reviews.md`.
 
-### Hardware evidence (one bounded non-restarting run, r2 candidate)
+### Final artifact and audits
 
-- Preflight `python tools\hil\switch_hil.py ready --no-reboot --timeout 180`:
-  `recovery-20261217-053115-smho`, `ok=true`, `alreadyReady=true`, `canTransfer=true`,
-  `state=netloader-ready`, uptime 226,310 s, battery 100%, `restartAuthorized=false`.
-- Bounded `python tools\hil\interactive_start.py --nro
-  out/native/build-m04a-fbsync-prod-s41-r2/sssv-nx.nro --expected-sha256
-  54011D79197A0FE67F8929521D078958C3253F2117446EBD9C71183CC8F9A45E --run-id
-  nxlink-20261217-s41-fbsync-int-r2 --args "--seconds=120 --stall-seconds=30" --timeout 150`:
-  canonical `/switch/sssv-game/sssv-nx.nro`, on-card/local SHA matched, nxlink exit 0, elapsed
-  125,498.88 ms, PASS, `RESULT: PASS`, `APP_EXIT=clean`, `inputCleared=true`, no timeout/crash/
-  fatal/restart. `SSSV_NATIVE_PRECHECK PASS reason=ok frames_run=8215 game_frames=6382
-  dma=0 rom=0`; `SSSV_NATIVE_GFX_REPORT accepted=6382 translated=6382 executed=6382
-  presented=6382 dropped=0 rejected=0 frames=6382 fb_cpu=coherent failed=0 reason=
-  sprite_frames=5541 sprite_draws=658496 sprite_rects=696050 rects_max=131 arena_peak=11974
-  fb_sync_ok=1 fb_sync_fail=0`; zero diagnostic marker strings in stdout.
-- Interactive observer `observerComplete=true`, `missingEvidence=[]`, `inputTapCount=1`,
-  `inputTapOk=true` (one direct `PLUS` tap at elapsed 36,163.86 ms, response `{"ok": true}`):
-  - ready frame 1102: `state=3 overlay_state=1 ctrl=1 tcnt=0 pwin=1 pdrawn=1 ready=1 pad=0
-    g00c=0 g020=0 pending=0`;
-  - START bit reached raw N64 pad frame 1119: `pad=4096` (0x1000), `state=3 tcnt=17`;
-  - transition frame 1120: `state=10 g00c=31`; pending frame 1151: `state=10 g00c=0 pending=1`;
-  - next overlay2 frame 1152: `src=2 state=0 overlay_state=2 level=36 overlay_id=0`;
-  - `SSSV_NATIVE_FB_SYNC ok source=fb0 src=1280x720 nonzero=65913 fnv=8B326B8A` (line index
-    775, between ready and transitionEntered); `fb_sync_ok=1 fb_sync_fail=0`.
-  - `post_start` capture outcome `captured`, `sceneVerified=true`, fresh-log anomalies before/
-    after `[]`, localVerified true: `post_start-053158-199233.jpg` 180,641 B SHA-256
-    `EA1A39423C1841A9CD00A74EA177927B27049C6CD61B99C3317806C007E373E5` (1280x720), showing the
-    BANK SELECT menu with "Select a bank to save your progress." and starfield; no input was
-    sent after the single START tap.
-- stdout 919,203 B SHA-256 `657D01EBFBA11E190AD3A1DE12D769004C7487193A0EB4D797FA61659518C3D3`;
-  fresh `native-diag.log` 3,727 B `1916BA14F3CA9C576E651EBA98FFBE4E2E2B892117AF28B548E4FBECC302F6EF`;
-  stderr 26 B; raw run preserved at `out/hil/runs/nxlink-20261217-s41-fbsync-int-r2/`.
-- Non-restarting restore `python tools\hil\switch_hil.py netloader --restore` ->
-  `recovery-20261217-053331-c5u1`: `ok=true`, `state=netloader-ready`, `screen=home`,
-  `canTransfer=true`, `inputCleared=true`, `restartAuthorized=false`, uptime 226,446 s
-  continuous (no restart; preflight 226,310 s).
-- Save-safety: source `overlay1_6384F0.c` START branch has no `write_eeprom`; the observer sends
-  exactly one START tap and no bank/menu input; recovery HOME/X/A occurred in system UI after
-  clean app exit.
+Fresh production candidate `out/native/build-m04a-launch-prod-s42-r2` (build ID
+`sssv-nx-20261217-s42-launch-prod-r2`, `DIAGNOSTIC=OFF`, `LINK_GAME=ON`,
+`OVERLAY2_LINKED=ON`, fresh stage `out/native/staged/sssv-launch-prod-s42-r2`, clean pins):
 
-### Visual audit and R65 correction (Phase B/E)
+| Artifact | SHA-256 / bytes |
+|---|---|
+| `sssv-nx.nro` | `19E6ABB70EC76338B09C392C5C803F68CD2BDCB82793EF1D65047C8748E87530` / 13,561,099 |
+| `native/sssvnx-native.elf` | `CFFC6AE88A793C03D38F95DA7E56383715B2A6C9E47B9E6D94922226794D4EE5` / 34,525,232 |
+| `sssvnx-native.map` | `306EDD558ECDDE35ACFF0714224A1111A7B439B9A5C3A573168ADBE61D4EC389` / 16,499,883 |
+| `sssvnx-native.nacp` | `DDAD6FCA4D99500DBBABEA19F7D73C93C71B4BBAA6B2E224B48FD7A767A5ED88` / 16,384 |
 
-- Local evidence: `out/native/evidence/session41/{baseline-audit.md,visual-audit.md,
-  visual-audit-s42.json,contact-sheet-s42.jpg,assumption-register.md,
-  r65-aspect-investigation.md,hardware-run-summary.md,framebuffer-tdd.md,reviews.md}` and
-  `baseline-s42/` copies.
-- `sceneVerified` means JPEG integrity + run-id/fresh-log/scene bracket, **not** pixel
-  correctness; named-human visual/N08 acceptance remains **NOT VERIFIED**.
-- Baseline S42 capture bboxes (non-black, 1280x720): trademark `(184,23)-(1095,695)`,
-  title_screen `(184,23)-(1095,699)`, press_start `(184,23)-(1095,696)`, newscaster
-  `(160,24)-(1119,696)` (2D 4:3 pillarbox); overlay2_intro `(32,24)-(1183,696)`, post_intro
-  `(32,24)-(1247,695)` (3D/fullscreen fills up to the 8..312 scissor scaled x4).
-- R65 corrected: `GfxSpVertex` also calls `AdjXForAspectRatio` (0.75 at 1280x720), so on-screen
-  3D and 2D share uniform 3x mapping; the distinct reproduced difference is that 3D/fullscreen
-  content paints into the pillarbox margins (32..1247) while 2D content stops at 160..1119.
-  Owner output-aspect policy decision remains open; no aspect policy changed.
+Link audit PASS bytes=16309611; UAM isolation PASS 13/0 trace absent; full-native artifact audit
+PASS errors=0 nro_bytes=13561099 mapped=0x1171000 rela=638 relr=984/32738; `nm -u` 0; staged
+fade line verified; baseline unchanged.
 
-### Independent reviews
+### Hardware matrix (D-79, no restart; uptime continuous 245,207 -> 246,259 s)
 
-- `code-reviewer` and `cpp-reviewer` both returned REQUEST CHANGES on the first GREEN/docs
-  state; dispositions and evidence are in `out/native/evidence/session41/reviews.md`.
-- Rejected one cpp-reviewer HIGH with source evidence: `memcpy_sssv(u8 *src, u8 *dst, u32 len)`
-  (`core/string.c:151`) takes source first, so the hooks target the correct first argument.
-- Assessed texture-cache invalidation ordering: clear precedes the guest CPU write; no renderer
-  job sampling that rewritten storage is submitted until after the guest frame completes for
-  all four staged consumers; contract comment added; future concurrent-sampling consumers would
-  need a post-write cache commit.
-- Fixed: abort-during-service/concurrent-consumer handshake; matching int prototype; mandatory
-  verified fresh-log-bracketed post-start capture; ordered causal/fresh-log evidence; strict
-  tap-ok/inputPlanAbsent; scene nonzero/worst-case tests; partial-read rejection; geometry
-  overflow bounds; `fb_cpu` failure precedence; shared_ptr lifetime. Rebuilt/audited/re-ran
-  hardware with r2 candidate.
+Full detail: `out/native/evidence/session42/hardware-run-summary.md`,
+`out/native/evidence/session42/launch-matrix.md`, raw copied runs under
+`out/native/evidence/session42/hardware/`, original raw runs under `out/hil/runs/`.
 
-## Remaining limits / open items
+- **Preflight**: `switch_hil.py ready --no-reboot --timeout 180` ->
+  `recovery-20261217-104613-5ncr`, `ok=true`, `canTransfer=true`, `state=sphaira-visible`,
+  `screen=sphaira`, uptime 245,207 s, `restartAuthorized=false`.
+- **A — Normal launch**:
+  - True manual Sphaira UI launch `manual-20261217-s42-launch2` (file manager `/switch/sssv-game`,
+    `sssv-nx.nro` selected, A -> “Starte sssv-nx.nro?” confirmation -> A; no nxlink host args):
+    title/PRESS START capture at ~32 s (`title-032s-105950-653446.jpg`, 124,234 B); newscaster
+    captures at ~74 s (`pre-exit-110023-255281.jpg`, 493,815 B; live
+    `manual2-newscaster-live-110037.jpg`); durable `native-diag.log` 3,739 B
+    `DDC44178...10470`: `BUILD=sssv-nx-20261217-s42-launch-prod-r2`, `RUN=unset`,
+    `ARGV0=sdmc:/switch/sssv-game/sssv-nx.nro`, `RUN_ID=unset`, `EXIT_REQUEST=user-exit`,
+    `PRECHECK_REASON=user-exit`, `VERDICT_NAME=PASS`, `FIRST_FAILURE=user-exit`, `VERDICT=1`;
+    loop `FIRST_GAME_FRAME_ENTER`->`EXIT_REQUEST` **94.111 s** (not the old 5 s cutoff); operator
+    finished clean Minus+ZR exit after helper hit known temporary diag 404 while app held log;
+    first single-A attempt safely stopped on confirmation dialog with unchanged diag and skipped
+    chord (`manual_attempt1/`).
+  - Automated NXLink normal observer `nxlink-20261217-s42-normal`: PASS, elapsed 40,036.06 ms,
+    `mode=normal seconds=0 stall_seconds=0`, pre-exit screenshot, 1800 ms Minus+ZR tap at
+    36,471.33 ms, `VERDICT PASS reason=user-exit`, `SSSV_NATIVE_RESULT PASS`, `RESULT: PASS`,
+    `APP_EXIT=clean`, 3018 frames_run/1213 game_frames, observerComplete=true.
+- **B — Bounded NXLink**: `nxlink-20261217-s42-launch-prod` args 120/30, canonical path,
+  on-card SHA matched, elapsed 125,667.04 ms, nxlink exit 0, PASS/clean, 6386 presented/0
+  failed, PRECHECK PASS reason=ok frames_run=8215 game_frames=6386.
+- **C — Trademark fade**: source-staged exact curve + semantic tests; bounded fade runs
+  `nxlink-20261217-s42-fade`/`-fade2` (60 s PASS) capture full frame24 (173,290 B
+  `9EF35451...BE018D`, mean R ~45.3) and dim fade frame244 (58,479 B
+  `F76B7FA8...6B317A`, mean R ~8.6); manual early captures add dim sample 82,305 B mean R 20.0;
+  new overlay_state=4 marker at frame245 timer=260 vs old baseline frame261 timer=260.
+- **D — Title/PRESS START**: bounded production stages `title_screen` frame1086 122,299 B
+  `6D5ED1AC...1A5789` and `press_start` frame1086 120,297 B `40D3112B...5ABD75`, both
+  sceneVerified; manual title-032s screenshot shows title/PRESS START.
+- **E — START -> BANK SELECT**: `nxlink-20261217-s42-launch-int` PASS elapsed 125,535.66 ms;
+  PLUS 100 ms tap at 36,139.66 ms -> ready frame1086 -> startBit frame1104 pad4096(0x1000) ->
+  transition frame1105 state10 -> pending frame1136 -> overlay2 frame1137 (src2 overlay_state2
+  level36); `FB_SYNC ok fnv=E8FDE225`; `fb_cpu=coherent`, `fb_sync_ok=1`, 6382 frames/0 failed;
+  post_start 110,484 B `C01C31A0...FE764` sceneVerified shows BANK SELECT; observerComplete=true.
+- **F — Clean exit + restores**: every bounded/normal/manual run ended cleanly (`APP_EXIT=clean`
+  or durable `VERDICT=1` after manual user exit); input cleared; all restores non-restarting
+  `ok=true`, `state=netloader-ready`, `screen=home`, `canTransfer=true`, `inputCleared=true`,
+  `restartAuthorized=false` (`recovery-20261217-104830-nnu8`, `-105058-fjlg`, `-105225-nsie`,
+  `-105355-50tp`, `-105502-iqdx`, `-110327-hoc5`). Final on-card NRO SHA verified
+  `19e6abb70ec76338b09c392c5c803f68cd2bdcb82793ef1d65047c8748e87530` (13,561,099 B); final
+  status uptime 246,259 s, battery 100 %, firmware 22.5.0/AMS 1.12.2, no restart.
 
-- Human visual/N08 acceptance is **NOT VERIFIED**; N08 remains open. R56/R59/R60 remain open;
-  R64 is reduced to residual GPU/compile/coverage approximations; R65 refined as above.
-- Only the title START transition framebuffer consumer was hardware-exercised; the thread6 fade
-  copy and overlay-2 pause background/mission-brief consumers are source-audited and
-  host/staging-tested only.
-- Owner save data: no bank selection or menu input was sent; stop before inputs that could
-  modify saves unless isolation/owner approval is established.
-- No local exact N64 reference for post-intro/title; R65 policy decision needs owner.
-- Console left verified netloader-ready; D-79 no-restart remains binding.
+### Residual risks / not verified
 
-## Next action (one)
+- Named-human visual/N08 acceptance is **NOT VERIFIED**; agent-inspected captures are recorded as
+  observations only. R65 output-aspect policy (2D pillarbox vs 3D/fullscreen margins) remains
+  open; no aspect change.
+- Accepted/documented review residuals (`reviews.md`): guest OS thread quiescence before LUS/SDL
+  teardown on arbitrary normal exit; diagnostic-build long normal-mode note cap; full-file
+  console ROM hash for manual `--rom=` overrides; automatic close-app/restore inside
+  `normal_launch.py` (operator performs non-restarting restore/close-app); frame-cadence-dependent
+  single-shot 1800 ms exit chord.
+- R56, R59 CmdType89, R60, R64 remain open; R55/R63 resolved previously.
+- The manual capture helper's temporary HTTP 404 while app held `native-diag.log` is existing HIL
+  behavior; the operator completed exit via fresh screenshot + CLI press and durable log read.
 
-Obtain named-human visual/N08 review of the post-START BANK SELECT capture and transition
-evidence from `out/hil/runs/nxlink-20261217-s41-fbsync-int-r2/` (including an explicit R65
-output-aspect policy decision). Do not restart the console (D-79).
+### Next action (one)
 
-## Owner no-restart directive (binding)
-
-On 2026-12-14 the owner forbade any further console restart without a fresh, explicit owner
-instruction for that restart (D-79). Unreadable/unknown screens are not authorization. Automatic
-readiness/recovery/restore paths fail closed; manual restart requires BOTH confirmation and
-explicit `owner_authorized`. Owner follow-up permits closing a hung foreground NRO via the
-verified non-restarting `close-app` path.
-
-## Control-plane rules (binding)
-
-- Never restart the console without fresh explicit owner instruction; no automatic reboot path.
-- Bounded hardware runs are authorized (HIL §5.1): exclusive device lock, native nxlink, bounded
-  watchdog, input cleanup. No firmware, bootloader, NAND, sysmodule, clock or HIL-permission
-  change.
-- Game builds deploy only to `/switch/sssv-game/sssv-nx.nro`; probe fixtures stay under
-  `/switch/sssvnx-*`.
-- After positive `ready`/receiver UDP reply with `canTransfer=true`, do not re-probe.
-- Preserve initial 404/stale distinctions and read approved paths under lock after closure.
-- Diagnostics may be read-only under lock; no ROM/save transfer.
-- Pushing to existing remotes is pre-authorized by owner standing instruction (2026-12-17); no
-  release. Public source only (D-14). Raw logs, captures, binaries, ROMs, assets, saves and
-  credentials stay local.
+Obtain named-human visual/N08 review of the Session 42 hardware captures (manual launch
+title/PRESS START, trademark fade samples, bounded title/PRESS START, and START->BANK SELECT
+`post_start` capture) and decide the R65 output-aspect policy. Do not restart the console under
+D-79. Evidence: `out/native/evidence/session42/hardware-run-summary.md`, `launch-matrix.md`, raw
+runs under `out/hil/runs/`.

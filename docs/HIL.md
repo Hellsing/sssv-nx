@@ -296,7 +296,45 @@ after every transfer. Probe fixtures (NVK, smoke, recovery) remain in their own
 
 The native runtime change is D4 (accepted default): `/switch/sssv-game/default.sav`
 is the native save path; legacy saves stay untouched. No hardware migration run is
-claimed here — executing it requires the owner's console session.
+claimed here - executing it requires the owner's console session.
+
+### 5.3 Native launch modes and standalone normal mode (session 42, 2026-12-17)
+
+- **Normal mode (no test args):** absence of `--seconds` selects normal
+  interactive execution with no native deadline or bounded stall window. It
+  passes only on an explicit user exit (Minus+ZR held for 20 consecutive
+  main-loop polls) or platform/window exit; missing/early/malformed exits fail
+  closed. The exit poll runs before each frame input pump, and the input bridge
+  strips N64 `R` while the chord is held (Plus remains N64 Start; `R` returns on
+  release). Pad configuration is owned once by platform init before LUS/SDL
+  (`padConfigureInput(8, HidNpadStyleSet_NpadStandard)`).
+- **Bounded test mode (`--seconds=1..3600` native; HIL production strictly
+  `60..600`):** explicit bounded test window with optional
+  `--stall-seconds=2..3600` (native default 20); only a deadline exit passes.
+  Unknown, malformed, duplicate, conflicting, overlong or path-override
+  arguments fail closed as `SSSV_LAUNCH_INVALID`; the shared
+  `nxlink_runner.validate_game_launch_args` applies the same strict grammar to
+  every direct nxlink caller for the canonical game NRO, with a 255-byte final
+  serialized limit (Sphaira `args_buf[256]`) and an explicit `normal_mode=True`
+  opt-in reserved for `tools/hil/normal_launch.py`.
+- **`normal_launch.py` (NXLink normal-mode observer; not a physical manual
+  launch):** runs with only the runner `--run-id`, verifies the exact normal
+  mode line, passively observes trademark/title/PRESS START, takes a fresh
+  guarded screenshot before a single 1800 ms Minus+ZR tap, and requires unique
+  exact `user-exit`/`PASS`/`SSSV_NATIVE_RESULT PASS`/`RESULT: PASS`/
+  `APP_EXIT=clean` lines from the final fresh log. It never restores or closes
+  the console itself: the summary records `restoreRequired=true`,
+  `restorePerformed=false` and `failureRecoveryRequired`; the operator runs the
+  non-restarting restore (and `close-app` on failure) afterwards. The host
+  timeout is an external bound (default 150 s); D-79 still forbids any restart.
+- **Physical manual launch:** launching the canonical NRO from Sphaira's own
+  UI (file manager / Homebrew) passes only `argv[0]`, leaves `RUN=unset` in the
+  durable log, has no host-attached nxlink stdout, and exits through the same
+  normal-mode user-exit/platform-exit path. It is distinct from an NXLink
+  no-test-args run, which still carries the host `_NXLINK_` token/run-id and
+  active nxlink stdout. The session-42 task explicitly authorizes normal-mode
+  validation within this documented host-timeout/restore workflow; all other
+  §5.1 restrictions remain binding and no restart is authorized.
 
 ## 6. Capability status (offline)
 

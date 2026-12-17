@@ -3162,3 +3162,22 @@ and adds no socket/mutex/heap/per-frame I/O. Host evidence:
 `native_snapshot_test` 114/0 (MSVC + WSL GCC ASan/UBSan), new adapter/status
 test 86/0, contract 7/7, native Python 139 OK, supplied probe 13/13 before and
 after, target syntax-only diag/OFF rc 0. Not deployed; no new target run.
+
+## Session 42 (2026-12-17) - standalone launch, normal-mode exit and trademark fade diagnostics
+
+Session 42 added durable/live launch-mode and exit semantics diagnostics:
+`SSSV_NATIVE_MODE mode=normal|bounded|invalid seconds=... stall_seconds=...
+run_id=...`, `SSSV_NATIVE_ARGS reject=<stable token>` (invalid path skips LUS),
+`SSSV_NATIVE_EXIT_REQUEST reason=user-exit|platform-exit`, and verdict reasons
+`ok` (bounded deadline), `user-exit`/`platform-exit` (normal), or failure tokens
+(`run-ended-early`, `unexpected-deadline`, `run-ended-without-exit`). Strict
+`native_args` parsing replaces the old permissive/default-5 s behavior; invalid
+arguments clear every parsed field; diagnostic RUN identity uses the same
+pre-main parser as the durable header. Native normal mode has no deadline/stall
+window; bounded mode preserves the 60..600 HIL window and hard stall FAIL.
+Host verification: native_args 386/0, native_exit 75/0, run_verdict 82/0,
+startup_diag 93/0, native Python 191 OK, HIL 178 OK; fade host reference
+`out/native/evidence/session42/trademark-fade-reference.json`; hardware manual/
+bounded/fade/BANK SELECT evidence under
+`out/native/evidence/session42/hardware-run-summary.md` and `launch-matrix.md`.
+Residual risks R66-R69 and review dispositions in `reviews.md`.

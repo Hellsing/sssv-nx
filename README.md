@@ -122,6 +122,19 @@ python tools/hil/production_run.py `
   --run-id <run-id>
 ```
 
+Native launches have two modes (session 42): no `--seconds` is **normal interactive
+mode** (no native deadline/stall; exits cleanly on Minus+ZR held for 20 consecutive
+main-loop polls or platform window exit); explicit `--seconds=60..600` is **bounded
+test mode** (watchdog + deadline PASS/FAIL). `production_run.py` and the shared nxlink
+game-launch grammar reject malformed/overlapping/override arguments and cap final
+args at 255 bytes. For an automated NXLink normal-mode run with live-log evidence,
+use `tools/hil/normal_launch.py` (fresh guarded screenshot before one 1800 ms
+Minus+ZR tap; requires exact `user-exit` PASS/`APP_EXIT=clean`; it does not restore
+or close the console itself - run non-restarting `switch_hil.py netloader --restore`
+afterwards). A physical manual launch from Sphaira passes no args (`RUN=unset` in
+the durable log) and uses the same normal exit path. Never restart the console under
+D-79.
+
 Upload the verified ROM once (after the game folder exists; deploying the NRO creates it):
 
 ```powershell

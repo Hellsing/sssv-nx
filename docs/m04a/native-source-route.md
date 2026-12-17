@@ -201,7 +201,7 @@ system-wide action. The exact request is in §8.
 | Engine context | `Ship::Context::CreateUninitializedInstance`, staged `Init*` | `sssv_native_lus_init()` | Written, **not compiled** (N03 gate) |
 | Horizon lifecycle/window | `Fast::Fast3dWindow`, SDL2 window backend | one window, docked/handheld from the OS | Not compiled |
 | Rendering | Fast3D, `gfx_deko3d` backend | game F3DEX display lists | Not compiled; GBI translation pending (N05) |
-| Input | `LUS::ControlDeck` | Plus = N64 Start, Minus+ZR exit (legacy D-53) | Written as an empty deck; binding pending |
+| Input | `LUS::ControlDeck` + native exit poll | Plus = N64 Start, Minus+ZR exit (legacy D-53) | ControlDeck remains default-mapped; session 42 adds native 20-poll Minus+ZR user exit before each frame input pump and strips N64 R while the chord is held (A/Start preserved); `docs/HIL.md` §5.3 |
 | Audio | libultraship PCM output (SDL) | original sequencer + synthesis | Blocked on synthesis source (N07) |
 | Config/CVars | `Context::InitConfiguration/InitConsoleVariables` | isolated `sssv-native.json` | Written, not compiled |
 | Shader compiler/cache | uam + DKSH cache (inside Fast3D) | automatic | Not compiled |
@@ -3200,3 +3200,59 @@ non-restarting restore `recovery-20261217-053331-c5u1` netloader-ready/home/inpu
 uptime 226,310 -> 226,446 s. R65 corrected (GfxSpVertex also applies AdjX; 2D stays 160..1119
 while 3D/fullscreen paint margins 32..1247); aspect policy unchanged. Human visual/N08
 acceptance remains NOT VERIFIED.
+
+## Session 42 (2026-12-17) - standalone normal-mode launch, Minus+ZR exit and source-faithful trademark fade
+
+Starting HEAD `25f4616fe4ca82a9cfe978f3c43606e8b7b2eda8` clean; pins unchanged
+(`mkst/sssv` `1ed404c...`, SDK fork `ebc73baf...`; no SDK change). The native
+route no longer applies an unconditional 5 s deadline to no-argument launches:
+`native_args` selects normal mode (no deadline/bounded stall) vs bounded
+`--seconds=1..3600` strict test mode, rejecting malformed/duplicate/conflicting/
+unknown/overlong/unsafe-path arguments and clearing parsed fields on rejection;
+`run_verdict` passes normal only on explicit user/platform exit and bounded only
+on deadline. `native_exit` implements the 20-consecutive-poll Minus+ZR chord;
+`platform_switch` owns one SDL-compatible HID configuration in platform init and
+polls user/platform exit before each frame input pump; `controller_bridge`
+strips N64 R while the chord is held (A/Start preserved); `lus_platform` reads
+`window->IsRunning()` without a second appletMainLoop; `g_game_frames` and the
+scene marker formatter are 64-bit. `normal_launch.py` provides an NXLink
+normal-mode observer (distinct from physical Sphaira manual launch) with exact
+final-log evidence, guarded pre-input screenshot and 1800 ms chord; shared HIL
+game-launch validation enforces strict bounded/normal grammar, 1800/255-byte
+final Sphaira cap and explicit `normal_mode=True`; `production_run` delegates to
+it. Path overrides are structurally constrained and ROM header log output is
+sanitized.
+
+Fade fix: original N64 layout maps `gAsinDegreesQ8Table[counter+233]` to
+`gSineTable[counter-159]`; native AArch64 OOB read landed in atan floats and
+produced non-monotonic intensities with no zero. `stage_game_sources.py` now
+emits the exact `spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159]` (staged
+`overlay1_6384F0.c:932`) with fail-closed drift/duplicate checks; semantic tests
+pin the monotonic 247..0 curve and first zero at counter 244. No SDK or game
+source is committed.
+
+TDD/evidence commits `07363d4`..`8a2dbd9` (details in `docs/PROGRESS.md`);
+independent reviews (`architect`, `cpp-reviewer`, `code-reviewer`,
+`security-reviewer`, `tdd-guide`) in
+`out/native/evidence/session42/reviews.md`. Host verification: native Python
+191 OK, HIL 178 OK, self-check 37/37, hygiene PASS, MSVC suites (native_args
+386/0, native_exit 75/0, run_verdict 82/0, controller_bridge 29/0,
+startup_diag 93/0, others), scene host 64/0, framebuffer 131/0.
+
+Final production candidate `out/native/build-m04a-launch-prod-s42-r2`
+(`sssv-nx-20261217-s42-launch-prod-r2`, DIAGNOSTIC=OFF, LINK_GAME/OVERLAY2
+linked, fresh stage `sssv-launch-prod-s42-r2`): NRO `19E6ABB7...87530`
+(13,561,099 B), ELF `CFFC6AE8...D4EE5` (34,525,232 B), map `306EDD55...C389`
+(16,499,883 B), NACP `DDAD6FCA...5ED88`; link audit PASS bytes=16309611; UAM
+13/0 trace absent; full-native artifact PASS errors=0 nro_bytes=13561099
+mapped=0x1171000 rela=638 relr=984/32738; `nm -u` 0; baseline `0F798824...`
+unchanged. Hardware matrix A-F (D-79, no restart, uptime 245,207->246,259 s):
+true manual Sphaira launch ran 94.111 s to title/PRESS START and exited cleanly
+via Minus+ZR (`RUN=unset`, `VERDICT PASS reason=user-exit`); NXLink bounded run
+125,667 ms PASS 6,386 frames/all six captures; fade full/dim captures and
+transition frame245 timer260; interactive START->BANK SELECT PASS 125,536 ms
+with `fb_cpu=coherent` and post_start 110,484 B `C01C31A0...FE764`; all
+restores non-restarting ok; final on-card SHA matched final NRO. Human
+visual/N08 acceptance NOT VERIFIED; R65 policy open; residual risks R66-R69.
+Evidence `out/native/evidence/session42/` (`hardware-run-summary.md`,
+`launch-matrix.md`, `reviews.md`, `hardware/`), raw runs `out/hil/runs/`.

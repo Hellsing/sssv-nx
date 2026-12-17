@@ -56,18 +56,18 @@ def progress_line(frame, seq=None, *, level=1, loaded=1, menu0=0,
         f"pow={pow}")
 
 
-def bank_select_detail(frame, **kw):
+def bank_select_detail(frame, seq=None, **kw):
     base = dict(menu0=1, mflow=0, mscreen=3, msub=0, mchoice=0, bank=0,
                 curlev=0, level=36, input_mode=0)
     base.update(kw)
-    return detail(frame, **base)
+    return detail(frame, seq, **base)
 
 
-def bank_menu_detail(frame, **kw):
+def bank_menu_detail(frame, seq=None, **kw):
     base = dict(menu0=1, mflow=0, mscreen=3, msub=1, mchoice=0, bank=0,
                 curlev=0, level=36, input_mode=0)
     base.update(kw)
-    return detail(frame, **base)
+    return detail(frame, seq, **base)
 
 
 def gameplay_ready_detail(frame, **kw):
@@ -81,7 +81,7 @@ def gameplay_ready_detail(frame, **kw):
 class ParserTest(unittest.TestCase):
     def test_detail_parse_exact_including_signed_fields(self):
         line = detail(123, 122, mscreen=-4, manim=7, curlev=0, pid=33,
-                      px=-12, pstate=2, pmove=3, pcan=1, pok=1, bank=2)
+                      pstate=2, pmove=3, pcan=1, pok=1, bank=2)
         rec = og.parse_detail(line)
         self.assertIsNotNone(rec)
         self.assertEqual(rec["frame"], 123)

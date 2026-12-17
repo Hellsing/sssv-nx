@@ -924,6 +924,76 @@ int main() {
               "non-aligned incoming arena copy matches host expectation");
     }
 
+    // --- 25. Session 47: OTR_G_INVALTEXCACHE range command -----------------
+    {
+        alignas(16) uint8_t mutableImage[0x280];
+        std::memset(mutableImage, 0, sizeof(mutableImage));
+        const uint32_t imageToken = 0x1000E000u;
+        fixture.tokens[imageToken] = mutableImage;
+        uint8_t* rangeList = bankA + 0x760;
+        const uint32_t opcodeByte = 0x34u;
+        const uint32_t rangeLength = 0x28000u;
+        const uint32_t rangeW0 = (opcodeByte << 24) | rangeLength;
+        WritePacket(rangeList + 0, rangeW0, imageToken);
+        WritePacket(rangeList + 8, Op(kGbiEndDl), 0);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(rangeList, 0x10, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok, "OTR_G_INVALTEXCACHE range command translates");
+        if (ok) {
+            Check(translated.word_count == 4,
+                  "invalidation list preserves two commands");
+            Check(translated.words[0] == rangeW0,
+                  "invalidation w0 preserves opcode and 24-bit range length");
+            Check(translated.words[1] ==
+                      reinterpret_cast<uintptr_t>(mutableImage),
+                  "invalidation w1 resolves the token to the mutable buffer");
+            Check(translated.words[2] == Op(kGbiEndDl),
+                  "invalidation list terminates");
+        }
+        Check(std::strcmp(Gbi1OpcodeName(0x34u, Microcode::F3DEX),
+                          "G_INVALTEXCACHE") == 0,
+              "invalidation opcode has a diagnostic name");
+
+        // Full clear (w1 == 0, length 0) passes through unchanged.
+        WritePacket(rangeList + 0, opcodeByte << 24, 0);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(rangeList, 0x10, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.words[0] == (opcodeByte << 24) &&
+                  translated.words[1] == 0,
+              "OTR_G_INVALTEXCACHE full clear passes through");
+
+        // A range without a base pointer fails closed.
+        WritePacket(rangeList + 0, rangeW0, 0);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(rangeList, 0x10, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(!ok && diag.failed && diag.opcode == 0x34u &&
+                  std::strstr(diag.message, "requires a base") != nullptr,
+              "range invalidation without a base fails closed");
+
+        // An unresolved token fails closed.
+        WritePacket(rangeList + 0, rangeW0, 0x1000EFFFu);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(rangeList, 0x10, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(!ok && diag.failed && diag.opcode == 0x34u,
+              "unresolved invalidation base fails closed");
+    }
+
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;}

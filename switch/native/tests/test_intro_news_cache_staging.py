@@ -59,12 +59,13 @@ class NewsCacheStagingTest(unittest.TestCase):
 
     def test_compat_header_encodes_range_command_backward_compatibly(self):
         self.assertIn("sssvnx_gfx_invalidate_tex_cache_range", self.compat)
-        self.assertIn("0x34u", self.compat)
+        self.assertIn("#define SSSVNX_GFX_INVALTEXCACHE_OPCODE 0x34u", self.compat)
         self.assertIn("& 0x00FFFFFFu", self.compat)
         self.assertIn("SSSVNX_GFX_ADDR(addr)", self.compat)
         # The pre-existing exact/clear encoding is G_INVALTEXCACHE (0x34)
         # with zero low bits; the range form carries length in bits 0..23.
-        self.assertIn("_SHIFTL(0x34u, 24, 8)", self.compat)
+        self.assertIn(
+            "_SHIFTL(SSSVNX_GFX_INVALTEXCACHE_OPCODE, 24, 8)", self.compat)
 
     def test_transform_inserts_only_after_exact_unpack_anchors(self):
         self.assertTrue(self.raw, "pinned overlay1 source missing")
@@ -86,7 +87,7 @@ class NewsCacheStagingTest(unittest.TestCase):
             self.assertEqual(tag, "insert", (tag, i1, i2, j1, j2))
             inserted.extend(staged_lines[j1:j2])
         self.assertEqual(
-            [line for line in inserted if line.strip()],
+            [line.strip() for line in inserted if line.strip()],
             ["sssvnx_gfx_invalidate_tex_cache_range(gMainDL++, "
              "(const void *)(D_80302E88 + 0x3A000), 0x28000u);"] * len(ANCHORS))
         # Re-applying to already transformed text fails closed.

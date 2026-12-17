@@ -36,6 +36,7 @@ int main() {
     CheckOpcode(0xE4, true, "G_TEXRECT");
     CheckOpcode(0xE7, true, "G_RDPPIPESYNC");
     CheckOpcode(0xFF, true, "G_SETCIMG");
+    CheckOpcode(0x34, true, "G_INVALTEXCACHE");
 
     CheckOpcode(0x02, false, "reserved 0x02");
     CheckOpcode(0x05, false, "reserved 0x05");

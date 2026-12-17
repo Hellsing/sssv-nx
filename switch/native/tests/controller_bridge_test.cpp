@@ -25,8 +25,13 @@ void Check(bool condition, const char* what) {
 LUS::FakeLusState g_fake;
 std::shared_ptr<LUS::ControlDeck> g_deck;
 Ship::Context g_context;
+int g_exit_combo_held = 0;
 
 }  // namespace
+
+extern "C" int sssv_native_platform_exit_combo_held(void) {
+    return g_exit_combo_held;
+}
 
 namespace LUS {
 
@@ -151,6 +156,33 @@ int main() {
           "pump publishes converted game-visible pad fields");
     Check(pads[3].button == 0x100 && pads[3].err == 3,
           "conversion covers all four ports");
+
+    /* Minus+ZR is a non-gameplay exit chord: while the platform poll reports
+       the combo held, N64 R (0x0010) must not leak into the published pad,
+       while every other bit (A=0x8000, Start=0x1000) stays intact. */
+    g_fake.pad_button = 0x9010;
+    g_exit_combo_held = 1;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].button == 0x9000,
+          "exit combo suppresses N64 R while keeping A/Start bits");
+    Check(pads[3].button == 0x9000,
+          "exit combo suppression applies to every converted port");
+    g_exit_combo_held = 0;
+    g_fake.pad_button = 0x9010;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].button == 0x9010,
+          "N64 R is published normally when exit combo is not held");
+    g_fake.pad_button = 0x1000;
+    g_exit_combo_held = 1;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].button == 0x1000,
+          "exit combo suppression never clears N64 Start (Plus remains Start)");
 
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

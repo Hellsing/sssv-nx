@@ -63,6 +63,8 @@ class LaunchContractTest(unittest.TestCase):
         self.assertIn("HidNpadButton_ZR", poll)
         self.assertIn("sssv_exit_combo_step(&g_exit_combo, combo_held)",
                       poll)
+        self.assertIn("g_exit_combo_held = combo_held", poll)
+        self.assertIn("sssv_native_platform_exit_combo_held", self.platform)
 
     def test_normal_loop_mode_and_exit_wiring(self):
         body = extract_function(self.main, "int main(")
@@ -70,6 +72,10 @@ class LaunchContractTest(unittest.TestCase):
         self.assertIn("std::chrono::seconds(options.seconds)", body)
         self.assertIn("sssv_native_lus_running() == 0", body)
         self.assertIn("sssv_native_platform_poll_user_exit() != 0", body)
+        # The exit poll must run before the frame's input pump so the combo is
+        # known before LUS publishes N64 buttons for that frame.
+        self.assertLess(body.index("sssv_native_platform_poll_user_exit() != 0"),
+                        body.index("sssv_native_game_run_frame()"))
         self.assertIn("SSSV_RUN_END_PLATFORM_REQUEST", body)
         self.assertIn("SSSV_RUN_END_USER_REQUEST", body)
         self.assertIn("SSSV_RUN_END_BOUNDED_DEADLINE", body)
@@ -100,6 +106,9 @@ class LaunchContractTest(unittest.TestCase):
 
     def test_game_and_scene_frame_counters_are_64_bit(self):
         self.assertIn("uint64_t g_game_frames;", self.gfx)
+        controller = (SRC / "controller_bridge.cpp").read_text(encoding="utf-8")
+        self.assertIn("sssv_native_platform_exit_combo_held()", controller)
+        self.assertIn("kN64RButton", controller)
         self.assertIn(
             "extern \"C\" uint64_t sssv_native_game_frames(void) {\n"
             "    return g_game_frames;\n}", self.gfx)

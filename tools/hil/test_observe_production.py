@@ -984,6 +984,35 @@ class ProductionRunValidationTest(unittest.TestCase):
         with self.assertRaises(hil.HilError):
             self.validate()
 
+    def test_validate_inputs_rejects_malformed_or_overlong_bounded_args(self):
+        bad_args = [
+            "",
+            "--stall-seconds=30",
+            "--seconds=0",
+            "--seconds=59",
+            "--seconds=601",
+            "--seconds=abc",
+            "--seconds=120 --seconds=120",
+            "--seconds",
+            "--seconds=120 --stall-seconds=abc",
+            "--seconds=120 --stall-seconds=0",
+            "--seconds=120 --stall-seconds=30 --stall-seconds=30",
+            "--seconds=120 --unknown=1",
+            "--seconds=120 --platform-checkpoint",
+            "--seconds=120 --rom=sdmc:/switch/sssv-game/rom.z64",
+            "--seconds=120 --assets=sdmc:/switch/sssv-game/data",
+            "--seconds=120 --run-id=other",
+            "--seconds=120 --run-id=nxlink-test-run --run-id=nxlink-test-run",
+            "--seconds=120 --run-id=bad id",
+            "--seconds=120 " + (" " * 250),
+        ]
+        for bad in bad_args:
+            with self.subTest(args=bad[:80]):
+                with self.assertRaises(hil.HilError):
+                    self.validate(args=bad)
+        ok = self.validate(args="--seconds=120 --run-id=nxlink-test-run")
+        self.assertEqual(ok["run_id"], "nxlink-test-run")
+
     def test_main_wires_observer_lock_and_safety_flags(self):
         captured = {}
 

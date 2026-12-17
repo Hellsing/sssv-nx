@@ -311,28 +311,28 @@ class GameplayObserverTest(unittest.TestCase):
                          "mission_brief", "stick_probe", "action_a", "exit"):
             self.assertIn(required, names)
         self.assertEqual(len([t for t in h.client.taps
-                              if t["buttons"] == ["A"]]), 4)
+                              if t["buttons"] == ["A"]]), 5)
 
     def test_soak_actions_run_and_confirm(self):
         h = self.make(observer_kwargs={"min_gameplay_s": 3.0,
                                        "soak_interval_s": 0.5})
         start = h.to_gameplay_fresh(40000.0)
         h.probe_and_confirm(start)
-        # action_a confirmed at start+1800ms; soak interval 500ms already
-        # elapsed -> first soak move is scheduled on the next callback.
-        h.call(start + 1900.0)
+        # action_a was sent at start+1500ms and confirmed at start+1800ms; at
+        # +2100ms the 500ms soak interval has elapsed -> soak move 1.
+        h.call(start + 2100.0)
         self.assertEqual(len(h.client.sticks), 2)
         h.append(tg.progress_line(1390, px=130, pz=-60, phead=75, gtick=740,
                                   sx=-60, sy=60))
-        h.call(start + 2000.0)
-        h.call(start + 2500.0)  # second soak action due
+        h.call(start + 2300.0)
+        h.call(start + 2700.0)  # second soak action due
         self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
         h.append(
             tg.progress_line(1450, px=130, pz=-60, phead=75, gtick=800,
                              pad=0x8000, ga=0),
             tg.progress_line(1451, px=131, pz=-60, phead=75, gtick=801,
                              pad=0x8000, ga=1))
-        h.call(start + 2600.0)
+        h.call(start + 2800.0)
         h.call(start + 3100.0)
         self.assertEqual(h.client.taps[-1]["buttons"], ["MINUS", "ZR"])
         self.finish_exit(h, start + 3200.0)
@@ -369,12 +369,12 @@ class GameplayObserverTest(unittest.TestCase):
                 h = self.make(client_kwargs=kwargs)
                 h.to_bank_select()
                 self.assertEqual([t["buttons"] for t in h.client.taps],
-                                 [["PLUS"], ["A"]])
+                                 [["PLUS"]])
                 shots_after_failure = len(h.client.screenshots)
                 h.call(36500.0)
                 h.call(37000.0)
                 self.assertEqual([t["buttons"] for t in h.client.taps],
-                                 [["PLUS"], ["A"]])
+                                 [["PLUS"]])
                 self.assertEqual(len(h.client.screenshots),
                                  shots_after_failure)
                 record = h.observer.finalize()
@@ -511,7 +511,7 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertTrue(any("app-exit" in item for item in record["missingEvidence"]))
 
     def test_unexpected_transition_after_gameplay_blocks_capture_and_exit(self):
-        h = self.make()
+        h = self.make(observer_kwargs={"min_gameplay_s": 10.0})
         start = h.to_gameplay_fresh(40000.0)
         h.probe_and_confirm(start)
         # Unexpected return to BANK SELECT before the pre-exit capture.
@@ -533,8 +533,8 @@ class GameplayObserverTest(unittest.TestCase):
         # Remove the causal chain from the fresh final log; live metadata must
         # not keep observerComplete true.
         text = h.stdout.read_text(encoding="utf-8")
-        self.stdout.write_text(text.replace("state=10", "state=9"),
-                               encoding="utf-8")
+        h.stdout.write_text(text.replace("state=10", "state=9"),
+                            encoding="utf-8")
         record2 = h.observer.finalize()
         self.assertFalse(record2["observerComplete"])
         self.assertTrue(record2["missingEvidence"])

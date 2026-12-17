@@ -116,11 +116,49 @@ class KsegPointerStagingTest(unittest.TestCase):
         with self.assertRaises((SystemExit, ValueError)):
             self.stage.transform_tortoise_kseg_pointers(drifted)
 
+    def test_overlay2_billboard_texture_pointer_kseg_bias_is_removed(self):
+        self.assertTrue(
+            hasattr(self.stage, "transform_overlay2_6ae5a0_kseg_pointers"))
+        src = self._read("overlay2_6AE5A0.c")
+        old = (
+            "                    gDPSetTextureImage(gLayer0DL++, G_IM_FMT_I, "
+            "G_IM_SIZ_8b, 32, (void *) ((img_D_0103ECB0_78580_i8__png + "
+            "(((loaded_texture_2 + (D_803D2E00 >> 1)) << 0xA) - 0xC000)) + "
+            "0x80000000));"
+        )
+        new = (
+            "                    gDPSetTextureImage(gLayer0DL++, G_IM_FMT_I, "
+            "G_IM_SIZ_8b, 32, OS_PHYSICAL_TO_K0("
+            "img_D_0103ECB0_78580_i8__png + (((loaded_texture_2 + "
+            "(D_803D2E00 >> 1)) << 0xA) - 0xC000)));"
+        )
+        self.assertEqual(src.count(old), 1)
+        out = self.stage.transform_overlay2_6ae5a0_kseg_pointers(src)
+        self.assertIn(new, out)
+        self.assertNotIn("0x80000000", out)
+        self.assertNotEqual(out, src)
+        # The neighboring OS_PHYSICAL_TO_K0 statements stay untouched (the
+        # staged os.h override already makes that macro a host-pointer identity).
+        self.assertIn(
+            "OS_PHYSICAL_TO_K0(img_D_01040CB0_7A580_rgba16__png", out)
+        self.assertIn(
+            "OS_PHYSICAL_TO_K0(img_D_01029E10_636E0_i8__png", out)
+        self.assertEqual(out.count("OS_PHYSICAL_TO_K0("), 3)
+        for drifted in (
+            src.replace("+ 0x80000000", "+ 0x40000000", 1),
+            src.replace(old, old[4:], 1),
+            src + "\n" + old + "\n",
+            src.replace(old, "", 1),
+        ):
+            with self.subTest(drift=drifted[-80:]):
+                with self.assertRaises((SystemExit, ValueError)):
+                    self.stage.transform_overlay2_6ae5a0_kseg_pointers(drifted)
+
     def test_cmake_requires_the_staged_kseg_pointer_fixes(self):
         cmake = (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
             encoding="utf-8", errors="replace")
         for relative in ("sssv/hilites.c", "sssv/teleporters.c",
-                         "sssv/animals/tortoise.c"):
+                         "sssv/animals/tortoise.c", "overlay2_6AE5A0.c"):
             self.assertIn(relative, cmake, relative)
 
 

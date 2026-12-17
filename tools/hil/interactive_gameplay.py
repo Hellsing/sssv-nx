@@ -690,7 +690,8 @@ class GameplayObserver:
         return True, None
 
     # ----------------------------------------------------------- observe
-    def observe(self, client, text: str, elapsed_ms, marker_seen) -> bool:
+    def observe(self, client, text: str, elapsed_ms, marker_seen,
+                allow_input: bool = True) -> bool:
         if not marker_seen:
             return False
         self._text = text
@@ -783,7 +784,10 @@ class GameplayObserver:
         self._confirm_sent_actions(stream, elapsed_ms, lines)
         self._update_gameplay_liveness(elapsed_ms, tail, start)
         self._check_timeouts(elapsed_ms)
-        if self._can_act():
+        # The post-run final observe is evidence-only: run_nxlink already
+        # cleaned input and recorded inputCleared before returning, so no
+        # guarded tap/stick capture may start after that cleanup.
+        if allow_input and self._can_act():
             acted_here = self._maybe_act(
                 client, stream, events, lines, elapsed_ms)
             if (not acted_here and not self._games_started and
@@ -796,8 +800,10 @@ class GameplayObserver:
             self._write_record()
         return acted
 
-    def __call__(self, client, text, elapsed_ms, marker_seen):
-        return self.observe(client, text, elapsed_ms, marker_seen)
+    def __call__(self, client, text, elapsed_ms, marker_seen,
+                 allow_input: bool = True):
+        return self.observe(client, text, elapsed_ms, marker_seen,
+                            allow_input=allow_input)
 
     def _add_violation(self, reason: str) -> None:
         violations = self.record["policy"]["violations"]
@@ -2085,7 +2091,8 @@ def main(argv=None) -> int:
                     final_text = observer._fresh_text()
                     if final_elapsed is not None and final_text is not None:
                         observer.observe(client, final_text,
-                                         final_elapsed, True)
+                                         final_elapsed, True,
+                                         allow_input=False)
                 except Exception as exc:
                     observer.record["finalObserveError"] = (
                         f"{type(exc).__name__}: {exc}")

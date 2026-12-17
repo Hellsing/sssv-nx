@@ -395,9 +395,11 @@ claimed here - executing it requires the owner's console session.
   `main-thread-stall` is the generic 12 s no-gameplay-progress bucket; its
   `stall` evidence distinguishes silent output (`outputStalled`/
   `logSilentMs`/heartbeat age) from a live log with frozen game frames.
-  The final observe runs before an NXLink timeout is classified, and
-  `failureClassification=timeout` is recorded only when no prior failure or
-  stall classification exists. No new gameplay input is sent after any
+  The final observe runs before an NXLink timeout is classified, is
+  evidence-only (no input injection after the runner already cleaned input and
+  recorded `inputCleared=True`), and `failureClassification=timeout` is
+  recorded only when no prior failure or stall classification exists. No new
+  gameplay input is sent after any
   failure; malformed/stale/missing markers remain fail-closed, and the
   single guarded failure exit still requires a fresh screenshot + fresh-log
   precondition.

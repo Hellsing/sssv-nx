@@ -364,7 +364,8 @@ def transform_intro_trademark_fade(text):
     Index (counter + 233) is therefore byte offset 2*(counter + 233) from
     gAsin, i.e. gSineTable[counter - 159].  The source guards the draw to
     counter 11..248 and only applies the fade above 160, so it reads
-    gSineTable[2..89]: a monotonic 247..0 RGB intensity ramp.  The native
+    gSineTable[2..85]: a monotonic 247..0 RGB intensity ramp whose first zero at
+    counter 244 sets the counter to 260.  The native
     AArch64 link does not preserve that adjacency and the out-of-bounds index
     lands in sAtanDegreesQ8Table float bytes (the owner-reported flicker).
     Use the original gSineTable entry explicitly; keep every counter, duration,

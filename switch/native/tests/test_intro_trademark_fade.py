@@ -11,8 +11,9 @@ On the N64 US 1.0 data layout the symbol addresses in symbol_addrs.us.txt are:
     gSineTable           0x80152350 size 0x438
 
 so index (counter + 233) is byte offset 2*(counter + 233) from gAsin, which is
-gSineTable[counter - 159]. For the source's own guarded range counter=161..248
-this reads gSineTable[2..89] and yields a monotonic 247..0 RGB intensity fade.
+gSineTable[counter - 159]. For counter=161..244 this reads gSineTable[2..85] and
+yields a monotonic 247..0 RGB intensity fade; the first zero at counter 244 sets
+D_80299E08 to 260 inside the same frame. Counters 245..248 are never reached.
 The native AArch64 link does not preserve that adjacency: the out-of-bounds read
 lands in sAtanDegreesQ8Table float bytes and wraps to alternating intensities.
 This is the owner-reported trademark flicker. The staged source must use the
@@ -48,7 +49,7 @@ NEW_LOOKUP = (
     "                           entry explicitly without changing the fade. */\n"
     "                        spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159];"
 )
-SAMPLE_COUNTERS = (10, 11, 160, 161, 170, 180, 200, 220, 240, 247, 248, 249)
+SAMPLE_COUNTERS = (10, 11, 160, 161, 170, 180, 200, 220, 240, 243, 244, 248, 249)
 
 
 def load_stager():
@@ -126,9 +127,11 @@ class IntroTrademarkFadeTest(unittest.TestCase):
         self.assertEqual(samples[11], 255)
         self.assertEqual(samples[160], 255)
         self.assertEqual(samples[161], 247)
+        self.assertEqual(samples[243], 1)
+        self.assertEqual(samples[244], 0)
         self.assertEqual(samples[248], 0)
         self.assertIsNone(samples[249])
-        values = [self.expected_intensity(c) for c in range(161, 249)]
+        values = [self.expected_intensity(c) for c in range(161, 245)]
         self.assertEqual(values[0], 247)
         self.assertEqual(values[-1], 0)
         for a, b in zip(values, values[1:]):
@@ -136,6 +139,8 @@ class IntroTrademarkFadeTest(unittest.TestCase):
             self.assertLessEqual(b, a, "fade intensity must not increase")
         self.assertGreater(len(set(values)), 60,
                            "expected a gradual multi-step fade")
+        self.assertEqual(values.index(0) + 161, 244,
+                         "source sets counter 260 on the first zero at 244")
 
     def test_pinned_source_has_exact_unfixed_anchor(self):
         if self.pinned_overlay is None:

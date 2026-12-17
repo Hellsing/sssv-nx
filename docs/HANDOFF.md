@@ -25,8 +25,9 @@ unchanged at the end (NRO
 Separate local checkout: `..\sssv-native\libultraship-nx-fork`; remotes `origin =
 https://github.com/Hellsing/libultraship-nx.git`, `upstream =
 https://github.com/MintCarasique/libultraship-nx.git`; upstream base
-`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`. **19 local commits above the upstream base are not
-pushed**; a fresh remote clone cannot reproduce the pin until publication is authorized.
+`90af8e5d52e0999048d5a24256c2d242e5a3a4bc`. 19 commits above the upstream base are pushed to
+`origin/switch` at `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec`; a fresh clone was verified at the
+pinned revision (SDK tools 21 OK, render semantics 370/0).
 
 - Migration commits 1-7: `386cb9e3` portable UAM private-symbol/COMDAT rename generator;
   `1b737a56` OpenGL template LF normalization; `95273da2` Fast3D prim-depth/alpha-cutoff
@@ -146,9 +147,10 @@ Final verdicts and remaining residual findings are recorded in
 
 ### Remaining limits / open items
 
-- **Publication not authorized:** all 19 SDK fork commits are local; no push, remote change,
-  release or milestone closure was performed. A fresh checkout cannot fetch pin `ebc73baf...`
-  until owner authorizes publication (or supplies a bundle/patch).
+- **Publication complete:** under owner standing push authorization (2026-12-17), all 19 SDK
+  fork commits were pushed to `origin/switch` at `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec` and
+  SSSV-NX `main` was pushed to `origin/main`; fresh-clone verification passed. No release or
+  milestone closure was performed.
 - **Residual integration coupling:** SSSV-NX still applies 11 `os*` -> `lus_os*` compile
   definitions to the `libultraship` target (`switch/native/CMakeLists.txt`) to keep libultra
   service names from colliding with the game compat layer. This is a documented consumer build
@@ -163,15 +165,14 @@ Final verdicts and remaining residual findings are recorded in
 - Human visual/N08 acceptance is **NOT VERIFIED**; N08 remains open. R56/R59/R60 remain open;
   R64 is reduced to residual GPU/compile/coverage approximations rather than the fixed
   compare/dither/coverage state defects; R65 2D/3D aspect needs an owner policy decision.
-- `docs/progress` next action is publication authorization; do not restart the console under
-  D-79.
+- `docs/progress` next action is named-human visual/N08 review of the final captures; do not
+  restart the console under D-79.
 
 ## Next action (one)
 
-Request owner authorization to push the 19 local `Hellsing/libultraship-nx` `switch` commits to
-`origin`, then verify a fresh clone at `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec` reproduces the
-SDK tests and SSSV-NX production build. Do not push before authorization and do not restart the
-console (D-79).
+Obtain named-human visual/N08 acceptance of the six final-pin captures from
+`out/hil/runs/nxlink-20261216-s42-sdkfinal/`, with attention to the changed `post_intro` and
+`overlay2_intro` output produced by the RDP alpha fixes. Do not restart the console (D-79).
 
 ## Owner no-restart directive (binding)
 
@@ -191,5 +192,6 @@ verified non-restarting `close-app` path.
 - After positive `ready`/receiver UDP reply with `canTransfer=true`, do not re-probe.
 - Preserve initial 404/stale distinctions and read approved paths under lock after closure.
 - Diagnostics may be read-only under lock; no ROM/save transfer.
-- No push, no release. Public source only (D-14). Raw logs, captures, binaries, ROMs, assets,
-  saves and credentials stay local.
+- Pushing to existing remotes is pre-authorized by owner standing instruction (2026-12-17); no
+  release. Public source only (D-14). Raw logs, captures, binaries, ROMs, assets, saves and
+  credentials stay local.

@@ -25,7 +25,7 @@ ROM-derived files are committed to this repository; the build stages the pinned 
 - **Game:** original game C compiled for AArch64 Horizon from pinned `mkst/sssv` (`1ed404c`).
 - **Host/runtime:** pinned `Hellsing/libultraship-nx` SDK fork (`switch` branch) with
   Fast3D/deko3d presentation and the project's compat layer, scheduler, input, diagnostic logging
-  and scene observation. The current fork pin is committed locally and is **not yet pushed**; see
+  and scene observation. The current fork pin is published on `Hellsing/libultraship-nx` (`switch`); see
   [`docs/deps.lock.md`](docs/deps.lock.md) §10.3a.
 - **Assets:** generated at build time from the user's own verified US 1.0 ROM; nothing
   ROM-derived is tracked.
@@ -44,8 +44,8 @@ ROM-derived files are committed to this repository; the build stages the pinned 
   `..\sssv-native\libultraship-nx-fork` (`Hellsing/libultraship-nx` SDK fork, branch `switch`);
   pin verification runs at configure time. The SDK is consumed at an exact clean commit (staged,
   unstaged and untracked SDK changes are rejected); no SDK patches are applied during the build.
-  Because the fork commits are not yet published, a fresh remote clone cannot reproduce the pin
-  until publication is authorized.
+  The fork commits are published on `origin/switch` at the pinned revision; a fresh clone was
+  verified at the final pin.
 
 ## Build and verify
 

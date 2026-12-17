@@ -228,7 +228,8 @@ A milestone is **not** passed because it compiles or because an agent says so.
 Ask before:
 
 - running system-wide installers (`winget`, `pacman`, `dkp-pacman`)
-- adding or changing a git remote, or pushing anywhere (including `origin`)
+- adding or changing a git remote (pushing to existing remotes is pre-authorized by owner
+  standing instruction, 2026-12-17)
 - deleting or rewriting files outside `docs/`
 - accepting an ADR or closing a milestone
 - sending anything off-machine (email, issue, upload)

@@ -40,7 +40,8 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
    legacy route). Do not attempt to retune it.
 4. **RDRAM is 8 MB** (`librecomp/src/recomp.cpp:523`, `osMemSize = 8*1024*1024`).
 5. **No model overrides.** DeepSeek stays the model.
-6. **No network publication** until the license question is resolved.
+6. **No binary/artifact publication** until the license question is resolved; pushing source
+   commits to existing remotes is pre-authorized by owner standing instruction (2026-12-17).
 7. **D-79:** never restart the console without a fresh explicit owner instruction. Automatic
    readiness/recovery/restoration paths fail closed.
 8. **One canonical game NRO path:** `/switch/sssv-game/sssv-nx.nro`, overwritten by every test and

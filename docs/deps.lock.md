@@ -430,9 +430,9 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
 - Upstream base: `MintCarasique/libultraship-nx` `switch` at
   `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`.
 - SSSV-NX pinned SDK commit: `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec`
-  (local commit, **not yet pushed**; a fresh remote clone cannot reproduce
-  this pin until publication is authorized).
-- Fork commit series (oldest to newest, 19 local commits, all **not yet pushed**):
+  (published to `origin/switch`; fresh clone verified at this pin: SDK tools
+  21 OK and render semantics 370/0, evidence `out/native/evidence/session40/fresh-clone*.txt`).
+- Fork commit series (oldest to newest, 19 commits, published to `origin/switch`):
   1. `386cb9e3ffd5629d00ff1766181300d622c9d31f` UAM private symbol/COMDAT isolation.
   2. `1b737a56c3fe57d870672e80449690d60585dee3` OpenGL template LF normalization.
   3. `95273da2fbc06430cc5bacb535db545bc9d0cd1c` Fast3D prim-depth/alpha corrections.

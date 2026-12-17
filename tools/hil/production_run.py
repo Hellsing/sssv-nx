@@ -25,6 +25,91 @@ DEFAULT_REMOTE = "/switch/sssv-game/sssv-nx.nro"
 DEFAULT_ARGS = "--seconds=120 --stall-seconds=30"
 DEFAULT_LOG_PATH = "/switch/sssv-game/native-diag.log"
 DEFAULT_TIMEOUT = 150
+SSSV_MAX_SERIALIZED_ARGS = 255  # Sphaira args_buf[256] truncation margin
+
+
+def validate_bounded_args(args: str, run_id: str) -> None:
+    """Validate the explicit bounded native-test argument grammar.
+
+    Mirrors switch/native/src/native_args.c for the bounded production path and
+    keeps the total serialized host argument string below Sphaira's 256-byte
+    buffer. Unknown/duplicate/conflicting/override arguments fail closed instead
+    of silently becoming an untimed run or a truncated argument list.
+    """
+    if not isinstance(args, str):
+        raise hil.HilError("bounded test args must be a string")
+    tokens = args.split()
+    seconds = None
+    stall = None
+    supplied_run_id = None
+    for token in tokens:
+        if token.startswith("--seconds="):
+            if seconds is not None:
+                raise hil.HilError("duplicate --seconds argument")
+            raw = token[len("--seconds="):]
+            if not re.fullmatch(r"[0-9]+", raw):
+                raise hil.HilError("--seconds must be an unsigned decimal integer")
+            seconds = int(raw, 10)
+            if not 60 <= seconds <= 600:
+                raise hil.HilError("--seconds must be in 60..600")
+        elif token == "--seconds" or token.startswith("--seconds"):
+            raise hil.HilError("malformed --seconds argument")
+        elif token.startswith("--stall-seconds="):
+            if stall is not None:
+                raise hil.HilError("duplicate --stall-seconds argument")
+            raw = token[len("--stall-seconds="):]
+            if not re.fullmatch(r"[0-9]+", raw):
+                raise hil.HilError("--stall-seconds must be an unsigned decimal integer")
+            stall = int(raw, 10)
+            if not 2 <= stall <= 3600:
+                raise hil.HilError("--stall-seconds must be in 2..3600")
+        elif token == "--stall-seconds" or token.startswith("--stall-seconds"):
+            raise hil.HilError("malformed --stall-seconds argument")
+        elif token.startswith("--run-id="):
+            if supplied_run_id is not None:
+                raise hil.HilError("duplicate --run-id argument")
+            value = token[len("--run-id="):]
+            if value != run_id:
+                raise hil.HilError("--run-id in args does not match run_id")
+            supplied_run_id = value
+        elif token.startswith("--run-id"):
+            raise hil.HilError("malformed --run-id argument")
+        elif token.startswith("-") or token:
+            raise hil.HilError(f"unsupported bounded test argument: {token[:32]}")
+    if seconds is None:
+        raise hil.HilError("bounded production runs require --seconds=60..600")
+    final_args = args
+    if supplied_run_id is None:
+        final_args = (args + " " if args else "") + f"--run-id={run_id}"
+    if len(final_args) > SSSV_MAX_SERIALIZED_ARGS:
+        raise hil.HilError(
+            f"bounded test args exceed {SSSV_MAX_SERIALIZED_ARGS} bytes "
+            f"(got {len(final_args)})")
+
+
+def validate_normal_args(args: str, run_id: str) -> None:
+    """Normal launch accepts no SSSV test controls, only the runner run-id."""
+    if not isinstance(args, str):
+        raise hil.HilError("normal launch args must be a string")
+    supplied_run_id = None
+    for token in args.split():
+        if token.startswith("--run-id="):
+            if supplied_run_id is not None:
+                raise hil.HilError("duplicate --run-id argument")
+            value = token[len("--run-id="):]
+            if value != run_id:
+                raise hil.HilError("--run-id in args does not match run_id")
+            supplied_run_id = value
+        else:
+            raise hil.HilError(
+                f"normal launch does not accept test arguments: {token[:32]}")
+    final_args = args
+    if supplied_run_id is None:
+        final_args = (args + " " if args else "") + f"--run-id={run_id}"
+    if len(final_args) > SSSV_MAX_SERIALIZED_ARGS:
+        raise hil.HilError(
+            f"normal launch args exceed {SSSV_MAX_SERIALIZED_ARGS} bytes "
+            f"(got {len(final_args)})")
 
 
 def parse_args(argv=None):
@@ -39,7 +124,7 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def validate_inputs(args):
+def validate_inputs(args, *, require_bounded: bool = True):
     if type(args.timeout) is not int or not 10 <= args.timeout <= 900:
         raise hil.HilError("timeout must be 10..900 seconds")
     local_nro = (hil.REPO_ROOT / args.nro).resolve()
@@ -68,6 +153,10 @@ def validate_inputs(args):
     run_id = args.run_id or hil.new_run_id("nxlink")
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}", run_id):
         raise hil.HilError("run id has unsupported characters")
+    if require_bounded:
+        validate_bounded_args(args.args, run_id)
+    else:
+        validate_normal_args(args.args, run_id)
     runs_root = hil.RUNS_DIR.resolve()
     run_dir = (hil.RUNS_DIR / run_id).resolve()
     if not run_dir.is_relative_to(runs_root) or run_dir == runs_root:

@@ -29,7 +29,15 @@ SssvRunFacts CleanFacts() {
     facts.boot_ok = 1;
     facts.frames_run = 120;
     facts.game_frames = 120;
-    facts.deadline_reached = 1;
+    facts.bounded = 1;
+    facts.end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
+    return facts;
+}
+
+SssvRunFacts NormalFacts() {
+    SssvRunFacts facts = CleanFacts();
+    facts.bounded = 0;
+    facts.end_reason = SSSV_RUN_END_USER_REQUEST;
     return facts;
 }
 }  // namespace
@@ -74,11 +82,74 @@ int main() {
           "a stall after one frame fails");
     Check(std::strcmp(reason, "run-stalled") == 0, "stall reason is explicit");
 
-    // A loop that exits early without the deadline is not a bounded pass.
+    // A bounded loop that exits without the deadline is not a bounded pass.
     facts = CleanFacts();
-    facts.deadline_reached = 0;
+    facts.end_reason = SSSV_RUN_END_NONE;
     Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
-          "early exit without a deadline fails");
+          "bounded early exit without a deadline fails");
+    Check(std::strcmp(reason, "run-ended-early") == 0,
+          "bounded early exit reason preserved");
+    facts = CleanFacts();
+    facts.end_reason = SSSV_RUN_END_USER_REQUEST;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "bounded run ended by user request fails closed");
+    Check(std::strcmp(reason, "run-ended-early") == 0,
+          "bounded user exit is still an early test exit");
+    facts = CleanFacts();
+    facts.end_reason = SSSV_RUN_END_PLATFORM_REQUEST;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "bounded run ended by platform request fails closed");
+
+    // Normal interactive mode has no deadline and passes only on a legitimate
+    // user or platform exit request.
+    facts = NormalFacts();
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_PASS,
+          "normal run with user exit passes");
+    Check(std::strcmp(reason, "user-exit") == 0,
+          "normal user exit reason is explicit");
+    facts = NormalFacts();
+    facts.end_reason = SSSV_RUN_END_PLATFORM_REQUEST;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_PASS,
+          "normal run with platform exit passes");
+    Check(std::strcmp(reason, "platform-exit") == 0,
+          "normal platform exit reason is explicit");
+    facts = NormalFacts();
+    facts.end_reason = SSSV_RUN_END_NONE;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "normal run without an exit reason fails");
+    Check(std::strcmp(reason, "run-ended-without-exit") == 0,
+          "normal missing exit reason is explicit");
+    facts = NormalFacts();
+    facts.end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "normal run cannot pass on a bounded deadline");
+    Check(std::strcmp(reason, "unexpected-deadline") == 0,
+          "unexpected deadline in normal mode is explicit");
+    facts = NormalFacts();
+    facts.frames_run = 0;
+    facts.game_frames = 0;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "normal run with zero frames still fails");
+    facts = NormalFacts();
+    facts.failure_active = 1;
+    facts.failure_reason = "game-gfx";
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "normal run failure dominates exit request");
+    Check(std::strcmp(reason, "game-gfx") == 0,
+          "normal failure reason preserved");
+    facts = NormalFacts();
+    facts.stalled = 1;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "explicit stall flag still fails in normal mode");
+    Check(std::strcmp(sssv_run_end_reason_name(SSSV_RUN_END_BOUNDED_DEADLINE),
+                      "bounded-deadline") == 0,
+          "bounded deadline name");
+    Check(std::strcmp(sssv_run_end_reason_name(SSSV_RUN_END_USER_REQUEST),
+                      "user-exit") == 0,
+          "user exit name");
+    Check(std::strcmp(sssv_run_end_reason_name(SSSV_RUN_END_PLATFORM_REQUEST),
+                      "platform-exit") == 0,
+          "platform exit name");
 
     // Boot failure dominates.
     facts = CleanFacts();

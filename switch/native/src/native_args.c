@@ -55,6 +55,10 @@ int sssv_launch_run_id_valid(const char* run_id) {
     return len >= 1 && len <= SSSV_LAUNCH_RUN_ID_MAX;
 }
 
+int sssv_launch_save_id_valid(const char* save_id) {
+    return sssv_save_id_valid(save_id);
+}
+
 static int parse_decimal(const char* value, int min_value, int max_value, int* out) {
     if (value == NULL || value[0] == '\0' || out == NULL) {
         return -1;
@@ -184,6 +188,24 @@ int sssv_parse_launch_config(int argc, char** argv, SssvLaunchConfig* config) {
             }
             config->run_id[n] = '\0';
             config->has_run_id = 1;
+        } else if (has_prefix(arg, "--save-id")) {
+            if (!has_prefix(arg, "--save-id=")) {
+                return fail_config(config, "invalid-save-id");
+            }
+            if (config->has_save_id) {
+                return fail_config(config, "duplicate-save-id");
+            }
+            const char* value = arg + 10;
+            if (!sssv_save_id_valid(value)) {
+                return fail_config(config, "invalid-save-id");
+            }
+            size_t n = 0;
+            while (value[n] != '\0') {
+                config->save_id[n] = value[n];
+                ++n;
+            }
+            config->save_id[n] = '\0';
+            config->has_save_id = 1;
         } else if (has_prefix(arg, "--rom")) {
             if (!has_prefix(arg, "--rom=")) {
                 return fail_config(config, "invalid-rom");

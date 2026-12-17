@@ -700,6 +700,8 @@ add_library(sssvnx_libultra_compat STATIC
     src/scene_observe.c
     src/framebuffer_readback.c
     src/framebuffer_sync.cpp
+    src/sssvnx_eeprom.c
+    src/eeprom_switch.c
 )
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
 if(SSSVNX_NATIVE_OVERLAY2_LINKED)
@@ -878,6 +880,11 @@ if(SSSVNX_NATIVE_LUS)
         osContInit=lus_osContInit
         osContStartReadData=lus_osContStartReadData
         osContGetReadData=lus_osContGetReadData
+        osEepromProbe=lus_osEepromProbe
+        osEepromLongRead=lus_osEepromLongRead
+        osEepromLongWrite=lus_osEepromLongWrite
+        osEepromRead=lus_osEepromRead
+        osEepromWrite=lus_osEepromWrite
     )
 endif()
 

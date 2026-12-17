@@ -21,6 +21,7 @@
 #include "platform.h"
 #include "run_state.h"
 #include "run_verdict.h"
+#include "sssvnx_eeprom.h"
 #include "sssvnx_rom.h"
 #include "startup_diag.h"
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
@@ -114,6 +115,7 @@ int main(int argc, char** argv) {
 
     sssv_diag_record(SSSV_DIAG_RUN_STATE_RESET_ENTER, 0, 0);
     sssv_run_state_reset();
+    sssv_eeprom_store_reset();
     /* Any diagnostic failure up to and including the pre-reset records was
        chronologically before any runtime failure; run_state_reset cleared the
        marker, so restore it here. Later diagnostic failures are marked by the
@@ -199,6 +201,35 @@ int main(int argc, char** argv) {
         printf("SSSV_NATIVE_ARGS reject=%s\n", launch.error);
     }
     fflush(stdout);
+
+    /* Save isolation (N07/session 43): the canonical /switch/sssv-game/
+       default.sav is owner data. --save-id selects a strictly validated
+       disposable save under /switch/sssv-game/saves/m04-*; any selection or
+       preparation failure fails the run closed before game boot and never
+       falls back to the owner save. */
+    if (launch_valid) {
+        int save_ok = 1;
+        const int save_isolated = launch.has_save_id ? 1 : 0;
+        if (save_isolated) {
+            if (sssv_eeprom_store_select_isolated(launch.save_id) != 0) {
+                save_ok = 0;
+            } else if (sssv_native_save_prepare() != 0) {
+                save_ok = 0;
+            }
+        }
+        printf("SSSV_NATIVE_SAVE mode=%s id=%s path=%s ok=%d\n",
+               save_isolated ? "isolated" : "default",
+               save_isolated ? sssv_eeprom_store_id() : "unset",
+               sssv_eeprom_store_display_path(), save_ok);
+        fflush(stdout);
+        sssv_diag_note("SAVE_MODE", save_isolated ? "isolated" : "default");
+        if (save_isolated) {
+            sssv_diag_note("SAVE_ID", launch.save_id);
+        }
+        if (!save_ok) {
+            sssv_run_state_fail("save-isolation");
+        }
+    }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     {
         const int snap_rc = sssv_native_snapshot_start(
@@ -387,6 +418,11 @@ int main(int argc, char** argv) {
     }
     facts.end_reason = end_reason;
 
+    /* An isolated disposable save that could not be written must not pass as
+       a clean run. */
+    if (sssv_eeprom_io_failed()) {
+        sssv_run_state_fail("save-io");
+    }
     /* Wake any guest thread blocked on a renderer-owner framebuffer readback
        before shutdown; abort is not reported as a run failure. */
     sssv_native_framebuffer_sync_abort();

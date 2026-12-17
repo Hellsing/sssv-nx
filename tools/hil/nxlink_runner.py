@@ -60,6 +60,24 @@ FIXTURE_DEST_RE = re.compile(
 SSSV_MAX_SERIALIZED_ARGS = 255  # Sphaira args_buf[256] truncation margin
 ARGS_RE = re.compile(r"^[A-Za-z0-9 _.:=/+@,-]{0,255}$")
 SENSITIVE_RE = re.compile(r"(token|bearer|password|secret|authorization)", re.IGNORECASE)
+SAVE_ID_RE = re.compile(r"m04-[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
+
+
+def validate_save_id(save_id: str) -> str:
+    """Strict isolated-save identifier (mirrors switch/native/src/save_id_policy.h).
+
+    Maps to the approved HIL isolated-save folder
+    /switch/sssv-game/saves/<id>/default.sav; no path characters or aliases
+    are accepted.
+    """
+    if (not isinstance(save_id, str) or
+            not SAVE_ID_RE.fullmatch(save_id) or
+            save_id.endswith(".") or ".." in save_id):
+        raise NxlinkError(
+            "invalid_args",
+            "invalid --save-id (requires m04-[A-Za-z0-9][A-Za-z0-9._-]{0,31}, "
+            "no trailing dot or '..')")
+    return save_id
 
 FALLBACK_CATEGORIES = (
     "no_netloader",
@@ -189,6 +207,7 @@ def validate_game_launch_args(args: str, run_id: str, *,
     seconds = None
     stall = None
     supplied_run_id = None
+    supplied_save_id = None
     for token in tokens:
         if token.startswith("--seconds="):
             if not require_bounded:
@@ -236,6 +255,12 @@ def validate_game_launch_args(args: str, run_id: str, *,
             supplied_run_id = value
         elif token.startswith("--run-id"):
             raise NxlinkError("invalid_args", "malformed --run-id argument")
+        elif token.startswith("--save-id="):
+            if supplied_save_id is not None:
+                raise NxlinkError("invalid_args", "duplicate --save-id argument")
+            supplied_save_id = validate_save_id(token[len("--save-id="):])
+        elif token == "--save-id" or token.startswith("--save-id"):
+            raise NxlinkError("invalid_args", "malformed --save-id argument")
         elif require_bounded:
             raise NxlinkError(
                 "invalid_args", "unsupported bounded test argument")

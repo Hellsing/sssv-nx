@@ -24,6 +24,7 @@
 #include "gfx_bridge.h"
 #include "platform.h"
 #include "run_state.h"
+#include "sssvnx_eeprom.h"
 #include "sssvnx_level.h"
 #include "sssvnx_rom.h"
 #include "startup_diag.h"
@@ -194,6 +195,12 @@ extern "C" int sssv_native_game_run_frame(void) {
         sssv_run_state_fail("game-rom-read");
         return 1;
     }
+    if (sssv_eeprom_io_failed()) {
+        printf("SSSV_NATIVE_GAME failure reason=save-io\n");
+        fflush(stdout);
+        sssv_run_state_fail("save-io");
+        return 1;
+    }
     if (sssv_run_state_failed()) {
         char reason[192];
         sssv_run_state_reason(reason, sizeof(reason));
@@ -209,6 +216,7 @@ extern "C" int sssv_native_game_run_frame(void) {
 }
 
 extern "C" void sssv_native_game_report(void) {
+    sssv_eeprom_store_report();
     sssv_native_gfx_report();
     sssvnx_gfx_token_report();
     char reason[192];

@@ -2062,7 +2062,7 @@ def transform_overlay2_6ae5a0_kseg_pointers(text):
     )
     text = _replace_count(text, old, new, 1,
                           "overlay2_6AE5A0 billboard texture pointer")
-    ensure("0x80000000" not in text,
+    ensure(re.search(r"0x80000000", text, re.IGNORECASE) is None,
            "overlay2_6AE5A0.c still contains a KSEG0 pointer bias after staging")
     ensure(text.count("OS_PHYSICAL_TO_K0(") == 3,
            "overlay2_6AE5A0.c texture host-pointer statements drifted")

@@ -12,6 +12,7 @@ on source drift and require the full host pointer at all three known sites.
 from __future__ import annotations
 
 import importlib.util
+import re
 import unittest
 from pathlib import Path
 
@@ -144,22 +145,30 @@ class KsegPointerStagingTest(unittest.TestCase):
         self.assertIn(
             "OS_PHYSICAL_TO_K0(img_D_01029E10_636E0_i8__png", out)
         self.assertEqual(out.count("OS_PHYSICAL_TO_K0("), 3)
-        for drifted in (
-            src.replace("+ 0x80000000", "+ 0x40000000", 1),
-            src.replace(old, old[4:], 1),
-            src + "\n" + old + "\n",
-            src.replace(old, "", 1),
-        ):
-            with self.subTest(drift=drifted[-80:]):
+        drift_cases = {
+            "changed_bias": src.replace("+ 0x80000000", "+ 0x40000000", 1),
+            "dedented_anchor": src.replace(old, old[4:], 1),
+            "duplicate_anchor": src + "\n" + old + "\n",
+            "missing_anchor": src.replace(old, "", 1),
+            "surviving_bias_elsewhere": src + "\n/* 0x80000000 */\n",
+            "neighbor_macro_removed": src.replace(
+                "OS_PHYSICAL_TO_K0(img_D_01029E10", "img_D_01029E10", 1),
+        }
+        for name, drifted in drift_cases.items():
+            with self.subTest(drift=name):
                 with self.assertRaises((SystemExit, ValueError)):
                     self.stage.transform_overlay2_6ae5a0_kseg_pointers(drifted)
 
     def test_cmake_requires_the_staged_kseg_pointer_fixes(self):
         cmake = (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
             encoding="utf-8", errors="replace")
+        match = re.search(
+            r"foreach\(_sssvnx_rel IN ITEMS(?P<items>.*?)\)", cmake, re.S)
+        self.assertIsNotNone(match)
+        items = match.group("items") if match else ""
         for relative in ("sssv/hilites.c", "sssv/teleporters.c",
                          "sssv/animals/tortoise.c", "overlay2_6AE5A0.c"):
-            self.assertIn(relative, cmake, relative)
+            self.assertIn(relative, items, relative)
 
 
 if __name__ == "__main__":

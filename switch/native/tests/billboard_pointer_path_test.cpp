@@ -120,13 +120,15 @@ struct Translation {
 };
 
 alignas(16) uint64_t g_arena[256];
+/* Translation provenance keeps a pointer to the source list; keep the source
+   storage static for the lifetime of the returned Translation. */
+alignas(16) uint32_t g_source_list[4];
 
 Translation TranslateSetTimg(const SssvnxBillboardPacket& packet) {
-    uint32_t source[4] = {};
-    source[0] = packet.w0;
-    source[1] = packet.w1;
-    source[2] = 0xB8000000u; /* G_ENDDL */
-    source[3] = 0;
+    g_source_list[0] = packet.w0;
+    g_source_list[1] = packet.w1;
+    g_source_list[2] = 0xB8000000u; /* G_ENDDL */
+    g_source_list[3] = 0;
 
     TokenResolver resolver{};
     resolver.user = nullptr;
@@ -138,9 +140,9 @@ Translation TranslateSetTimg(const SssvnxBillboardPacket& packet) {
     Translation out;
     std::memset(&out.diag, 0, sizeof(out.diag));
     std::memset(&out.list, 0, sizeof(out.list));
-    out.source = source;
-    out.ok = TranslateList(source, sizeof(source), resolver, g_arena,
-                           sizeof(g_arena) / sizeof(g_arena[0]),
+    out.source = g_source_list;
+    out.ok = TranslateList(g_source_list, sizeof(g_source_list), resolver,
+                           g_arena, sizeof(g_arena) / sizeof(g_arena[0]),
                            &out.arena_used, &out.list, Microcode::F3DEX,
                            &out.diag, false);
     return out;

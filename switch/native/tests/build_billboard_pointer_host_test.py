@@ -35,20 +35,23 @@ SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 PIN = REPO.parent / "sssv-native" / "sssv"
 LUS = REPO.parent / "sssv-native" / "libultraship-nx-fork"
-PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
-MARKER = (
+FIXED_PREFIX = (
     "gDPSetTextureImage(gLayer0DL++, G_IM_FMT_I, G_IM_SIZ_8b, 32, ")
 
 
-def _read_lus_pin() -> str:
+def _read_pins() -> tuple[str, str]:
     text = (REPO / "switch" / "native" / "pins.cmake").read_text(encoding="utf-8")
-    match = re.search(r'set\(SSSVNX_LUS_PIN "([0-9a-f]{40})"', text)
-    if not match:
-        raise SystemExit("SSSVNX_LUS_PIN missing from pins.cmake")
-    return match.group(1)
+    sssv_match = re.search(r'set\(SSSVNX_SSSV_PIN "([0-9a-f]{40})"', text)
+    lus_match = re.search(r'set\(SSSVNX_LUS_PIN "([0-9a-f]{40})"', text)
+    if not sssv_match or not lus_match:
+        raise SystemExit("SSSVNX_SSSV_PIN/SSSVNX_LUS_PIN missing from pins.cmake")
+    return sssv_match.group(1), lus_match.group(1)
 
 
-LUS_PIN = _read_lus_pin()
+PIN_COMMIT, LUS_PIN = _read_pins()
+EXPECTED_CHECKS = 21
+EXPECTED_LEGACY_CHECKS = 22
+EXPECTED_LEGACY_FAILURES = 5
 VCVARS = os.environ.get(
     "SSSVNX_VCVARS",
     r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC"
@@ -60,42 +63,90 @@ def q(path) -> str:
 
 
 def extract_billboard_expr(text: str) -> str:
-    """Extract the 5th argument of the unique category-48 G_SETIMG call."""
-    if text.count(MARKER) != 1:
+    """Extract the 5th argument of the unique category-48 G_SETIMG statement.
+
+    The statement is a single source line. Validate its exact fixed prefix,
+    reject a top-level extra comma, honour strings/chars/comments inside the
+    argument, and require the line to end with ``);``.
+    """
+    if text.count(FIXED_PREFIX) != 1:
         raise SystemExit(
             "expected exactly one category-48 billboard gDPSetTextureImage "
-            "marker, found %d" % text.count(MARKER))
-    start = text.index(MARKER) + len(MARKER)
+            "statement, found %d" % text.count(FIXED_PREFIX))
+    hits = [
+        line for line in text.splitlines()
+        if line.strip().startswith(FIXED_PREFIX)
+    ]
+    if len(hits) != 1:
+        raise SystemExit(
+            "category-48 billboard statement must be on its own unique line")
+    line = hits[0]
+    start = line.index(FIXED_PREFIX) + len(FIXED_PREFIX)
     depth = 0
-    end = -1
-    for index in range(start, len(text)):
-        ch = text[index]
+    top_level_comma = False
+    in_string = None
+    in_block_comment = False
+    i = start
+    while i < len(line):
+        ch = line[i]
+        nxt = line[i + 1] if i + 1 < len(line) else ""
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_string is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_string:
+                in_string = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            raise SystemExit("billboard expression contains // comment")
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+            i += 1
+            continue
         if ch == "(":
             depth += 1
-        elif ch == ")":
+            i += 1
+            continue
+        if ch == ")":
             if depth == 0:
-                end = index
-                break
+                if line[i + 1:].strip() != ";":
+                    raise SystemExit(
+                        "billboard statement must end with ');'")
+                if top_level_comma:
+                    raise SystemExit(
+                        "billboard expression has an extra top-level comma")
+                expr = line[start:i].strip()
+                if not expr:
+                    raise SystemExit("empty billboard expression")
+                return expr
             depth -= 1
-    if end <= start:
-        raise SystemExit("unterminated category-48 billboard gDPSetTextureImage")
-    # The macro call must be followed by ';' and the tail must not contain
-    # additional top-level arguments.
-    expr = text[start:end].strip()
-    if not expr or expr.count(",") != 0 and False:
-        raise SystemExit("empty billboard expression")
-    # Confirm the 4 fixed arguments precede the marker text.
-    prefix = "G_IM_FMT_I, G_IM_SIZ_8b, 32, "
-    if not expr:
-        raise SystemExit("empty billboard expression")
-    if prefix not in text[text.index(MARKER):end]:
-        raise SystemExit("billboard fixed arguments drifted")
-    return expr
+            i += 1
+            continue
+        if ch == "," and depth == 0:
+            top_level_comma = True
+        i += 1
+    raise SystemExit("unterminated category-48 billboard gDPSetTextureImage")
 
 
 def run_batch(build: Path, lines: list[str]) -> int:
     batch = build / "build.bat"
-    batch.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
+    try:
+        batch.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
+    except UnicodeEncodeError as exc:
+        print("build path is not representable in the ascii batch file: %s" % exc)
+        return 1
     try:
         proc = subprocess.run(["cmd", "/c", str(batch)], cwd=str(REPO),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -112,13 +163,20 @@ def run_batch(build: Path, lines: list[str]) -> int:
 
 def git_head_and_clean(path: Path, expected: str, label: str) -> None:
     head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=30)
     if head.returncode != 0 or head.stdout.strip() != expected:
         raise SystemExit("%s checkout is not at %s" % (label, expected))
     diff = subprocess.run(["git", "-C", str(path), "diff",
                            "--ignore-cr-at-eol", "--quiet"], timeout=30)
     if diff.returncode != 0:
         raise SystemExit("%s checkout has tracked modifications" % label)
+    untracked = subprocess.run(
+        ["git", "-C", str(path), "status", "--porcelain",
+         "--untracked-files=all"], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=30)
+    if untracked.returncode != 0 or untracked.stdout.strip():
+        raise SystemExit("%s checkout has untracked or modified files" % label)
 
 
 def main(argv=None) -> int:
@@ -147,12 +205,16 @@ def main(argv=None) -> int:
     root.mkdir(parents=True)
     stage = root / "stage"
 
-    proc = subprocess.run(
-        [sys.executable, str(TOOLS / "stage_game_sources.py"),
-         "--sssv", str(sssv), "--stage", str(stage),
-         "--pin", PIN_COMMIT, "--repo", str(REPO), "--overlay2-linked"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        timeout=180)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(TOOLS / "stage_game_sources.py"),
+             "--sssv", str(sssv), "--stage", str(stage),
+             "--pin", PIN_COMMIT, "--repo", str(REPO), "--overlay2-linked"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace", timeout=180)
+    except subprocess.TimeoutExpired:
+        print("game source staging timed out")
+        return 1
     if proc.returncode != 0:
         print(proc.stdout)
         return proc.returncode
@@ -171,6 +233,9 @@ def main(argv=None) -> int:
             raise SystemExit(
                 "fresh stage missing staged overlay2_6AE5A0.c (transform not applied)")
         staged_text = staged_path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"0x80000000", staged_text, re.IGNORECASE):
+            raise SystemExit(
+                "staged overlay2_6AE5A0.c still contains a 0x80000000 KSEG bias")
         expr = extract_billboard_expr(staged_text)
         if "img_D_0103ECB0_78580_i8__png" not in expr:
             raise SystemExit("staged billboard expression lost the image symbol")
@@ -267,19 +332,22 @@ def main(argv=None) -> int:
     checks = int(match.group(2))
     failures = int(match.group(3))
     if args.legacy_producer:
-        if (run.returncode == 1 and match.group(1) == "FAIL" and checks > 0 and
-                failures > 0):
+        if (run.returncode == 1 and match.group(1) == "FAIL" and
+                checks == EXPECTED_LEGACY_CHECKS and
+                failures == EXPECTED_LEGACY_FAILURES and
+                "delta=0x80000000" in run.stdout):
             print("LEGACY_PRODUCER_CONTROL: detected failures=%d checks=%d" %
                   (failures, checks))
             return 0
-        print("FAIL: legacy producer control did not report RESULT: FAIL")
+        print("FAIL: legacy producer control did not report RESULT: FAIL "
+              "checks=%d failures=%d delta=0x80000000" %
+              (EXPECTED_LEGACY_CHECKS, EXPECTED_LEGACY_FAILURES))
         return 1
-    if (run.returncode != 0 or match.group(1) != "PASS" or failures != 0 or
-            checks == 0):
-        print("FAIL: regression did not report RESULT: PASS failures=0")
+    if (run.returncode != 0 or match.group(1) != "PASS" or
+            checks != EXPECTED_CHECKS or failures != 0):
+        print("FAIL: regression did not report RESULT: PASS checks=%d "
+              "failures=0" % EXPECTED_CHECKS)
         return 1
-    if "0x80000000" in staged_text:
-        raise SystemExit("staged overlay2_6AE5A0.c still contains 0x80000000")
     return 0
 
 

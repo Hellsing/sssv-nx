@@ -1704,22 +1704,32 @@ exclusive device lock, `nxlink_runner.run_nxlink` (canonical `/switch/sssv-game/
 `input_plan=None`, no restore), guarded screenshots and input cleanup. It triggers one direct
 `client.tap(["PLUS"], 100)` only after a source-backed start-ready scene marker (src=1 state=3
 overlay_state=1 ctrl=1 spin=0 ready=1 guard00c=0 guard020=0 pad=0 pwin=1 pdrawn=1 tcnt<1800
-pending=0), then records the raw pad `0x1000`, state 10, `pending=1`, next overlay2 marker,
-`SSSV_NATIVE_FB_SYNC ok ... nonzero>0` and a guarded `post_start` capture. Passive
-`production_run.py`/`observe_production.py` remain unchanged.
+pending=0), requires an explicit `ok is True` response, derives ordered causal events
+(`ready < startBitSeen <= state10 <= pending=1 <= overlay2`) live and from the final fresh log,
+requires nonzero `SSSV_NATIVE_FB_SYNC ok` between ready and transition (no failures), and
+requires a local-verified `post_start` capture with fresh-log bracket before/after and latest
+scene still the trigger overlay-2 record. Missing/guard-refused/capture-error/unverified/
+transition-during-capture capture blocks `observerComplete`. The passive input path
+(`production_run.py`, `input_plan=None`) is unchanged; the scene marker grammar now requires the
+appended fields and old-format markers are rejected as malformed.
 
-Hardware run: preflight `ready --no-reboot` `recovery-20261217-050417-3fc4` (`ok=true`,
-`canTransfer=true`, `state=sphaira-visible`, `screen=sphaira`, uptime 224,692 s,
-`restartAuthorized=false`). Bounded run `nxlink-20261217-s41-fbsync-int` of production candidate
-`0D31D6E6...1B7BE` at canonical path: on-card/local SHA matched, elapsed 125,295.98 ms, nxlink
-exit 0, PASS, `RESULT: PASS`, `APP_EXIT=clean`, `inputCleared=true`, no timeout/crash/fatal;
-one direct `PLUS` tap at 36,203.51 ms; ready frame1102 -> pad4096 frame1120 -> state10 frame1121
--> pending1 frame1152 -> overlay2 frame1153; `SSSV_NATIVE_FB_SYNC ok source=fb0
-src=1280x720 nonzero=65913 fnv=E8FDE225`; `SSSV_NATIVE_GFX_REPORT accepted=6364 ... presented=6364
-dropped=0 fb_cpu=coherent fb_sync_ok=1 fb_sync_fail=0`; `post_start` capture 110,299 B
-`627B854E...7EE514` shows BANK SELECT (no input after START; source START branch has no
-`write_eeprom`). Non-restarting `netloader --restore` `recovery-20261217-050649-6ccy`:
+Hardware run (review-hardened r2 candidate): preflight `ready --no-reboot`
+`recovery-20261217-053115-smho` (`ok=true`, `alreadyReady=true`, `canTransfer=true`,
+`state=netloader-ready`, uptime 226,310 s, `restartAuthorized=false`). Bounded run
+`nxlink-20261217-s41-fbsync-int-r2` of production candidate
+`out/native/build-m04a-fbsync-prod-s41-r2` (`54011D79...8F9A45E`) at canonical path: on-card/
+local SHA matched, elapsed 125,498.88 ms, nxlink exit 0, PASS, `RESULT: PASS`,
+`APP_EXIT=clean`, `inputCleared=true`, `inputPlan=[]`, no timeout/crash/fatal; one direct `PLUS`
+tap at 36,163.86 ms; ready frame1102 -> startBitSeen frame1119 pad4096 -> state10 frame1120
+g00c31 -> pending1 frame1151 -> overlay2 frame1152; `SSSV_NATIVE_FB_SYNC ok source=fb0
+src=1280x720 nonzero=65913 fnv=8B326B8A` line 775; `SSSV_NATIVE_GFX_REPORT accepted=6382 ...
+presented=6382 dropped=0 fb_cpu=coherent failed=0 fb_sync_ok=1 fb_sync_fail=0`;
+`post_start` capture outcome captured, localVerified/sceneVerified true, anomalies before/after
+`[]`, 180,641 B `EA1A39423C1841A9CD00A74EA177927B27049C6CD61B99C3317806C007E373E5`
+(1280x720, BANK SELECT; no input after START; source START branch has no `write_eeprom`).
+stdout 919,203 B `657D01EB...18C3D3`, diag 3,727 B `1916BA14...302F6EF`, zero diagnostic
+markers in stdout. Non-restarting `netloader --restore` `recovery-20261217-053331-c5u1`:
 `ok=true`, `state=netloader-ready`, `screen=home`, `inputCleared=true`,
-`restartAuthorized=false`, uptime 224,844 s continuous. Evidence:
-`out/native/evidence/session41/hardware-run-summary.md` and raw run directory. Human visual
-acceptance remains NOT VERIFIED.
+`restartAuthorized=false`, uptime 226,446 s continuous. Evidence:
+`out/native/evidence/session41/` and raw run directory. Human visual acceptance remains NOT
+VERIFIED.

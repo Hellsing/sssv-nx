@@ -83,6 +83,7 @@ class SceneObserveContractTest(unittest.TestCase):
                      "sssv_native_scene_observe_overlay2",
                      "sssv_native_scene_lookup",
                      "sssv_native_scene_format_presented",
+                     "sssv_native_scene_format_intro_presented",
                      "sssv_native_scene_should_emit",
                      "sssv_native_scene_emit_presented",
                      "sssv_native_scene_reset_emitter"):
@@ -93,7 +94,8 @@ class SceneObserveContractTest(unittest.TestCase):
                       "overlay_id", "level_progress", "input_mode",
                       "attract_state", "camera_ui_state", "overlay_menu0",
                       "initialisation_state", "c0426", "start_ready", "pad",
-                      "guard00c", "guard020", "transition_pending"):
+                      "guard00c", "guard020", "transition_pending",
+                      "objects_used", "particles_active"):
             self.assertIn(field, self.header)
 
     def test_module_is_linkable_in_production_and_has_no_game_writes(self):
@@ -311,9 +313,20 @@ class SceneObserveTransformTest(unittest.TestCase):
         self.assertIn("unsigned int sssvObsGameplayTick = (unsigned int)gGameplayTick;", inserted)
         self.assertIn("unsigned int sssvObsTasks = (unsigned int)gTasksCompleted;", inserted)
         self.assertIn("unsigned int sssvObsPowercells = (unsigned int)gGameState.powercells;", inserted)
+        self.assertIn("unsigned int sssvObsObjects = (unsigned int)D_801E9EB8.used;", inserted)
+        self.assertIn("unsigned int sssvObsParticles = 0u;", inserted)
+        self.assertIn("unsigned int sssvObsParticleIndex = 0u;", inserted)
+        self.assertIn("extern struct084 D_803D6120;", inserted)
         self.assertIn(
             "if ((gNumAnimalsInLevel > 0) && (gCurrentAnimalIndex >= 0) && (gCurrentAnimalIndex < 50) && (gAnimalState.animals[gCurrentAnimalIndex].animal != NULL)) {",
             inserted)
+        self.assertIn(
+            "for (sssvObsParticleIndex = 0u; sssvObsParticleIndex < 255u; ++sssvObsParticleIndex) {",
+            inserted)
+        self.assertIn(
+            "if (D_803D6120.particles[sssvObsParticleIndex].unk18 != 0) {",
+            inserted)
+        self.assertIn("sssvObsParticles++;", inserted)
         self.assertIn("Animal *sssvObsPlayer = gAnimalState.animals[gCurrentAnimalIndex].animal;", inserted)
         self.assertIn("sssvObsPlayerOk = 1u;", inserted)
         self.assertIn("sssvObsPlayerX = (int)sssvObsPlayer->position.xPos.h;", inserted)
@@ -336,7 +349,8 @@ class SceneObserveTransformTest(unittest.TestCase):
                     "sssvObsPlayerCanMove,", "sssvObsPad,", "sssvObsGameA,",
                     "sssvObsGameB,", "sssvObsGameLr,", "sssvObsGameDpad,",
                     "sssvObsStickX,", "sssvObsStickY,", "sssvObsGameplayTick,",
-                    "sssvObsTasks,", "sssvObsPowercells);"):
+                    "sssvObsTasks,", "sssvObsPowercells,",
+                    "sssvObsObjects,", "sssvObsParticles);"):
             self.assertIn(arg, staged)
         # The original game functions are not reassigned by the transform.
         assignments = set(re.findall(r"(sssvObs[A-Za-z0-9_]+)\s*=", "\n".join(inserted)))

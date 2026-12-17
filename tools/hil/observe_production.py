@@ -43,6 +43,47 @@ STAGES = ("trademark", "overlay2_intro", "post_intro", "newscaster",
 SCENE_STAGES = ("overlay2_intro", "post_intro", "newscaster",
                 "title_screen", "press_start")
 
+# Session 47 intro-only observation profile. DMA stages are sampled at
+# deterministic frame offsets relative to the first presented level-36 scene
+# marker. The DMA_INTRO segment is 776 frames in production logs (frames
+# 247..1022 at 60 Hz); these offsets cover the dog, particle-trail, sheep and
+# final logo/transition phases without any gameplay or input.
+DMA_INTRO_OFFSETS = (
+    ("dma_dog", 60),
+    ("dma_dog_particles", 180),
+    ("dma_sheep", 330),
+    ("dma_sheep_closeup", 480),
+    ("dma_logo", 620),
+    ("dma_end", 740),
+)
+DMA_STAGES = ("dma_intro_start",) + tuple(name for name, _ in DMA_INTRO_OFFSETS)
+NEWS_STAGES = (
+    "news_thumbnail_space_station",
+    "news_full_space_station",
+    "news_thumbnail_professor_cheese",
+    "news_full_professor_cheese",
+    "news_thumbnail_president",
+    "news_full_president",
+)
+INTRO_STAGES = (
+    "trademark", *DMA_STAGES, "newsflash_card", *NEWS_STAGES,
+    "heroes_for_hire", "logo_spin", "logo_pop_in", "title_screen",
+    "press_start",
+)
+
+_INTRO_RE = re.compile(
+    r"^SSSV_NATIVE_INTRO_PRESENTED frame=(\d+) seq=(\d+) level=(\d+) "
+    r"animals=(\d+) objects=(\d+) particles=(\d+) pid=(-?\d+) "
+    r"pstate=(\d+) pmove=(\d+) pcan=(\d+) progress=(\d+) tick=(\d+)\r?$")
+_NEWS_STAGE_NIDX = {
+    "news_thumbnail_space_station": 1,
+    "news_full_space_station": 3,
+    "news_thumbnail_professor_cheese": 5,
+    "news_full_professor_cheese": 7,
+    "news_thumbnail_president": 14,
+    "news_full_president": 16,
+}
+
 # Any of these lines ends the in-game observation window for every stage.
 TERMINAL_PREFIXES = (
     "SSSV_NATIVE_FATAL",
@@ -132,6 +173,103 @@ def _parse_scene(line: str):
         "guard020": values[24],
         "transition_pending": values[25],
     }
+
+
+def _parse_intro(line: str):
+    m = _INTRO_RE.fullmatch(_strip_cr(line))
+    if not m:
+        return None
+    values = [int(m.group(i)) for i in range(1, 13)]
+    return {
+        "line": _strip_cr(line),
+        "frame": values[0],
+        "seq": values[1],
+        "level": values[2],
+        "animals": values[3],
+        "objects": values[4],
+        "particles": values[5],
+        "player_id": values[6],
+        "player_state": values[7],
+        "player_move": values[8],
+        "player_can_move": values[9],
+        "progress": values[10],
+        "tick": values[11],
+    }
+
+
+def _intro_stream(lines: list[str], start: int):
+    records = []
+    anomalies = []
+    malformed = False
+    last_frame = None
+    last_seq = None
+    seen = set()
+    for i in range(start, len(lines)):
+        raw = _strip_cr(lines[i])
+        if not raw.startswith("SSSV_NATIVE_INTRO_PRESENTED"):
+            continue
+        rec = _parse_intro(raw)
+        if rec is None:
+            malformed = True
+            anomalies.append((i, "intro-malformed"))
+            continue
+        key = (rec["frame"], rec["seq"])
+        if (key in seen or
+                (last_frame is not None and
+                 (rec["frame"] <= last_frame or rec["seq"] <= last_seq))):
+            anomalies.append((i, "intro-stale-or-duplicate"))
+            continue
+        seen.add(key)
+        last_frame = rec["frame"]
+        last_seq = rec["seq"]
+        rec["line_index"] = i
+        records.append(rec)
+    return records, anomalies, malformed
+
+
+def _is_dma_intro_scene(rec) -> bool:
+    return (rec["src"] == 2 and rec["level"] == 36 and
+            rec["overlay_id"] == 0)
+
+
+def _is_logo_spin(rec) -> bool:
+    return (rec["src"] == 1 and rec["state"] == 2 and rec["spin"] == 1 and
+            rec["overlay_state"] == 1)
+
+
+def _is_logo_pop_in(rec) -> bool:
+    return (rec["src"] == 1 and rec["state"] == 5 and rec["spin"] == 0 and
+            rec["overlay_state"] == 1)
+
+
+def _is_heroes_scene(rec) -> bool:
+    return (rec["src"] == 1 and rec["state"] == 9 and rec["spin"] == 0 and
+            rec["overlay_state"] == 1)
+
+
+def _is_newsflash_card(rec) -> bool:
+    return (rec["src"] == 1 and rec["state"] == 1 and
+            rec["spin"] == 0 and rec["overlay_state"] == 1)
+
+
+def _intro_scene_stage_matches(stage_name: str, rec) -> bool:
+    if stage_name == "newsflash_card":
+        return _is_newsflash_card(rec)
+    if stage_name in _NEWS_STAGE_NIDX:
+        return (rec["src"] == 1 and rec["state"] == 2 and
+                rec["spin"] == 0 and rec["overlay_state"] == 1 and
+                rec["nidx"] == _NEWS_STAGE_NIDX[stage_name])
+    if stage_name == "heroes_for_hire":
+        return _is_heroes_scene(rec)
+    if stage_name == "logo_spin":
+        return _is_logo_spin(rec)
+    if stage_name == "logo_pop_in":
+        return _is_logo_pop_in(rec)
+    if stage_name == "title_screen":
+        return _is_title_scene(rec)
+    if stage_name == "press_start":
+        return _is_press_start_drawn(rec)
+    return False
 
 
 def _scene_stream(lines: list[str], start: int):
@@ -312,8 +450,111 @@ def detect_stages(text: str, run_id: str) -> dict:
     return found
 
 
+def detect_intro_stages(text: str, run_id: str) -> dict:
+    """Detect the intro-only profile stages from an authoritative log prefix.
+
+    Overlay-1/state stages use ``SSSV_NATIVE_SCENE_PRESENTED``; DMA_INTRO
+    sampling uses ``SSSV_NATIVE_INTRO_PRESENTED`` emitted by the renderer owner
+    after presentation and carrying only read-only counters.
+    """
+    lines = _complete_lines(text)
+    found = {}
+    start = _tail_after_run_id(lines, run_id)
+    if start is None:
+        return found
+    if _has_terminal_after_run_id(lines, start) is not None:
+        return found
+    records, anomalies, malformed = _scene_stream(lines, start)
+    intro_records, intro_anomalies, intro_malformed = _intro_stream(lines, start)
+    if not records:
+        return found
+
+    # Trademark: exact pre-existing sprite-window predicate + authoritative
+    # overlay-1 state-0 scene marker before the sprite frame.
+    if trademark.eligible(text, run_id):
+        last_idx = None
+        for i in range(len(lines) - 1, start - 1, -1):
+            if lines[i].startswith("SSSV_NATIVE_GFX_SPRITE_PRESENTED "):
+                last_idx = i
+                break
+        latest_presented = trademark.latest_presented(text)
+        trademark_scene = next(
+            (rec for rec in records if _is_trademark_scene(rec) and
+             last_idx is not None and rec["line_index"] < last_idx), None)
+        scene_ok = not malformed and trademark_scene is not None
+        if scene_ok and latest_presented is not None:
+            found["trademark"] = {
+                "triggerLine": latest_presented["line"],
+                "triggerLineIndex": last_idx,
+                "triggerFrame": latest_presented["frame"],
+                "triggerSeq": latest_presented["seq"],
+                "triggerDraws": latest_presented["draws"],
+                "triggerRects": latest_presented["rects"],
+                "sceneEvidence": "scene-marker+exact-trademark-window",
+                "scene": dict(trademark_scene),
+            }
+
+    if malformed or intro_malformed:
+        return found
+
+    dma_start = next((rec for rec in records if _is_dma_intro_scene(rec)), None)
+    latest = records[-1]
+    if dma_start is not None:
+        found["dma_intro_start"] = _scene_trigger(
+            dma_start, dmaStartFrame=dma_start["frame"])
+        if anomalies or intro_anomalies:
+            return found
+        for name, offset in DMA_INTRO_OFFSETS:
+            target = dma_start["frame"] + offset
+            rec = next(
+                (r for r in intro_records
+                 if r["line_index"] > dma_start["line_index"] and
+                 r["level"] == 36 and r["frame"] >= target), None)
+            if rec is not None:
+                info = {
+                    "triggerLine": rec["line"],
+                    "triggerLineIndex": rec["line_index"],
+                    "triggerFrame": rec["frame"],
+                    "triggerSeq": rec["seq"],
+                    "scene": dict(latest),
+                    "intro": dict(rec),
+                    "dmaStartFrame": dma_start["frame"],
+                    "dmaOffset": offset,
+                }
+                found[name] = info
+
+    for stage_name in INTRO_STAGES:
+        if stage_name in found or stage_name in (
+                "trademark", "dma_intro_start", *DMA_STAGES):
+            continue
+        rec = next(
+            (r for r in records if _intro_scene_stage_matches(stage_name, r)),
+            None)
+        if rec is None:
+            continue
+        extra = {}
+        if stage_name == "title_screen":
+            extra = {
+                "pressStartEligible": bool(rec["pwin"] == 1),
+                "controllerConnected": bool(rec["ctrl"] == 1),
+                "pressStartDrawn": bool(rec["pdrawn"] == 1),
+                "titleCounter": rec["tcnt"],
+            }
+        elif stage_name == "press_start":
+            extra = {
+                "pressStartEligible": True,
+                "controllerConnected": True,
+                "pressStartDrawn": True,
+                "titleCounter": rec["tcnt"],
+            }
+        found[stage_name] = _scene_trigger(rec, **extra)
+    return found
+
+
 class ProductionObserver:
     """run_nxlink conditional callback with bounded per-stage captures."""
+
+    guard_timeout_s = None
 
     def __init__(self, run_id: str, stdout_path, run_dir,
                  timeout_s: int = 150, max_capture_timeout_s: float = 5.0,
@@ -434,6 +675,9 @@ class ProductionObserver:
             return "scene-invalid", records[-1]["line"], lines, anomaly_list
         return "ok", None, lines, anomaly_list
 
+    def _detect(self, text):
+        return detect_stages(text, self.run_id)
+
     def __call__(self, client, text, elapsed_ms, marker_seen):
         return self.observe(client, text, elapsed_ms, marker_seen)
 
@@ -442,7 +686,7 @@ class ProductionObserver:
             return False
         if all(self.record["stages"][name]["fired"] for name in self.stages):
             return False
-        detected = detect_stages(text, self.run_id)
+        detected = self._detect(text)
         stage_name = next((name for name in self.stages
                            if name in detected and
                            not self.record["stages"][name]["fired"]), None)
@@ -488,10 +732,12 @@ class ProductionObserver:
         remaining_s = max(0.0,
                           (self.timeout_s * 1000.0 - float(elapsed_ms)) / 1000.0)
         # save_screenshot(force=False) first runs a bounded UDP discovery guard
-        # probe (up to 1.5 s) before the HTTP capture. Fail closed if that
+        # probe (up to 1.5 s by default, or the intro profile's bounded
+        # low-latency timeout) before the HTTP capture. Fail closed if that
         # probe plus a minimal HTTP request cannot fit in the remaining run
         # budget.
-        probe_budget_s = 1.5
+        guard_timeout_s = self.guard_timeout_s
+        probe_budget_s = 1.5 if guard_timeout_s is None else float(guard_timeout_s)
         if remaining_s <= probe_budget_s + 0.25:
             stage.update({
                 "outcome": "timed-out-before-request",
@@ -517,8 +763,13 @@ class ProductionObserver:
         })
         try:
             client.timeout = request_timeout
-            result = client.save_screenshot(
-                run_dir=self.run_dir, label=stage_name, force=False)
+            if guard_timeout_s is None:
+                result = client.save_screenshot(
+                    run_dir=self.run_dir, label=stage_name, force=False)
+            else:
+                result = client.save_screenshot(
+                    run_dir=self.run_dir, label=stage_name, force=False,
+                    guard_timeout_s=float(guard_timeout_s))
             return_mono = time.monotonic()
             return_utc = trademark.utc_now()
             capture = dict(result) if isinstance(result, dict) else {
@@ -700,3 +951,136 @@ class ProductionObserver:
             self.record["finalSceneAnomalies"] = []
         self._write_record()
         return self.record
+class IntroObserver(ProductionObserver):
+    """Intro-only observer profile with low-latency bounded captures."""
+
+    guard_timeout_s = 0.12
+
+    def __init__(self, run_id: str, stdout_path, run_dir,
+                 timeout_s: int = 150, max_capture_timeout_s: float = 5.0,
+                 stages=INTRO_STAGES, guard_timeout_s: float = 0.12):
+        super().__init__(run_id, stdout_path, run_dir, timeout_s=timeout_s,
+                         max_capture_timeout_s=max_capture_timeout_s,
+                         stages=stages)
+        self.guard_timeout_s = float(guard_timeout_s)
+        self.record.update({
+            "profile": "intro",
+            "guardTimeoutS": self.guard_timeout_s,
+            "introSequenceValid": False,
+            "finalTitleStateValid": False,
+            "noInputValid": False,
+            "noStartOrGameplayValid": False,
+            "finalTitle": None,
+        })
+
+    def _detect(self, text):
+        return detect_intro_stages(text, self.run_id)
+
+    def _validate_fresh(self, stage_name, fresh, trigger_index, trigger_line):
+        lines = _complete_lines(fresh)
+        start = _tail_after_run_id(lines, self.run_id)
+        if start is None:
+            return "identity-invalid", None, lines, []
+        if (trigger_index is None or trigger_index < start or
+                trigger_index >= len(lines) or
+                _strip_cr(lines[trigger_index]) != trigger_line):
+            return "mismatch", None, lines, []
+        term = _has_terminal_after_run_id(lines, start)
+        if term is not None:
+            return "terminated", term, lines, []
+        if not stage_name.startswith("dma_"):
+            if stage_name in ("trademark", "title_screen", "press_start"):
+                return super()._validate_fresh(
+                    stage_name, fresh, trigger_index, trigger_line)
+            records, anomalies, malformed = _scene_stream(lines, start)
+            anomaly_list = self._anomaly_list(anomalies)
+            intro_records, intro_anomalies, intro_malformed = _intro_stream(
+                lines, start)
+            anomaly_list += self._anomaly_list(intro_anomalies)
+            if malformed or intro_malformed:
+                return "scene-invalid", None, lines, anomaly_list
+            for rec in records:
+                if rec["line_index"] > trigger_index:
+                    return "transitioned", rec["line"], lines, anomaly_list
+            if not records or records[-1]["line_index"] != trigger_index:
+                return "scene-invalid", None, lines, anomaly_list
+            if not _intro_scene_stage_matches(stage_name, records[-1]):
+                return "scene-invalid", records[-1]["line"], lines, anomaly_list
+            return "ok", None, lines, anomaly_list
+
+        records, anomalies, malformed = _scene_stream(lines, start)
+        anomaly_list = self._anomaly_list(anomalies)
+        intro_records, intro_anomalies, intro_malformed = _intro_stream(
+            lines, start)
+        anomaly_list += self._anomaly_list(intro_anomalies)
+        if malformed or intro_malformed:
+            return "scene-invalid", None, lines, anomaly_list
+        if not records:
+            return "scene-invalid", None, lines, anomaly_list
+        latest = records[-1]
+        if not _is_dma_intro_scene(latest):
+            if latest["line_index"] > trigger_index:
+                return "transitioned", latest["line"], lines, anomaly_list
+            return "scene-invalid", latest["line"], lines, anomaly_list
+        if stage_name == "dma_intro_start":
+            # The scene marker and first intro marker are emitted together.
+            if not records or records[-1] is None:
+                return "scene-invalid", None, lines, anomaly_list
+            return "ok", None, lines, anomaly_list
+        rec = _parse_intro(_strip_cr(lines[trigger_index]))
+        if rec is None:
+            return "scene-invalid", None, lines, anomaly_list
+        if not intro_records:
+            return "scene-invalid", None, lines, anomaly_list
+        return "ok", None, lines, anomaly_list
+
+    def finalize(self):
+        record = super().finalize()
+        try:
+            final = self.stdout_path.read_text(encoding="utf-8",
+                                               errors="replace")
+        except OSError:
+            final = ""
+        lines = _complete_lines(final)
+        start = _tail_after_run_id(lines, self.run_id)
+        records = []
+        if start is not None:
+            records, _, _ = _scene_stream(lines, start)
+        captured = [
+            name for name in self.stages
+            if self.record["stages"][name]["outcome"] == "captured" and
+            self.record["stages"][name].get("sceneVerified") is True
+        ]
+        indices = [
+            self.record["stages"][name].get("triggerLineIndex")
+            for name in self.stages
+            if self.record["stages"][name].get("fired")
+        ]
+        numeric = [v for v in indices if isinstance(v, int)]
+        sequence_valid = (
+            len(captured) == len(self.stages) and
+            len(numeric) == len(indices) and
+            all(numeric[i] <= numeric[i + 1]
+                for i in range(len(numeric) - 1)))
+        final_title = records[-1] if records else None
+        final_title_valid = bool(
+            final_title is not None and _is_title_scene(final_title) and
+            final_title["pwin"] == 1 and final_title["pdrawn"] == 1 and
+            final_title["ctrl"] == 1 and final_title["tcnt"] < 1800 and
+            final_title is records[-1])
+        no_input = bool(records) and all(rec["pad"] == 0 for rec in records)
+        no_start_or_gameplay = bool(records) and all(
+            rec["state"] != 10 and
+            not (rec["src"] == 2 and rec["level"] not in (0, 36))
+            for rec in records)
+        self.record.update({
+            "introSequenceValid": sequence_valid,
+            "finalTitleStateValid": final_title_valid,
+            "noInputValid": no_input,
+            "noStartOrGameplayValid": no_start_or_gameplay,
+            "finalTitle": dict(final_title) if final_title is not None else None,
+        })
+        self._write_record()
+        return self.record
+
+

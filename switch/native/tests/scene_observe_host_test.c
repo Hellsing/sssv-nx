@@ -196,7 +196,8 @@ int main(void) {
                                        0u, 0u, 0u,
                                        0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
                                        0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
-                                       0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u);
+                                       0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u,
+                                       7u, 2u);
     rc = sssv_native_scene_lookup(fb_b, &out);
     check(rc == 1 && out.valid == 1u &&
               out.source == SSSV_SCENE_SOURCE_OVERLAY2,
@@ -207,6 +208,8 @@ int main(void) {
           "lookup B overlay2 fields");
     check(out.scene_state == 0u && out.controller_connected == 0u,
           "lookup B overlay1 fields zero");
+    check(out.objects_used == 7u && out.particles_active == 2u,
+          "lookup B overlay2 intro counters");
     check(sssv_native_scene_lookup(fb_a, &out) == 1 && out.scene_state == 2u,
           "lookup A unchanged by B");
 
@@ -341,7 +344,8 @@ int main(void) {
                                        0u, 0u, 0u,
                                        0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
                                        0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
-                                       0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u);
+                                       0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u,
+                                       0u, 0u);
     check(sssv_native_scene_lookup(fb_b, &out) == 1 && out.level == 36u,
           "null framebuffer calls leave slots unchanged");
     check(capture_emit(NULL, 0u, 1u, line, sizeof(line)) == 0,
@@ -586,7 +590,7 @@ int main(void) {
             fb_menu, 36u, 2u, 0u, 0u, 0u, 0u, 0u, 1u, 0u, 17u,
             0u, 3, 7, 1u, 0u, 0u, 0, 0u, 199, 0u, 0u, 27,
             0, 0, 0, 0, 0, 0u, 0u, 1u,
-            0u, 1u, 0u, 2u, 5u, 33, -44, 12u, 3u, 4u);
+            0u, 1u, 0u, 2u, 5u, 33, -44, 12u, 3u, 4u, 9u, 3u);
         check(sssv_native_scene_lookup(fb_menu, &out) == 1,
               "overlay2 extended lookup present");
         check(out.menu_screen == 3 && out.menu_sub == 1u &&
@@ -606,6 +610,26 @@ int main(void) {
               "detail line emitted on first menu state");
         check(strstr(captured, "SSSV_NATIVE_GAMEPLAY_PROGRESS") == NULL,
               "no gameplay progress while menu open");
+        check(strstr(captured,
+                     "SSSV_NATIVE_INTRO_PRESENTED frame=31 seq=30 level=36") != NULL,
+              "intro detail line emitted for level 36");
+        check(strstr(captured,
+                     "objects=9 particles=3 pid=27 pstate=0 pmove=0 pcan=1") != NULL,
+              "intro detail counters and player fields formatted");
+        {
+            SssvSceneSnapshot intro_same = out;
+            char again[1024];
+            check(capture_emit(&intro_same, 31u, 32u, again, sizeof(again)) == 0 &&
+                      strstr(again, "SSSV_NATIVE_INTRO_PRESENTED") == NULL,
+                  "unchanged intro counters within 30 frames stay quiet");
+            intro_same.particles_active = 4u;
+            check(capture_emit(&intro_same, 32u, 33u, again, sizeof(again)) == 1 &&
+                      strstr(again, "particles=4") != NULL,
+                  "changed particle count emits intro detail");
+            check(capture_emit(&intro_same, 33u, 64u, again, sizeof(again)) == 1 &&
+                      strstr(again, "frame=64") != NULL,
+                  "30-frame intro cadence emits while level 36");
+        }
 
         /* Detail edge on an unchanged base scene key. */
         {
@@ -715,6 +739,10 @@ int main(void) {
                       &maxs, UINT32_MAX, UINT64_MAX, big, sizeof(big)) == 1,
                   "worst-case progress fits 768 bytes");
             check(strlen(big) < sizeof(big), "progress length bounded");
+            check(sssv_native_scene_format_intro_presented(
+                      &maxs, UINT32_MAX, UINT64_MAX, big, sizeof(big)) == 1,
+                  "worst-case intro fits 768 bytes");
+            check(strlen(big) < sizeof(big), "intro length bounded");
         }
         (void)fb_play;
     }

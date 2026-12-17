@@ -29,6 +29,9 @@ static SssvSceneSnapshot g_last_emitted;
 static int g_have_last;
 static SssvSceneSnapshot g_last_detail;
 static int g_have_detail;
+static SssvSceneSnapshot g_last_intro;
+static uint64_t g_last_intro_frame;
+static int g_have_intro;
 static SssvSceneSnapshot g_last_progress;
 static uint64_t g_last_progress_frame;
 static uint32_t g_progress_count;
@@ -139,6 +142,8 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     SSSV_SCENE_STORE_FIELD(gameplay_tick);
     SSSV_SCENE_STORE_FIELD(tasks);
     SSSV_SCENE_STORE_FIELD(powercells);
+    SSSV_SCENE_STORE_FIELD(objects_used);
+    SSSV_SCENE_STORE_FIELD(particles_active);
 #undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
@@ -244,7 +249,9 @@ void sssv_native_scene_observe_overlay2(
     int stick_y,
     unsigned int gameplay_tick,
     unsigned int tasks,
-    unsigned int powercells) {
+    unsigned int powercells,
+    unsigned int objects_used,
+    unsigned int particles_active) {
     SssvSceneSlot* slot;
     SssvSceneSnapshot snapshot;
     if (framebuffer == NULL) {
@@ -297,6 +304,8 @@ void sssv_native_scene_observe_overlay2(
     snapshot.gameplay_tick = gameplay_tick;
     snapshot.tasks = tasks;
     snapshot.powercells = powercells;
+    snapshot.objects_used = objects_used;
+    snapshot.particles_active = particles_active;
     write_slot(slot, framebuffer, &snapshot);
 }
 
@@ -378,6 +387,8 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(gameplay_tick);
             SSSV_SCENE_LOAD_FIELD(tasks);
             SSSV_SCENE_LOAD_FIELD(powercells);
+            SSSV_SCENE_LOAD_FIELD(objects_used);
+            SSSV_SCENE_LOAD_FIELD(particles_active);
 #undef SSSV_SCENE_LOAD_FIELD
             /* Full sequential-consistency fence between the payload loads
                and the closing seq load so the closing check observes every
@@ -503,6 +514,25 @@ int sssv_native_scene_should_emit_detail(const SssvSceneSnapshot* snapshot) {
     return 1;
 }
 
+static int same_intro_key(const SssvSceneSnapshot* a,
+                          const SssvSceneSnapshot* b) {
+    if (a->valid != b->valid || a->source != b->source) {
+        return 0;
+    }
+    if (a->valid == 0u) {
+        return 1;
+    }
+    return a->level == b->level &&
+           a->animals == b->animals &&
+           a->objects_used == b->objects_used &&
+           a->particles_active == b->particles_active &&
+           a->player_id == b->player_id &&
+           a->player_state == b->player_state &&
+           a->player_move == b->player_move &&
+           a->player_can_move == b->player_can_move &&
+           a->level_progress == b->level_progress;
+}
+
 int sssv_native_scene_is_gameplay(const SssvSceneSnapshot* s) {
     if (s == NULL || s->valid == 0u ||
         s->source != SSSV_SCENE_SOURCE_OVERLAY2) {
@@ -610,6 +640,40 @@ int sssv_native_scene_format_detail_presented(
         (unsigned)snapshot->input_mode,
         (unsigned)snapshot->initialisation_state,
         (unsigned)snapshot->level_progress);
+    if (written < 0 || (size_t)written >= sizeof(temp)) {
+        return 0;
+    }
+    length = (size_t)written;
+    if (out_len <= length) {
+        return 0;
+    }
+    memcpy(out, temp, length + 1u);
+    return 1;
+}
+
+int sssv_native_scene_format_intro_presented(
+    const SssvSceneSnapshot* snapshot, uint32_t task_seq, uint64_t game_frame,
+    char* out, size_t out_len) {
+    char temp[768];
+    int written;
+    size_t length;
+    if (snapshot == NULL || out == NULL || out_len == 0u) {
+        return 0;
+    }
+    written = snprintf(
+        temp, sizeof(temp),
+        "SSSV_NATIVE_INTRO_PRESENTED frame=%llu seq=%u level=%u animals=%u "
+        "objects=%u particles=%u pid=%d pstate=%u pmove=%u pcan=%u "
+        "progress=%u tick=%u",
+        (unsigned long long)game_frame, (unsigned)task_seq,
+        (unsigned)snapshot->level, (unsigned)snapshot->animals,
+        (unsigned)snapshot->objects_used,
+        (unsigned)snapshot->particles_active,
+        (int)snapshot->player_id, (unsigned)snapshot->player_state,
+        (unsigned)snapshot->player_move,
+        (unsigned)snapshot->player_can_move,
+        (unsigned)snapshot->level_progress,
+        (unsigned)snapshot->gameplay_tick);
     if (written < 0 || (size_t)written >= sizeof(temp)) {
         return 0;
     }
@@ -751,6 +815,25 @@ int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
             }
         }
     }
+    if (snapshot->valid != 0u &&
+        snapshot->source == SSSV_SCENE_SOURCE_OVERLAY2 &&
+        snapshot->level == 36u) {
+        const int intro_due =
+            !g_have_intro || !same_intro_key(&g_last_intro, snapshot) ||
+            game_frame < g_last_intro_frame ||
+            game_frame - g_last_intro_frame >= 30u;
+        if (intro_due &&
+            sssv_native_scene_format_intro_presented(
+                snapshot, task_seq, game_frame, line, sizeof(line))) {
+            if (printf("%s\n", line) >= 0) {
+                fflush(stdout);
+                g_last_intro = *snapshot;
+                g_last_intro_frame = game_frame;
+                g_have_intro = 1;
+                emitted = 1;
+            }
+        }
+    }
     if (progress_due(snapshot, game_frame)) {
         if (sssv_native_scene_format_gameplay_progress(
                 snapshot, task_seq, game_frame, line, sizeof(line))) {
@@ -772,6 +855,9 @@ void sssv_native_scene_reset_emitter(void) {
     g_have_last = 0;
     g_last_detail = empty_snapshot();
     g_have_detail = 0;
+    g_last_intro = empty_snapshot();
+    g_last_intro_frame = 0;
+    g_have_intro = 0;
     g_last_progress = empty_snapshot();
     g_last_progress_frame = 0;
     g_progress_count = 0;

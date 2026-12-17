@@ -90,6 +90,10 @@ typedef struct {
     uint32_t gameplay_tick;        /* gGameplayTick (u16) */
     uint32_t tasks;                /* gTasksCompleted */
     uint32_t powercells;           /* gGameState.powercells */
+
+    /* Session 47 overlay2 DMA intro observation fields. */
+    uint32_t objects_used;         /* D_801E9EB8.used active spawn slots */
+    uint32_t particles_active;     /* D_803D6120 active particle count */
 } SssvSceneSnapshot;
 
 /* Staged producer calls, thread 7 only. The key is the FrameContext
@@ -154,7 +158,9 @@ void sssv_native_scene_observe_overlay2(
     int stick_y,
     unsigned int gameplay_tick,
     unsigned int tasks,
-    unsigned int powercells);
+    unsigned int powercells,
+    unsigned int objects_used,
+    unsigned int particles_active);
 
 /* Worker-side read for the task's framebuffer pointer. Returns 1 on a valid
    snapshot, 0 when absent/invalid. Never reads game memory. */
@@ -169,6 +175,10 @@ int sssv_native_scene_format_detail_presented(const SssvSceneSnapshot* snapshot,
                                               uint32_t task_seq,
                                               uint64_t game_frame,
                                               char* out, size_t out_len);
+int sssv_native_scene_format_intro_presented(const SssvSceneSnapshot* snapshot,
+                                             uint32_t task_seq,
+                                             uint64_t game_frame,
+                                             char* out, size_t out_len);
 int sssv_native_scene_should_emit_detail(const SssvSceneSnapshot* snapshot);
 int sssv_native_scene_is_gameplay(const SssvSceneSnapshot* snapshot);
 int sssv_native_scene_format_gameplay_progress(const SssvSceneSnapshot* snapshot,

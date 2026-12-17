@@ -61,6 +61,8 @@ def parse_args(argv=None):
     parser.add_argument("--log-path", default=DEFAULT_LOG_PATH)
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--run-id", default="")
+    parser.add_argument("--profile", choices=("production", "intro"),
+                        default="production")
     return parser.parse_args(argv)
 
 
@@ -97,6 +99,30 @@ def validate_inputs(args, *, require_bounded: bool = True):
         validate_bounded_args(args.args, run_id)
     else:
         validate_normal_args(args.args, run_id)
+    profile = getattr(args, "profile", "production")
+    if profile not in ("production", "intro"):
+        raise hil.HilError(f"unknown profile: {profile!r}")
+    save_id = None
+    if profile == "intro":
+        tokens = args.args.split()
+        seconds_values = [
+            int(token.split("=", 1)[1]) for token in tokens
+            if token.startswith("--seconds=")]
+        if len(seconds_values) != 1 or not 100 <= seconds_values[0] <= 115:
+            raise hil.HilError(
+                "intro profile requires one bounded --seconds=100..115 "
+                "window ending during title before auto-advance")
+        save_values = [
+            token.split("=", 1)[1] for token in tokens
+            if token.startswith("--save-id=")]
+        if len(save_values) != 1:
+            raise hil.HilError(
+                "intro profile requires one isolated --save-id=m04-* save "
+                "identity (fresh EEPROM broadcast sequence)")
+        try:
+            save_id = nxr.validate_save_id(save_values[0])
+        except nxr.NxlinkError as exc:
+            raise hil.HilError(str(exc)) from exc
     runs_root = hil.RUNS_DIR.resolve()
     run_dir = (hil.RUNS_DIR / run_id).resolve()
     if not run_dir.is_relative_to(runs_root) or run_dir == runs_root:
@@ -110,6 +136,8 @@ def validate_inputs(args, *, require_bounded: bool = True):
         "log_path": log_path,
         "run_id": run_id,
         "run_dir": run_dir,
+        "profile": profile,
+        "save_id": save_id,
     }
 
 
@@ -129,8 +157,12 @@ def main(argv=None) -> int:
     log_path = inputs["log_path"]
     run_id = inputs["run_id"]
     run_dir = inputs["run_dir"]
+    profile = inputs["profile"]
+    save_id = inputs["save_id"]
     client = hil.SwitchClient()
-    observer = obs.ProductionObserver(
+    observer_cls = (obs.IntroObserver if profile == "intro"
+                    else obs.ProductionObserver)
+    observer = observer_cls(
         run_id, run_dir / "nxlink.stdout.log", run_dir,
         timeout_s=args.timeout)
     result = None
@@ -150,26 +182,48 @@ def main(argv=None) -> int:
                 observer.finalize()
     except Exception as exc:  # report runner error without a second attempt
         error = f"{type(exc).__name__}: {exc}"
+    stage_names = getattr(observer, "stages", obs.STAGES)
     stages_captured = [
-        name for name in obs.STAGES
+        name for name in stage_names
         if observer.record["stages"][name]["outcome"] == "captured"
         and observer.record["stages"][name].get("sceneVerified") is True
     ]
     missing_stages = [
-        name for name in obs.STAGES
+        name for name in stage_names
         if name not in stages_captured
     ]
     final_identity_valid = (
         observer.record.get("finalLogIdentityValid") is True)
+    intro_checks = None
+    if profile == "intro":
+        intro_checks = {
+            "sequence": observer.record.get("introSequenceValid") is True,
+            "finalTitleState": (
+                observer.record.get("finalTitleStateValid") is True),
+            "noInput": observer.record.get("noInputValid") is True,
+            "noStartOrGameplay": (
+                observer.record.get("noStartOrGameplayValid") is True),
+            "noInputPlan": bool(
+                result is not None and
+                result.get("inputPlan") == [] and
+                result.get("inputsApplied") == []),
+            "isolatedSave": bool(
+                save_id is not None and save_id.startswith("m04-")),
+        }
+    checks_valid = (intro_checks is None or all(intro_checks.values()))
     summary = {
         "runId": run_id,
+        "profile": profile,
+        "saveId": save_id,
         "result": result,
         "error": error,
         "observer": observer.record,
+        "introChecks": intro_checks,
         "stagesCaptured": stages_captured,
         "missingStages": missing_stages,
         "finalLogIdentityValid": final_identity_valid,
-        "observerComplete": (not missing_stages and final_identity_valid),
+        "observerComplete": (
+            not missing_stages and final_identity_valid and checks_valid),
     }
     try:
         run_dir.mkdir(parents=True, exist_ok=True)

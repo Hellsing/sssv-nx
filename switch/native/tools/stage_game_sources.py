@@ -3268,7 +3268,8 @@ def transform_scene_observe_overlay2(text):
     text = _replace_count(
         text,
         '#include "common.h"\n',
-        '#include "common.h"\n#include "sssvnx_scene_observe.h"\n',
+        '#include "common.h"\n#include "sssvnx_scene_observe.h"\n'
+        'extern struct084 D_803D6120;\n',
         1,
         "overlay2 scene header",
     )
@@ -3306,6 +3307,9 @@ def transform_scene_observe_overlay2(text):
         "    unsigned int sssvObsGameplayTick = (unsigned int)gGameplayTick;\n"
         "    unsigned int sssvObsTasks = (unsigned int)gTasksCompleted;\n"
         "    unsigned int sssvObsPowercells = (unsigned int)gGameState.powercells;\n"
+        "    unsigned int sssvObsObjects = (unsigned int)D_801E9EB8.used;\n"
+        "    unsigned int sssvObsParticles = 0u;\n"
+        "    unsigned int sssvObsParticleIndex = 0u;\n"
         "    if ((gNumAnimalsInLevel > 0) && (gCurrentAnimalIndex >= 0) && (gCurrentAnimalIndex < 50) && (gAnimalState.animals[gCurrentAnimalIndex].animal != NULL)) {\n"
         "        Animal *sssvObsPlayer = gAnimalState.animals[gCurrentAnimalIndex].animal;\n"
         "        sssvObsPlayerOk = 1u;\n"
@@ -3317,6 +3321,11 @@ def transform_scene_observe_overlay2(text):
         "        sssvObsPlayerMove = (unsigned int)sssvObsPlayer->movementState;\n"
         "        sssvObsPlayerState = (unsigned int)sssvObsPlayer->state;\n"
         "        sssvObsPlayerCanMove = (unsigned int)(sssvObsPlayer->unk4A == 0);\n"
+        "    }\n"
+        "    for (sssvObsParticleIndex = 0u; sssvObsParticleIndex < 255u; ++sssvObsParticleIndex) {\n"
+        "        if (D_803D6120.particles[sssvObsParticleIndex].unk18 != 0) {\n"
+        "            sssvObsParticles++;\n"
+        "        }\n"
         "    }\n"
         "\n"
         "    sssv_native_scene_observe_overlay2(\n"
@@ -3360,7 +3369,9 @@ def transform_scene_observe_overlay2(text):
         "        sssvObsStickY,\n"
         "        sssvObsGameplayTick,\n"
         "        sssvObsTasks,\n"
-        "        sssvObsPowercells);\n"
+        "        sssvObsPowercells,\n"
+        "        sssvObsObjects,\n"
+        "        sssvObsParticles);\n"
     )
     text = _replace_count(text, old, new, 1, "overlay2 scene observe call")
     return text

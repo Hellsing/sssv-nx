@@ -2,7 +2,7 @@
 
 **This file is the single mutable pointer.** If it disagrees with any other document, this file wins until corrected. Start with `## Current state (authoritative resume - Session 48)`.
 
-**As of:** 2026-12-17, Session 48 end; starting HEAD `bf4db5e1840df05e1336ec016f47447001c9f965`, code commits `5fae81b`, `f07e671`, `c0e31af` plus this docs commit (`main`). Detailed Session 48 evidence: `out/native/evidence/session48/` (`TDD.md`, `reviews.md`, `research-sheep-morph.md`, `hardware/README.md`, audits, screenshots/H.264 comparisons, raw run `out/hil/runs/nxlink-20261217-s48-intro-sheep-r1`).
+**As of:** 2026-12-17, Session 48 end; starting HEAD `bf4db5e1840df05e1336ec016f47447001c9f965`, code commits `5fae81b`, `f07e671`, `c0e31af` plus this docs commit (`main`). Detailed Session 48 evidence: `out/native/evidence/session48/` (`TDD.md`, `reviews.md`, `research-sheep-morph.md`, `hardware/README.md`, audits, before/after screenshot comparisons, raw run `out/hil/runs/nxlink-20261217-s48-intro-sheep-r1`).
 
 ### Milestone and operating status
 

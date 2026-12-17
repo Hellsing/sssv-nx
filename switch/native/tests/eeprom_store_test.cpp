@@ -205,6 +205,49 @@ int main() {
     Check(sssv_eeprom_store_write_fail() == 0,
           "range rejections do not attempt file write");
 
+    // A short existing file (interrupted prior write) must not leak its
+    // partial prefix into the read-modify-write image: it behaves like a
+    // missing/short file and the rest of the image is zero-filled.
+    {
+        const char* kShortFile = "out/native/tests/eeprom_short.sav";
+        std::remove(kShortFile);
+        uint8_t partial[256];
+        std::memset(partial, 0xCC, sizeof(partial));
+        FILE* sf = std::fopen(kShortFile, "wb");
+        Check(sf != nullptr, "short-file fixture opens");
+        if (sf != nullptr) {
+            Check(std::fwrite(partial, 1, sizeof(partial), sf) ==
+                      sizeof(partial),
+                  "short-file fixture writes 256 bytes");
+            std::fclose(sf);
+        }
+        sssv_eeprom_store_reset();
+        Check(sssv_eeprom_store_set_path_for_test(kShortFile) == 0,
+              "short-file path bind accepted");
+        std::memset(out, 0x55, sizeof(out));
+        Check(sssv_eeprom_read_block(0, out, 64) == -1,
+              "short-file read returns -1");
+        Check(out[0] == 0x55, "short-file failed read leaves buffer intact");
+        Check(sssv_eeprom_write_block(0, bank0, 64) == 0,
+              "short-file read-modify-write write succeeds");
+        Check(ReadWhole(kShortFile, whole),
+              "short-file write produces full 512-byte image");
+        Check(std::memcmp(whole, bank0, 64) == 0,
+              "short-file new block at offset 0");
+        bool short_tail_zero = true;
+        for (int i = 64; i < 512; ++i) {
+            if (whole[i] != 0) {
+                short_tail_zero = false;
+            }
+        }
+        Check(short_tail_zero,
+              "short-file partial prefix is not preserved (zero-filled)");
+        std::remove(kShortFile);
+        sssv_eeprom_store_reset();
+        Check(sssv_eeprom_store_set_path_for_test(kTestFile) == 0,
+              "restore primary test path after short-file case");
+    }
+
     // Full-image overwrite semantics (address 0, length 512) skip the
     // read-modify-write and replace every byte.
     uint8_t full[512];

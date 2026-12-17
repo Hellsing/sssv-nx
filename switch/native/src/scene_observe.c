@@ -379,11 +379,10 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(tasks);
             SSSV_SCENE_LOAD_FIELD(powercells);
 #undef SSSV_SCENE_LOAD_FIELD
-            /* Full C11 ordering fence between the payload loads and the
-               closing seq load: an acquire fence alone only constrains
-               operations after it, while the closing check must observe
-               every payload load before sampling s2. */
-            __atomic_thread_fence(__ATOMIC_ACQ_REL);
+            /* Full sequential-consistency fence between the payload loads
+               and the closing seq load so the closing check observes every
+               payload load before sampling s2. */
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
             s2 = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
             if (s1 != s2 || (s2 & 1u) != 0u) {
                 continue;

@@ -17,13 +17,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "save_id_policy.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define SSSV_EEPROM_FILE_BYTES 512
 #define SSSV_EEPROM_PATH_MAX 128
-#define SSSV_EEPROM_ISOLATED_ID_MAX 36
+#define SSSV_EEPROM_ISOLATED_ID_MAX SSSV_SAVE_ID_MAX
 
 /* Reset to the default cwd-relative save path and zero all counters. */
 void sssv_eeprom_store_reset(void);
@@ -44,8 +46,11 @@ const char* sssv_eeprom_store_path(void);         /* fopen path */
 const char* sssv_eeprom_store_display_path(void); /* console/log path */
 
 /* Host-test hook: bind the store to an arbitrary path in isolated mode.
-   Not used by the production Switch route. */
+   Not compiled into the production route; host tests define
+   SSSVNX_EEPROM_TEST_HOOK=1. */
+#if defined(SSSVNX_EEPROM_TEST_HOOK) && SSSVNX_EEPROM_TEST_HOOK
 int sssv_eeprom_store_set_path_for_test(const char* path);
+#endif
 
 /* libultraship-compatible 512-byte EEPROM block operations. address is in
    8-byte blocks; buffer receives/submits length bytes at address * 8. */

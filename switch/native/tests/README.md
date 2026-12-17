@@ -192,6 +192,13 @@ cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 ^
 REM Read-only NRO/ELF/MOD0/relocation/symbol-provider validator tests (Python).
 python -m unittest switch\native\tests\test_audit_artifact.py
 
+REM Session 43 project-owned EEPROM store (isolated --save-id policy and
+REM 512-byte read-modify-write semantics). The host path hook is compiled only
+REM when SSSVNX_EEPROM_TEST_HOOK=1.
+cmd /c "`"$vcvars`" >nul && cl /nologo /std:c++17 /EHsc /W4 /D_CRT_SECURE_NO_WARNINGS /DSSSVNX_EEPROM_TEST_HOOK=1 /I switch\native\src ^
+  switch\native\src\sssvnx_eeprom.c switch\native\tests\eeprom_store_test.cpp ^
+  /Fe:$out\eeprom_store_test.exe /Fo:$out\\"
+
 .\out\native\tests\gfx_translate_test.exe
 .\out\native\tests\sprite2d_path_test.exe
 .\out\native\tests\sched_core_test.exe
@@ -213,6 +220,7 @@ python -m unittest switch\native\tests\test_audit_artifact.py
 .\out\native\tests\text_compat_test.exe
 .\out\native\tests\gfx_draw_stages_test.exe
 .\out\native\tests\native_snapshot_test.exe
+.\out\native\tests\eeprom_store_test.exe
 ```
 
 `out/native/staged/sssv/include` is produced by `stage_game_sources.py` (below).
@@ -248,6 +256,7 @@ RESULT: PASS checks=80  failures=0     # text_compat_test (session 26 registry r
 RESULT: PASS checks=5   failures=0     # gfx_draw_stages_test (session 17)
 RESULT: PASS checks=45  failures=0     # lookat_pointer_path_test (session 30)
 RESULT: PASS checks=114 failures=0     # native_snapshot_test (session 33 status report)
+RESULT: PASS checks=72  failures=0     # eeprom_store_test (session 43 isolated EEPROM core; 62 -> 72 short-file RMW)
 RESULT: PASS checks=86  failures=0     # native_snapshot_switch_test (session 33 adapter/status, WSL ASan/UBSan)
 RESULT: PASS checks=295 failures=0     # mtx_layout_host_test canary and ASan (session 27)
 RESULT: PASS mode=canary checks=71 failures=0  # pos_layout_host_test (session 26)

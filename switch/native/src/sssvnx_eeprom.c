@@ -17,6 +17,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 #include "save_id_policy.h"
 
 #define SSSV_EEPROM_SDMC_PREFIX "sdmc:/switch/sssv-game/saves/"
@@ -27,13 +31,43 @@ static int g_isolated;
 static char g_id[SSSV_EEPROM_ISOLATED_ID_MAX + 1];
 static char g_path[SSSV_EEPROM_PATH_MAX];
 static char g_display[SSSV_EEPROM_PATH_MAX];
+/* Written by guest game threads (EEPROM load/write) while the main thread
+   polls io_failed and prints the report. All accesses go through these
+   relaxed atomic helpers so the counters are race-free; the report takes one
+   atomic snapshot of each counter. */
 static uint32_t g_read_ok;
 static uint32_t g_read_fail;
 static uint32_t g_write_ok;
 static uint32_t g_write_fail;
-static int g_io_failed;
+static uint32_t g_io_failed;
 static int g_read_marker_emitted;
 static int g_write_marker_emitted;
+
+static uint32_t atomic_load_u32(const uint32_t* p) {
+#if defined(_MSC_VER)
+    return (uint32_t)_InterlockedCompareExchange(
+        (volatile long*)(uintptr_t)p, 0, 0);
+#else
+    return __atomic_load_n(p, __ATOMIC_RELAXED);
+#endif
+}
+
+static void atomic_add_u32(uint32_t* p, uint32_t value) {
+#if defined(_MSC_VER)
+    (void)_InterlockedExchangeAdd((volatile long*)(uintptr_t)p,
+                                  (long)value);
+#else
+    (void)__atomic_add_fetch(p, value, __ATOMIC_RELAXED);
+#endif
+}
+
+static void atomic_store_u32(uint32_t* p, uint32_t value) {
+#if defined(_MSC_VER)
+    (void)_InterlockedExchange((volatile long*)(uintptr_t)p, (long)value);
+#else
+    __atomic_store_n(p, value, __ATOMIC_RELAXED);
+#endif
+}
 
 static void set_default_path(void) {
     (void)snprintf(g_path, sizeof(g_path), "./default.sav");
@@ -44,11 +78,11 @@ void sssv_eeprom_store_reset(void) {
     g_isolated = 0;
     g_id[0] = '\0';
     set_default_path();
-    g_read_ok = 0;
-    g_read_fail = 0;
-    g_write_ok = 0;
-    g_write_fail = 0;
-    g_io_failed = 0;
+    atomic_store_u32(&g_read_ok, 0);
+    atomic_store_u32(&g_read_fail, 0);
+    atomic_store_u32(&g_write_ok, 0);
+    atomic_store_u32(&g_write_fail, 0);
+    atomic_store_u32(&g_io_failed, 0);
     g_read_marker_emitted = 0;
     g_write_marker_emitted = 0;
 }
@@ -115,6 +149,7 @@ const char* sssv_eeprom_store_display_path(void) {
     return g_display;
 }
 
+#if defined(SSSVNX_EEPROM_TEST_HOOK) && SSSVNX_EEPROM_TEST_HOOK
 int sssv_eeprom_store_set_path_for_test(const char* path) {
     if (path == NULL || path[0] == '\0') {
         return -1;
@@ -129,6 +164,7 @@ int sssv_eeprom_store_set_path_for_test(const char* path) {
     g_isolated = 1;
     return 0;
 }
+#endif
 
 static int range_valid(uint32_t address, int32_t length) {
     if (length < 0 || length > SSSV_EEPROM_FILE_BYTES) {
@@ -146,8 +182,11 @@ static int range_valid(uint32_t address, int32_t length) {
     return 1;
 }
 
-/* Raw full-image load. Returns 0 only when exactly 512 bytes were read. */
+/* Raw full-image load. Returns 0 only when exactly 512 bytes were read; a
+   missing or short file copies nothing into the caller's image (the caller
+   already zeroed it), matching the pinned libultraship os_eeprom contract. */
 static int load_image(uint8_t* content) {
+    uint8_t temp[SSSV_EEPROM_FILE_BYTES];
     FILE* fp;
     size_t got;
     if (content == NULL) {
@@ -157,27 +196,32 @@ static int load_image(uint8_t* content) {
     if (fp == NULL) {
         return -1;
     }
-    got = fread(content, 1, SSSV_EEPROM_FILE_BYTES, fp);
+    memset(temp, 0, sizeof(temp));
+    got = fread(temp, 1, SSSV_EEPROM_FILE_BYTES, fp);
     (void)fclose(fp);
-    return got == SSSV_EEPROM_FILE_BYTES ? 0 : -1;
+    if (got != SSSV_EEPROM_FILE_BYTES) {
+        return -1;
+    }
+    memcpy(content, temp, SSSV_EEPROM_FILE_BYTES);
+    return 0;
 }
 
 int32_t sssv_eeprom_read_block(uint32_t address, uint8_t* buffer, int32_t length) {
     uint8_t content[SSSV_EEPROM_FILE_BYTES];
     if (!range_valid(address, length) ||
         (length > 0 && buffer == NULL)) {
-        ++g_read_fail;
+        atomic_add_u32(&g_read_fail, 1u);
         return -1;
     }
     memset(content, 0, sizeof(content));
     if (load_image(content) != 0) {
-        ++g_read_fail;
+        atomic_add_u32(&g_read_fail, 1u);
         return -1;
     }
     if (length > 0) {
         memcpy(buffer, content + (size_t)address * 8u, (size_t)length);
     }
-    ++g_read_ok;
+    atomic_add_u32(&g_read_ok, 1u);
     if (g_isolated && !g_read_marker_emitted) {
         g_read_marker_emitted = 1;
         printf("SSSV_NATIVE_SAVE_IO mode=isolated op=read ok=1 bytes=%u\n",
@@ -207,9 +251,9 @@ int32_t sssv_eeprom_write_block(uint32_t address, const uint8_t* buffer,
     }
     fp = fopen(g_path, "wb");
     if (fp == NULL) {
-        ++g_write_fail;
+        atomic_add_u32(&g_write_fail, 1u);
         if (g_isolated) {
-            g_io_failed = 1;
+            atomic_store_u32(&g_io_failed, 1u);
             printf("SSSV_NATIVE_SAVE_IO mode=isolated op=write ok=0 reason=open\n");
             fflush(stdout);
         }
@@ -220,15 +264,15 @@ int32_t sssv_eeprom_write_block(uint32_t address, const uint8_t* buffer,
         written = 0;
     }
     if (written != SSSV_EEPROM_FILE_BYTES) {
-        ++g_write_fail;
+        atomic_add_u32(&g_write_fail, 1u);
         if (g_isolated) {
-            g_io_failed = 1;
+            atomic_store_u32(&g_io_failed, 1u);
             printf("SSSV_NATIVE_SAVE_IO mode=isolated op=write ok=0 reason=write\n");
             fflush(stdout);
         }
         return -1;
     }
-    ++g_write_ok;
+    atomic_add_u32(&g_write_ok, 1u);
     if (g_isolated && !g_write_marker_emitted) {
         g_write_marker_emitted = 1;
         printf("SSSV_NATIVE_SAVE_IO mode=isolated op=write ok=1 bytes=%u\n",
@@ -239,33 +283,38 @@ int32_t sssv_eeprom_write_block(uint32_t address, const uint8_t* buffer,
 }
 
 uint32_t sssv_eeprom_store_read_ok(void) {
-    return g_read_ok;
+    return atomic_load_u32(&g_read_ok);
 }
 
 uint32_t sssv_eeprom_store_read_fail(void) {
-    return g_read_fail;
+    return atomic_load_u32(&g_read_fail);
 }
 
 uint32_t sssv_eeprom_store_write_ok(void) {
-    return g_write_ok;
+    return atomic_load_u32(&g_write_ok);
 }
 
 uint32_t sssv_eeprom_store_write_fail(void) {
-    return g_write_fail;
+    return atomic_load_u32(&g_write_fail);
 }
 
 int sssv_eeprom_io_failed(void) {
-    return g_io_failed;
+    return atomic_load_u32(&g_io_failed) != 0u;
 }
 
 void sssv_eeprom_store_report(void) {
+    const uint32_t reads = atomic_load_u32(&g_read_ok);
+    const uint32_t read_fail = atomic_load_u32(&g_read_fail);
+    const uint32_t writes = atomic_load_u32(&g_write_ok);
+    const uint32_t write_fail = atomic_load_u32(&g_write_fail);
+    const uint32_t io_failed = atomic_load_u32(&g_io_failed);
     printf("SSSV_NATIVE_SAVE_REPORT mode=%s id=%s reads=%u read_fail=%u "
            "writes=%u write_fail=%u io_failed=%u path=%s\n",
            g_isolated ? "isolated" : "default",
            g_isolated ? g_id : "unset",
-           (unsigned)g_read_ok, (unsigned)g_read_fail,
-           (unsigned)g_write_ok, (unsigned)g_write_fail,
-           (unsigned)(g_io_failed ? 1 : 0),
+           (unsigned)reads, (unsigned)read_fail,
+           (unsigned)writes, (unsigned)write_fail,
+           (unsigned)(io_failed ? 1u : 0u),
            g_display);
     fflush(stdout);
 }

@@ -2518,6 +2518,197 @@ def transform_707310_diag(text):
     return text
 
 
+def transform_world_build_diag(text):
+    """Instrument the staged world-cell display-list builder (diagnostic only).
+
+    Reports per-cell and final opaque/translucent display-list word offsets so
+    an overflow of D_80205470[6000] or D_80225650[2000] or a missing cell build
+    is visible in the last-stage snapshot. No game state is modified.
+    """
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "overlay2_7558F0.c")
+    cell_old = (
+        "            gSPEndDisplayList(opaqueDL++);\n"
+        "            gSPEndDisplayList(translucentDL++);\n"
+        "        }\n"
+        "        D_803F2CA4++;\n"
+    )
+    cell_new = (
+        "            gSPEndDisplayList(opaqueDL++);\n"
+        "            gSPEndDisplayList(translucentDL++);\n"
+        "#if %s\n"
+        "            sssv_native_diag_guest_checkpoint(\n"
+        "                SSSV_DIAG_STAGE_GUEST_WORLD, 0u, 0ull,\n"
+        "                2, (long long)D_803F2CA2, (long long)D_803F2CA4,\n"
+        "                (long long)(opaqueDL - &D_80205470[0]),\n"
+        "                (long long)(translucentDL - &D_80225650[0]),\n"
+        "                (long long)D_803F2CA6, 0, 0);\n"
+        "#endif\n"
+        "        }\n"
+        "        D_803F2CA4++;\n" % guard
+    )
+    text = _replace_count(text, cell_old, cell_new, 1,
+                          "world cell build per-cell diagnostic")
+    end_old = (
+        "    gSPEndDisplayList(opaqueDL++);\n"
+        "    gSPEndDisplayList(translucentDL++);\n"
+        "}\n"
+        "\n"
+        "void func_803458B8_756F68"
+    )
+    end_new = (
+        "    gSPEndDisplayList(opaqueDL++);\n"
+        "    gSPEndDisplayList(translucentDL++);\n"
+        "#if %s\n"
+        "    sssv_native_diag_guest_checkpoint(\n"
+        "        SSSV_DIAG_STAGE_GUEST_WORLD, 0u, 0ull,\n"
+        "        1,\n"
+        "        (long long)(opaqueDL - &D_80205470[0]), 6000ll,\n"
+        "        (long long)(translucentDL - &D_80225650[0]), 2000ll,\n"
+        "        (long long)D_803F2CA6, 0, 0);\n"
+        "#endif\n"
+        "}\n"
+        "\n"
+        "void func_803458B8_756F68" % guard
+    )
+    return _replace_count(text, end_old, end_new, 1,
+                          "world cell build summary diagnostic")
+
+
+def transform_world_cell_pass_diag(text):
+    """Instrument the staged world-cell visibility/queue/render passes.
+
+    Diagnostic only; reports the camera visibility mask, eye position, queue
+    length and emitted opaque/translucent cell counts every frame through the
+    guest world checkpoint stage. No game state is modified.
+    """
+    guard = "defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC"
+    text = _guest_diag_include(text, "overlay2_6AB090.c")
+    text = _replace_count(
+        text,
+        "void draw_visible_world_cell_opaque_pass(DisplayList *arg0) {\n"
+        "    gDPSetTextureImage",
+        "void draw_visible_world_cell_opaque_pass(DisplayList *arg0) {\n"
+        "#if %s\n"
+        "    unsigned int sssvDiagOpaqueEmitted = 0u;\n"
+        "#endif\n"
+        "    gDPSetTextureImage" % guard,
+        1,
+        "world cell opaque pass diagnostic counter",
+    )
+    build_call = (
+        "    build_visible_world_cell_queue(gCameras[gCameraId].eyeX, "
+        "gCameras[gCameraId].eyeZ, gCameras[gCameraId].eyeY);\n"
+    )
+    text = _replace_count(
+        text,
+        build_call,
+        build_call +
+        "#if %s\n"
+        "    sssv_native_diag_guest_checkpoint(\n"
+        "        SSSV_DIAG_STAGE_GUEST_WORLD, 0u, 0ull,\n"
+        "        3, (long long)D_803A0500_7B1BB0,\n"
+        "        (long long)((gCameraVisibilityMask[0] & 0xF) |\n"
+        "                    ((gCameraVisibilityMask[1] & 0xF) << 4) |\n"
+        "                    ((gCameraVisibilityMask[2] & 0xF) << 8) |\n"
+        "                    ((gCameraVisibilityMask[3] & 0xF) << 12) |\n"
+        "                    ((gCameraVisibilityMask[4] & 0xF) << 16) |\n"
+        "                    ((gCameraVisibilityMask[5] & 0xF) << 20)),\n"
+        "        (long long)gCameras[gCameraId].eyeX,\n"
+        "        (long long)gCameras[gCameraId].eyeZ,\n"
+        "        (long long)gCameras[gCameraId].eyeY,\n"
+        "        (long long)(((int)gCameraId << 8) | (int)gCameraUiState),\n"
+        "        (long long)D_803F6468);\n"
+        "#endif\n" % guard,
+        1,
+        "world cell queue visibility diagnostic",
+    )
+    opaque_loop = (
+        "    for (D_803A0500_7B1BB0 = 0; "
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start != 99; "
+        "D_803A0500_7B1BB0++) {\n"
+        "        gSPDisplayList(gMainDL++, "
+        "gWorldCellOpaqueDisplayLists[gVisibleWorldCellQueue[D_803A0500_7B1BB0].start]"
+        "[gVisibleWorldCellQueue[D_803A0500_7B1BB0].end]);\n"
+        "    }\n"
+    )
+    opaque_new = (
+        "    for (D_803A0500_7B1BB0 = 0; "
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start != 99; "
+        "D_803A0500_7B1BB0++) {\n"
+        "        gSPDisplayList(gMainDL++, "
+        "gWorldCellOpaqueDisplayLists[gVisibleWorldCellQueue[D_803A0500_7B1BB0].start]"
+        "[gVisibleWorldCellQueue[D_803A0500_7B1BB0].end]);\n"
+        "#if %s\n"
+        "        sssvDiagOpaqueEmitted++;\n"
+        "#endif\n"
+        "    }\n"
+        "#if %s\n"
+        "    sssv_native_diag_guest_checkpoint(\n"
+        "        SSSV_DIAG_STAGE_GUEST_WORLD, 0u, 0ull,\n"
+        "        4, (long long)D_803A0500_7B1BB0,\n"
+        "        (long long)sssvDiagOpaqueEmitted,\n"
+        "        (long long)gCameraUiState, (long long)D_803F6468,\n"
+        "        0, 0, 0);\n"
+        "#endif\n" % (guard, guard)
+    )
+    text = _replace_count(text, opaque_loop, opaque_new, 1,
+                          "world cell opaque pass emission diagnostic")
+    text = _replace_count(
+        text,
+        "void draw_visible_world_cell_translucent_pass(DisplayList *arg0) {\n"
+        "    s32 pad2[2] UNUSED;",
+        "void draw_visible_world_cell_translucent_pass(DisplayList *arg0) {\n"
+        "#if %s\n"
+        "    unsigned int sssvDiagXluEmitted = 0u;\n"
+        "#endif\n"
+        "    s32 pad2[2] UNUSED;" % guard,
+        1,
+        "world cell translucent pass diagnostic counter",
+    )
+    xlu_loop = (
+        "        for (D_803A0500_7B1BB0 = 0; "
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start != 99; "
+        "D_803A0500_7B1BB0++) {\n"
+        "            if (gWorldCellTranslucentEnabled["
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start]"
+        "[gVisibleWorldCellQueue[D_803A0500_7B1BB0].end] == 1) {\n"
+        "                gSPDisplayList(gMainDL++, "
+        "gWorldCellTranslucentDisplayLists["
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start]"
+        "[gVisibleWorldCellQueue[D_803A0500_7B1BB0].end]);\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+    )
+    xlu_new = (
+        "        for (D_803A0500_7B1BB0 = 0; "
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start != 99; "
+        "D_803A0500_7B1BB0++) {\n"
+        "            if (gWorldCellTranslucentEnabled["
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start]"
+        "[gVisibleWorldCellQueue[D_803A0500_7B1BB0].end] == 1) {\n"
+        "                gSPDisplayList(gMainDL++, "
+        "gWorldCellTranslucentDisplayLists["
+        "gVisibleWorldCellQueue[D_803A0500_7B1BB0].start]"
+        "[gVisibleWorldCellQueue[D_803A0500_7B1BB0].end]);\n"
+        "#if %s\n"
+        "                sssvDiagXluEmitted++;\n"
+        "#endif\n"
+        "            }\n"
+        "        }\n"
+        "#if %s\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_WORLD, 0u, 0ull,\n"
+        "            5, (long long)D_803A0500_7B1BB0,\n"
+        "            (long long)sssvDiagXluEmitted, 0, 0, 0, 0, 0);\n"
+        "#endif\n"
+        "    }\n" % (guard, guard)
+    )
+    return _replace_count(text, xlu_loop, xlu_new, 1,
+                          "world cell translucent pass emission diagnostic")
+
+
 def transform_overlay2_frame_diag(text):
     """Inject diagnostics-only frame/reload markers into the Overlay 2 callee.
 
@@ -2687,6 +2878,14 @@ def transform_overlay2_frame_diag(text):
         "            (int)D_80152E98, (int)D_803C0426, (int)D_803C042A,\n"
         "            (int)gInitialisationState, (int)gInputMode,\n"
         "            (int)gAttractModeState, (int)gLevelProgress);\n"
+        "        sssv_native_diag_guest_checkpoint(\n"
+        "            SSSV_DIAG_STAGE_GUEST_GAMEPLAY, 0u,\n"
+        "            (unsigned long long)sssvDiagOverlay2Frame,\n"
+        "            (long long)gGameplayTick, (long long)gNumAnimalsInLevel,\n"
+        "            (long long)gLevelProgress, (long long)gOverlayState,\n"
+        "            (long long)gCurrentAnimalId,\n"
+        "            (long long)((gCurrentAnimalIndex >= 0 && gCurrentAnimalIndex < 50 && gAnimalState.animals[gCurrentAnimalIndex].animal != NULL) ? gAnimalState.animals[gCurrentAnimalIndex].animal->unk4A : -1),\n"
+        "            (long long)D_801E9EB8.used, 0);\n"
         "        if (sssvDiagOverlay2Reloaded != 0 || sssvDiagOverlay2Frame <= 4u) {\n"
         "            osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=terminal\\n\",\n"
         "                         sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
@@ -2710,6 +2909,14 @@ def transform_overlay2_frame_diag(text):
         "        (int)D_80152E98, (int)D_803C0426, (int)D_803C042A,\n"
         "        (int)gInitialisationState, (int)gInputMode,\n"
         "        (int)gAttractModeState, (int)gLevelProgress);\n"
+        "    sssv_native_diag_guest_checkpoint(\n"
+        "        SSSV_DIAG_STAGE_GUEST_GAMEPLAY, 0u,\n"
+        "        (unsigned long long)sssvDiagOverlay2Frame,\n"
+        "        (long long)gGameplayTick, (long long)gNumAnimalsInLevel,\n"
+        "        (long long)gLevelProgress, (long long)gOverlayState,\n"
+        "        (long long)gCurrentAnimalId,\n"
+        "        (long long)((gCurrentAnimalIndex >= 0 && gCurrentAnimalIndex < 50 && gAnimalState.animals[gCurrentAnimalIndex].animal != NULL) ? gAnimalState.animals[gCurrentAnimalIndex].animal->unk4A : -1),\n"
+        "        (long long)D_801E9EB8.used, 0);\n"
         "    if (sssvDiagOverlay2Reloaded != 0 || sssvDiagOverlay2Frame <= 4u) {\n"
         "        osSyncPrintf(\"SSSV_NATIVE_OVERLAY2 frame_exit frame=%%u reload=%%d reason=end\\n\",\n"
         "                     sssvDiagOverlay2Frame, sssvDiagOverlay2Reloaded);\n"
@@ -4709,6 +4916,8 @@ def main():
             ("overlay2_725D10.c", transform_overlay2_script_diag),
             ("overlay2_6D9AF0.c", transform_animal_update_diag),
             ("sssv/collist2.c", transform_collist2_diag),
+            ("overlay2_7558F0.c", transform_world_build_diag),
+            ("overlay2_6AB090.c", transform_world_cell_pass_diag),
         ):
             stage_transformed(rel, transform)
             overlay2_code_files.append("src.us/" + rel)

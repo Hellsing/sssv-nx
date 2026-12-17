@@ -312,6 +312,9 @@ int FramebufferReadbackService(void* /*user*/, void* destination,
 
 int Reject(const char* reason, const char* detail, uint32_t value) {
     ++g_rejected;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_metric_add(SSSV_SNAP_METRIC_GFX_REJECTED, 1);
+#endif
     std::printf("SSSV_NATIVE_GFX_REJECT reason=%s detail=%s value=0x%08X\n",
                 reason, detail != nullptr ? detail : "-", value);
     std::fflush(stdout);
@@ -549,6 +552,17 @@ int RenderJob(const SssvNativeGfxJob& job) {
     if (trace_first_overlay2) {
         sssv_native_lus_diag_set_trace_enabled(true);
     }
+    /* Sequence-aware late-stage detail: per-command interpreter stages are
+       emitted only for the bounded gameplay window around the deterministic
+       frame-8268 stall, keeping overhead out of startup/menus and capping
+       the total diagnostic work. */
+    constexpr uint64_t kDiagDetailMinJobSequence = 8200u;
+    constexpr uint64_t kDiagDetailMaxJobSequence = 8400u;
+    const bool trace_detail = job.sequence >= kDiagDetailMinJobSequence &&
+                              job.sequence <= kDiagDetailMaxJobSequence;
+    if (trace_detail) {
+        sssv_native_lus_diag_set_detail_enabled(true);
+    }
 #endif
     const bool frame_ready =
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
@@ -559,6 +573,9 @@ int RenderJob(const SssvNativeGfxJob& job) {
             reinterpret_cast<Gfx*>(job.words), std::unordered_map<Mtx*, MtxF>{});
 #endif
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    if (trace_detail) {
+        sssv_native_lus_diag_set_detail_enabled(false);
+    }
     if (trace_first_overlay2) {
         sssv_native_lus_diag_set_trace_enabled(false);
     }
@@ -586,6 +603,9 @@ int RenderJob(const SssvNativeGfxJob& job) {
     ++g_executed;
     ++g_presented;
     ++g_game_frames;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_metric_add(SSSV_SNAP_METRIC_GFX_EXECUTED, 1);
+#endif
     /* Presentation-correlated scene evidence: emitted only after the renderer
        returned from DrawAndRunGraphicsCommands()/EndFrame(). */
     sssv_native_scene_emit_presented(&job.scene, job.sequence, g_game_frames);
@@ -684,6 +704,7 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     }
     ++g_accepted;
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_metric_add(SSSV_SNAP_METRIC_GFX_ACCEPTED, 1);
     {
         SssvSnapValues task_values;
         std::memset(&task_values, 0, sizeof(task_values));
@@ -821,12 +842,23 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         ++g_rejected;
         sssv_native_gfx_job_cancel();
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_metric_add(SSSV_SNAP_METRIC_GFX_REJECTED, 1);
         sssv_snap_publish(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_TASK,
                           SSSV_SNAP_PHASE_RETURN, nullptr);
 #endif
         return -1;
     }
     ++g_translated;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    sssv_snap_metric_add(SSSV_SNAP_METRIC_GFX_TRANSLATED, 1);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_PACKETS, translated.output_packets);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_WORDS, translated.word_count);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_DLS, translated.nested_lists);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_VTX, translated.vtx_commands);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_TRI, translated.tri_commands);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_CULL, translated.cull_commands);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_TEXLOADS, translated.texture_commands);
+#endif
 
     if (g_logged_tasks < 8) {
         ++g_logged_tasks;
@@ -923,7 +955,16 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
         /* Guest framebuffer consumers (thread 7) block until the renderer
            owner reads the presented game image between frames. Service the
            request only when no job is being rendered so ordering is exact. */
-        if (sssv_native_framebuffer_sync_service_one()) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_FB_SYNC,
+                          SSSV_SNAP_PHASE_ENTER, nullptr);
+#endif
+        const int fb_service_rc = sssv_native_framebuffer_sync_service_one();
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_FB_SYNC,
+                          SSSV_SNAP_PHASE_RETURN, nullptr);
+#endif
+        if (fb_service_rc) {
             return 0;
         }
         /* Idle: keep the window event queue drained even when the guest has no

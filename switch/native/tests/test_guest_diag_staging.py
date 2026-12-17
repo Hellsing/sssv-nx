@@ -35,6 +35,8 @@ STAGE_PAIRS = {
     "GUEST_PROGRESS": "GUEST_PROGRESS",
     "GUEST_SYNC": "GUEST_SYNC",
     "GUEST_THREAD7_SYNC": "GUEST_THREAD7_SYNC",
+    "GUEST_WORLD": "GUEST_WORLD",
+    "GUEST_GAMEPLAY": "GUEST_GAMEPLAY",
 }
 
 
@@ -82,6 +84,27 @@ def checkpoint_signature(text: str) -> str:
     return ", ".join(f"{kind} {name}" for kind, name in params)
 
 
+def checkpoint_call_arg_counts(text: str) -> list[int]:
+    """Return the top-level argument count of every guest checkpoint call."""
+    counts: list[int] = []
+    for match in re.finditer(r"sssv_native_diag_guest_checkpoint\s*\(", text):
+        depth = 1
+        args = 1
+        i = match.end()
+        while i < len(text) and depth > 0:
+            ch = text[i]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "," and depth == 1:
+                args += 1
+            i += 1
+        if depth == 0:
+            counts.append(args)
+    return counts
+
+
 def run_stage(args, root: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(TOOLS / "stage_game_sources.py"),
@@ -116,7 +139,8 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                              "%s stage code sync" % compat_name)
         for name in ("GUEST_FRAME_STAGE", "GUEST_SCRIPT", "GUEST_ENTITY",
                      "GUEST_COLLISION", "GUEST_PARTICLE", "GUEST_PROGRESS",
-                     "GUEST_SYNC", "GUEST_THREAD7_SYNC"):
+                     "GUEST_SYNC", "GUEST_THREAD7_SYNC", "GUEST_WORLD",
+                     "GUEST_GAMEPLAY"):
             self.assertIn(name, enum_values)
         header_sig = checkpoint_signature(self.snapshot_h)
         core_sig = checkpoint_signature(self.snapshot_cpp)
@@ -136,7 +160,9 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                 ("GUEST_PARTICLE", "guest.particle"),
                 ("GUEST_PROGRESS", "guest.progress"),
                 ("GUEST_SYNC", "guest.sync"),
-                ("GUEST_THREAD7_SYNC", "guest.thread7_sync")):
+                ("GUEST_THREAD7_SYNC", "guest.thread7_sync"),
+                ("GUEST_WORLD", "guest.world"),
+                ("GUEST_GAMEPLAY", "guest.gameplay")):
             self.assertEqual(stage_names[enum_name], text_name)
 
     def test_cmake_requires_all_diagnostic_staged_files(self):
@@ -144,7 +170,8 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
         for rel in ("overlay2_6A6500.c", "overlay2_725D10.c",
                     "overlay2_6D9AF0.c", "sssv/collist2.c",
                     "sssv/collision.c", "overlay2_6DCA10.c",
-                    "overlay2_707310.c"):
+                    "overlay2_707310.c", "overlay2_7558F0.c",
+                    "overlay2_6AB090.c"):
             self.assertIn(rel, cmake)
 
     def test_transforms_fail_closed_on_pinned_anchor_drift(self):
@@ -163,6 +190,13 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
              "for (sp7E2 = 0; sp7E2 < 0xFF; sp7E2++) {"),
             ("overlay2_707310.c", self.stager.transform_707310_diag,
              "run_entity_script(arg0);"),
+            ("overlay2_7558F0.c", self.stager.transform_world_build_diag,
+             "    gSPEndDisplayList(opaqueDL++);\n"
+             "    gSPEndDisplayList(translucentDL++);\n}"),
+            ("overlay2_6AB090.c",
+             self.stager.transform_world_cell_pass_diag,
+             "build_visible_world_cell_queue(gCameras[gCameraId].eyeX, "
+             "gCameras[gCameraId].eyeZ, gCameras[gCameraId].eyeY);"),
         ]
         for rel, transform, anchor in cases:
             with self.subTest(file=rel):
@@ -188,7 +222,7 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             proc = run_stage(["--overlay2-linked", "--diagnostic"], diag_stage)
             self.assertEqual(proc.returncode, 0, proc.stdout)
             expected_markers = {
-                "overlay2_6A6500.c": "SSSV_DIAG_STAGE_GUEST_FRAME",
+                "overlay2_6A6500.c": "SSSV_DIAG_STAGE_GUEST_GAMEPLAY",
                 "overlay2_725D10.c": "SSSV_DIAG_STAGE_GUEST_SCRIPT",
                 "overlay2_6D9AF0.c": "SSSV_DIAG_STAGE_GUEST_ENTITY",
                 "sssv/collist2.c": "SSSV_DIAG_STAGE_GUEST_COLLISION",
@@ -196,6 +230,8 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                 "overlay2_6DCA10.c": "SSSV_DIAG_STAGE_GUEST_PARTICLE",
                 "overlay2_707310.c": "SSSV_DIAG_STAGE_GUEST_ENTITY",
                 "core/thread6.c": "SSSV_DIAG_STAGE_GUEST_SYNC",
+                "overlay2_7558F0.c": "SSSV_DIAG_STAGE_GUEST_WORLD",
+                "overlay2_6AB090.c": "SSSV_DIAG_STAGE_GUEST_WORLD",
             }
             for rel, marker in expected_markers.items():
                 staged = (diag_stage / "src.us" / rel).read_text(
@@ -206,6 +242,10 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
                     self.assertIn(
                         "sssv-nx N08 deleted-entity collision-cell guard",
                         staged)
+                call_args = checkpoint_call_arg_counts(staged)
+                self.assertTrue(call_args, rel)
+                self.assertTrue(all(count == 11 for count in call_args),
+                                "%s checkpoint call arity: %r" % (rel, call_args))
                 guards = diagnostic_guard_map(staged)
                 for i, line in enumerate(staged.splitlines()):
                     if ("sssv_native_diag_guest_checkpoint" in line or
@@ -216,6 +256,11 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             progress = (diag_stage / "src.us" / "overlay2_725D10.c").read_text(
                 encoding="utf-8", errors="replace")
             self.assertIn("SSSV_DIAG_STAGE_GUEST_PROGRESS", progress)
+            frame_diag = (diag_stage / "src.us" /
+                          "overlay2_6A6500.c").read_text(
+                encoding="utf-8", errors="replace")
+            self.assertIn("SSSV_DIAG_STAGE_GUEST_FRAME", frame_diag)
+            self.assertIn("SSSV_DIAG_STAGE_GUEST_GAMEPLAY", frame_diag)
             thread6 = (diag_stage / "src.us" / "core/thread6.c").read_text(
                 encoding="utf-8", errors="replace")
             self.assertIn("SSSV_DIAG_STAGE_GUEST_THREAD7_SYNC", thread6)
@@ -235,7 +280,8 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             proc = run_stage(["--overlay2-linked"], prod_stage)
             self.assertEqual(proc.returncode, 0, proc.stdout)
             for rel in ("overlay2_725D10.c", "overlay2_6D9AF0.c",
-                        "sssv/collist2.c"):
+                        "sssv/collist2.c", "overlay2_7558F0.c",
+                        "overlay2_6AB090.c"):
                 self.assertFalse(
                     (prod_stage / "src.us" / rel).exists(),
                     "diagnostic-only staged file leaked into production: " + rel)
@@ -294,7 +340,9 @@ class GuestDiagnosticStagingTest(unittest.TestCase):
             for rel in ("src.us/overlay2_725D10.c",
                         "src.us/overlay2_6D9AF0.c",
                         "src.us/sssv/collist2.c",
-                        "src.us/sssv/collision.c"):
+                        "src.us/sssv/collision.c",
+                        "src.us/overlay2_7558F0.c",
+                        "src.us/overlay2_6AB090.c"):
                 self.assertNotIn(rel, prod_overlay)
             # The production base code list records the guarded collision.c
             # exactly once (no duplicate from diagnostic or legacy additions).

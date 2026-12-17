@@ -27,7 +27,7 @@ namespace {
 
 constexpr int kOwnerCount = SSSV_SNAP_OWNER_COUNT;
 constexpr int kValueCount = 16;
-constexpr size_t kLineMax = 4096;
+constexpr size_t kLineMax = 8192;
 
 struct Slot {
     std::atomic<uint64_t> seq{0};
@@ -37,6 +37,8 @@ struct Slot {
     std::atomic<uint64_t> tick_ns{0};
     std::atomic<uint64_t> enter_ns{0};
     std::atomic<uint64_t> return_ns{0};
+    std::atomic<uint32_t> last_return_stage{0};
+    std::atomic<uint64_t> last_return_ns{0};
     std::atomic<uint64_t> slot_generation{0};
     std::atomic<uint64_t> loop_count{0};
     std::atomic<uint64_t> job_sequence{0};
@@ -49,6 +51,7 @@ std::atomic<uint64_t> g_presented{0};
 std::atomic<uint64_t> g_sched_done{0};
 std::atomic<uint64_t> g_sched_fail{0};
 std::atomic<uint64_t> g_guest_frame_current{0};
+std::atomic<uint64_t> g_metrics[SSSV_SNAP_METRIC_COUNT]{};
 std::atomic<int> g_observer_stop{0};
 
 struct OwnerView {
@@ -59,6 +62,8 @@ struct OwnerView {
     uint64_t tick_ns;
     uint64_t enter_ns;
     uint64_t return_ns;
+    uint32_t last_return_stage;
+    uint64_t last_return_ns;
     uint64_t slot_generation;
     uint64_t loop_count;
     uint64_t job_sequence;
@@ -70,6 +75,7 @@ struct Capture {
     uint64_t presented;
     uint64_t sched_done;
     uint64_t sched_fail;
+    uint64_t metric[SSSV_SNAP_METRIC_COUNT];
     OwnerView owner[kOwnerCount];
 };
 
@@ -151,6 +157,10 @@ bool read_slot(const Slot& slot, OwnerView* out) {
         const uint64_t tick = slot.tick_ns.load(std::memory_order_relaxed);
         const uint64_t enter = slot.enter_ns.load(std::memory_order_relaxed);
         const uint64_t ret = slot.return_ns.load(std::memory_order_relaxed);
+        const uint32_t last_return_stage =
+            slot.last_return_stage.load(std::memory_order_relaxed);
+        const uint64_t last_return_ns =
+            slot.last_return_ns.load(std::memory_order_relaxed);
         const uint64_t sgen = slot.slot_generation.load(std::memory_order_relaxed);
         const uint64_t loop = slot.loop_count.load(std::memory_order_relaxed);
         const uint64_t job = slot.job_sequence.load(std::memory_order_relaxed);
@@ -170,6 +180,8 @@ bool read_slot(const Slot& slot, OwnerView* out) {
         out->tick_ns = tick;
         out->enter_ns = enter;
         out->return_ns = ret;
+        out->last_return_stage = last_return_stage;
+        out->last_return_ns = last_return_ns;
         out->slot_generation = sgen;
         out->loop_count = loop;
         out->job_sequence = job;
@@ -194,6 +206,9 @@ Capture capture_all(uint64_t now) {
     cap.presented = g_presented.load(std::memory_order_acquire);
     cap.sched_done = g_sched_done.load(std::memory_order_acquire);
     cap.sched_fail = g_sched_fail.load(std::memory_order_acquire);
+    for (int i = 0; i < SSSV_SNAP_METRIC_COUNT; ++i) {
+        cap.metric[i] = g_metrics[i].load(std::memory_order_relaxed);
+    }
     return cap;
 }
 
@@ -236,6 +251,11 @@ void format_snapshot_line(LineBuilder* out, const Capture* cap, uint64_t now_ns,
                      static_cast<unsigned long long>(o.slot_generation),
                      static_cast<unsigned long long>(o.loop_count),
                      static_cast<unsigned long long>(o.job_sequence));
+        if (o.last_return_stage != 0u) {
+            out->appendf(" lr=%s@%llu",
+                         sssv_snap_stage_name(o.last_return_stage),
+                         static_cast<unsigned long long>(o.last_return_ns));
+        }
         int last = -1;
         for (int v = 0; v < kValueCount; ++v) {
             if (o.value[v] != 0) {
@@ -253,6 +273,58 @@ void format_snapshot_line(LineBuilder* out, const Capture* cap, uint64_t now_ns,
             }
         }
     }
+    out->appendf(" | m=acc:%llu,tr:%llu,ex:%llu,rj:%llu,dr:%llu,"
+                 "xp:%llu,xw:%llu,xdl:%llu,xv:%llu,xt:%llu,xc:%llu,xtx:%llu,"
+                 "ic:%llu,it:%llu,icu:%llu,icl:%llu,ifl:%llu,imp:%llu,"
+                 "spg:%llu,sw:%llu,sc:%llu,scf:%llu,"
+                 "dd:%llu,ds:%llu,dt:%llu,dtx:%llu,dfw:%llu,ddf:%llu,derr:%llu,"
+                 "tds:%llu,tdi:%llu,tdb:%llu,"
+                 "wo:%llu,oc:%llu,wx:%llu,wc:%llu,wq:%llu,we:%llu,wxe:%llu,wm:%llu,wcam:%llu,"
+                 "wex:%lld,wez:%lld,wey:%lld",
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_GFX_ACCEPTED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_GFX_TRANSLATED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_GFX_EXECUTED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_GFX_REJECTED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_GFX_DROPPED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_XFER_PACKETS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_XFER_WORDS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_XFER_DLS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_XFER_VTX]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_XFER_TRI]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_XFER_CULL]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_XFER_TEXLOADS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_INTERP_COMMANDS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_INTERP_TRIS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_INTERP_CULLED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_INTERP_CLIP]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_INTERP_FLUSHES]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_INTERP_IMPORTS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_INTERP_SHADER_PROGRAMS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_SHADER_WAITS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_SHADER_COMPILES]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_SHADER_COMPILE_FAIL]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_DEKO_DRAWS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_DEKO_DRAW_SKIPPED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_DEKO_TRIS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_DEKO_TEXTURE_UPLOADS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_DEKO_FLUSH_WAITS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_DEKO_DEFERRED_FREES]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_DEKO_QUEUE_ERRORS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_TRACE_DROP_SHADER]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_TRACE_DROP_INTERP]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_TRACE_DROP_BACKEND]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_OPAQUE_WORDS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_OPAQUE_CAP]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_XLU_WORDS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_XLU_CAP]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_QUEUE]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_OPAQUE_EMITTED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_XLU_EMITTED]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_MASKS]),
+                 static_cast<unsigned long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_CAMERA]),
+                 static_cast<long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_EYE_X]),
+                 static_cast<long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_EYE_Z]),
+                 static_cast<long long>(cap->metric[SSSV_SNAP_METRIC_WORLD_EYE_Y]));
     out->appendf("\n");
 }
 
@@ -264,6 +336,8 @@ void reset_slot(Slot& slot) {
     slot.tick_ns.store(0, std::memory_order_relaxed);
     slot.enter_ns.store(0, std::memory_order_relaxed);
     slot.return_ns.store(0, std::memory_order_relaxed);
+    slot.last_return_stage.store(0, std::memory_order_relaxed);
+    slot.last_return_ns.store(0, std::memory_order_relaxed);
     slot.slot_generation.store(0, std::memory_order_relaxed);
     slot.loop_count.store(0, std::memory_order_relaxed);
     slot.job_sequence.store(0, std::memory_order_relaxed);
@@ -440,6 +514,8 @@ void sssv_snap_publish(SssvSnapOwner owner, uint32_t stage, uint32_t phase,
             slot.enter_ns.store(now, std::memory_order_relaxed);
         }
         slot.return_ns.store(now, std::memory_order_relaxed);
+        slot.last_return_stage.store(stage, std::memory_order_relaxed);
+        slot.last_return_ns.store(now, std::memory_order_relaxed);
     } else {
         slot.enter_ns.store(now, std::memory_order_relaxed);
         slot.return_ns.store(0, std::memory_order_relaxed);
@@ -563,6 +639,7 @@ const char* sssv_snap_stage_name(uint32_t stage) {
         case SSSV_SNAP_STAGE_GUEST_INTRO_EXIT: return "guest.intro_exit";
         case SSSV_SNAP_STAGE_GUEST_CTRL_LOOP: return "guest.ctrl_loop";
         case SSSV_SNAP_STAGE_GUEST_OVERLAY_LOAD: return "guest.overlay_load";
+        case SSSV_SNAP_STAGE_GFX_FB_SYNC: return "gfx.fb_sync";
         case SSSV_SNAP_STAGE_GUEST_FRAME_STAGE: return "guest.frame_stage";
         case SSSV_SNAP_STAGE_GUEST_SCRIPT: return "guest.script";
         case SSSV_SNAP_STAGE_GUEST_ENTITY: return "guest.entity";
@@ -571,9 +648,13 @@ const char* sssv_snap_stage_name(uint32_t stage) {
         case SSSV_SNAP_STAGE_GUEST_PROGRESS: return "guest.progress";
         case SSSV_SNAP_STAGE_GUEST_SYNC: return "guest.sync";
         case SSSV_SNAP_STAGE_GUEST_THREAD7_SYNC: return "guest.thread7_sync";
+        case SSSV_SNAP_STAGE_GUEST_WORLD: return "guest.world";
+        case SSSV_SNAP_STAGE_GUEST_GAMEPLAY: return "guest.gameplay";
         case SSSV_SNAP_STAGE_LUS_INTERP_STARTFRAME: return "lus.interp_startframe";
         case SSSV_SNAP_STAGE_LUS_INTERP_RUN: return "lus.interp_run";
         case SSSV_SNAP_STAGE_LUS_INTERP_ENDFRAME: return "lus.interp_endframe";
+        case SSSV_SNAP_STAGE_LUS_INTERP_COMMAND: return "lus.interp_command";
+        case SSSV_SNAP_STAGE_LUS_INTERP_TEXTURE_IMPORT: return "lus.interp_texture_import";
         case SSSV_SNAP_STAGE_LUS_DEKO_STARTFRAME: return "lus.deko_startframe";
         case SSSV_SNAP_STAGE_LUS_DEKO_FENCE_WAIT: return "lus.deko_fence_wait";
         case SSSV_SNAP_STAGE_LUS_DEKO_ACQUIRE: return "lus.deko_acquire";
@@ -588,6 +669,10 @@ const char* sssv_snap_stage_name(uint32_t stage) {
         case SSSV_SNAP_STAGE_LUS_DEKO_READBACK_WAIT: return "lus.deko_readback_wait";
         case SSSV_SNAP_STAGE_LUS_DEKO_TEX_WRITE_WAIT: return "lus.deko_tex_write_wait";
         case SSSV_SNAP_STAGE_LUS_DEKO_SCREENSHOT_WAIT: return "lus.deko_screenshot_wait";
+        case SSSV_SNAP_STAGE_LUS_DEKO_TEXTURE_UPLOAD: return "lus.deko_texture_upload";
+        case SSSV_SNAP_STAGE_LUS_DEKO_DEFERRED: return "lus.deko_deferred";
+        case SSSV_SNAP_STAGE_LUS_DEKO_SWAPCHAIN: return "lus.deko_swapchain";
+        case SSSV_SNAP_STAGE_LUS_DEKO_WAIT_IDLE: return "lus.deko_wait_idle";
         case SSSV_SNAP_STAGE_LUS_SHADER_WAIT: return "lus.shader_wait";
         case SSSV_SNAP_STAGE_LUS_SHADER_IDLE_WAIT: return "lus.shader_idle_wait";
         case SSSV_SNAP_STAGE_LUS_SHADER_COMPILE: return "lus.shader_compile";
@@ -605,6 +690,27 @@ const char* sssv_snap_stage_name(uint32_t stage) {
 
 uint32_t sssv_snap_stage_count(void) {
     return SSSV_SNAP_STAGE_COUNT;
+}
+
+void sssv_snap_metric_add(unsigned int metric, uint64_t delta) {
+    if (metric >= (unsigned int)SSSV_SNAP_METRIC_COUNT) {
+        return;
+    }
+    g_metrics[metric].fetch_add(delta, std::memory_order_relaxed);
+}
+
+void sssv_snap_metric_set(unsigned int metric, uint64_t value) {
+    if (metric >= (unsigned int)SSSV_SNAP_METRIC_COUNT) {
+        return;
+    }
+    g_metrics[metric].store(value, std::memory_order_relaxed);
+}
+
+uint64_t sssv_snap_metric_get(unsigned int metric) {
+    if (metric >= (unsigned int)SSSV_SNAP_METRIC_COUNT) {
+        return 0;
+    }
+    return g_metrics[metric].load(std::memory_order_relaxed);
 }
 
 void sssv_snap_status_reset(void) {
@@ -783,6 +889,9 @@ void sssv_snap_reset(void) {
     g_sched_done.store(0, std::memory_order_release);
     g_sched_fail.store(0, std::memory_order_release);
     g_guest_frame_current.store(0, std::memory_order_release);
+    for (int i = 0; i < SSSV_SNAP_METRIC_COUNT; ++i) {
+        g_metrics[i].store(0, std::memory_order_release);
+    }
     g_observer_stop.store(0, std::memory_order_release);
 }
 
@@ -799,8 +908,8 @@ void sssv_snap_default_config(SssvSnapConfig* out) {
     out->heartbeat_ms = 2000;
     out->stall_threshold_ms = 1000;
     out->stall_repeat_ms = 5000;
-    out->max_records = 512;
-    out->max_bytes = 262144;
+    out->max_records = 4096;
+    out->max_bytes = 3145728;
 }
 
 int sssv_snap_observer_run(const SssvSnapSink* sink, const SssvSnapConfig* config,
@@ -1020,6 +1129,25 @@ void sssv_native_diag_guest_checkpoint(unsigned int stage, unsigned int phase,
     values.v[5] = v5;
     values.v[6] = v6;
     values.v[7] = v7;
+    if (stage == SSSV_SNAP_STAGE_GUEST_WORLD) {
+        if (v0 == 1) {
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_OPAQUE_WORDS, (uint64_t)v1);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_OPAQUE_CAP, (uint64_t)v2);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_XLU_WORDS, (uint64_t)v3);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_XLU_CAP, (uint64_t)v4);
+        } else if (v0 == 3) {
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_QUEUE, (uint64_t)v1);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_MASKS, (uint64_t)v2);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_EYE_X, (uint64_t)(int64_t)v3);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_EYE_Z, (uint64_t)(int64_t)v4);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_EYE_Y, (uint64_t)(int64_t)v5);
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_CAMERA, (uint64_t)v6);
+        } else if (v0 == 4) {
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_OPAQUE_EMITTED, (uint64_t)v2);
+        } else if (v0 == 5) {
+            sssv_snap_metric_set(SSSV_SNAP_METRIC_WORLD_XLU_EMITTED, (uint64_t)v2);
+        }
+    }
     const SssvSnapOwner owner =
         stage == SSSV_SNAP_STAGE_GUEST_SYNC ? SSSV_SNAP_OWNER_GUEST_CTRL
                                             : SSSV_SNAP_OWNER_GUEST_FRAME;

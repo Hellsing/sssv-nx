@@ -32,6 +32,12 @@ bool MapStage(Fast::RenderDiagStage stage, StageMapping* out) {
         case Fast::RenderDiagStage::InterpEndFrame:
             *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_INTERP_ENDFRAME };
             return true;
+        case Fast::RenderDiagStage::InterpCommand:
+            *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_INTERP_COMMAND };
+            return true;
+        case Fast::RenderDiagStage::InterpTextureImport:
+            *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_INTERP_TEXTURE_IMPORT };
+            return true;
         case Fast::RenderDiagStage::DekoStartFrame:
             *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_DEKO_STARTFRAME };
             return true;
@@ -74,6 +80,18 @@ bool MapStage(Fast::RenderDiagStage stage, StageMapping* out) {
         case Fast::RenderDiagStage::DekoScreenshotWait:
             *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_DEKO_SCREENSHOT_WAIT };
             return true;
+        case Fast::RenderDiagStage::DekoTextureUpload:
+            *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_DEKO_TEXTURE_UPLOAD };
+            return true;
+        case Fast::RenderDiagStage::DekoDeferred:
+            *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_DEKO_DEFERRED };
+            return true;
+        case Fast::RenderDiagStage::DekoSwapchain:
+            *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_DEKO_SWAPCHAIN };
+            return true;
+        case Fast::RenderDiagStage::DekoWaitIdle:
+            *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_DEKO_WAIT_IDLE };
+            return true;
         case Fast::RenderDiagStage::ShaderWait:
             *out = { SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_SHADER_WAIT };
             return true;
@@ -112,11 +130,60 @@ bool MapStage(Fast::RenderDiagStage stage, StageMapping* out) {
     }
 }
 
+void PublishMetrics() {
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_INTERP_COMMANDS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::InterpCommands));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_INTERP_TRIS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::InterpTrisSubmitted));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_INTERP_CULLED,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::InterpTrisCulled));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_INTERP_CLIP,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::InterpTrisClipRejected));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_INTERP_FLUSHES,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::InterpVboFlushes));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_INTERP_IMPORTS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::InterpTextureImports));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_INTERP_SHADER_PROGRAMS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::InterpShaderProgramCreates));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_SHADER_WAITS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::ShaderWaits));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_SHADER_COMPILES,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::ShaderCompiles));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_SHADER_COMPILE_FAIL,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::ShaderCompileFailures));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_DEKO_DRAWS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::DekoDraws));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_DEKO_DRAW_SKIPPED,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::DekoDrawsSkipped));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_DEKO_TRIS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::DekoDrawTris));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_DEKO_TEXTURE_UPLOADS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::DekoTextureUploads));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_DEKO_FLUSH_WAITS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::DekoFlushAndWaits));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_DEKO_DEFERRED_FREES,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::DekoDeferredFrees));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_DEKO_QUEUE_ERRORS,
+        Fast::RenderDiagGetCounter(Fast::RenderDiagCounter::DekoQueueErrors));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_TRACE_DROP_SHADER,
+        Fast::RenderDiagGetTraceDropped(Fast::RenderDiagChannel::Shader));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_TRACE_DROP_INTERP,
+        Fast::RenderDiagGetTraceDropped(Fast::RenderDiagChannel::Interp));
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_TRACE_DROP_BACKEND,
+        Fast::RenderDiagGetTraceDropped(Fast::RenderDiagChannel::Backend));
+}
+
 void OnStage(Fast::RenderDiagStage stage, Fast::RenderDiagPhase phase,
              int64_t v0, int64_t v1, void* /*user*/) {
     StageMapping mapping;
     if (!MapStage(stage, &mapping)) {
         return;
+    }
+    /* The per-command stage fires on the hot interpreter path; publish the
+       cumulative renderer counters from the other (bounded) stage hooks so
+       detail mode does not multiply metric stores per command. */
+    if (stage != Fast::RenderDiagStage::InterpCommand) {
+        PublishMetrics();
     }
     sssv_native_diag_lus_stage(mapping.owner, mapping.stage,
                                static_cast<unsigned int>(phase), v0, v1);
@@ -161,6 +228,10 @@ void sssv_native_lus_diag_unregister(void) {
 void sssv_native_lus_diag_set_trace_enabled(bool enabled) {
     Fast::SetRenderDiagChannelEnabled(Fast::RenderDiagChannel::Interp, enabled);
     Fast::SetRenderDiagChannelEnabled(Fast::RenderDiagChannel::Backend, enabled);
+}
+
+void sssv_native_lus_diag_set_detail_enabled(bool enabled) {
+    Fast::RenderDiagSetDetailEnabled(enabled);
 }
 
 #endif

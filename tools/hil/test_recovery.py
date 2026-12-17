@@ -1212,7 +1212,7 @@ class RecoveryScenarios(unittest.TestCase):
             captured.decode("utf-8", errors="replace"), "b", "probe"))
         self.assertGreaterEqual(
             nxr.DIAGNOSTIC_CAPTURE_MAX_BYTES["/switch/sssv-game/native-snapshot.log"],
-            262144 + 4096)
+            3145728 + 4096)
 
     def test_timeout_after_confirmed_upload_recovers_without_relaunching_probe(self):
         self.client.screens = ["unavailable", "unavailable", "active", "dialog", "home"]

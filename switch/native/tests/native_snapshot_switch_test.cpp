@@ -511,11 +511,11 @@ void TestRecordCapAndSingleClose() {
     Check(sssv_snap_status_read(&s) == 1 &&
               s.observer_done == 1 && s.core_rc == 0 &&
               s.limit_hit == 1u && s.records >= 1u &&
-              s.records <= 512u && s.store_closed == 1u &&
+              s.records <= 4096u && s.store_closed == 1u &&
               s.sink_close_calls == 1u &&
               s.first_failure_rc == 0u,
           "cap status complete with core 0 and no failure");
-    Check(g_fs.content.size() <= 262144u,
+    Check(g_fs.content.size() <= 3145728u,
           "cap keeps bytes within stored bound");
     Check(g_fs.content.find("stopped=1") == std::string::npos,
           "cap suppresses stopped marker");

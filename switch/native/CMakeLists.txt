@@ -349,7 +349,7 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
         foreach(_sssvnx_diag_rel IN ITEMS
                 overlay2_6A6500.c overlay2_725D10.c overlay2_6D9AF0.c
                 sssv/collist2.c sssv/collision.c overlay2_6DCA10.c
-                overlay2_707310.c)
+                overlay2_707310.c overlay2_7558F0.c overlay2_6AB090.c)
             if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_diag_rel}")
                 message(FATAL_ERROR
                     "staged diagnostic ${_sssvnx_diag_rel} missing: "

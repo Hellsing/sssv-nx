@@ -296,11 +296,11 @@ DIAGNOSTIC_EVIDENCE_PATHS = (
     hil.GAME_SNAPSHOT_LOG_PATH,
 )
 
-# The snapshot store is explicitly bounded to 256 KiB at the source. Its
+# The snapshot store is explicitly bounded to 3 MiB at the source. Its
 # capture budget must cover the full bounded file so the head/header (schema,
 # BUILD=, RUN=) is never truncated by the tail-keeping HIL reader.
 DIAGNOSTIC_CAPTURE_MAX_BYTES = {
-    hil.GAME_SNAPSHOT_LOG_PATH: 300000,
+    hil.GAME_SNAPSHOT_LOG_PATH: 3300000,
 }
 DEFAULT_DIAGNOSTIC_CAPTURE_MAX_BYTES = 65536
 

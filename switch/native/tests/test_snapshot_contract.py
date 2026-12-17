@@ -153,9 +153,10 @@ class SnapshotContractTest(unittest.TestCase):
             self.assertNotIn("new ", text)
         # Snapshot byte bound fits the HIL snapshot capture budget so header
         # identity is not lost to tail truncation.
-        self.assertIn("out->max_bytes = 262144;", core)
+        self.assertIn("out->max_bytes = 3145728;", core)
+        self.assertIn("out->max_records = 4096;", core)
         runner = (HIL / "nxlink_runner.py").read_text(encoding="utf-8")
-        self.assertIn("hil.GAME_SNAPSHOT_LOG_PATH: 300000", runner)
+        self.assertIn("hil.GAME_SNAPSHOT_LOG_PATH: 3300000", runner)
         self.assertIn("DIAGNOSTIC_CAPTURE_MAX_BYTES.get(", runner)
 
     def test_hil_allowlists_and_capture_include_snapshot_log(self):
@@ -187,6 +188,8 @@ class SnapshotContractTest(unittest.TestCase):
         self.assertEqual(names["LUS_INTERP_STARTFRAME"], 80)
         self.assertEqual(names["LUS_INTERP_RUN"], 81)
         self.assertEqual(names["LUS_INTERP_ENDFRAME"], 82)
+        self.assertEqual(names["LUS_INTERP_COMMAND"], 83)
+        self.assertEqual(names["LUS_INTERP_TEXTURE_IMPORT"], 84)
         self.assertEqual(names["LUS_DEKO_STARTFRAME"], 90)
         self.assertEqual(names["LUS_DEKO_FENCE_WAIT"], 91)
         self.assertEqual(names["LUS_DEKO_ACQUIRE"], 92)
@@ -201,6 +204,12 @@ class SnapshotContractTest(unittest.TestCase):
         self.assertEqual(names["LUS_DEKO_READBACK_WAIT"], 101)
         self.assertEqual(names["LUS_DEKO_TEX_WRITE_WAIT"], 102)
         self.assertEqual(names["LUS_DEKO_SCREENSHOT_WAIT"], 103)
+        self.assertEqual(names["LUS_DEKO_TEXTURE_UPLOAD"], 104)
+        self.assertEqual(names["LUS_DEKO_DEFERRED"], 105)
+        self.assertEqual(names["LUS_DEKO_SWAPCHAIN"], 106)
+        self.assertEqual(names["LUS_DEKO_WAIT_IDLE"], 107)
+        self.assertEqual(names["GUEST_WORLD"], 138)
+        self.assertEqual(names["GUEST_GAMEPLAY"], 139)
         self.assertEqual(names["LUS_SHADER_WAIT"], 110)
         self.assertEqual(names["LUS_SHADER_IDLE_WAIT"], 111)
         self.assertEqual(names["LUS_SHADER_COMPILE"], 112)
@@ -246,7 +255,7 @@ class SnapshotContractTest(unittest.TestCase):
         mappings = re.findall(
             r"\*out = \{ (SSSV_SNAP_OWNER_[A-Z_]+), (SSSV_SNAP_STAGE_[A-Z0-9_]+) \};",
             bridge)
-        self.assertEqual(len(mappings), 28)
+        self.assertEqual(len(mappings), 34)
         for owner, stage in mappings:
             self.assertIn(owner, ("SSSV_SNAP_OWNER_MAIN", "SSSV_SNAP_OWNER_LUS_SHADER"))
             stage_name = stage[len("SSSV_SNAP_STAGE_"):]

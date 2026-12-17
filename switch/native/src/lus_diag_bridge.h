@@ -11,3 +11,4 @@
 void sssv_native_lus_diag_register(void);
 void sssv_native_lus_diag_unregister(void);
 void sssv_native_lus_diag_set_trace_enabled(bool enabled);
+void sssv_native_lus_diag_set_detail_enabled(bool enabled);

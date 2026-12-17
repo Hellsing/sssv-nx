@@ -143,6 +143,13 @@ struct Context {
     bool big_endian;
     SpriteState sprite;
     ScissorState scissor;
+    uint32_t source_packets;
+    uint32_t nested_lists;
+    uint32_t max_depth;
+    uint32_t vtx_commands;
+    uint32_t tri_commands;
+    uint32_t cull_commands;
+    uint32_t texture_commands;
 };
 
 uint16_t Swap16(uint16_t value) {
@@ -941,6 +948,12 @@ bool TranslateChild(Context& ctx, const void* target, const void* list_id,
     }
 
     active_lists[active_count] = target;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    ctx.nested_lists++;
+    if ((uint32_t)(depth + 1) > ctx.max_depth) {
+        ctx.max_depth = (uint32_t)(depth + 1);
+    }
+#endif
     std::vector<uint64_t> child;
     bool child_ended = false;
     const bool child_big_endian = IsBigEndian(ctx, target);
@@ -1002,6 +1015,22 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
         const uint32_t w0 = ReadWord(source + offset, big_endian);
         const uint32_t w1 = ReadWord(source + offset + 4, big_endian);
         const uint32_t opcode = w0 >> 24;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+        ctx.source_packets++;
+        if (opcode == kGbiVtx) {
+            ctx.vtx_commands++;
+        } else if (opcode == 0xBFu || opcode == 0xB1u || opcode == 0xB5u) {
+            /* GBI1 G_TRI1 / G_TRI2 / G_QUAD. */
+            ctx.tri_commands++;
+        } else if (opcode == 0xBEu) {
+            /* GBI1 G_CULLDL. */
+            ctx.cull_commands++;
+        } else if (opcode == kGbiSetTImg ||
+                   opcode == 0xF5u || opcode == 0xF4u || opcode == 0xF3u ||
+                   opcode == 0xF2u) {
+            ctx.texture_commands++;
+        }
+#endif
 
         if (opcode == kGbiEndDl) {
             if (!EmitCommand(ctx, out, w0, w1, list_id, offset, opcode)) {
@@ -1439,6 +1468,15 @@ bool TranslateList(const void* source, size_t list_bytes,
     out->sprite_rectangles = ctx.sprite.rectangles;
     out->output_packets = static_cast<uint32_t>(out->word_count / 2);
     out->arena_peak_words = ctx.peak_words;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    out->source_packets = ctx.source_packets;
+    out->nested_lists = ctx.nested_lists;
+    out->max_depth = ctx.max_depth;
+    out->vtx_commands = ctx.vtx_commands;
+    out->tri_commands = ctx.tri_commands;
+    out->cull_commands = ctx.cull_commands;
+    out->texture_commands = ctx.texture_commands;
+#endif
     return true;
 }
 

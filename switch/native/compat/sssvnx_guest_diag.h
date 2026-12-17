@@ -35,6 +35,8 @@ void sssv_native_diag_guest_checkpoint(unsigned int stage, unsigned int phase,
 #define SSSV_DIAG_STAGE_GUEST_PROGRESS      135u
 #define SSSV_DIAG_STAGE_GUEST_SYNC          136u
 #define SSSV_DIAG_STAGE_GUEST_THREAD7_SYNC  137u
+#define SSSV_DIAG_STAGE_GUEST_WORLD         138u
+#define SSSV_DIAG_STAGE_GUEST_GAMEPLAY      139u
 
 static inline long long sssv_diag_u32le(const void *p) {
     const unsigned char *b = (const unsigned char *)p;

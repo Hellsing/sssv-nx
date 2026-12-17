@@ -713,8 +713,8 @@ void TestContractBasicsAndHooks() {
     Check(defaults.sample_interval_ms == 200 &&
               defaults.min_write_interval_ms == 250 &&
               defaults.heartbeat_ms == 2000 && defaults.stall_threshold_ms == 1000 &&
-              defaults.stall_repeat_ms == 5000 && defaults.max_records == 512 &&
-              defaults.max_bytes == 262144,
+              defaults.stall_repeat_ms == 5000 && defaults.max_records == 4096 &&
+              defaults.max_bytes == 3145728,
           "default config values pinned");
 
     FakeSink invalid;
@@ -742,7 +742,7 @@ void TestContractBasicsAndHooks() {
           "empty path returns -1");
     Check(invalid.opens == 0 && invalid.closes == 0, "invalid args never open sink");
 
-    Check(sssv_snap_stage_count() == 138, "stage count pinned");
+    Check(sssv_snap_stage_count() == 140, "stage count pinned");
     Check(std::strcmp(sssv_snap_stage_name(0), "none") == 0,
           "stage NONE name");
     bool all_stage_names = true;
@@ -753,12 +753,12 @@ void TestContractBasicsAndHooks() {
             }
         }
     };
-    check_stages(1, 39);
-    check_stages(80, 82);
-    check_stages(90, 103);
+    check_stages(1, 40);
+    check_stages(80, 84);
+    check_stages(90, 107);
     check_stages(110, 116);
     check_stages(120, 123);
-    check_stages(130, 137);
+    check_stages(130, 139);
     Check(all_stage_names, "every defined stage code has a name");
     bool all_owner_names = true;
     for (uint32_t owner = 0; owner < SSSV_SNAP_OWNER_COUNT; ++owner) {
@@ -834,6 +834,32 @@ void TestContractBasicsAndHooks() {
                   Contains(guest, "v=1,0,77,36,2,5,6,7,8,9,10,11,12"),
               "guest frame hook maps source/event/frame and v[0..12]");
     }
+    /* New LUS stage codes map to named snapshot stages. */
+    sssv_snap_reset();
+    SssvSnapValues late_values = Values(9, 12, 0, 0);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
+                      SSSV_SNAP_PHASE_POINT, &late_values);
+    sssv_native_diag_lus_stage(SSSV_SNAP_OWNER_MAIN, 83, 1, 0x1234LL, 0x5678LL);
+    FakeSink cmd_fake;
+    int cmd_rc = 0;
+    RunStopped(&cfg, "b", "r", "/p", &cmd_fake, &cmd_rc);
+    Check(cmd_rc == 0 && cmd_fake.lines.size() == 1 &&
+              Contains(OwnerSegment(cmd_fake.lines[0], "main"),
+                       "lus.interp_command/enter") &&
+              Contains(OwnerSegment(cmd_fake.lines[0], "main"),
+                       "v=4660,22136"),
+          "InterpCommand stage maps to snapshot with w0/w1 payload");
+    sssv_snap_reset();
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_LOOP_TOP,
+                      SSSV_SNAP_PHASE_POINT, &late_values);
+    sssv_native_diag_lus_stage(SSSV_SNAP_OWNER_MAIN, 107, 1, 1, 0);
+    FakeSink wake_fake;
+    int wake_rc = 0;
+    RunStopped(&cfg, "b", "r", "/p", &wake_fake, &wake_rc);
+    Check(wake_rc == 0 && wake_fake.lines.size() == 1 &&
+              Contains(OwnerSegment(wake_fake.lines[0], "main"),
+                       "lus.deko_wait_idle/enter"),
+          "DekoWaitIdle stage maps to named snapshot stage");
 
     sssv_snap_reset();
     SssvSnapValues lus_values = Values(9, 12, 0, 0);
@@ -896,6 +922,123 @@ void TestContractBasicsAndHooks() {
               Contains(san.header, "RUN=run_1_2") &&
               !Contains(san.header, "BUILD=b=x"),
           "header sanitizes build/run injection characters");
+}
+
+void TestLateStageLastReturnMetricsAndDetail() {
+    /* ENTER/RETURN/POINT distinction and last-returned-stage preservation. */
+    sssv_snap_reset();
+    SssvSnapValues first = Values(4, 9, 11, 12);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME,
+                      SSSV_SNAP_PHASE_ENTER, &first);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GAME_RUN_FRAME,
+                      SSSV_SNAP_PHASE_RETURN, &first);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_DEKO_FENCE_WAIT,
+                      SSSV_SNAP_PHASE_ENTER, &first);
+    Check(sssv_snap_metric_get(SSSV_SNAP_METRIC_GFX_ACCEPTED) == 0,
+          "metric getter starts zero");
+    sssv_snap_metric_add(SSSV_SNAP_METRIC_GFX_ACCEPTED, 3);
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_XFER_PACKETS, 77);
+    sssv_snap_metric_add(SSSV_SNAP_METRIC_GFX_ACCEPTED, 2);
+    Check(sssv_snap_metric_get(SSSV_SNAP_METRIC_GFX_ACCEPTED) == 5 &&
+              sssv_snap_metric_get(SSSV_SNAP_METRIC_XFER_PACKETS) == 77,
+          "metric add/set/get behave independently");
+    sssv_snap_metric_set(SSSV_SNAP_METRIC_COUNT, 9);
+    sssv_snap_metric_add(SSSV_SNAP_METRIC_COUNT, 9);
+    Check(sssv_snap_metric_get(SSSV_SNAP_METRIC_COUNT) == 0 &&
+              sssv_snap_metric_get(static_cast<SssvSnapMetric>(999)) == 0,
+          "out-of-range metric ignored");
+
+    sssv_native_diag_guest_state(1u, 0u, 99u, 1, 2, 0, 0, 0, 0, 0, 0, 0, 28);
+    sssv_native_diag_guest_checkpoint(SSSV_SNAP_STAGE_GUEST_GAMEPLAY, 0u, 99ull,
+                                      4500, 7, 28, 2, 61, 0, 0, 0);
+    sssv_native_diag_guest_checkpoint(SSSV_SNAP_STAGE_GUEST_WORLD, 0u, 0ull,
+                                      1, 123, 6000, 45, 2000, 24, 0, 0);
+
+    SssvSnapConfig cfg = FastConfig();
+    FakeSink fake;
+    int rc = 0;
+    RunStopped(&cfg, "build-late", "run-late", "/p", &fake, &rc);
+    Check(rc == 0 && fake.lines.size() == 1,
+          "late-stage capture produced one stopped line");
+    if (!fake.lines.empty()) {
+        const std::string& line = fake.lines[0];
+        const std::string main = OwnerSegment(line, "main");
+        Check(Contains(main, "lus.deko_fence_wait/enter"),
+              "current entered stage preserved");
+        Check(Contains(main, "lr=main.game_run_frame@"),
+              "last returned stage preserved after a later enter");
+        Check(Contains(main, "loop=4") && Contains(main, "job=9"),
+              "entered stage carries loop/job correlation");
+        const std::string guestf = OwnerSegment(line, "guestf");
+        Check(Contains(guestf, "guest.world/point") &&
+                  Contains(guestf, "job=99"),
+              "guest world checkpoint maps to guestf with current guest frame");
+        Check(Contains(line, "m=acc:5,tr:0,ex:0,rj:0,dr:0,xp:77"),
+              "compact metrics block includes correlated renderer counters");
+    }
+
+    /* Late activation after earlier rendered jobs + simulated blocking op. */
+    sssv_snap_reset();
+    SssvSnapConfig live_cfg = FastConfig();
+    live_cfg.heartbeat_ms = 100000;
+    live_cfg.stall_threshold_ms = 20;
+    live_cfg.stall_repeat_ms = 20;
+    FakeSink live;
+    SssvSnapSink live_sink = MakeSink(&live);
+    int live_rc = 0;
+    std::thread observer([&] {
+        live_rc = sssv_snap_observer_run(&live_sink, &live_cfg, "b", "r", "/p");
+    });
+    Check(WaitOpen(live), "late-stage observer opens");
+    SssvSnapValues early = Values(1, 1, 1, 1);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                      SSSV_SNAP_PHASE_ENTER, &early);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_GFX_RENDER,
+                      SSSV_SNAP_PHASE_RETURN, &early);
+    WaitFor(live, [](const FakeSink& f) {
+        return CountContaining(f.lines, "main=gfx.render/") >= 1;
+    });
+    /* Simulated blocking operation after many frames: late stage stays entered. */
+    SssvSnapValues late = Values(200, 199, 0x1234, 0x5678);
+    sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_LUS_INTERP_COMMAND,
+                      SSSV_SNAP_PHASE_ENTER, &late);
+    bool saw_late_stall = WaitFor(live, [](const FakeSink& f) {
+        for (const std::string& line : f.lines) {
+            const std::string main = OwnerSegment(line, "main");
+            if (Contains(line, "stalled=1") &&
+                Contains(main, "lus.interp_command/enter") &&
+                Contains(main, "lr=gfx.render@") &&
+                Contains(main, "job=199") &&
+                Contains(main, "v=4660,22136")) {
+                return true;
+            }
+        }
+        return false;
+    }, 5000);
+    Check(saw_late_stall,
+          "late-stage entered op preserved while blocked with last-return evidence");
+    /* Guest/graphics frame and job correlation in the same late record. */
+    WaitFor(live, [](const FakeSink& f) {
+        return CountContaining(f.lines, "main=lus.interp_command/enter") >= 1;
+    });
+    StopAndJoin(observer);
+    Check(live_rc == 0 && live.closes == 1,
+          "late-stage observer closes once on stop");
+    Check(!live.lines.empty() && Contains(live.lines.back(), "stopped=1") &&
+              Contains(live.lines.back(), "lus.interp_command/enter"),
+          "stopped line preserves the late entered stage");
+
+    /* Reset clears metrics and per-slot last-return state. */
+    sssv_snap_reset();
+    Check(sssv_snap_metric_get(SSSV_SNAP_METRIC_GFX_ACCEPTED) == 0,
+          "snapshot reset clears metrics");
+    FakeSink after_reset;
+    int after_rc = 0;
+    RunStopped(&cfg, "b", "r", "/p", &after_reset, &after_rc);
+    Check(after_rc == 0 && after_reset.lines.size() == 1 &&
+              !Contains(after_reset.lines[0], "lr=") &&
+              Contains(after_reset.lines[0], "main=never"),
+          "snapshot reset clears slot history");
 }
 
 void WaitStatus(const std::function<bool(const SssvSnapStatus&)>& pred,
@@ -1184,6 +1327,7 @@ int main() {
     TestBoundedOutput();
     TestCoherentConcurrentPublication();
     TestContractBasicsAndHooks();
+    TestLateStageLastReturnMetricsAndDetail();
     TestStatusReporting();
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

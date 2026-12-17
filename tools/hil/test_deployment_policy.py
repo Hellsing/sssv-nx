@@ -50,7 +50,7 @@ class CanonicalPathsTest(unittest.TestCase):
              "/switch/sssv-game/native-snapshot.log"})
         self.assertEqual(
             nxr.DIAGNOSTIC_CAPTURE_MAX_BYTES,
-            {"/switch/sssv-game/native-snapshot.log": 300000})
+            {"/switch/sssv-game/native-snapshot.log": 3300000})
 
     def test_old_root_absent_from_active_hil_sources(self):
         for name in ("hil_switch.py", "nxlink_runner.py", "production_run.py",

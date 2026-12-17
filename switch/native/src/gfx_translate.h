@@ -119,6 +119,16 @@ struct TranslatedList {
     uint32_t sprite_rectangles; /* textured rectangles emitted for them */
     uint32_t output_packets;    /* 16-byte packets in the returned list */
     size_t arena_peak_words;    /* highest arena use during translation */
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    /* Bounded per-list geometry/texture command counters (diagnostic use). */
+    uint32_t source_packets;
+    uint32_t nested_lists;
+    uint32_t max_depth;
+    uint32_t vtx_commands;
+    uint32_t tri_commands;
+    uint32_t cull_commands;
+    uint32_t texture_commands;
+#endif
 };
 
 /*

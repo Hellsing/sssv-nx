@@ -314,7 +314,9 @@ endif()
 # the devkitA64 GCC 16.1.0 strcpy codegen workaround. buffers/images.c sizes
 # gWaterTextureBuffer for the 0x2200-byte img_water DMA. sssv/hilites.c,
 # sssv/teleporters.c and sssv/animals/tortoise.c drop N64 KSEG pointer masks
-# so the compat token macros see full-width host pointers. sssv/collision.c
+# so the compat token macros see full-width host pointers. overlay2_6AE5A0.c
+# drops the hard-coded +0x80000000 KSEG0 bias on the dynamic billboard I8
+# texture host pointer (Session 45 job 8295 G_SETIMG stall). sssv/collision.c
 # enables the source-backed 1.1 (EU) 0x7FFF sentinel guard for deleted
 # entities so collisionGridCells[0] cannot index gCollisionGridHeads[32767].
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
@@ -326,7 +328,7 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c
             buffers/gfxspecific.c core/rnc.c overlay2_72C680.c
             sssv/hilites.c sssv/teleporters.c sssv/animals/tortoise.c
-            sssv/collision.c)
+            overlay2_6AE5A0.c sssv/collision.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "

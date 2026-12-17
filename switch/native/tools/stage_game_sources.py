@@ -2036,6 +2036,39 @@ def transform_tortoise_kseg_pointers(text):
     return text
 
 
+def transform_overlay2_6ae5a0_kseg_pointers(text):
+    """Remove the KSEG0 bias on the dynamic billboard I8 texture host pointer.
+
+    Pinned overlay2_6AE5A0.c render_dynamic_texture_billboards (category 48)
+    hard-codes ``+ 0x80000000`` on the LP64 host symbol
+    ``img_D_0103ECB0_78580_i8__png`` instead of using the staged
+    OS_PHYSICAL_TO_K0 identity macro used by the neighboring statements. The
+    bogus 36-bit value was interned by the token registry and later dereferenced
+    by Fast3D's OTR signature guard (Session 45 job 8295 stall). Mirror the
+    neighboring style so the full-width host pointer is tokenized correctly.
+    Require the exact pinned statement once and no surviving 0x80000000.
+    """
+    old = (
+        "                    gDPSetTextureImage(gLayer0DL++, G_IM_FMT_I, "
+        "G_IM_SIZ_8b, 32, (void *) ((img_D_0103ECB0_78580_i8__png + "
+        "(((loaded_texture_2 + (D_803D2E00 >> 1)) << 0xA) - 0xC000)) + "
+        "0x80000000));"
+    )
+    new = (
+        "                    gDPSetTextureImage(gLayer0DL++, G_IM_FMT_I, "
+        "G_IM_SIZ_8b, 32, OS_PHYSICAL_TO_K0("
+        "img_D_0103ECB0_78580_i8__png + (((loaded_texture_2 + "
+        "(D_803D2E00 >> 1)) << 0xA) - 0xC000)));"
+    )
+    text = _replace_count(text, old, new, 1,
+                          "overlay2_6AE5A0 billboard texture pointer")
+    ensure("0x80000000" not in text,
+           "overlay2_6AE5A0.c still contains a KSEG0 pointer bias after staging")
+    ensure(text.count("OS_PHYSICAL_TO_K0(") == 3,
+           "overlay2_6AE5A0.c texture host-pointer statements drifted")
+    return text
+
+
 def insert_after_once(text, anchor, code, label):
     return _replace_count(text, anchor, anchor + code, 1, label)
 
@@ -4697,6 +4730,11 @@ def main():
     stage_transformed("sssv/hilites.c", transform_hilites_kseg_pointers)
     stage_transformed("sssv/teleporters.c", transform_teleporters_kseg_pointers)
     stage_transformed("sssv/animals/tortoise.c", transform_tortoise_kseg_pointers)
+    # overlay2_6AE5A0.c render_dynamic_texture_billboards hard-codes a KSEG0
+    # +0x80000000 bias on the LP64 host image symbol instead of the staged
+    # OS_PHYSICAL_TO_K0 identity macro used by its neighbors. Session 45
+    # localized the job 8295 G_SETIMG stall to that bogus pointer.
+    stage_transformed("overlay2_6AE5A0.c", transform_overlay2_6ae5a0_kseg_pointers)
     stage_transformed("sssv/collision.c",
                       transform_collision_deleted_entity_guard)
     # tortoise.c includes the unchanged sibling header by quoted name. Its
@@ -4978,6 +5016,7 @@ def main():
             "src.us/sssv/hilites.c",
             "src.us/sssv/teleporters.c",
             "src.us/sssv/animals/tortoise.c",
+            "src.us/overlay2_6AE5A0.c",
             "src.us/sssv/collision.c",
         ] + overlay2_code_files)),
         "dan_header": "src.us/sssv/dan.h",

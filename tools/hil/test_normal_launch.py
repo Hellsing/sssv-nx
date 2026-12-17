@@ -19,10 +19,20 @@ RUN_ID = "nxlink-20261217-120000-normal"
 
 
 class FakeClient:
-    def __init__(self, response=None, error=None):
+    def __init__(self, response=None, error=None, screenshot_error=None):
         self.taps = []
+        self.screenshots = []
         self.response = response
         self.error = error
+        self.screenshot_error = screenshot_error
+
+    def save_screenshot(self, run_dir=None, label="screen", force=False):
+        self.screenshots.append({"run_dir": str(run_dir), "label": label,
+                                 "force": force})
+        if self.screenshot_error is not None:
+            raise self.screenshot_error
+        return {"path": str(Path(run_dir or ".") / (label + ".jpg")),
+                "ok": True}
 
     def tap(self, buttons, duration_ms=100):
         self.taps.append({"buttons": list(buttons), "duration_ms": duration_ms})
@@ -87,7 +97,11 @@ class NormalLaunchObserverTest(unittest.TestCase):
         observer(client, text + "\n", 35100.0, True)
         self.assertEqual(len(client.taps), 1)
         self.assertEqual(client.taps[0]["buttons"], ["MINUS", "ZR"])
-        self.assertEqual(client.taps[0]["duration_ms"], 1000)
+        self.assertEqual(client.taps[0]["duration_ms"], 1800)
+        self.assertEqual(len(client.screenshots), 1)
+        self.assertEqual(client.screenshots[0]["label"], "pre-exit-input")
+        self.assertFalse(client.screenshots[0]["force"])
+        self.assertIsNotNone(observer.record["preTapCapture"])
         self.assertIsNotNone(observer.record["sceneEvents"]["trademark"])
         self.assertIsNotNone(observer.record["sceneEvents"]["titleScreen"])
         self.assertIsNotNone(observer.record["sceneEvents"]["pressStart"])
@@ -110,6 +124,8 @@ class NormalLaunchObserverTest(unittest.TestCase):
                       pdrawn=1) + "\n")
         stdout.write_text(text, encoding="utf-8")
         observer(client, text, 1000.0, True)
+        self.assertEqual(client.taps, [],
+                         "bounded mode must never receive the exit chord")
         record = observer.finalize()
         self.assertFalse(record["observerComplete"])
         for missing in ("normal-mode-line", "trademark", "user-exit-line",
@@ -183,7 +199,8 @@ class NormalLaunchObserverTest(unittest.TestCase):
         observer(client, press, 3000.0, True)
         self.assertEqual(len(client.taps), 1)
         self.assertEqual(client.taps[0]["buttons"], ["MINUS", "ZR"])
-        self.assertEqual(client.taps[0]["duration_ms"], 1000)
+        self.assertEqual(client.taps[0]["duration_ms"], 1800)
+        self.assertEqual(len(client.screenshots), 1)
 
     def test_finalize_requires_exact_normal_mode_and_exit_reason_tokens(self):
         bad_modes = [
@@ -273,6 +290,7 @@ class NormalLaunchObserverTest(unittest.TestCase):
         observer(client, text, 35000.0, True)
         observer(client, text + "\n", 35100.0, True)
         self.assertEqual(len(client.taps), 1)
+        self.assertEqual(len(client.screenshots), 1)
         self.assertIn("RuntimeError: boom", observer.record["inputTapError"])
         self.assertFalse(observer.record["inputSent"]["ok"])
         malformed = (text + "SSSV_NATIVE_SCENE_PRESENTED frame=1 broken\n" +
@@ -283,6 +301,56 @@ class NormalLaunchObserverTest(unittest.TestCase):
         self.assertIn("scene-malformed", record["missingEvidence"])
         self.assertIn("exit-input-error", record["missingEvidence"])
         self.assertIn("exit-input-sent", record["missingEvidence"])
+
+    def test_capture_failure_prevents_exit_tap(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        observer, stdout = self.make(root)
+        client = FakeClient(screenshot_error=RuntimeError("capture refused"))
+        text = "RUN_ID=" + RUN_ID + "\n" + live_lines()
+        stdout.write_text(text, encoding="utf-8")
+        observer(client, text, 35000.0, True)
+        self.assertEqual(client.taps, [],
+                         "no input may be sent without a fresh screenshot")
+        self.assertFalse(observer.record["inputTapped"])
+        self.assertIn("capture refused", observer.record["inputTapError"])
+        fresh = text + "\n".join(terminal_lines()) + "\n"
+        stdout.write_text(fresh, encoding="utf-8")
+        record = observer.finalize()
+        self.assertIn("exit-input-sent", record["missingEvidence"])
+        self.assertIn("exit-input-error", record["missingEvidence"])
+
+    def test_finalize_requires_single_verdict_and_native_result(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        observer, stdout = self.make(root)
+        client = FakeClient()
+        text = "RUN_ID=" + RUN_ID + "\n" + live_lines()
+        stdout.write_text(text, encoding="utf-8")
+        observer(client, text, 35000.0, True)
+        duplicate = (text +
+                     "SSSV_NATIVE_EXIT_REQUEST reason=user-exit\n" +
+                     "SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=4000 "
+                     "game_frames=3000 dma=0 rom=0\n" +
+                     "SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=4000 "
+                     "game_frames=3000 dma=0 rom=0\n" +
+                     "SSSV_NATIVE_RESULT PASS\nRESULT: PASS\nAPP_EXIT=clean\n")
+        stdout.write_text(duplicate, encoding="utf-8")
+        record = observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertIn("verdict-pass-user-exit", record["missingEvidence"])
+
+        missing_native = (text +
+                          "SSSV_NATIVE_EXIT_REQUEST reason=user-exit\n" +
+                          "SSSV_NATIVE_VERDICT PASS reason=user-exit "
+                          "frames_run=4000 game_frames=3000 dma=0 rom=0\n" +
+                          "RESULT: PASS\nAPP_EXIT=clean\n")
+        stdout.write_text(missing_native, encoding="utf-8")
+        record = observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertIn("native-result-pass", record["missingEvidence"])
 
     def test_normal_args_validation_rejects_test_controls(self):
         for bad, token in (
@@ -345,6 +413,13 @@ class NormalLaunchMainTest(unittest.TestCase):
 
             def __init__(self):
                 self.taps = []
+                self.screenshots = []
+
+            def save_screenshot(self, run_dir=None, label="screen", force=False):
+                self.screenshots.append({"run_dir": str(run_dir),
+                                         "label": label, "force": force})
+                return {"path": str(Path(run_dir) / (label + ".jpg")),
+                        "ok": True}
 
             def tap(self, buttons, duration_ms=100):
                 self.taps.append({"buttons": list(buttons),
@@ -412,14 +487,19 @@ class NormalLaunchMainTest(unittest.TestCase):
         self.assertIsNone(kwargs["input_plan"])
         self.assertFalse(kwargs["post_capture"])
         self.assertFalse(kwargs["restore"])
+        self.assertTrue(kwargs["normal_mode"])
+        self.assertEqual(len(captured["client"].screenshots), 1)
         self.assertEqual(captured["client"].taps,
                          [{"buttons": ["MINUS", "ZR"],
-                           "duration_ms": 1000}])
+                           "duration_ms": 1800}])
         summary = json.loads(
             (self.runs / run_id / "normal-launch-summary.json").read_text())
         self.assertTrue(summary["observerComplete"])
         self.assertEqual(summary["observer"]["missingEvidence"], [])
         self.assertEqual(summary["result"]["verdict"], "PASS")
+        self.assertFalse(summary["restorePerformed"])
+        self.assertTrue(summary["restoreRequired"])
+        self.assertFalse(summary["failureRecoveryRequired"])
 
 
 if __name__ == "__main__":

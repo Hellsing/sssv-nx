@@ -61,7 +61,7 @@ MARKER_FORMATS = [
     "SSSV_NATIVE_OVERLAY2_GFX_DRAW seq=%u words=%u\\n",
     "SSSV_NATIVE_OVERLAY2_GFX_STAGE %s seq=%u\\n",
     "SSSV_NATIVE_OVERLAY2_GFX_DRAW_RETURN seq=%u ok=%d\\n",
-    "SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\\n",
+    "SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%llu\\n",
 ]
 
 

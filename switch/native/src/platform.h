@@ -25,14 +25,20 @@ void sssv_native_request_exit(void);
    once after 20 consecutive polls and remains latched until shutdown. */
 int sssv_native_platform_poll_user_exit(void);
 
+/* Returns 1 while the Minus+ZR exit combo is currently held (or already
+   latched), so the input bridge can keep the chord gameplay-neutral. */
+int sssv_native_platform_exit_combo_held(void);
+
 /* Implemented in lus_platform.cpp when SSSVNX_WITH_LIBULTRASHIP is defined. */
 int sssv_native_lus_init(void);
 void sssv_native_lus_shutdown(void);
 
+#if defined(SSSVNX_WITH_LIBULTRASHIP)
 /* Returns 1 while the SDK window is still running. SDL's Switch backend owns
    applet message pumping; the SDK applet hook and SDL_QUIT update this state.
    Project code must not call appletMainLoop() a second time. */
 int sssv_native_lus_running(void);
+#endif
 
 /* Implemented in libultra_compat.c. Closes libnx thread handles only for
    threads that signalled completion within a bounded wait. */

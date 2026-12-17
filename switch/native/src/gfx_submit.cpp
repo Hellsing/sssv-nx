@@ -67,7 +67,7 @@ uint32_t g_executed;
 uint32_t g_presented;
 uint32_t g_dropped;
 uint32_t g_rejected;
-uint32_t g_game_frames;
+uint64_t g_game_frames;
 uint32_t g_sprite_draws;
 uint32_t g_sprite_rects;
 uint32_t g_sprite_frames;
@@ -588,8 +588,7 @@ int RenderJob(const SssvNativeGfxJob& job) {
     ++g_game_frames;
     /* Presentation-correlated scene evidence: emitted only after the renderer
        returned from DrawAndRunGraphicsCommands()/EndFrame(). */
-    sssv_native_scene_emit_presented(&job.scene, job.sequence,
-                                     (uint32_t)g_game_frames);
+    sssv_native_scene_emit_presented(&job.scene, job.sequence, g_game_frames);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_snap_note_presented();
 #endif
@@ -606,8 +605,9 @@ int RenderJob(const SssvNativeGfxJob& job) {
     }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     if (diag_overlay2_job) {
-        std::printf("SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%u\n",
-                    (unsigned)job.sequence, (unsigned)g_game_frames);
+        std::printf("SSSV_NATIVE_OVERLAY2_GFX_PRESENT seq=%u game_frames=%llu\n",
+                    (unsigned)job.sequence,
+                    (unsigned long long)g_game_frames);
         std::fflush(stdout);
         sssv_diag_note_int("OVERLAY2_GFX_PRESENT_SEQ", (int64_t)job.sequence);
     }
@@ -622,9 +622,9 @@ int RenderJob(const SssvNativeGfxJob& job) {
         /* One presented frame that provably contains an expanded sprite list.
            A translated list alone is not a frame; this line is printed only
            after Fast3D executed and presented it. */
-        std::printf("SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=%u seq=%u draws=%u rects=%u "
+        std::printf("SSSV_NATIVE_GFX_SPRITE_PRESENTED frame=%llu seq=%u draws=%u rects=%u "
                     "arena_peak=%u\n",
-                    (unsigned)g_game_frames, (unsigned)job.sequence,
+                    (unsigned long long)g_game_frames, (unsigned)job.sequence,
                     (unsigned)job.sprite_draws, (unsigned)job.sprite_rectangles,
                     (unsigned)job.arena_peak_words);
         std::fflush(stdout);
@@ -1062,7 +1062,7 @@ extern "C" int sssv_native_gfx_pump(uint64_t timeout_ns) {
 }
 
 extern "C" uint64_t sssv_native_game_frames(void) {
-    return (uint64_t)g_game_frames;
+    return g_game_frames;
 }
 
 /* Report the four distinguished stages, never a merged "ok". */
@@ -1071,12 +1071,12 @@ extern "C" void sssv_native_gfx_report(void) {
                                ? "failed"
                                : (g_fb_sync_successes > 0u ? "coherent" : "untested");
     std::printf("SSSV_NATIVE_GFX_REPORT accepted=%u translated=%u executed=%u presented=%u "
-                "dropped=%u rejected=%u frames=%u fb_cpu=%s failed=%d reason=%s "
+                "dropped=%u rejected=%u frames=%llu fb_cpu=%s failed=%d reason=%s "
                 "sprite_frames=%u sprite_draws=%u sprite_rects=%u rects_max=%u "
                 "arena_peak=%zu fb_sync_ok=%u fb_sync_fail=%u\n",
                 (unsigned)g_accepted, (unsigned)g_translated, (unsigned)g_executed,
                 (unsigned)g_presented, (unsigned)g_dropped, (unsigned)g_rejected,
-                (unsigned)g_game_frames, fb_state,
+                (unsigned long long)g_game_frames, fb_state,
                 sssv_native_gfx_failed(), sssv_native_gfx_failure_reason(),
                 (unsigned)g_sprite_frames, (unsigned)g_sprite_draws,
                 (unsigned)g_sprite_rects, (unsigned)g_rects_max, g_arena_peak,

@@ -34,8 +34,8 @@ typedef struct SssvLaunchConfig {
     int platform_checkpoint;   /* --platform-checkpoint */
     int has_run_id;
     char run_id[SSSV_LAUNCH_RUN_ID_MAX + 1];
-    const char* rom_path;      /* NULL: compiled-in canonical default */
-    const char* asset_dir;     /* NULL: compiled-in canonical default */
+    const char* rom_path;      /* NULL: compiled-in default; otherwise borrowed argv pointer */
+    const char* asset_dir;     /* NULL: compiled-in default; otherwise borrowed argv pointer */
     char error[64];            /* stable failure token; empty on success */
 } SssvLaunchConfig;
 

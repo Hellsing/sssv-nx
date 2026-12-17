@@ -1,4 +1,5 @@
 #include "controller_bridge.h"
+#include "platform.h"
 
 #include <cstdio>
 #include <cstring>
@@ -45,11 +46,21 @@ uint8_t ConnectedMask(const std::shared_ptr<LUS::ControlDeck>& deck) {
 void Publish(const OSContPad* pads, uint8_t connected) {
     SssvPadInput converted[4];
     std::memset(converted, 0, sizeof(converted));
+    /* Minus+ZR is the application-exit chord, not a game control. The LUS
+       default Switch mapping assigns ZR to N64 R, so strip that bit while the
+       platform poll reports the chord held (other bits, including Start from
+       Plus, stay untouched). N64 R is 0x0010 in the shared controller layout. */
+    constexpr uint16_t kN64RButton = 0x0010u;
+    const bool suppress_r = sssv_native_platform_exit_combo_held() != 0;
     for (size_t i = 0; i < 4; ++i) {
         if ((connected & (1u << i)) == 0) {
             continue;
         }
-        converted[i].button = pads[i].button;
+        uint16_t button = pads[i].button;
+        if (suppress_r) {
+            button = static_cast<uint16_t>(button & ~kN64RButton);
+        }
+        converted[i].button = button;
         converted[i].stick_x = pads[i].stick_x;
         converted[i].stick_y = pads[i].stick_y;
         converted[i].err = pads[i].err_no;

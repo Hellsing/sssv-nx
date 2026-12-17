@@ -323,7 +323,7 @@ int sssv_native_scene_should_emit(const SssvSceneSnapshot* snapshot) {
 }
 
 int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
-                                       uint32_t task_seq, uint32_t game_frame,
+                                       uint32_t task_seq, uint64_t game_frame,
                                        char* out, size_t out_len) {
     char temp[768];
     SssvSceneSnapshot zero;
@@ -341,12 +341,12 @@ int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
     }
     written = snprintf(
         temp, sizeof(temp),
-        "SSSV_NATIVE_SCENE_PRESENTED frame=%u seq=%u src=%u state=%u "
+        "SSSV_NATIVE_SCENE_PRESENTED frame=%llu seq=%u src=%u state=%u "
         "overlay_state=%u ctrl=%u tcnt=%u pwin=%u pdrawn=%u spin=%u "
         "nidx=%u timer=%u level=%u overlay_id=%u progress=%u input_mode=%u "
         "attract=%u camui=%u menu0=%u init=%u c0426=%u "
         "ready=%u pad=%u g00c=%u g020=%u pending=%u",
-        (unsigned)game_frame, (unsigned)task_seq,
+        (unsigned long long)game_frame, (unsigned)task_seq,
         (unsigned)s->source, (unsigned)s->scene_state,
         (unsigned)s->overlay_state, (unsigned)s->controller_connected,
         (unsigned)s->title_counter, (unsigned)s->press_window,
@@ -371,7 +371,7 @@ int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
 }
 
 int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
-                                     uint32_t task_seq, uint32_t game_frame) {
+                                     uint32_t task_seq, uint64_t game_frame) {
     char line[768];
     if (snapshot == NULL || snapshot_matches_last(snapshot)) {
         return 0;

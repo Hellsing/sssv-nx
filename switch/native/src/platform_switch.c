@@ -239,6 +239,11 @@ void userAppInit(void) {
 
 static SssvPlatformLog g_logging;
 static int g_initialized = 0;
+static PadState g_exit_pad;
+static int g_exit_pad_ready;
+static SssvExitCombo g_exit_combo;
+static int g_exit_combo_held;
+static int g_user_exit_latched;
 
 static uint32_t logging_set_auto_sleep(void* user, int enabled) {
     (void)user;
@@ -293,6 +298,15 @@ int sssv_native_platform_init(const SssvNativeBootOptions* options) {
         return 1;
     }
     g_initialized = 1;
+
+    /* Single HID configuration owner for the native process, matching SDL's
+       Switch joystick setup (8 standard players) so the later SDL init is
+       idempotent. The main-loop exit poll only reads this PadState. */
+    padConfigureInput(8, HidNpadStyleSet_NpadStandard);
+    padInitializeDefault(&g_exit_pad);
+    sssv_exit_combo_reset(&g_exit_combo);
+    g_exit_combo_held = 0;
+    g_exit_pad_ready = 1;
 
     char route[64];
     char build[80];
@@ -363,20 +377,12 @@ void sssv_native_platform_shutdown(void) {
     g_initialized = 0;
 }
 
-static PadState g_exit_pad;
-static int g_exit_pad_ready;
-static SssvExitCombo g_exit_combo;
-static int g_user_exit_latched;
-
 int sssv_native_platform_poll_user_exit(void) {
     if (g_user_exit_latched) {
         return 1;
     }
     if (!g_exit_pad_ready) {
-        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-        padInitializeDefault(&g_exit_pad);
-        sssv_exit_combo_reset(&g_exit_combo);
-        g_exit_pad_ready = 1;
+        return 0;
     }
     padUpdate(&g_exit_pad);
     const u64 buttons = padGetButtons(&g_exit_pad);
@@ -384,11 +390,16 @@ int sssv_native_platform_poll_user_exit(void) {
         (unsigned long long)buttons,
         (unsigned long long)HidNpadButton_Minus,
         (unsigned long long)HidNpadButton_ZR);
+    g_exit_combo_held = combo_held;
     if (sssv_exit_combo_step(&g_exit_combo, combo_held) != 0) {
         g_user_exit_latched = 1;
         return 1;
     }
     return 0;
+}
+
+int sssv_native_platform_exit_combo_held(void) {
+    return g_exit_combo_held || g_user_exit_latched;
 }
 
 void sssv_native_request_exit(void) {

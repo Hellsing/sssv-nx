@@ -128,7 +128,16 @@ int main(int argc, char** argv) {
     const int launch_rc = sssv_parse_launch_config(argc, argv, &launch);
     const int launch_valid = launch_rc == 0 ? 1 : 0;
     const int bounded = launch_valid && launch.mode == SSSV_LAUNCH_BOUNDED ? 1 : 0;
-    const char* run_id = launch.has_run_id ? launch.run_id : "";
+    /* Diagnostic RUN identity uses the same __system_argv parser as the
+       pre-main durable log header, so rejected sibling arguments cannot make
+       the header RUN= value disagree with the RUN_ID note and marker. The
+       launch parser remains authoritative for mode validity and fields. */
+    char diag_run_id[SSSV_LAUNCH_RUN_ID_MAX + 1] = "";
+    if (sssv_diag_parse_run_id(argc, argv, diag_run_id,
+                               sizeof(diag_run_id)) == 0) {
+        diag_run_id[0] = '\0';
+    }
+    const char* run_id = diag_run_id;
     if (!launch_valid) {
         sssv_diag_note("ARGV_ERROR", launch.error);
         sssv_run_state_fail("invalid-args");
@@ -255,7 +264,6 @@ int main(int argc, char** argv) {
     uint64_t last_game_frames = 0;
     int run_frame_failure = 0;
     SssvRunEndReason end_reason = SSSV_RUN_END_NONE;
-    int exit_logged = 0;
 
     if (launch_valid && facts.boot_ok && has_game && !sssv_run_state_failed() &&
         sssv_native_game_run_frame != NULL) {
@@ -264,6 +272,22 @@ int main(int argc, char** argv) {
         while (true) {
             if (bounded && Clock::now() >= deadline) {
                 end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
+                break;
+            }
+            int platform_exit = 0;
+#if defined(SSSVNX_WITH_LIBULTRASHIP)
+            platform_exit = sssv_native_lus_running() == 0 ? 1 : 0;
+#endif
+            if (platform_exit) {
+                end_reason = SSSV_RUN_END_PLATFORM_REQUEST;
+            } else if (sssv_native_platform_poll_user_exit() != 0) {
+                end_reason = SSSV_RUN_END_USER_REQUEST;
+            }
+            if (end_reason != SSSV_RUN_END_NONE) {
+                const char* name = sssv_run_end_reason_name(end_reason);
+                sssv_diag_note("EXIT_REQUEST", name);
+                printf("SSSV_NATIVE_EXIT_REQUEST reason=%s\n", name);
+                fflush(stdout);
                 break;
             }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
@@ -305,25 +329,6 @@ int main(int argc, char** argv) {
             const auto now = Clock::now();
             if (bounded && now >= deadline) {
                 end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
-                break;
-            }
-            int platform_exit = 0;
-#if defined(SSSVNX_WITH_LIBULTRASHIP)
-            platform_exit = sssv_native_lus_running() == 0 ? 1 : 0;
-#endif
-            if (platform_exit) {
-                end_reason = SSSV_RUN_END_PLATFORM_REQUEST;
-            } else if (sssv_native_platform_poll_user_exit() != 0) {
-                end_reason = SSSV_RUN_END_USER_REQUEST;
-            }
-            if (end_reason != SSSV_RUN_END_NONE) {
-                if (!exit_logged) {
-                    exit_logged = 1;
-                    const char* name = sssv_run_end_reason_name(end_reason);
-                    sssv_diag_note("EXIT_REQUEST", name);
-                    printf("SSSV_NATIVE_EXIT_REQUEST reason=%s\n", name);
-                    fflush(stdout);
-                }
                 break;
             }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC

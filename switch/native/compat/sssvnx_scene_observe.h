@@ -89,11 +89,11 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out);
 
 /* Renderer-owner edge-triggered presentation marker. */
 int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
-                                       uint32_t task_seq, uint32_t game_frame,
+                                       uint32_t task_seq, uint64_t game_frame,
                                        char* out, size_t out_len);
 int sssv_native_scene_should_emit(const SssvSceneSnapshot* snapshot);
 int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
-                                     uint32_t task_seq, uint32_t game_frame);
+                                     uint32_t task_seq, uint64_t game_frame);
 void sssv_native_scene_reset_emitter(void);
 
 #ifdef __cplusplus

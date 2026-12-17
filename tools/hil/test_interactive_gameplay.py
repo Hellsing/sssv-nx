@@ -385,6 +385,65 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertTrue(pre_brief["localVerified"])
         self.assertTrue(pre_brief["stateVerified"])
 
+    def test_inlevel_mission_brief_dismissed_during_capture_is_benign(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(tg.gameplay_ready_detail(1150), tg.progress_line(1150))
+        h.call(40000.0)
+        h.append(tg.progress_line(1210, gtick=560))
+        h.call(41000.0)
+        self.assertEqual(len(h.client.sticks), 1)
+        h.append(
+            tg.progress_line(1270, px=140, pz=-50, phead=70, gtick=620,
+                             sx=60, sy=60),
+            tg.detail(1275, menu0=1, mflow=0, mscreen=40, manim=0, msub=1,
+                      mchoice=0, bank=0, curlev=0, level=1, loaded=1,
+                      lready=1, animals=7, pok=1, pid=31, pstate=4,
+                      pmove=1, pcan=1, input_mode=0, init=0, progress=0))
+
+        def dismiss_during_capture(label, path):
+            if label == "pre_inlevel_brief":
+                h.append(
+                    tg.gameplay_ready_detail(1280, mscreen=40, pstate=4,
+                                             pmove=1, pcan=1),
+                    tg.progress_line(1280, gtick=630))
+
+        h.client.on_capture = dismiss_during_capture
+        taps_before = len(h.client.taps)
+        h.call(41500.0)
+        actions = {a["name"]: a for a in h.observer.record["actions"]}
+        self.assertEqual(actions["inlevel_brief"]["status"],
+                         "already-dismissed")
+        self.assertEqual(len(h.client.taps), taps_before)
+        self.assertIsNone(h.observer.record["inputFailure"])
+        self.assertIsNone(h.observer.record["events"].get("unexpectedMenu"))
+        h.call(41600.0)
+        actions = {a["name"]: a for a in h.observer.record["actions"]}
+        self.assertEqual(actions["action_a"]["status"], "sent")
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_action_a")
+        h.append(
+            tg.progress_line(1330, px=145, pz=-50, phead=70, gtick=680,
+                             pad=0x8000, ga=0),
+            tg.progress_line(1331, px=147, pz=-50, phead=70, gtick=681,
+                             pad=0x8000, ga=1))
+        h.call(41800.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["MINUS", "ZR"])
+        self.finish_exit(h, 41900.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        self.assertEqual(record["missingEvidence"], [])
+        self.assertIsNotNone(record["events"].get("inlevelMissionBrief"))
+        actions = {a["name"]: a for a in record["actions"]}
+        self.assertEqual(actions["inlevel_brief"]["status"],
+                         "already-dismissed")
+        pre_brief = next(c for c in record["captures"]
+                         if c["label"] == "pre_inlevel_brief")
+        self.assertEqual(pre_brief["outcome"], "state-changed-during-capture")
+        self.assertTrue(pre_brief["localVerified"])
+
     def test_cutscene_pcan_zero_waits_before_stick_probe(self):
         h = self.make()
         h.to_bank_select()

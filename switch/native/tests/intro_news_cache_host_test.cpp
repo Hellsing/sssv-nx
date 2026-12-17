@@ -121,6 +121,7 @@ int main() {
         { 0x280, 0xF00, 3 },      // Sprite2D subregion key
         { 0x500, 0xF00, 4 },      // Sprite2D interior subregion key
         { 0x27F00, 0x800, 5 },    // last in-range chunk
+        { 0x16000, 0x10000, 8 },  // title-logo alias (0x50000 - 0x3A000)
     };
     for (unsigned int i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
         const Fast::TextureCacheKey key = Fast::MakeTextureCacheKey(

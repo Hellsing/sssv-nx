@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from argparse import Namespace
@@ -172,15 +173,43 @@ class IntroDetectionTest(unittest.TestCase):
         stages = op.detect_intro_stages(live_text(*malformed), RUN_ID)
         for name in op.DMA_STAGES[1:]:
             self.assertNotIn(name, stages)
-        # Spin frames and wrong nidx do not satisfy news/title stages.
-        wrong = full_intro_lines()[:-1] + [
-            scene(4039, src=1, state=2, spin=1, nidx=1),
-            scene(4087, src=1, state=5, spin=0),
-        ]
+        # Spin frames and wrong nidx do not satisfy news/title stages. Replace
+        # the spin/pop-in scene records (do not append duplicate frames, which
+        # would only exercise the stale-record gate and make this vacuous).
+        base = full_intro_lines()[:-1]
+        wrong = []
+        for line in base:
+            if line.startswith("SSSV_NATIVE_SCENE_PRESENTED frame=4039 "):
+                wrong.append(scene(4039, src=1, state=2, spin=1, nidx=1))
+            elif line.startswith("SSSV_NATIVE_SCENE_PRESENTED frame=4087 "):
+                wrong.append(scene(4087, src=1, state=5, spin=0, nidx=4))
+            elif line.startswith("SSSV_NATIVE_SCENE_PRESENTED "):
+                # Invalidate every news nidx so only the wrong-spin frame
+                # carries nidx=1 and cannot match the news stage.
+                wrong.append(re.sub(r"nidx=\d+", "nidx=99", line))
+            else:
+                wrong.append(line)
+        wrong_lines = op._complete_lines(live_text(*wrong))
+        start = op._tail_after_run_id(wrong_lines, RUN_ID)
+        _, wrong_anomalies, wrong_malformed = op._scene_stream(
+            wrong_lines, start)
+        self.assertEqual(wrong_anomalies, [])
+        self.assertFalse(wrong_malformed)
         stages = op.detect_intro_stages(live_text(*wrong), RUN_ID)
-        self.assertNotIn("news_thumbnail_space_station", stages)
+        for name in op.NEWS_STAGES:
+            self.assertNotIn(name, stages)
+        self.assertIn("logo_spin", stages)
         self.assertNotIn("title_screen", stages)
         self.assertNotIn("press_start", stages)
+        # A valid news scene with a wrong nidx cannot impersonate that stage.
+        wrong_nidx = [
+            line.replace("nidx=1 ", "nidx=2 ")
+            if line.startswith("SSSV_NATIVE_SCENE_PRESENTED frame=1460 ")
+            else line for line in full_intro_lines()
+        ]
+        stages = op.detect_intro_stages(live_text(*wrong_nidx), RUN_ID)
+        self.assertNotIn("news_thumbnail_space_station", stages)
+        self.assertIn("news_full_space_station", stages)
 
 
 class IntroObserverTest(unittest.TestCase):
@@ -286,8 +315,93 @@ class IntroObserverTest(unittest.TestCase):
         self.assertFalse(record["finalTitleStateValid"])
         self.assertFalse(record["introSequenceValid"])
 
+    def test_stale_late_dma_log_cannot_capture_past_phases(self):
+        lines = full_intro_lines()
+        idx = next(i for i, line in enumerate(lines)
+                   if line.startswith(
+                       "SSSV_NATIVE_INTRO_PRESENTED frame=730 "))
+        prefix = ["RUN_ID=" + RUN_ID] + lines[:idx + 1]
+        text = "\n".join(prefix) + "\n"
+        self.stdout.write_text(text, encoding="utf-8")
+        client = FakeIntroClient()
+        observer = self.observer()
+        # Pre-capture rejections do not call the client, so run a fixed number
+        # of observer callbacks rather than stopping on a zero-call iteration.
+        for _ in range(len(op.INTRO_STAGES) + 2):
+            observer(client, text, 1000.0, True)
+        stages = json.loads(
+            (self.run_dir / "observer.json").read_text())["stages"]
+        for name in ("dma_intro_start", "dma_dog",
+                     "dma_dog_particles", "dma_sheep"):
+            self.assertEqual(stages[name]["outcome"],
+                             "transitioned-before-capture", name)
+            self.assertFalse(stages[name]["sceneVerified"], name)
+        # The genuinely current closeup phase is still capturable.
+        self.assertEqual(stages["dma_sheep_closeup"]["outcome"], "captured")
+        self.assertTrue(stages["dma_sheep_closeup"]["sceneVerified"])
+        self.assertEqual([c["label"] for c in client.calls],
+                         ["dma_sheep_closeup"])
+
+    def test_guard_timeout_is_validated_at_construction(self):
+        for bad in (0.0, 0.05, -0.12, 1.6, float("nan")):
+            with self.subTest(bad=bad):
+                with self.assertRaises((TypeError, ValueError)):
+                    op.IntroObserver(RUN_ID, self.stdout, self.run_dir,
+                                     guard_timeout_s=bad)
+        observer = op.IntroObserver(RUN_ID, self.stdout, self.run_dir,
+                                    guard_timeout_s=0.12)
+        self.assertEqual(observer.guard_timeout_s, 0.12)
+
+    def test_finalize_fail_closed_on_input_gameplay_and_anomalies(self):
+        def finalize_with(lines):
+            self.stdout.write_text(live_text(*lines), encoding="utf-8")
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            observer = self.observer()
+            return observer.finalize()
+
+        base = full_intro_lines()
+        with_input = base[:-1] + [
+            scene(4149, src=1, state=3, overlay_state=1, ctrl=1, tcnt=0,
+                  pwin=1, pdrawn=1, ready=1, pad=1)]
+        rec = finalize_with(with_input)
+        self.assertTrue(rec["finalTitleStateValid"])
+        self.assertFalse(rec["noInputValid"])
+        self.assertTrue(rec["noStartOrGameplayValid"])
+
+        gameplay = base + [scene(4200, src=2, level=5)]
+        rec = finalize_with(gameplay)
+        self.assertFalse(rec["noStartOrGameplayValid"])
+
+        expired = base[:-1] + [title_scene(4149, tcnt=1800)]
+        rec = finalize_with(expired)
+        self.assertFalse(rec["finalTitleStateValid"])
+
+        anomalous = base + [base[-1]]
+        rec = finalize_with(anomalous)
+        self.assertFalse(rec["finalTitleStateValid"])
+        self.assertFalse(rec["noInputValid"])
+        self.assertFalse(rec["noStartOrGameplayValid"])
+        self.assertFalse(rec["introSequenceValid"])
+
+    def test_isolated_save_check_requires_matching_save_report(self):
+        self.assertFalse(
+            pr.isolated_save_report_ok(self.run_dir, "m04-s47-intro-test"))
+        log = self.run_dir / "nxlink.stdout.log"
+        log.write_text(
+            "SSSV_NATIVE_SAVE_REPORT mode=isolated id=m04-other "
+            "path=/switch/sssv-game/saves/m04-other/default.sav\n",
+            encoding="utf-8")
+        self.assertFalse(
+            pr.isolated_save_report_ok(self.run_dir, "m04-s47-intro-test"))
+        log.write_text(
+            "SSSV_NATIVE_SAVE_REPORT mode=isolated id=m04-s47-intro-test "
+            "path=/switch/sssv-game/saves/m04-s47-intro-test/default.sav\n",
+            encoding="utf-8")
+        self.assertTrue(
+            pr.isolated_save_report_ok(self.run_dir, "m04-s47-intro-test"))
+
     def test_intro_profile_requires_save_id_and_bounded_title_window(self):
-        good = ("--seconds=113 --stall-seconds=30 "
+        good = ("--seconds=110 --stall-seconds=30 "
                 "--save-id=m04-s47-intro-test")
         repo = self.root / "repo"
         repo.mkdir()
@@ -304,14 +418,22 @@ class IntroObserverTest(unittest.TestCase):
             self.assertEqual(out["profile"], "intro")
             self.assertEqual(out["save_id"], "m04-s47-intro-test")
             for bad in (
-                    dict(args="--seconds=113"),
-                    dict(args="--seconds=99 --save-id=m04-s47-intro-test"),
-                    dict(args="--seconds=116 --save-id=m04-s47-intro-test"),
-                    dict(args="--seconds=113 --save-id=bad"),
-                    dict(args="--seconds=113 --save-id=m04-s47-..test")):
+                    dict(args="--seconds=110"),
+                    dict(args="--seconds=105 --save-id=m04-s47-intro-test"),
+                    dict(args="--seconds=113 --save-id=m04-s47-intro-test"),
+                    dict(args="--seconds=110 --save-id=bad"),
+                    dict(args="--seconds=110 --save-id=m04-s47-..test")):
                 with self.subTest(bad=bad):
                     with self.assertRaises(hil.HilError):
                         pr.validate_inputs(Namespace(**{**base, **bad}))
+            # Reusing a save id already recorded by a prior run is rejected.
+            prior = self.root / "runs" / "nxlink-prior"
+            prior.mkdir()
+            (prior / "production-summary.json").write_text(
+                json.dumps({"saveId": "m04-s47-intro-test"}),
+                encoding="utf-8")
+            with self.assertRaises(hil.HilError):
+                pr.validate_inputs(Namespace(**base))
 
     def test_production_profile_default_no_intro_requirements(self):
         self.assertEqual(pr.parse_args([
@@ -344,6 +466,14 @@ class IntroObserverTest(unittest.TestCase):
 
         def fake_run(client, **kwargs):
             captured["kwargs"] = kwargs
+            run_dir = Path(kwargs["run_dir"])
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "nxlink.stdout.log").write_text(
+                "RUN_ID=nxlink-s47-intro\n"
+                "SSSV_NATIVE_SAVE_REPORT mode=isolated id=m04-s47-intro-test "
+                "reads=4 read_fail=4 writes=0 write_fail=0 io_failed=0 "
+                "path=/switch/sssv-game/saves/m04-s47-intro-test/default.sav\n",
+                encoding="utf-8")
             return {"verdict": "PASS", "failureCategory": None,
                     "inputPlan": [], "inputsApplied": []}
 
@@ -369,7 +499,7 @@ class IntroObserverTest(unittest.TestCase):
             def finalize(self):
                 return self.record
 
-        args = ("--seconds=113 --stall-seconds=30 "
+        args = ("--seconds=110 --stall-seconds=30 "
                 "--save-id=m04-s47-intro-test")
         with mock.patch.object(pr.hil, "REPO_ROOT", repo), \
                 mock.patch.object(pr.hil, "RUNS_DIR", runs), \

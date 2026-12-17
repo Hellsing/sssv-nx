@@ -29,8 +29,8 @@ SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 PIN = REPO.parent / "sssv-native" / "sssv"
 LUS = REPO.parent / "sssv-native" / "libultraship-nx-fork"
-EXPECTED_CHECKS = 15
-EXPECTED_LEGACY_FAILURES = 5
+EXPECTED_CHECKS = 16
+EXPECTED_LEGACY_FAILURES = 6
 VCVARS = os.environ.get(
     "SSSVNX_VCVARS",
     r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC"
@@ -117,8 +117,10 @@ def main(argv=None) -> int:
     if not staged_overlay.is_file():
         raise SystemExit("fresh stage missing overlay1_6384F0.c")
     if staged_overlay.read_text(encoding="utf-8", errors="replace").count(
-            "sssvnx_gfx_invalidate_tex_cache_range(") != 5:
-        raise SystemExit("fresh stage does not contain five news range invalidations")
+            "sssvnx_gfx_invalidate_tex_cache_range(") != 6:
+        raise SystemExit(
+            "fresh stage does not contain six intro range invalidations "
+            "(five broadcast images plus title logo)")
 
     obj = root / "obj"
     obj.mkdir()

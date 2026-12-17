@@ -29,8 +29,8 @@ SSSV_MAX_SERIALIZED_ARGS = nxr.SSSV_MAX_SERIALIZED_ARGS
 INTRO_SECONDS_MIN = 106
 INTRO_SECONDS_MAX = 112
 _SAVE_REPORT_RE = re.compile(
-    r"^SSSV_NATIVE_SAVE_REPORT mode=isolated id=([A-Za-z0-9_-]+)"
-    r"(?: .*)? path=/switch/sssv-game/saves/([A-Za-z0-9_-]+)/default\.sav$")
+    r"^SSSV_NATIVE_SAVE_REPORT mode=isolated id=([A-Za-z0-9._-]+)"
+    r"(?: .*)? path=/switch/sssv-game/saves/([A-Za-z0-9._-]+)/default\.sav$")
 
 
 def used_save_ids(runs_root: Path) -> set[str]:

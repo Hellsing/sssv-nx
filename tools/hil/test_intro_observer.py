@@ -399,6 +399,13 @@ class IntroObserverTest(unittest.TestCase):
             encoding="utf-8")
         self.assertTrue(
             pr.isolated_save_report_ok(self.run_dir, "m04-s47-intro-test"))
+        # The report accepts the full validated save-id character class.
+        log.write_text(
+            "SSSV_NATIVE_SAVE_REPORT mode=isolated id=m04-s47-intro.v1 "
+            "path=/switch/sssv-game/saves/m04-s47-intro.v1/default.sav\n",
+            encoding="utf-8")
+        self.assertTrue(
+            pr.isolated_save_report_ok(self.run_dir, "m04-s47-intro.v1"))
 
     def test_intro_profile_requires_save_id_and_bounded_title_window(self):
         good = ("--seconds=110 --stall-seconds=30 "

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -57,6 +58,10 @@ DMA_INTRO_OFFSETS = (
     ("dma_end", 740),
 )
 DMA_STAGES = ("dma_intro_start",) + tuple(name for name, _ in DMA_INTRO_OFFSETS)
+# Production logs place the level-36 DMA intro at frames 247..1022 (776
+# frames). The final sampled stage (dma_end, +740) must validate before this
+# exclusive upper bound so a delayed capture cannot relabel a later phase.
+DMA_INTRO_LENGTH_FRAMES = 776
 NEWS_STAGES = (
     "news_thumbnail_space_station",
     "news_full_space_station",
@@ -951,6 +956,8 @@ class ProductionObserver:
             self.record["finalSceneAnomalies"] = []
         self._write_record()
         return self.record
+
+
 class IntroObserver(ProductionObserver):
     """Intro-only observer profile with low-latency bounded captures."""
 
@@ -962,7 +969,11 @@ class IntroObserver(ProductionObserver):
         super().__init__(run_id, stdout_path, run_dir, timeout_s=timeout_s,
                          max_capture_timeout_s=max_capture_timeout_s,
                          stages=stages)
-        self.guard_timeout_s = float(guard_timeout_s)
+        guard = float(guard_timeout_s)
+        if not math.isfinite(guard) or not 0.1 <= guard <= 1.5:
+            raise ValueError(
+                "guard_timeout_s must be finite and within [0.1, 1.5] seconds")
+        self.guard_timeout_s = guard
         self.record.update({
             "profile": "intro",
             "guardTimeoutS": self.guard_timeout_s,
@@ -997,7 +1008,7 @@ class IntroObserver(ProductionObserver):
             intro_records, intro_anomalies, intro_malformed = _intro_stream(
                 lines, start)
             anomaly_list += self._anomaly_list(intro_anomalies)
-            if malformed or intro_malformed:
+            if malformed or intro_malformed or anomalies or intro_anomalies:
                 return "scene-invalid", None, lines, anomaly_list
             for rec in records:
                 if rec["line_index"] > trigger_index:
@@ -1013,7 +1024,7 @@ class IntroObserver(ProductionObserver):
         intro_records, intro_anomalies, intro_malformed = _intro_stream(
             lines, start)
         anomaly_list += self._anomaly_list(intro_anomalies)
-        if malformed or intro_malformed:
+        if malformed or intro_malformed or anomalies or intro_anomalies:
             return "scene-invalid", None, lines, anomaly_list
         if not records:
             return "scene-invalid", None, lines, anomaly_list
@@ -1022,16 +1033,50 @@ class IntroObserver(ProductionObserver):
             if latest["line_index"] > trigger_index:
                 return "transitioned", latest["line"], lines, anomaly_list
             return "scene-invalid", latest["line"], lines, anomaly_list
+        dma_start = next(
+            (rec for rec in records if _is_dma_intro_scene(rec)), None)
+        if dma_start is None:
+            return "scene-invalid", None, lines, anomaly_list
+        offsets = (("dma_intro_start", 0),) + tuple(DMA_INTRO_OFFSETS)
+        offset_by_name = dict(offsets)
+        if stage_name not in offset_by_name:
+            return "scene-invalid", None, lines, anomaly_list
+        offset_index = [name for name, _ in offsets].index(stage_name)
+        target = dma_start["frame"] + offset_by_name[stage_name]
+        if offset_index + 1 < len(offsets):
+            upper = dma_start["frame"] + offsets[offset_index + 1][1]
+        else:
+            upper = dma_start["frame"] + DMA_INTRO_LENGTH_FRAMES
         if stage_name == "dma_intro_start":
-            # The scene marker and first intro marker are emitted together.
-            if not records or records[-1] is None:
-                return "scene-invalid", None, lines, anomaly_list
+            if trigger_index != dma_start["line_index"]:
+                return "mismatch", None, lines, anomaly_list
+            if intro_records:
+                latest_intro = intro_records[-1]
+                if latest_intro["level"] != 36:
+                    return ("scene-invalid", latest_intro["line"], lines,
+                            anomaly_list)
+                if latest_intro["frame"] >= upper:
+                    return ("transitioned", latest_intro["line"], lines,
+                            anomaly_list)
             return "ok", None, lines, anomaly_list
         rec = _parse_intro(_strip_cr(lines[trigger_index]))
-        if rec is None:
+        if rec is None or rec["level"] != 36:
             return "scene-invalid", None, lines, anomaly_list
+        expected = next(
+            (r for r in intro_records
+             if r["line_index"] > dma_start["line_index"] and
+             r["level"] == 36 and r["frame"] >= target), None)
+        if expected is None or expected["line_index"] != trigger_index:
+            return "scene-invalid", None, lines, anomaly_list
+        if rec["frame"] >= upper:
+            return "scene-invalid", rec["line"], lines, anomaly_list
         if not intro_records:
             return "scene-invalid", None, lines, anomaly_list
+        latest_intro = intro_records[-1]
+        if latest_intro["level"] != 36:
+            return "scene-invalid", latest_intro["line"], lines, anomaly_list
+        if latest_intro["frame"] >= upper:
+            return "transitioned", latest_intro["line"], lines, anomaly_list
         return "ok", None, lines, anomaly_list
 
     def finalize(self):
@@ -1044,8 +1089,26 @@ class IntroObserver(ProductionObserver):
         lines = _complete_lines(final)
         start = _tail_after_run_id(lines, self.run_id)
         records = []
+        final_anomalies = []
+        scene_malformed = False
+        intro_records = []
+        final_intro_anomalies = []
+        intro_malformed = False
         if start is not None:
-            records, _, _ = _scene_stream(lines, start)
+            records, final_anomalies, scene_malformed = _scene_stream(
+                lines, start)
+            intro_records, final_intro_anomalies, intro_malformed = \
+                _intro_stream(lines, start)
+        self.record["finalSceneAnomalies"] = self._anomaly_list(
+            final_anomalies)
+        self.record["finalIntroAnomalies"] = self._anomaly_list(
+            final_intro_anomalies)
+        self.record["finalSceneMalformed"] = bool(scene_malformed)
+        self.record["finalIntroMalformed"] = bool(intro_malformed)
+        stream_clean = bool(
+            start is not None and not final_anomalies and
+            not final_intro_anomalies and not scene_malformed and
+            not intro_malformed)
         captured = [
             name for name in self.stages
             if self.record["stages"][name]["outcome"] == "captured" and
@@ -1058,21 +1121,23 @@ class IntroObserver(ProductionObserver):
         ]
         numeric = [v for v in indices if isinstance(v, int)]
         sequence_valid = (
+            stream_clean and
             len(captured) == len(self.stages) and
             len(numeric) == len(indices) and
             all(numeric[i] <= numeric[i + 1]
                 for i in range(len(numeric) - 1)))
         final_title = records[-1] if records else None
         final_title_valid = bool(
-            final_title is not None and _is_title_scene(final_title) and
+            stream_clean and final_title is not None and
+            _is_title_scene(final_title) and
             final_title["pwin"] == 1 and final_title["pdrawn"] == 1 and
-            final_title["ctrl"] == 1 and final_title["tcnt"] < 1800 and
-            final_title is records[-1])
-        no_input = bool(records) and all(rec["pad"] == 0 for rec in records)
-        no_start_or_gameplay = bool(records) and all(
+            final_title["ctrl"] == 1 and final_title["tcnt"] < 1800)
+        no_input = bool(stream_clean and records and
+                        all(rec["pad"] == 0 for rec in records))
+        no_start_or_gameplay = bool(stream_clean and records and all(
             rec["state"] != 10 and
             not (rec["src"] == 2 and rec["level"] not in (0, 36))
-            for rec in records)
+            for rec in records))
         self.record.update({
             "introSequenceValid": sequence_valid,
             "finalTitleStateValid": final_title_valid,
@@ -1082,5 +1147,3 @@ class IntroObserver(ProductionObserver):
         })
         self._write_record()
         return self.record
-
-

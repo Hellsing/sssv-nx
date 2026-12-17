@@ -3,10 +3,12 @@
 /*
  * Static F3DEX/GBI1 opcode acceptance for the native translator.
  *
- * This mirrors the pinned Fast3D `f3dexHandlers` + `rdpHandlers` sets. It is
- * deliberately not `GfxGetOpcodeName`: that reads the interpreter's mutable
- * ucode index, which the guest worker must not race with the renderer's frame.
- * Keep this list in sync with the pinned interpreter when the pin moves.
+ * This mirrors the pinned Fast3D `f3dexHandlers` + `rdpHandlers` sets plus the
+ * OTR handler opcode accepted through the native display list boundary
+ * (`OTR_G_INVALTEXCACHE`). It is deliberately not `GfxGetOpcodeName`: that
+ * reads the interpreter's mutable ucode index, which the guest worker must not
+ * race with the renderer's frame. Keep this list in sync with the pinned
+ * interpreter when the pin moves.
  */
 
 #include <fast/lus_gbi.h>

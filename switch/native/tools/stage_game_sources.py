@@ -409,8 +409,10 @@ def transform_intro_news_image_cache_invalidation(text):
       * img_intro_professor_cheese    0x25800 bytes (320x240)
       * img_intro_president_frank_bloke 0x25800 bytes (320x240)
       * img_intro_heroes_for_hire     0x28000 bytes (320x256)
-    The region ends at +0x62000 (next is the 0x62000 framebuffer copy), so the
-    range covers every chunk/offset key and preserves adjacent textures. The
+    The title logo later overwrites 0x50000..0x60000 (256x128 rgba16), inside
+    that same range. The region ends at +0x62000 (next is the 0x62000
+    framebuffer copy), so the range covers every chunk/offset key for both
+    broadcast images and the logo while preserving adjacent textures. The
     renderer executes the command in display-list order before the image draws
     of that frame; it does not clear unrelated cache entries. The pinned
     producer line is preserved verbatim and every anchor must match once.
@@ -432,6 +434,9 @@ def transform_intro_news_image_cache_invalidation(text):
         ("    UnpackRNC(&img_intro_president_frank_bloke_rgba16_rnc_rgba16__rnc, "
          "D_80302E88 + 0x3A000); // president_frank_bloke\n",
          "intro president_frank_bloke unpack"),
+        ("    UnpackRNC(&img_sssv_logo_rgba16_rnc_rgba16__rnc, "
+         "D_80302E88 + 0x50000); // sssv_logo\n",
+         "intro sssv_logo unpack (0x50000 overlaps the invalidated range)"),
     )
     for anchor, label in anchors:
         count = text.count(anchor)

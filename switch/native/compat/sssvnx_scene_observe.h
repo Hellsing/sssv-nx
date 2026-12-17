@@ -13,6 +13,7 @@
  *   SSSV_NATIVE_SCENE_PRESENTED            unchanged session-37 baseline
  *   SSSV_NATIVE_SCENE_DETAIL_PRESENTED     overlay2 menu/load/player state
  *   SSSV_NATIVE_GAMEPLAY_PROGRESS          bounded gameplay/input telemetry
+ *   SSSV_NATIVE_INTRO_PRESENTED            level-36 intro read-only snapshot
  */
 #pragma once
 

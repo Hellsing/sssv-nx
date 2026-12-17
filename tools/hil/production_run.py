@@ -26,6 +26,47 @@ DEFAULT_ARGS = "--seconds=120 --stall-seconds=30"
 DEFAULT_LOG_PATH = "/switch/sssv-game/native-diag.log"
 DEFAULT_TIMEOUT = 150
 SSSV_MAX_SERIALIZED_ARGS = nxr.SSSV_MAX_SERIALIZED_ARGS
+INTRO_SECONDS_MIN = 106
+INTRO_SECONDS_MAX = 112
+_SAVE_REPORT_RE = re.compile(
+    r"^SSSV_NATIVE_SAVE_REPORT mode=isolated id=([A-Za-z0-9_-]+)"
+    r"(?: .*)? path=/switch/sssv-game/saves/([A-Za-z0-9_-]+)/default\.sav$")
+
+
+def used_save_ids(runs_root: Path) -> set[str]:
+    """Return save ids recorded by prior completed runs in this checkout."""
+    used = set()
+    if not runs_root.is_dir():
+        return used
+    for summary in runs_root.glob("*/production-summary.json"):
+        try:
+            data = json.loads(summary.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise hil.HilError(
+                f"cannot verify intro save freshness: {summary}: {exc}") from exc
+        save_id = data.get("saveId") if isinstance(data, dict) else None
+        if isinstance(save_id, str) and save_id:
+            used.add(save_id)
+    return used
+
+
+def isolated_save_report_ok(run_dir: Path, save_id) -> bool:
+    """Verify the fresh app log reported the exact isolated save identity."""
+    if not isinstance(save_id, str) or not save_id:
+        return False
+    try:
+        lines = (Path(run_dir) / "nxlink.stdout.log").read_text(
+            encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    reports = []
+    for line in lines:
+        match = _SAVE_REPORT_RE.match(line.strip())
+        if match is not None:
+            reports.append((match.group(1), match.group(2)))
+    return bool(reports) and all(
+        report_id == save_id and path_id == save_id
+        for report_id, path_id in reports)
 
 
 def validate_bounded_args(args: str, run_id: str) -> None:
@@ -108,21 +149,31 @@ def validate_inputs(args, *, require_bounded: bool = True):
         seconds_values = [
             int(token.split("=", 1)[1]) for token in tokens
             if token.startswith("--seconds=")]
-        if len(seconds_values) != 1 or not 100 <= seconds_values[0] <= 115:
+        if (len(seconds_values) != 1 or
+                not (INTRO_SECONDS_MIN <= seconds_values[0]
+                     <= INTRO_SECONDS_MAX)):
             raise hil.HilError(
-                "intro profile requires one bounded --seconds=100..115 "
-                "window ending during title before auto-advance")
+                "intro profile requires one bounded "
+                f"--seconds={INTRO_SECONDS_MIN}..{INTRO_SECONDS_MAX} window "
+                "ending during the title PRESS START window (observed title "
+                "entry ~87 s; the fresh final scene record must still show "
+                "pwin=1 and tcnt<1800)")
         save_values = [
             token.split("=", 1)[1] for token in tokens
             if token.startswith("--save-id=")]
         if len(save_values) != 1:
             raise hil.HilError(
                 "intro profile requires one isolated --save-id=m04-* save "
-                "identity (fresh EEPROM broadcast sequence)")
+                "identity (fresh save directory; the app save report must "
+                "match it)")
         try:
             save_id = nxr.validate_save_id(save_values[0])
         except nxr.NxlinkError as exc:
             raise hil.HilError(str(exc)) from exc
+        if save_id in used_save_ids(hil.RUNS_DIR.resolve()):
+            raise hil.HilError(
+                f"intro save id {save_id!r} was already recorded by an earlier "
+                "run; use a fresh m04-* save id")
     runs_root = hil.RUNS_DIR.resolve()
     run_dir = (hil.RUNS_DIR / run_id).resolve()
     if not run_dir.is_relative_to(runs_root) or run_dir == runs_root:
@@ -207,8 +258,7 @@ def main(argv=None) -> int:
                 result is not None and
                 result.get("inputPlan") == [] and
                 result.get("inputsApplied") == []),
-            "isolatedSave": bool(
-                save_id is not None and save_id.startswith("m04-")),
+            "isolatedSave": isolated_save_report_ok(run_dir, save_id),
         }
     checks_valid = (intro_checks is None or all(intro_checks.values()))
     summary = {

@@ -78,6 +78,11 @@ def terminal_lines():
 
 
 class NormalLaunchObserverTest(unittest.TestCase):
+    def setUp(self):
+        guard = mock.patch.object(nl.hil, "require_recent_capture")
+        self.capture_guard = guard.start()
+        self.addCleanup(guard.stop)
+
     def make(self, tmp: Path, timeout_s=120):
         tmp.mkdir(parents=True, exist_ok=True)
         stdout = tmp / "nxlink.stdout.log"
@@ -102,6 +107,7 @@ class NormalLaunchObserverTest(unittest.TestCase):
         self.assertEqual(client.screenshots[0]["label"], "pre-exit-input")
         self.assertFalse(client.screenshots[0]["force"])
         self.assertIsNotNone(observer.record["preTapCapture"])
+        self.capture_guard.assert_called_once_with()
         self.assertIsNotNone(observer.record["sceneEvents"]["trademark"])
         self.assertIsNotNone(observer.record["sceneEvents"]["titleScreen"])
         self.assertIsNotNone(observer.record["sceneEvents"]["pressStart"])
@@ -391,6 +397,9 @@ class NormalLaunchObserverTest(unittest.TestCase):
 
 class NormalLaunchMainTest(unittest.TestCase):
     def setUp(self):
+        guard = mock.patch.object(nl.hil, "require_recent_capture")
+        self.capture_guard = guard.start()
+        self.addCleanup(guard.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.repo = self.root / "repo"

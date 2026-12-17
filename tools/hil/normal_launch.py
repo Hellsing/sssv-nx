@@ -5,10 +5,13 @@ Launches the canonical production NRO with no SSSV test arguments (the runner
 only appends ``--run-id=``), verifies the native app reports normal mode with
 no deadline/stall window, passively observes the authoritative presented scene
 markers through the trademark, title screen and PRESS START, then holds the
-documented Minus+ZR exit shortcut once and requires a clean user-exit result
-and APP_EXIT=clean before the external host timeout. The exclusive device lock,
-canonical path, SHA-256 identity, guarded input cleanup and non-restarting
-restore remain owned by the existing HIL layers.
+documented Minus+ZR exit shortcut once (after a fresh guarded screenshot) and
+requires a clean user-exit result and APP_EXIT=clean before the external host
+timeout. The exclusive device lock, canonical path, SHA-256 identity and input
+cleanup are owned by the HIL layer. This launcher does not restore Sphaira or
+close a hung foreground app itself: after every run the operator must perform
+the documented non-restarting restore (and close-app if failureRecoveryRequired
+is true). Never restart the console (D-79).
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ import observe_trademark as trademark  # noqa: E402
 import production_run as pr  # noqa: E402
 
 EXIT_BUTTONS = ["MINUS", "ZR"]
-EXIT_HOLD_MS = 1000  # 20 main-loop polls at ~10 ms; well within the 2 s HIL cap
+EXIT_HOLD_MS = 1800  # 20 main-loop polls with frame hitch margin; under 2 s HIL cap
 VERDICT_RE = re.compile(
     r"SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=[0-9]+ "
     r"game_frames=[0-9]+ dma=[0-9]+ rom=[0-9]+")
@@ -44,7 +47,7 @@ def _atomic_write_json(path: Path, obj) -> None:
 class NormalLaunchObserver:
     """Conditional callback for one normal-mode launch and clean combo exit."""
 
-    def __init__(self, run_id: str, stdout_path, run_dir, timeout_s: int = 120):
+    def __init__(self, run_id: str, stdout_path, run_dir, timeout_s: int = 150):
         self.run_id = run_id
         self.stdout_path = Path(stdout_path)
         self.run_dir = Path(run_dir)
@@ -58,6 +61,7 @@ class NormalLaunchObserver:
             "inputSent": None,
             "inputTapped": False,
             "inputTapError": None,
+            "preTapCapture": None,
             "modeLine": None,
             "sceneEvents": {
                 "trademark": None,
@@ -66,6 +70,7 @@ class NormalLaunchObserver:
             },
             "exitRequestLine": None,
             "verdictLine": None,
+            "nativeResultLine": None,
             "resultLine": None,
             "appExitLine": None,
             "finalLogIdentityValid": False,
@@ -151,12 +156,28 @@ class NormalLaunchObserver:
                     op._is_press_start_drawn(rec)):
                 self.record["sceneEvents"]["pressStart"] = event
                 acted = True
-        if self.record["sceneEvents"]["pressStart"] is not None and not self._tapped:
+        if (self.record["sceneEvents"]["pressStart"] is not None and
+                not self._tapped and
+                self.record["modeLine"] == self._expected_mode_line()):
             self._tapped = True
-            self.record["inputTapped"] = True
             request_utc = trademark.utc_now()
             try:
+                # Screenshot-before-input is mandatory: capture through the
+                # guarded HIL path and require the fresh capture record.
+                capture = client.save_screenshot(
+                    run_dir=self.run_dir, label="pre-exit-input", force=False)
+                self.record["preTapCapture"] = capture
+                hil.require_recent_capture()
+                fresh = self._fresh_text()
+                if fresh is not None:
+                    fresh_lines = op._complete_lines(fresh)
+                    fresh_start = op._tail_after_run_id(fresh_lines, self.run_id)
+                    if (fresh_start is not None and
+                            op._first_terminal_line(
+                                fresh_lines[fresh_start:]) is not None):
+                        raise RuntimeError("terminal line before exit tap")
                 response = client.tap(EXIT_BUTTONS, EXIT_HOLD_MS)
+                self.record["inputTapped"] = True
                 ok = isinstance(response, dict) and response.get("ok") is True
                 self.record["inputSent"] = {
                     "buttons": list(EXIT_BUTTONS),
@@ -193,6 +214,7 @@ class NormalLaunchObserver:
         self.record["modeLine"] = None
         self.record["exitRequestLine"] = None
         self.record["verdictLine"] = None
+        self.record["nativeResultLine"] = None
         self.record["resultLine"] = None
         self.record["appExitLine"] = None
         self.record["finalSceneAnomalies"] = []
@@ -233,6 +255,10 @@ class NormalLaunchObserver:
                              if raw.startswith("SSSV_NATIVE_VERDICT ")]
             if verdict_lines:
                 self.record["verdictLine"] = verdict_lines[0]
+            native_result_lines = [raw for raw in tail
+                                   if raw.startswith("SSSV_NATIVE_RESULT ")]
+            if native_result_lines:
+                self.record["nativeResultLine"] = native_result_lines[0]
             result_lines = [raw for raw in tail if raw.startswith("RESULT: ")]
             if result_lines:
                 self.record["resultLine"] = result_lines[0]
@@ -269,9 +295,18 @@ class NormalLaunchObserver:
         if (len(exit_lines) != 1 or
                 exit_lines[0] != "SSSV_NATIVE_EXIT_REQUEST reason=user-exit"):
             missing.append("user-exit-line")
-        if (self.record.get("verdictLine") is None or
-                not VERDICT_RE.fullmatch(self.record["verdictLine"])):
+        verdict_tail = [op._strip_cr(raw) for raw in lines[start:]] \
+            if start is not None else []
+        verdict_lines = [raw for raw in verdict_tail
+                         if raw.startswith("SSSV_NATIVE_VERDICT ")]
+        if (len(verdict_lines) != 1 or
+                not VERDICT_RE.fullmatch(verdict_lines[0])):
             missing.append("verdict-pass-user-exit")
+        native_result_lines = [raw for raw in verdict_tail
+                               if raw.startswith("SSSV_NATIVE_RESULT ")]
+        if (len(native_result_lines) != 1 or
+                native_result_lines[0] != "SSSV_NATIVE_RESULT PASS"):
+            missing.append("native-result-pass")
         if (self.record.get("resultLine") != "RESULT: PASS" or
                 (start is not None and sum(
                     1 for raw in lines[start:]
@@ -329,11 +364,13 @@ def main(argv=None) -> int:
                     run_id=run_id, run_dir=run_dir, foreground="normal",
                     require_capture=False, wait_ready_s=0, ensure=False,
                     input_plan=None, conditional=observer,
-                    post_capture=False, restore=False)
+                    post_capture=False, restore=False, normal_mode=True)
             finally:
                 observer.finalize()
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
+    ok = (result is not None and result.get("verdict") == "PASS" and
+          observer.record.get("observerComplete") is True)
     summary = {
         "runId": run_id,
         "mode": "normal-launch",
@@ -341,6 +378,9 @@ def main(argv=None) -> int:
         "error": error,
         "observer": observer.record,
         "observerComplete": observer.record.get("observerComplete") is True,
+        "restorePerformed": False,
+        "restoreRequired": True,
+        "failureRecoveryRequired": not ok,
     }
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -348,8 +388,6 @@ def main(argv=None) -> int:
     except (OSError, TypeError, ValueError) as exc:
         summary["summaryWriteError"] = f"{type(exc).__name__}: {exc}"
     print(json.dumps(summary, indent=2, sort_keys=True))
-    ok = (result is not None and result.get("verdict") == "PASS" and
-          summary["observerComplete"])
     return 0 if ok else 1
 
 

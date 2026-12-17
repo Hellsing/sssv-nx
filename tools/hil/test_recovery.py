@@ -211,8 +211,15 @@ class NxlinkDurationPolicyTest(unittest.TestCase):
                          nxr.SSSV_MAX_SERIALIZED_ARGS)
         with self.assertRaises(nxr.NxlinkError):
             nxr.validate_game_launch_args(at_limit + " ", run_id)
+        normal_suffix = len(" --run-id=probe")
+        normal_limit = " " * (
+            nxr.SSSV_MAX_SERIALIZED_ARGS - normal_suffix)
+        self.assertEqual(
+            len(nxr.validate_game_launch_args(normal_limit, run_id,
+                                              require_bounded=False)),
+            nxr.SSSV_MAX_SERIALIZED_ARGS)
         with self.assertRaises(nxr.NxlinkError):
-            nxr.validate_game_launch_args(" " * 230, run_id,
+            nxr.validate_game_launch_args(normal_limit + " ", run_id,
                                           require_bounded=False)
 
 
@@ -885,7 +892,8 @@ class RecoveryScenarios(unittest.TestCase):
         return result
 
     def test_generic_game_launch_requires_bounded_or_explicit_normal(self):
-        log = "Sending probe\nRUN_ID=probe\nRESULT: PASS\nAPP_EXIT=clean\n"
+        self.client.uptimes = [500]
+        log = "Sending probe, 9 bytes\nRUN_ID=probe\nRESULT: PASS\nAPP_EXIT=clean\n"
         with self.assertRaises(nxr.NxlinkError) as caught:
             self.run_probe(log, remote_path=hil.GAME_NRO_PATH)
         self.assertEqual(caught.exception.category, "invalid_args")

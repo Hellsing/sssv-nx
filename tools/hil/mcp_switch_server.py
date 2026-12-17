@@ -152,7 +152,7 @@ TOOLS = [
             "local_path": {"type": "string"},
             "remote_path": {"type": "string",
                             "description": "/switch/sssvnx-<area>/<name>.nro"},
-            "args": {"type": "string", "maxLength": 512, "default": ""},
+            "args": {"type": "string", "maxLength": 255, "default": ""},
             "run_id": {"type": "string"},
             "marker": {"type": "string", "description": "must equal RUN_ID=<run_id>"},
             "ensure": {"type": "boolean", "default": False},

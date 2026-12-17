@@ -57,7 +57,8 @@ def is_reboot_artifact(path, data: bytes | None = None) -> bool:
 GAME_NRO_PATH = hil.GAME_NRO_PATH
 FIXTURE_DEST_RE = re.compile(
     r"^/switch/(sssvnx-[a-z0-9-]{1,32})/([A-Za-z0-9._-]{1,80})\.nro$")
-ARGS_RE = re.compile(r"^[A-Za-z0-9 _.:=/+@,-]{0,512}$")
+SSSV_MAX_SERIALIZED_ARGS = 255  # Sphaira args_buf[256] truncation margin
+ARGS_RE = re.compile(r"^[A-Za-z0-9 _.:=/+@,-]{0,255}$")
 SENSITIVE_RE = re.compile(r"(token|bearer|password|secret|authorization)", re.IGNORECASE)
 
 FALLBACK_CATEGORIES = (
@@ -141,6 +142,10 @@ def validate_nxlink_args(args: str) -> str:
     args = args or ""
     if not isinstance(args, str):
         raise NxlinkError("invalid_args", "args must be a string")
+    if len(args) > SSSV_MAX_SERIALIZED_ARGS:
+        raise NxlinkError(
+            "invalid_args",
+            f"launch args exceed {SSSV_MAX_SERIALIZED_ARGS} bytes (got {len(args)})")
     if not ARGS_RE.fullmatch(args):
         raise NxlinkError("invalid_args", "args contain unsupported characters")
     if SENSITIVE_RE.search(args):
@@ -166,6 +171,92 @@ def validate_nxlink_args(args: str) -> str:
                     f"--seconds must be in 60..600 (got {raw!r})",
                 )
     return args
+
+
+def validate_game_launch_args(args: str, run_id: str, *,
+                              require_bounded: bool = True) -> str:
+    """Strict SSSV game-launch grammar shared by every nxlink caller.
+
+    Serializes the single run-id marker if absent and enforces the 255-byte
+    Sphaira argument limit on that final string. Bounded mode requires one
+    --seconds=60..600 and optional --stall-seconds=2..3600; normal mode
+    accepts only the run-id. Path overrides, platform-checkpoint, duplicate,
+    malformed, unknown or credential-like arguments fail closed.
+    """
+    if not isinstance(args, str):
+        raise NxlinkError("invalid_args", "launch args must be a string")
+    tokens = args.split()
+    seconds = None
+    stall = None
+    supplied_run_id = None
+    for token in tokens:
+        if token.startswith("--seconds="):
+            if not require_bounded:
+                raise NxlinkError(
+                    "invalid_args",
+                    "normal launch does not accept test arguments")
+            if seconds is not None:
+                raise NxlinkError("invalid_args", "duplicate --seconds argument")
+            raw = token[len("--seconds="):]
+            if not re.fullmatch(r"[0-9]+", raw):
+                raise NxlinkError(
+                    "invalid_args",
+                    "--seconds must be an unsigned decimal integer")
+            seconds = int(raw, 10)
+            if not 60 <= seconds <= 600:
+                raise NxlinkError("invalid_args", "--seconds must be in 60..600")
+        elif token == "--seconds" or token.startswith("--seconds"):
+            raise NxlinkError("invalid_args", "malformed --seconds argument")
+        elif token.startswith("--stall-seconds="):
+            if not require_bounded:
+                raise NxlinkError(
+                    "invalid_args",
+                    "normal launch does not accept test arguments")
+            if stall is not None:
+                raise NxlinkError(
+                    "invalid_args", "duplicate --stall-seconds argument")
+            raw = token[len("--stall-seconds="):]
+            if not re.fullmatch(r"[0-9]+", raw):
+                raise NxlinkError(
+                    "invalid_args",
+                    "--stall-seconds must be an unsigned decimal integer")
+            stall = int(raw, 10)
+            if not 2 <= stall <= 3600:
+                raise NxlinkError(
+                    "invalid_args", "--stall-seconds must be in 2..3600")
+        elif token == "--stall-seconds" or token.startswith("--stall-seconds"):
+            raise NxlinkError("invalid_args", "malformed --stall-seconds argument")
+        elif token.startswith("--run-id="):
+            if supplied_run_id is not None:
+                raise NxlinkError("invalid_args", "duplicate --run-id argument")
+            value = token[len("--run-id="):]
+            if value != run_id:
+                raise NxlinkError(
+                    "invalid_args", "--run-id in args does not match run_id")
+            supplied_run_id = value
+        elif token.startswith("--run-id"):
+            raise NxlinkError("invalid_args", "malformed --run-id argument")
+        elif require_bounded:
+            raise NxlinkError(
+                "invalid_args", "unsupported bounded test argument")
+        else:
+            raise NxlinkError(
+                "invalid_args",
+                "normal launch does not accept test arguments")
+    if require_bounded and seconds is None:
+        raise NxlinkError(
+            "invalid_args",
+            "bounded production runs require --seconds=60..600")
+    final_args = args
+    if supplied_run_id is None:
+        final_args = (args + " " if args else "") + f"--run-id={run_id}"
+    if len(final_args) > SSSV_MAX_SERIALIZED_ARGS:
+        kind = "bounded test" if require_bounded else "normal launch"
+        raise NxlinkError(
+            "invalid_args",
+            f"{kind} args exceed {SSSV_MAX_SERIALIZED_ARGS} bytes "
+            f"(got {len(final_args)})")
+    return validate_nxlink_args(final_args)
 
 
 DIAGNOSTIC_EVIDENCE_PATHS = (
@@ -524,7 +615,8 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
                ensure: bool = False,
                input_plan: list[dict] | None = None,
                conditional=None,
-               post_capture: bool = True, restore: bool | None = None) -> dict:
+               post_capture: bool = True, restore: bool | None = None,
+               normal_mode: bool = False) -> dict:
     """Upload+launch one NRO over nxlink, capture live logs, verify identity.
 
     Caller holds the device lock. Readiness is the bounded nxlink transaction
@@ -557,14 +649,22 @@ def run_nxlink(client, *, local_nro: str | Path, remote_path: str, args: str = "
         raise NxlinkError("invalid_args",
                           f"marker must be {expected_marker}, got {marker!r}")
     marker = expected_marker
-    # The default marker is emitted by the app only when it receives --run-id.
-    supplied = re.search(r"--run-id=([A-Za-z0-9._-]{1,64})", args or "")
-    if supplied and supplied.group(1) != run_id:
-        raise NxlinkError("invalid_args",
-                          f"args carry --run-id={supplied.group(1)} but run_id is {run_id}")
-    if not supplied:
-        args = (args + " " if args else "") + f"--run-id={run_id}"
-    args = validate_nxlink_args(args)
+    if remote == GAME_NRO_PATH:
+        args = validate_game_launch_args(
+            args or "", run_id, require_bounded=not normal_mode)
+    else:
+        if normal_mode:
+            raise NxlinkError(
+                "invalid_args",
+                "normal_mode opt-in is only valid for the canonical game NRO")
+        # The default marker is emitted by the app only when it receives --run-id.
+        supplied = re.search(r"--run-id=([A-Za-z0-9._-]{1,64})", args or "")
+        if supplied and supplied.group(1) != run_id:
+            raise NxlinkError("invalid_args",
+                              f"args carry --run-id={supplied.group(1)} but run_id is {run_id}")
+        if not supplied:
+            args = (args + " " if args else "") + f"--run-id={run_id}"
+        args = validate_nxlink_args(args)
     nxlink_exe = nxlink_exe or resolve_nxlink()
     result_path = run_dir / "result.json"
 

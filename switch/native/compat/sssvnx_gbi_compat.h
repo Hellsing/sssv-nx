@@ -105,3 +105,17 @@ void *sssvnx_sprite_stage(const void *descriptor);
                         _SHIFTL((int)(uc_dsize) - 1, 0, 16));                   \
         _g->words.w1 = (unsigned int)SSSVNX_GFX_ADDR(uc_start);                 \
     }
+
+/* OTR_G_INVALTEXCACHE (0x34, free in F3DEX/Sprite2D GBI1 and F3DEX2):
+   existing encodings carry zero low bits and mean exact-address delete or
+   full clear. The low 24 bits optionally carry a byte-range length (as in
+   libultraship-nx gsSPInvalidateTexCacheRange) for mutable source buffers
+   whose cached texture keys live at base + offset. */
+#define SSSVNX_GFX_INVALTEXCACHE_OPCODE 0x34u
+#define sssvnx_gfx_invalidate_tex_cache_range(pkt, addr, length)                \
+    {                                                                           \
+        Gfx *_g = (Gfx *)(pkt);                                                 \
+        _g->words.w0 = _SHIFTL(SSSVNX_GFX_INVALTEXCACHE_OPCODE, 24, 8) |        \
+                       _SHIFTL((unsigned int)(length) & 0x00FFFFFFu, 0, 24);     \
+        _g->words.w1 = (unsigned int)SSSVNX_GFX_ADDR(addr);                     \
+    }

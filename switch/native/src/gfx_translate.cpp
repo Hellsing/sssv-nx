@@ -103,6 +103,9 @@ constexpr uint32_t kGbi1LoadTile = 0xF4;
 constexpr uint32_t kGbi1SetTileSize = 0xF2;
 constexpr uint32_t kGbi1SetTextureImage = 0xFD;
 constexpr uint32_t kGbi1EndDl = 0xB8;
+/* OTR_G_INVALTEXCACHE: existing encodings carry zero low bits (exact delete
+   or full clear); low 24 bits carry a byte-range length when non-zero. */
+constexpr uint32_t kGbiOtrInvalidateTexCache = 0x34;
 
 struct SegmentState {
     const uint8_t* base[16];
@@ -1076,6 +1079,41 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
             return true;
         }
 
+        if (opcode == kGbiOtrInvalidateTexCache) {
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+            }
+            const uint32_t range_length = w0 & 0x00FFFFFFu;
+            uintptr_t emitted_w1 = 0;
+            if (w1 == 0) {
+                if (range_length != 0) {
+                    ctx.big_endian = saved_big_endian;
+                    return Fail(ctx, list_id, offset, opcode, w1,
+                                "G_INVALTEXCACHE range length %u requires a base address",
+                                range_length);
+                }
+            } else {
+                const char* error = nullptr;
+                void* resolved = ResolveToken(ctx, list_id, offset, opcode, w1, &error);
+                if (resolved == nullptr) {
+                    ctx.big_endian = saved_big_endian;
+                    return Fail(ctx, list_id, offset, opcode, w1,
+                                "G_INVALTEXCACHE base 0x%08X is unresolved: %s", w1,
+                                error != nullptr ? error : "null pointer");
+                }
+                emitted_w1 = reinterpret_cast<uintptr_t>(resolved);
+            }
+            if (!EmitPacket(ctx, out, w0, emitted_w1, list_id, offset, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return false;
+            }
+            offset += kGfxPacketBytes;
+            continue;
+        }
+
         /* Source microcode gates the meaning of 0x09/0xBE/0xBD. They are
            Sprite2D commands only while the sprite ucode is active; under F3DEX
            0xBE/0xBD stay G_CULLDL/G_POPMTX and 0x09 is not a command. */
@@ -1405,6 +1443,8 @@ const char* Gbi1OpcodeName(uint32_t opcode, Microcode microcode) {
             return microcode == Microcode::SPRITE2D ? "G_SPRITE2D_SCALEFLIP" : "G_CULLDL";
         case kGbiSprite2DDraw:
             return microcode == Microcode::SPRITE2D ? "G_SPRITE2D_DRAW" : "G_POPMTX";
+        case kGbiOtrInvalidateTexCache:
+            return "G_INVALTEXCACHE";
         default:
             return "G_SCALAR";
     }

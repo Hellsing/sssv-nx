@@ -65,6 +65,7 @@ inline int AcceptF3dexOpcode(int8_t opcode) {
         case RDP_G_RDPLOADSYNC:
         case RDP_G_TEXRECTFLIP:
         case RDP_G_TEXRECT:
+        case OTR_G_INVALTEXCACHE:
             return 1;
         default:
             return 0;

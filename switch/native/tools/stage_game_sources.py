@@ -393,6 +393,55 @@ def transform_intro_trademark_fade(text):
     return text.replace(old, new, 1)
 
 
+INTRO_NEWS_IMAGE_INVALIDATE = (
+    "    sssvnx_gfx_invalidate_tex_cache_range(gMainDL++, "
+    "(const void *)(D_80302E88 + 0x3A000), 0x28000u);\n"
+)
+
+
+def transform_intro_news_image_cache_invalidation(text):
+    """Emit selective texture-cache invalidation after intro image unpacks.
+
+    Pinned overlay1_6384F0.c decompresses the intro broadcast images into the
+    same mutable buffer D_80302E88 + 0x3A000:
+      * img_intro_newsflash           0x28000 bytes (320x256)
+      * img_intro_space_station       0x25800 bytes (320x240)
+      * img_intro_professor_cheese    0x25800 bytes (320x240)
+      * img_intro_president_frank_bloke 0x25800 bytes (320x240)
+      * img_intro_heroes_for_hire     0x28000 bytes (320x256)
+    The region ends at +0x62000 (next is the 0x62000 framebuffer copy), so the
+    range covers every chunk/offset key and preserves adjacent textures. The
+    renderer executes the command in display-list order before the image draws
+    of that frame; it does not clear unrelated cache entries. The pinned
+    producer line is preserved verbatim and every anchor must match once.
+    """
+    ensure("sssvnx_gfx_invalidate_tex_cache_range(" not in text,
+           "intro news-image cache invalidation is already transformed")
+    anchors = (
+        ("    UnpackRNC((RNC_fileptr)img_intro_newsflash_rgba16_rnc_rgba16__rnc, "
+         "D_80302E88 + 0x3A000);\n", "intro newsflash unpack"),
+        ("    UnpackRNC(&img_intro_heroes_for_hire_rgba16_rnc_rgba16__rnc, "
+         "D_80302E88 + 0x3A000); // heroes_for_hire image\n",
+         "intro heroes_for_hire unpack"),
+        ("    UnpackRNC(&img_intro_space_station_rgba16_rnc_rgba16__rnc, "
+         "D_80302E88 + 0x3A000); // space_station img\n",
+         "intro space_station unpack"),
+        ("    UnpackRNC(&img_intro_professor_cheese_rgba16_rnc_rgba16__rnc, "
+         "D_80302E88 + 0x3A000); // professor_cheese\n",
+         "intro professor_cheese unpack"),
+        ("    UnpackRNC(&img_intro_president_frank_bloke_rgba16_rnc_rgba16__rnc, "
+         "D_80302E88 + 0x3A000); // president_frank_bloke\n",
+         "intro president_frank_bloke unpack"),
+    )
+    for anchor, label in anchors:
+        count = text.count(anchor)
+        ensure(count == 1,
+               "%s: expected exactly one pinned UnpackRNC line, found %d"
+               % (label, count))
+        text = text.replace(anchor, anchor + INTRO_NEWS_IMAGE_INVALIDATE, 1)
+    return text
+
+
 def transform_images_buffers(text):
     """Size gWaterTextureBuffer for the full 0x2200-byte img_water DMA."""
     return _replace_count(
@@ -4385,6 +4434,8 @@ def main():
         lambda text: transform_text_callers("src.us/overlay1_6384F0.c", text))
     patch_staged_text("overlay1_6384F0.c", transform_scene_observe_overlay1)
     patch_staged_text("overlay1_6384F0.c", transform_intro_trademark_fade)
+    patch_staged_text("overlay1_6384F0.c",
+                      transform_intro_news_image_cache_invalidation)
     stage_transformed("overlay1_63C310.c",
                       transform_framebuffer_consumer_overlay1_63C310)
 

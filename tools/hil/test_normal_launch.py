@@ -69,6 +69,7 @@ def terminal_lines():
 
 class NormalLaunchObserverTest(unittest.TestCase):
     def make(self, tmp: Path, timeout_s=120):
+        tmp.mkdir(parents=True, exist_ok=True)
         stdout = tmp / "nxlink.stdout.log"
         stdout.write_text("RUN_ID=" + RUN_ID + "\n", encoding="utf-8")
         return nl.NormalLaunchObserver(RUN_ID, stdout, tmp,

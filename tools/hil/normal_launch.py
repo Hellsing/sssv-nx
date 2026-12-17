@@ -29,6 +29,9 @@ import production_run as pr  # noqa: E402
 
 EXIT_BUTTONS = ["MINUS", "ZR"]
 EXIT_HOLD_MS = 1000  # 20 main-loop polls at ~10 ms; well within the 2 s HIL cap
+VERDICT_RE = re.compile(
+    r"SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=[0-9]+ "
+    r"game_frames=[0-9]+ dma=[0-9]+ rom=[0-9]+")
 
 
 def _atomic_write_json(path: Path, obj) -> None:
@@ -97,6 +100,11 @@ class NormalLaunchObserver:
             if line.startswith(prefix):
                 return index, line
         return None, None
+
+    def _expected_mode_line(self) -> str:
+        run_id = self.run_id if self.run_id else "unset"
+        return ("SSSV_NATIVE_MODE mode=normal seconds=0 stall_seconds=0 "
+                "run_id=" + run_id)
 
     def observe(self, client, text: str, elapsed_ms, marker_seen):
         if not marker_seen:
@@ -179,6 +187,21 @@ class NormalLaunchObserver:
         return self.observe(client, text, elapsed_ms, marker_seen)
 
     def finalize(self):
+        # Every final evidence field is re-derived only from the fresh final
+        # log; nothing observed from the live stream can survive on its own.
+        self.record["finalLogIdentityValid"] = False
+        self.record["modeLine"] = None
+        self.record["exitRequestLine"] = None
+        self.record["verdictLine"] = None
+        self.record["resultLine"] = None
+        self.record["appExitLine"] = None
+        self.record["finalSceneAnomalies"] = []
+        self.record["finalSceneMalformed"] = False
+        self.record["sceneEvents"] = {
+            "trademark": None,
+            "titleScreen": None,
+            "pressStart": None,
+        }
         fresh = self._fresh_text()
         missing = []
         if fresh is None:
@@ -196,40 +219,37 @@ class NormalLaunchObserver:
                 {"lineIndex": index, "kind": kind}
                 for index, kind in anomalies]
             self.record["finalSceneMalformed"] = malformed
-            for i in range(start, len(lines)):
-                raw = op._strip_cr(lines[i])
-                if raw.startswith("SSSV_NATIVE_MODE "):
-                    self.record["modeLine"] = raw
-                    mode_ok = ("mode=normal" in raw.split() and
-                               "seconds=0" in raw.split() and
-                               "stall_seconds=0" in raw.split())
-                    break
-            idx, line = self._find_line(lines[start:], "SSSV_NATIVE_EXIT_REQUEST ")
-            if idx is not None:
-                self.record["exitRequestLine"] = line
-            idx, line = self._find_line(lines[start:], "SSSV_NATIVE_VERDICT ")
-            if idx is not None:
-                self.record["verdictLine"] = line
-            for raw in lines[start:]:
-                line = op._strip_cr(raw)
-                if line.startswith("RESULT: ") and self.record["resultLine"] is None:
-                    self.record["resultLine"] = line
-                if line.strip() == "APP_EXIT=clean":
-                    self.record["appExitLine"] = line.strip()
-            # Re-derive scene events from the final fresh log.
+            tail = [op._strip_cr(raw) for raw in lines[start:]]
+            mode_lines = [raw for raw in tail if raw.startswith("SSSV_NATIVE_MODE ")]
+            if mode_lines:
+                self.record["modeLine"] = mode_lines[0]
+            mode_ok = (len(mode_lines) == 1 and
+                       mode_lines[0] == self._expected_mode_line())
+            exit_lines = [raw for raw in tail
+                          if raw.startswith("SSSV_NATIVE_EXIT_REQUEST ")]
+            if exit_lines:
+                self.record["exitRequestLine"] = exit_lines[0]
+            verdict_lines = [raw for raw in tail
+                             if raw.startswith("SSSV_NATIVE_VERDICT ")]
+            if verdict_lines:
+                self.record["verdictLine"] = verdict_lines[0]
+            result_lines = [raw for raw in tail if raw.startswith("RESULT: ")]
+            if result_lines:
+                self.record["resultLine"] = result_lines[0]
+            app_exit_lines = [raw for raw in tail if raw.startswith("APP_EXIT=")]
+            if app_exit_lines:
+                self.record["appExitLine"] = app_exit_lines[0]
+            # Re-derive scene events exclusively from the final fresh log.
             for rec in records:
                 if (self.record["sceneEvents"]["trademark"] is None and
                         op._is_trademark_scene(rec)):
-                    self.record["sceneEvents"]["trademark"] = {
-                        "triggerFrame": rec["frame"], "triggerSeq": rec["seq"]}
+                    self.record["sceneEvents"]["trademark"] = op._scene_trigger(rec)
                 if (self.record["sceneEvents"]["titleScreen"] is None and
                         op._is_title_scene(rec)):
-                    self.record["sceneEvents"]["titleScreen"] = {
-                        "triggerFrame": rec["frame"], "triggerSeq": rec["seq"]}
+                    self.record["sceneEvents"]["titleScreen"] = op._scene_trigger(rec)
                 if (self.record["sceneEvents"]["pressStart"] is None and
                         op._is_press_start_drawn(rec)):
-                    self.record["sceneEvents"]["pressStart"] = {
-                        "triggerFrame": rec["frame"], "triggerSeq": rec["seq"]}
+                    self.record["sceneEvents"]["pressStart"] = op._scene_trigger(rec)
         if start is None:
             missing.append("log-identity")
         if not mode_ok:
@@ -242,15 +262,25 @@ class NormalLaunchObserver:
         for key in ("trademark", "titleScreen", "pressStart"):
             if not self.record["sceneEvents"].get(key):
                 missing.append(key)
-        exit_line = self.record.get("exitRequestLine") or ""
-        if "reason=user-exit" not in exit_line:
+        exit_lines = [op._strip_cr(raw) for raw in lines[start:]] \
+            if start is not None else []
+        exit_lines = [raw for raw in exit_lines
+                      if raw.startswith("SSSV_NATIVE_EXIT_REQUEST ")]
+        if (len(exit_lines) != 1 or
+                exit_lines[0] != "SSSV_NATIVE_EXIT_REQUEST reason=user-exit"):
             missing.append("user-exit-line")
-        verdict = self.record.get("verdictLine") or ""
-        if "SSSV_NATIVE_VERDICT PASS reason=user-exit" not in verdict:
+        if (self.record.get("verdictLine") is None or
+                not VERDICT_RE.fullmatch(self.record["verdictLine"])):
             missing.append("verdict-pass-user-exit")
-        if self.record.get("resultLine") != "RESULT: PASS":
+        if (self.record.get("resultLine") != "RESULT: PASS" or
+                (start is not None and sum(
+                    1 for raw in lines[start:]
+                    if op._strip_cr(raw).startswith("RESULT: ")) != 1)):
             missing.append("result-pass")
-        if self.record.get("appExitLine") != "APP_EXIT=clean":
+        if (self.record.get("appExitLine") != "APP_EXIT=clean" or
+                (start is not None and sum(
+                    1 for raw in lines[start:]
+                    if op._strip_cr(raw).startswith("APP_EXIT=")) != 1)):
             missing.append("app-exit-clean")
         if self.record.get("finalSceneMalformed"):
             missing.append("scene-malformed")
@@ -266,7 +296,7 @@ def parse_args(argv=None):
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--remote", default=pr.DEFAULT_REMOTE)
     parser.add_argument("--log-path", default=pr.DEFAULT_LOG_PATH)
-    parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--timeout", type=int, default=150)
     parser.add_argument("--run-id", default="")
     return parser.parse_args(argv)
 

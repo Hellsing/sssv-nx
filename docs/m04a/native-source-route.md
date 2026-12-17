@@ -3167,3 +3167,28 @@ typed writable generation plus fresh ON restage/relink; prediction: unresolved
 unique 112 -> 92 and references 453 -> 307, removing exactly those 20 names with
 no added names; falsified if the removed set differs, any new name appears, or
 ownership/provider evidence disagrees.
+
+## Session 41 (2026-12-17) - CPU framebuffer coherency and interactive START
+
+Starting HEAD `32a684beefe8534966ea6dd99f5f267fa6399fad`; pins unchanged (`mkst/sssv`
+`1ed404c...`, SDK fork `ebc73baf...`). Baseline S42 candidate and raw captures re-verified
+unchanged under `out/native/evidence/session41/`. TDD RED `66d0e85` -> GREEN `5b0a4b5`:
+`framebuffer_readback.c/.h` converts Fast3D fb0 bottom-up host-order RGBA5551 via the 4:3 content
+rect (160..1119 at 1280x720) into 320x240 big-endian top-down (153,600 B) with sentinel/partial
+write protection; `framebuffer_sync.cpp` guest block/renderer-owner handshake; `gfx_submit.cpp`
+services on the main pump, clears texture cache and reports `fb_cpu=coherent` only on success;
+staging inserts sync before `func_80298F1C_63C5BC`, thread6 fade copy, overlay2 pause background
+and mission-brief consumers (on demand only; overlay2 RNC scratch untouched). Scene observation
+adds read-only `ready/pad/g00c/g020/pending`; `tools/hil/interactive_start.py` sends one
+source-backed `PLUS` tap and records causal markers/fb readback/post-start capture. Fresh
+production candidate `out/native/build-m04a-fbsync-prod-s41` (`0D31D6E6...1B7BE`) audits PASS
+(link 16,303,585; UAM 13/0 trace absent; artifact errors=0; `nm -u` 0); bounded run
+`nxlink-20261217-s41-fbsync-int` (on-card SHA matched, 125,295.98 ms, PASS/clean) validated
+`PLUS` tap -> raw pad `0x1000` -> state 10 -> `pending=1` -> overlay2 frame1153 ->
+`SSSV_NATIVE_FB_SYNC ok source=fb0 src=1280x720 nonzero=65913 fnv=E8FDE225` -> `fb_cpu=coherent
+fb_sync_ok=1 fb_sync_fail=0`, 6,364 presented/0 failed frames and a BANK SELECT post-start
+capture (110,299 B `627B854E...7EE514`); no input after START; non-restarting restore
+`recovery-20261217-050649-6ccy` netloader-ready/home/inputCleared, uptime continuous
+224,692 -> 224,844 s. R65 corrected (GfxSpVertex also applies AdjX; 2D stays 160..1119 while
+3D/fullscreen paint margins 32..1247); aspect policy unchanged. Evidence:
+`out/native/evidence/session41/`. Human visual/N08 acceptance remains NOT VERIFIED.

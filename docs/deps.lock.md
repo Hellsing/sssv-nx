@@ -475,6 +475,28 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   0 failed, six sceneVerified captures, clean exit, non-restarting restore
   (uptime continuous 201,558 -> 201,691 s). Details under
   `out/native/evidence/session40/`.
+- Session 41 (2026-12-17): no dependency pin changed (SDK fork remains
+  `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec`; `mkst/sssv` remains
+  `1ed404c386dba09450502b96b631643e343b09e3`). Fresh isolated production
+  candidate `out/native/build-m04a-fbsync-prod-s41` (build ID
+  `sssv-nx-20261217-s41-fbsync-prod`, fresh stage `sssv-fbsync-prod-s41`)
+  NRO `0D31D6E69B98C2ED0C4F304BB980E9225FB9A85BCA7A411F3DF71E7B7B21B7BE`
+  (13,552,907 B), ELF
+  `EC804ADB6DE2B297BBC4078213CDD10C2DCAEB58AF7C3DA09BC611059598CECC`
+  (34,476,288 B), map
+  `4F727C3C63D258098510AA19BA5F388EFDF5C96549498B9D186392B47A369F3B`,
+  NACP `DDAD6FCA...5ED88`; link audit PASS bytes=16303585; UAM isolation
+  PASS 13/0 (trace markers absent); artifact audit PASS errors=0
+  nro_bytes=13552907 mapped=0x116f000 rela=638 relr=984/32739; `nm -u`
+  empty. Diagnostic counterpart `out/native/build-m04a-fbsync-s41` built
+  and audit PASS (trace markers present). One bounded non-restarting
+  hardware run `nxlink-20261217-s41-fbsync-int` validated interactive
+  START (`PLUS` tap, raw pad `0x1000`, state 3->10, pending=1, overlay2)
+  with `SSSV_NATIVE_FB_SYNC ok source=fb0 src=1280x720 nonzero=65913
+  fnv=E8FDE225`, 6,364 presented/0 failed frames, clean exit, BANK SELECT
+  post-start capture, and non-restarting restore (uptime continuous
+  224,692 -> 224,844 s). Evidence: `out/native/evidence/session41/`,
+  raw run `out/hil/runs/nxlink-20261217-s41-fbsync-int/`.
 
 ### 10.4 Verification commands used 2026-12-13
 

@@ -1696,3 +1696,30 @@ The console was restored non-restartingly via CLI `netloader --restore`
 (`recovery-20261216-163631-8tpq`, state `netloader-ready`, screen `home`,
 `inputCleared=true`, uptime 179,827 s continuous from 179,704 s; no restart).
 Evidence under `out/native/evidence/session36/`.
+
+### 11.18 Session 41 interactive START mode and framebuffer coherency (2026-12-17)
+
+Separate interactive mode `tools/hil/interactive_start.py` reuses production validation, the
+exclusive device lock, `nxlink_runner.run_nxlink` (canonical `/switch/sssv-game/sssv-nx.nro`,
+`input_plan=None`, no restore), guarded screenshots and input cleanup. It triggers one direct
+`client.tap(["PLUS"], 100)` only after a source-backed start-ready scene marker (src=1 state=3
+overlay_state=1 ctrl=1 spin=0 ready=1 guard00c=0 guard020=0 pad=0 pwin=1 pdrawn=1 tcnt<1800
+pending=0), then records the raw pad `0x1000`, state 10, `pending=1`, next overlay2 marker,
+`SSSV_NATIVE_FB_SYNC ok ... nonzero>0` and a guarded `post_start` capture. Passive
+`production_run.py`/`observe_production.py` remain unchanged.
+
+Hardware run: preflight `ready --no-reboot` `recovery-20261217-050417-3fc4` (`ok=true`,
+`canTransfer=true`, `state=sphaira-visible`, `screen=sphaira`, uptime 224,692 s,
+`restartAuthorized=false`). Bounded run `nxlink-20261217-s41-fbsync-int` of production candidate
+`0D31D6E6...1B7BE` at canonical path: on-card/local SHA matched, elapsed 125,295.98 ms, nxlink
+exit 0, PASS, `RESULT: PASS`, `APP_EXIT=clean`, `inputCleared=true`, no timeout/crash/fatal;
+one direct `PLUS` tap at 36,203.51 ms; ready frame1102 -> pad4096 frame1120 -> state10 frame1121
+-> pending1 frame1152 -> overlay2 frame1153; `SSSV_NATIVE_FB_SYNC ok source=fb0
+src=1280x720 nonzero=65913 fnv=E8FDE225`; `SSSV_NATIVE_GFX_REPORT accepted=6364 ... presented=6364
+dropped=0 fb_cpu=coherent fb_sync_ok=1 fb_sync_fail=0`; `post_start` capture 110,299 B
+`627B854E...7EE514` shows BANK SELECT (no input after START; source START branch has no
+`write_eeprom`). Non-restarting `netloader --restore` `recovery-20261217-050649-6ccy`:
+`ok=true`, `state=netloader-ready`, `screen=home`, `inputCleared=true`,
+`restartAuthorized=false`, uptime 224,844 s continuous. Evidence:
+`out/native/evidence/session41/hardware-run-summary.md` and raw run directory. Human visual
+acceptance remains NOT VERIFIED.

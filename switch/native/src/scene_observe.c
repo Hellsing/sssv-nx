@@ -325,7 +325,7 @@ int sssv_native_scene_should_emit(const SssvSceneSnapshot* snapshot) {
 int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
                                        uint32_t task_seq, uint32_t game_frame,
                                        char* out, size_t out_len) {
-    char temp[512];
+    char temp[768];
     SssvSceneSnapshot zero;
     const SssvSceneSnapshot* s;
     int written;
@@ -372,7 +372,7 @@ int sssv_native_scene_format_presented(const SssvSceneSnapshot* snapshot,
 
 int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
                                      uint32_t task_seq, uint32_t game_frame) {
-    char line[512];
+    char line[768];
     if (snapshot == NULL || snapshot_matches_last(snapshot)) {
         return 0;
     }

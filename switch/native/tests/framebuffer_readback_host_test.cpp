@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -116,6 +117,7 @@ struct FakeBackend {
     int read_rc = SSSV_FB_OK;
     std::string read_reason;
     bool leave_untouched = false;
+    bool partial_write = false;
     int query_calls = 0;
     int read_calls = 0;
     int freeze_calls = 0;
@@ -159,7 +161,10 @@ int FakeRead(void* user, int fb_id, uint32_t width, uint32_t height,
         }
         return SSSV_FB_ERR;
     }
-    std::memcpy(out, fake->source.data(), fake->source.size() * sizeof(uint16_t));
+    const size_t copy_pixels = fake->partial_write
+                                   ? fake->source.size() / 2u
+                                   : fake->source.size();
+    std::memcpy(out, fake->source.data(), copy_pixels * sizeof(uint16_t));
     return SSSV_FB_OK;
 }
 
@@ -401,14 +406,16 @@ void TestCapacityBoundsAndErrors() {
         bool untouched;
         bool bad_target;
         bool oversize;
+        bool partial;
         const char* expected_reason;
     };
     const FailureCase cases[] = {
-        {"query failure", SSSV_FB_ERR, SSSV_FB_OK, false, false, false, "query-fail"},
-        {"read failure", SSSV_FB_OK, SSSV_FB_ERR, false, false, false, "read-fail"},
-        {"sentinel unchanged", SSSV_FB_OK, SSSV_FB_OK, true, false, false, "unchanged"},
-        {"bad geometry", SSSV_FB_OK, SSSV_FB_OK, false, true, false, "out-of-bounds"},
-        {"oversized source", SSSV_FB_OK, SSSV_FB_OK, false, false, true, "too-large"},
+        {"query failure", SSSV_FB_ERR, SSSV_FB_OK, false, false, false, false, "query-fail"},
+        {"read failure", SSSV_FB_OK, SSSV_FB_ERR, false, false, false, false, "read-fail"},
+        {"sentinel unchanged", SSSV_FB_OK, SSSV_FB_OK, true, false, false, false, "unchanged"},
+        {"partial readback", SSSV_FB_OK, SSSV_FB_OK, false, false, false, true, "incomplete"},
+        {"bad geometry", SSSV_FB_OK, SSSV_FB_OK, false, true, false, false, "out-of-bounds"},
+        {"oversized source", SSSV_FB_OK, SSSV_FB_OK, false, false, true, false, "too-large"},
     };
     for (const FailureCase& c : cases) {
         FakeBackend f = fake;
@@ -421,6 +428,7 @@ void TestCapacityBoundsAndErrors() {
         f.read_rc = c.read_rc;
         f.read_reason = "read-fail";
         f.leave_untouched = c.untouched;
+        f.partial_write = c.partial;
         if (c.bad_target) {
             f.target.viewport_x = 400;
         }
@@ -460,6 +468,16 @@ void TestCapacityBoundsAndErrors() {
     Check(sssv_native_fb_capture(&missing, captureBuf.data() + 32,
                                  reason, sizeof(reason)) == SSSV_FB_ERR,
           "capture rejects missing backend read callback");
+
+    /* Direct geometry calls reject oversized view dimensions without overflow. */
+    SssvFramebufferTarget huge = b.t;
+    huge.view_width = 0x80000000u;
+    huge.view_height = 0x80000000u;
+    reason[0] = '\0';
+    Check(sssv_native_fb_geometry(&huge, &g, reason, sizeof(reason)) == SSSV_FB_ERR,
+          "geometry rejects oversized view dimensions");
+    Check(std::strstr(reason, "too-large") != nullptr,
+          "oversized view dimensions report a specific reason");
 }
 
 /* Synchronization tests. */
@@ -477,6 +495,25 @@ int SyncService(void* user, void* destination, char* reason, size_t reason_size)
     state->service_thread = std::this_thread::get_id();
     state->order.fetch_add(1);
     return sssv_native_fb_capture(&state->ops, destination, reason, reason_size);
+}
+
+struct BlockingServiceState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    int calls = 0;
+};
+
+int BlockingService(void* user, void* /*destination*/, char* /*reason*/,
+                    size_t /*reason_size*/) {
+    BlockingServiceState* state = static_cast<BlockingServiceState*>(user);
+    std::unique_lock<std::mutex> lock(state->mutex);
+    ++state->calls;
+    state->entered = true;
+    state->cv.notify_all();
+    state->cv.wait(lock, [&] { return state->release; });
+    return SSSV_FB_SYNC_OK;
 }
 
 void WaitForRequest() {
@@ -567,6 +604,80 @@ void TestSyncService() {
     guestAbort.join();
     Check(consumer_rc.load() == SSSV_FB_SYNC_ABORTED, "abort wakes guest with ABORTED");
     Check(g_failureCount == 0, "abort is not reported as a run failure");
+
+    /* Abort during an in-flight service waits for service completion and
+       reports ABORTED without a sticky failure or destination release. */
+    ResetFailure();
+    sssv_native_framebuffer_sync_reset();
+    BlockingServiceState blocking;
+    sssv_native_framebuffer_sync_set_service(&BlockingService, &blocking);
+    consumer_rc.store(-99);
+    std::thread guestBlocking([&] {
+        consumer_rc.store(sssv_native_framebuffer_sync_consumer(dst.data() + 32));
+    });
+    WaitForRequest();
+    std::thread serviceThread([&] {
+        sssv_native_framebuffer_sync_service_one();
+    });
+    {
+        std::unique_lock<std::mutex> lock(blocking.mutex);
+        blocking.cv.wait(lock, [&] { return blocking.entered; });
+    }
+    sssv_native_framebuffer_sync_abort();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Check(consumer_rc.load() == -99,
+          "consumer stays blocked while aborted service is in flight");
+    {
+        std::lock_guard<std::mutex> lock(blocking.mutex);
+        blocking.release = true;
+    }
+    blocking.cv.notify_all();
+    serviceThread.join();
+    guestBlocking.join();
+    Check(blocking.calls == 1, "blocking service called once");
+    Check(consumer_rc.load() == SSSV_FB_SYNC_ABORTED,
+          "abort during in-flight service returns ABORTED");
+    Check(g_failureCount == 0,
+          "abort during in-flight service is not a run failure");
+
+    /* Two simultaneous guest consumers are serialized and each receives its
+       own coherent destination. */
+    ResetFailure();
+    sssv_native_framebuffer_sync_reset();
+    state.backend.read_rc = SSSV_FB_OK;
+    state.backend.source = source;
+    state.service_calls = 0;
+    sssv_native_framebuffer_sync_set_service(&SyncService, &state);
+    std::vector<uint8_t> dstB(32 + SSSV_NATIVE_FB_BYTES + 32, 0x6B);
+    WriteCanary(dstB, 0, 0x56);
+    WriteCanary(dstB, 32 + SSSV_NATIVE_FB_BYTES, 0x78);
+    std::atomic<int> rcA{-99};
+    std::atomic<int> rcB{-99};
+    std::thread guestA([&] {
+        rcA.store(sssv_native_framebuffer_sync_consumer(dst.data() + 32));
+    });
+    WaitForRequest();
+    std::thread guestB([&] {
+        rcB.store(sssv_native_framebuffer_sync_consumer(dstB.data() + 32));
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Check(sssv_native_framebuffer_sync_service_one() == 1,
+          "first concurrent consumer serviced");
+    WaitForRequest();
+    Check(sssv_native_framebuffer_sync_service_one() == 1,
+          "second concurrent consumer serviced after first releases");
+    guestA.join();
+    guestB.join();
+    Check(rcA.load() == SSSV_FB_SYNC_OK && rcB.load() == SSSV_FB_SYNC_OK,
+          "both concurrent consumers receive OK");
+    Check(state.service_calls == 2, "concurrent consumers produce two services");
+    Check(std::memcmp(dst.data() + 32, ref.data(), ref.size()) == 0 &&
+              std::memcmp(dstB.data() + 32, ref.data(), ref.size()) == 0,
+          "both concurrent destinations hold the coherent frame");
+    Check(CanaryIntact(dstB, 0, 0x56) &&
+              CanaryIntact(dstB, 32 + SSSV_NATIVE_FB_BYTES, 0x78),
+          "second concurrent destination canaries preserved");
+    Check(g_failureCount == 0, "concurrent success records no failure");
 
     /* Repeated requests with changed frames must not reuse stale data. */
     ResetFailure();

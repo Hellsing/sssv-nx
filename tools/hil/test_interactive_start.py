@@ -18,6 +18,7 @@ import test_observe_production as top
 
 RUN_ID = "nxlink-20261217-010000-interactive"
 REPO = Path(__file__).resolve().parents[2]
+JPEG = bytes.fromhex("ffd8ffc000110800f0014003012200021101031101ffd9")
 
 
 def scene_line(frame: int, *, src: int = 1, state: int = 3,
@@ -41,13 +42,31 @@ def live(*lines: str, run_id: str = RUN_ID) -> str:
     return "\n".join(("RUN_ID=" + run_id, *lines)) + "\n"
 
 
+def completion_lines() -> list[str]:
+    return [
+        "SSSV_NATIVE_FB_SYNC ok source=fb0 src=1280x720 nonzero=58231 fnv=1234ABCD",
+        scene_line(1103, ready=1, pad=0x1000, tcnt=0),
+        scene_line(1104, state=10, pwin=0, pdrawn=0, ready=0,
+                   pad=0, g00c=31, pending=0),
+        scene_line(1135, state=10, pwin=0, pdrawn=0, ready=0,
+                   pad=0, g00c=0, pending=1),
+        scene_line(1136, src=2, state=0, overlay_state=2, ctrl=0,
+                   tcnt=0, pwin=0, pdrawn=0, ready=0, g00c=0,
+                   g020=0, level=0, overlay_id=0, menu0=1, init=0),
+    ]
+
+
 class FakeClient:
-    def __init__(self, tap_error=None, capture=True):
+    def __init__(self, tap_error=None, tap_response=None,
+                 capture_error=None, capture_result=None, on_capture=None):
         self.timeout = 15.0
         self.taps = []
         self.captures = []
         self.tap_error = tap_error
-        self.capture = capture
+        self.tap_response = tap_response
+        self.capture_error = capture_error
+        self.capture_result = capture_result
+        self.on_capture = on_capture
         self.seen_timeouts = []
 
     def tap(self, buttons, duration_ms=100):
@@ -55,18 +74,25 @@ class FakeClient:
         self.taps.append({"buttons": list(buttons), "duration_ms": duration_ms})
         if self.tap_error is not None:
             raise self.tap_error
+        if self.tap_response is not None:
+            return self.tap_response
         return {"ok": True, "buttons": list(buttons), "durationMs": duration_ms}
 
     def save_screenshot(self, run_dir=None, label="screen", force=False):
         self.captures.append({"run_dir": str(run_dir), "label": label,
                               "force": force})
+        if self.on_capture is not None:
+            self.on_capture()
+        if self.capture_error is not None:
+            raise self.capture_error
+        if self.capture_result is not None:
+            return self.capture_result
         folder = Path(run_dir)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{label}-test.jpg"
-        data = bytes.fromhex("ffd8ffc000110800f0014003012200021101031101ffd9")
-        path.write_bytes(data)
-        return {"path": str(path), "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest().upper(),
+        path.write_bytes(JPEG)
+        return {"path": str(path), "bytes": len(JPEG),
+                "sha256": hashlib.sha256(JPEG).hexdigest().upper(),
                 "capturedUtc": "2026-12-17T01:00:00Z"}
 
 
@@ -76,6 +102,18 @@ class InteractiveObserverTest(unittest.TestCase):
         stdout.write_text("", encoding="utf-8")
         return iv.InteractiveStartObserver(RUN_ID, stdout, tmp,
                                            timeout_s=timeout_s), stdout
+
+    def run_full(self, client=None, timeout_s=150, elapsed_ms=36000.0):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        observer, stdout = self.make_observer(root, timeout_s=timeout_s)
+        client = client or FakeClient()
+        lines = [scene_line(1102, ready=1, pad=0)] + completion_lines()
+        text = live(*lines)
+        stdout.write_text(text, encoding="utf-8")
+        observer.observe(client, text, elapsed_ms, True)
+        return observer, client, root, stdout, text
 
     def test_ready_predicate_requires_all_start_guard_fields(self):
         base = {
@@ -115,9 +153,7 @@ class InteractiveObserverTest(unittest.TestCase):
             root = Path(tmp)
             observer, stdout = self.make_observer(root)
             client = FakeClient()
-            lines = [
-                scene_line(1102, ready=1, pad=0),
-            ]
+            lines = [scene_line(1102, ready=1, pad=0)]
             text = live(*lines)
             stdout.write_text(text, encoding="utf-8")
             check = observer.observe(client, text, 35800.0, True)
@@ -131,34 +167,28 @@ class InteractiveObserverTest(unittest.TestCase):
             observer.observe(client, text, 35900.0, True)
             self.assertEqual(len(client.taps), 1)
 
-            lines.extend([
-                "SSSV_NATIVE_FB_SYNC ok source=fb0 src=1280x720 nonzero=58231 fnv=1234ABCD",
-                scene_line(1103, ready=1, pad=0x1000, tcnt=0),
-                scene_line(1104, state=10, pwin=0, pdrawn=0, ready=0,
-                           pad=0, g00c=31, pending=0),
-                scene_line(1135, state=10, pwin=0, pdrawn=0, ready=0,
-                           pad=0, g00c=0, pending=1),
-                scene_line(1136, src=2, state=0, overlay_state=2, ctrl=0,
-                           tcnt=0, pwin=0, pdrawn=0, ready=0, g00c=0,
-                           g020=0, level=0, overlay_id=0, menu0=1, init=0),
-            ])
+            lines.extend(completion_lines())
             text = live(*lines)
             stdout.write_text(text, encoding="utf-8")
-            check = observer.observe(client, text, 36200.0, True)
-            self.assertTrue(check)
+            observer.observe(client, text, 36200.0, True)
             self.assertTrue(observer.record["events"]["startBitSeen"])
             self.assertTrue(observer.record["events"]["transitionEntered"])
             self.assertTrue(observer.record["events"]["transitionPending"])
             self.assertTrue(observer.record["events"]["overlay2AfterTransition"])
             self.assertEqual(len(client.captures), 1)
             self.assertEqual(client.captures[0]["label"], "post_start")
+            self.assertEqual(observer.record["postStartCapture"]["outcome"],
+                             "captured")
             self.assertTrue(
                 observer.record["postStartCapture"]["capture"]["localVerified"])
+            self.assertTrue(
+                observer.record["postStartCapture"]["sceneVerified"])
             self.assertTrue(observer.record["fbSyncOk"])
             self.assertEqual(observer.record["fbSyncOk"][0]["nonzero"], 58231)
             record = observer.finalize()
             self.assertTrue(record["finalLogIdentityValid"])
             self.assertTrue(record["observerComplete"])
+            self.assertEqual(record["missingEvidence"], [])
 
     def test_zero_nonzero_readback_does_not_complete(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,6 +249,21 @@ class InteractiveObserverTest(unittest.TestCase):
             observer.observe(client, text, 36100.0, True)
             self.assertEqual(len(client.taps), 1)
 
+    def test_tap_response_requires_explicit_ok_true(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            observer, stdout = self.make_observer(root)
+            client = FakeClient(tap_response={"result": "unexpected"})
+            text = live(scene_line(1102, ready=1, pad=0))
+            stdout.write_text(text, encoding="utf-8")
+            observer.observe(client, text, 36000.0, True)
+            self.assertFalse(observer.record["inputSent"]["ok"])
+            self.assertEqual(observer.record["inputTapError"],
+                             "tap response not ok")
+            record = observer.finalize()
+            self.assertIn("input-sent", record["missingEvidence"])
+            self.assertIn("input-tap-error", record["missingEvidence"])
+
     def test_same_build_markers_without_ready_field_are_rejected(self):
         old_line = ("SSSV_NATIVE_SCENE_PRESENTED frame=1102 seq=1101 src=1 "
                     "state=3 overlay_state=1 ctrl=1 tcnt=0 pwin=1 pdrawn=1 "
@@ -227,6 +272,122 @@ class InteractiveObserverTest(unittest.TestCase):
         text = live(old_line)
         self.assertFalse(op._parse_scene(old_line))
         self.assertNotIn("ready", text)
+
+    def test_missing_or_failed_post_start_capture_blocks_completion(self):
+        def during_capture_append(root, stdout):
+            def hook():
+                with stdout.open("a", encoding="utf-8") as handle:
+                    handle.write(scene_line(1137, src=2, state=0,
+                                            overlay_state=2, ctrl=0,
+                                            tcnt=0, pwin=0, pdrawn=0,
+                                            ready=0, g00c=0, g020=0,
+                                            level=36, overlay_id=0) + "\n")
+            return hook
+
+        scenarios = [
+            ("timed-out-before-request", 150, 160000.0, "timeout", None),
+            ("guard-refused", 150, 36000.0, "client",
+             hil.HilError("refusing screenshot while Sphaira's netloader is active")),
+            ("capture-error", 150, 36000.0, "client",
+             hil.HilError("camera failed")),
+            ("capture-unverified", 150, 36000.0, "client", None),
+            ("transitioned-during-capture", 150, 36000.0, "append", None),
+        ]
+        for expected, timeout_s, elapsed_ms, kind, error in scenarios:
+            with self.subTest(outcome=expected):
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                root = Path(tmp.name)
+                stdout_path = root / "nxlink.stdout.log"
+                stdout_path.write_text("", encoding="utf-8")
+                observer = iv.InteractiveStartObserver(
+                    RUN_ID, stdout_path, root, timeout_s=timeout_s)
+                lines = [scene_line(1102, ready=1, pad=0)] + completion_lines()
+                text = live(*lines)
+                stdout_path.write_text(text, encoding="utf-8")
+                if kind == "timeout":
+                    client = FakeClient()
+                elif kind == "append":
+                    client = FakeClient(
+                        on_capture=during_capture_append(root, stdout_path))
+                elif expected == "capture-unverified":
+                    client = FakeClient(capture_result={
+                        "path": str(root / "does-not-exist.jpg"),
+                        "sha256": "0" * 64})
+                else:
+                    client = FakeClient(capture_error=error)
+                observer.observe(client, text, elapsed_ms, True)
+                stage = observer.record["postStartCapture"]
+                self.assertEqual(stage["outcome"], expected)
+                record = observer.finalize()
+                self.assertFalse(record["observerComplete"])
+                self.assertIn("post-start-capture", record["missingEvidence"])
+
+    def test_pre_tap_fb_sync_does_not_satisfy_transition_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            observer, stdout = self.make_observer(root)
+            client = FakeClient()
+            lines = [
+                "SSSV_NATIVE_FB_SYNC ok source=fb0 src=1280x720 nonzero=9 fnv=1",
+                scene_line(1102, ready=1, pad=0),
+            ] + [line for line in completion_lines()
+                 if not line.startswith("SSSV_NATIVE_FB_SYNC")]
+            text = live(*lines)
+            stdout.write_text(text, encoding="utf-8")
+            observer.observe(client, text, 36000.0, True)
+            record = observer.finalize()
+            self.assertFalse(record["observerComplete"])
+            self.assertIn("fb-sync", record["missingEvidence"])
+
+    def test_out_of_order_events_do_not_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            observer, stdout = self.make_observer(root)
+            client = FakeClient()
+            lines = [
+                scene_line(1102, ready=1, pad=0),
+                scene_line(1103, state=10, pwin=0, pdrawn=0, ready=0,
+                           pad=0, g00c=31, pending=0),
+                scene_line(1135, src=2, state=0, overlay_state=2, ctrl=0,
+                           tcnt=0, pwin=0, pdrawn=0, ready=0, g00c=0,
+                           g020=0),
+            ]
+            text = live(*lines)
+            stdout.write_text(text, encoding="utf-8")
+            observer.observe(client, text, 36000.0, True)
+            record = observer.finalize()
+            self.assertFalse(record["observerComplete"])
+            self.assertIn("startBitSeen", record["missingEvidence"])
+            self.assertIn("transitionEntered", record["missingEvidence"])
+            self.assertIn("post-start-capture", record["missingEvidence"])
+
+    def test_finalize_reparses_fresh_log_events_and_fb_sync(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            observer, stdout = self.make_observer(root)
+            client = FakeClient()
+            ready_text = live(scene_line(1102, ready=1, pad=0))
+            stdout.write_text(ready_text, encoding="utf-8")
+            observer.observe(client, ready_text, 35800.0, True)
+            self.assertTrue(observer.record["inputTapped"])
+            # The transition lines only exist in the fresh log after the last
+            # live callback (as when the process exits between polls).
+            full_lines = [scene_line(1102, ready=1, pad=0)] + completion_lines()
+            full_text = live(*full_lines)
+            stdout.write_text(full_text, encoding="utf-8")
+            fresh_lines = op._complete_lines(full_text)
+            start = op._tail_after_run_id(fresh_lines, RUN_ID)
+            records, _anomalies, malformed = op._scene_stream(
+                fresh_lines, start)
+            self.assertFalse(malformed)
+            trigger = next(r for r in records if r["src"] == 2)
+            observer._capture_post_start(client, 36000.0, trigger)
+            record = observer.finalize()
+            self.assertTrue(record["observerComplete"])
+            self.assertEqual(record["missingEvidence"], [])
+            self.assertTrue(record["events"]["overlay2AfterTransition"])
+            self.assertTrue(record["fbSyncOk"])
 
     def test_launcher_wiring_preserves_passive_mode_and_single_tap(self):
         # The launcher must call run_nxlink with input_plan=None and the
@@ -239,19 +400,12 @@ class InteractiveObserverTest(unittest.TestCase):
             root = kwargs["run_dir"]
             root.mkdir(parents=True, exist_ok=True)
             text = live(scene_line(1102, ready=1, pad=0),
-                        "SSSV_NATIVE_FB_SYNC ok source=fb0 src=1280x720 nonzero=7 fnv=1",
-                        scene_line(1103, ready=1, pad=0x1000),
-                        scene_line(1104, state=10, pwin=0, pdrawn=0,
-                                   ready=0, g00c=31),
-                        scene_line(1135, state=10, pwin=0, pdrawn=0,
-                                   ready=0, g00c=0, pending=1),
-                        scene_line(1136, src=2, state=0, overlay_state=2,
-                                   ctrl=0, tcnt=0, pwin=0, pdrawn=0,
-                                   ready=0, g00c=0, g020=0))
+                        *completion_lines())
             (root / "nxlink.stdout.log").write_text(text, encoding="utf-8")
             observer(client, text, 36000.0, True)
             return {"verdict": "PASS", "inputCleared": True,
-                    "inputsApplied": [], "runId": kwargs["run_id"]}
+                    "inputsApplied": [], "inputPlan": [],
+                    "runId": kwargs["run_id"]}
 
         class FakeContext:
             def __enter__(self):
@@ -263,7 +417,6 @@ class InteractiveObserverTest(unittest.TestCase):
         fake_client = FakeClient()
         args = ["--nro", "out/native/build-m04a-sdkfinal-s42/sssv-nx.nro",
                 "--expected-sha256", "0F798824D2C53E32B6DD0684F9FB3763D479BE50318738F8689E64E9FFD34C0B"]
-        stderr = io.StringIO()
         with mock.patch.object(iv, "hil") as fake_hil, \
              mock.patch.object(iv.pr, "validate_inputs", return_value={
                  "local_nro": Path("dummy.nro"),

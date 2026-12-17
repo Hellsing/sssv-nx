@@ -1032,18 +1032,23 @@ python -m unittest switch\native\tests\test_glyph_widths.py
 - `python switch\native\tests\build_framebuffer_readback_host_test.py` compiles the production
   `src/framebuffer_readback.c` with `framebuffer_readback_host_test.cpp` (WSL GCC/G++ ASan+UBSan):
   `NEGATIVE_CONTROL: PASS legacy naive framebuffer copy rejected`,
-  `RESULT: PASS checks=113 failures=0`. Covers 4:3 geometry at 1280x720/1920x1080/320x240,
+  `RESULT: PASS checks=131 failures=0`. Covers 4:3 geometry at 1280x720/1920x1080/320x240,
   aspect/overflow rejection, exact 153,600-byte big-endian RGBA5551 conversion, point-sampling
-  and vertical flip, destination canaries, partial-write prevention on failure, scratch sentinel
-  and texture-cache invalidation callbacks, and host-thread synchronization handshake semantics.
+  and vertical flip, destination canaries, partial-write prevention on failure, incomplete/
+  partial readback rejection, scratch sentinel and texture-cache invalidation callbacks,
+  single/multiple consumer serialization, and abort during an in-flight service.
 - `python -m unittest switch.native.tests.test_framebuffer_staging -v` covers insertion-only
   staging transforms for `overlay1_63C310.c`, `thread6.c`, `overlay2_6A6500.c`, CMake mandatory
   sources, renderer-owner pump/service reporting, and absence of stale `fb_cpu=unavailable`.
-- `python switch\native\tests\build_scene_observe_host_test.py` -> `RESULT: PASS checks=60
-  failures=0` with the appended read-only `ready/pad/g00c/g020/pending` snapshot fields.
-- HIL: `test_observe_production.py` 30 tests and `test_interactive_start.py` 8 tests cover
-  source-backed START guard conjunction, single direct `PLUS` tap/one-shot, causal event
-  sequence, zero-readback rejection, conclusive-absence suppression, tap error non-retry,
-  old-marker rejection and launcher wiring preserving passive mode.
-- Session 41 final discovery: native Python **180 tests OK**, HIL **156 tests OK**,
+- `python switch\native\tests\build_scene_observe_host_test.py` -> `RESULT: PASS checks=64
+  failures=0` with the appended read-only `ready/pad/g00c/g020/pending` snapshot fields,
+  nonzero roundtrip/format checks and worst-case formatter buffer coverage.
+- HIL: `test_observe_production.py` 30 tests and `test_interactive_start.py` 13 tests cover
+  source-backed START guard conjunction, single direct `PLUS` tap/one-shot, ordered causal
+  event sequence, zero-readback rejection, conclusive-absence suppression, tap error
+  non-retry, strict tap-ok response, old-marker rejection, mandatory verified/fresh-log-
+  bracketed post-start capture (timeout/guard-refused/capture-error/unverified/transition-
+  during-capture), pre-tap fb-sync rejection, out-of-order events, finalize fresh-log
+  reparse, and launcher wiring preserving the passive input path.
+- Session 41 final discovery: native Python **180 tests OK**, HIL **161 tests OK**,
   self-check 37/37, hygiene PASS. Full evidence: `out/native/evidence/session41/`.

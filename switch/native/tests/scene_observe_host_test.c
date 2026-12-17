@@ -295,6 +295,25 @@ int main(void) {
     /* Lookup validates output pointer. */
     check(sssv_native_scene_lookup(fb_a, NULL) == 0, "lookup null out");
 
+    /* New START guard/pad/pending fields roundtrip with distinct non-zero values. */
+    {
+        const void* fb_start = (const void*)(uintptr_t)0x44440000u;
+        char start_line[768];
+        sssv_native_scene_begin_frame(fb_start);
+        sssv_native_scene_observe_overlay1(fb_start, 3u, 1u, 1u, 18u, 1u, 1u,
+                                           0u, 0u, 0u, 1u, 4096u, 31u, 5u, 1u);
+        check(sssv_native_scene_lookup(fb_start, &out) == 1,
+              "lookup start guard snapshot present");
+        check(out.start_ready == 1u && out.pad == 4096u &&
+                  out.guard00c == 31u && out.guard020 == 5u &&
+                  out.transition_pending == 1u,
+              "start guard snapshot fields roundtrip");
+        check(format_line(&out, 3u, 4u, start_line, sizeof(start_line)) == 1,
+              "start guard snapshot formats");
+        check(strstr(start_line, "ready=1 pad=4096 g00c=31 g020=5 pending=1") != NULL,
+              "start guard snapshot formatted values");
+    }
+
     /* Null framebuffer and null snapshot are inert. */
     sssv_native_scene_begin_frame(NULL);
     sssv_native_scene_observe_overlay1(NULL, 1u, 1u, 1u, 0u, 0u, 0u, 0u,
@@ -358,10 +377,10 @@ int main(void) {
         }
     }
 
-    /* Worst-case 21 uint32 fields fit the 512-byte formatter buffer. */
+    /* Worst-case 26 uint32 fields fit the 768-byte formatter buffer. */
     {
         SssvSceneSnapshot maxs;
-        char big[512];
+        char big[768];
         memset(&maxs, 0, sizeof(maxs));
         maxs.valid = UINT32_MAX;
         maxs.source = UINT32_MAX;
@@ -383,10 +402,15 @@ int main(void) {
         maxs.overlay_menu0 = UINT32_MAX;
         maxs.initialisation_state = UINT32_MAX;
         maxs.c0426 = UINT32_MAX;
+        maxs.start_ready = UINT32_MAX;
+        maxs.pad = UINT32_MAX;
+        maxs.guard00c = UINT32_MAX;
+        maxs.guard020 = UINT32_MAX;
+        maxs.transition_pending = UINT32_MAX;
         check(format_line(&maxs, UINT32_MAX, UINT32_MAX, big, sizeof(big)) == 1,
-              "worst-case uint32 snapshot formats into 512 bytes");
+              "worst-case uint32 snapshot formats into 768 bytes");
         check(strlen(big) > 384u && strlen(big) < sizeof(big),
-              "worst-case formatted line exceeds old 384-byte buffer");
+              "worst-case formatted line fits 768-byte buffer (481 bytes max)");
     }
 
     /* Concurrent single-producer / single-reader seqlock stress. */

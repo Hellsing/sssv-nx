@@ -9,7 +9,7 @@ D_8029A00C == 0, D_8029A020 == 0, clean pad) and issues exactly one PLUS tap,
 then records the causal transition evidence, framebuffer readback evidence and
 the first post-transition overlay-2 scene.
 
-The passive production_run.py path remains unchanged (input_plan=None, no
+The passive production input path remains unchanged (input_plan=None, no
 input). No console reboot/restore is performed here; use the existing
 non-restarting netloader restore after the run.
 """
@@ -32,6 +32,8 @@ import observe_trademark as trademark  # noqa: E402
 import production_run as pr  # noqa: E402
 
 START_BUTTON_BIT = 0x1000
+EVENT_NAMES = ("ready", "startBitSeen", "transitionEntered",
+               "transitionPending", "overlay2AfterTransition")
 _FB_SYNC_RE = re.compile(r"^SSSV_NATIVE_FB_SYNC\s+(ok|fail)\b(.*)\r?$")
 _FB_SYNC_OK_RE = re.compile(
     r"^source=(\S+)\s+src=(\d+)x(\d+)\s+nonzero=(\d+)\s+fnv=([0-9A-Fa-f]+)")
@@ -60,6 +62,107 @@ def _first_terminal_line(lines: list[str]):
     return None
 
 
+def _parse_fb_sync_lines(lines: list[str], start: int):
+    ok_entries = []
+    fail_entries = []
+    for index in range(start, len(lines)):
+        raw = lines[index].rstrip("\r")
+        match = _FB_SYNC_RE.match(raw)
+        if not match:
+            continue
+        kind, rest = match.group(1), match.group(2).strip()
+        if kind == "ok":
+            parsed = _FB_SYNC_OK_RE.match(rest)
+            entry = {"line": raw, "lineIndex": index}
+            if parsed:
+                entry.update({
+                    "source": parsed.group(1),
+                    "width": int(parsed.group(2)),
+                    "height": int(parsed.group(3)),
+                    "nonzero": int(parsed.group(4)),
+                    "fnv": parsed.group(5),
+                })
+            else:
+                entry["nonzero"] = 0
+            ok_entries.append(entry)
+        else:
+            fail_entries.append({"line": raw, "lineIndex": index,
+                                 "reason": rest})
+    return ok_entries, fail_entries
+
+
+def _scene_event(rec: dict, elapsed_ms=None, source="live") -> dict:
+    event = {
+        "utc": trademark.utc_now() if source == "live" else None,
+        "elapsedMs": (round(float(elapsed_ms), 2)
+                      if source == "live" and elapsed_ms is not None
+                      else None),
+        "source": source,
+        "frame": rec.get("frame"),
+        "seq": rec.get("seq"),
+        "line": rec.get("line"),
+        "scene": dict(rec),
+    }
+    return event
+
+
+def derive_causal_events(records: list[dict], ready_line, live_events=None,
+                         elapsed_ms=None) -> dict:
+    """Derive ordered causal events from complete scene records.
+
+    Order is enforced by a phase scan: the source-backed ready marker must
+    precede a raw START-pad marker, which must precede state 10, then
+    pending=1, then the next overlay-2 source marker. Out-of-order records can
+    never satisfy a later phase. Live event metadata is preserved when the
+    same trigger line is found again in the final fresh log.
+    """
+    events = {name: None for name in EVENT_NAMES}
+    live_events = live_events or {}
+    ready_rec = None
+    if ready_line is not None:
+        for rec in records:
+            if rec.get("line") == ready_line:
+                ready_rec = rec
+                break
+    if ready_rec is None:
+        return events
+    live_ready = live_events.get("ready")
+    if live_ready is not None and live_ready.get("line") == ready_line:
+        events["ready"] = dict(live_ready)
+    else:
+        events["ready"] = _scene_event(ready_rec, None, "final-log")
+    phase = 0
+    for rec in records:
+        if rec.get("line_index", -1) <= ready_rec.get("line_index", -1):
+            continue
+        if phase == 0:
+            if (rec.get("src") == 1 and
+                    (rec.get("pad", 0) & START_BUTTON_BIT) != 0):
+                events["startBitSeen"] = _scene_event(rec, elapsed_ms)
+                phase = 1
+        if phase == 1:
+            if rec.get("src") == 1 and rec.get("state") == 10:
+                events["transitionEntered"] = _scene_event(rec, elapsed_ms)
+                phase = 2
+        if phase == 2:
+            if (rec.get("src") == 1 and rec.get("state") == 10 and
+                    rec.get("transition_pending") == 1):
+                events["transitionPending"] = _scene_event(rec, elapsed_ms)
+                phase = 3
+        if phase == 3 and rec.get("src") == 2:
+            events["overlay2AfterTransition"] = _scene_event(rec, elapsed_ms)
+            phase = 4
+            break
+    for name in EVENT_NAMES[1:]:
+        event = events[name]
+        if event is None:
+            continue
+        live = live_events.get(name)
+        if live is not None and live.get("line") == event["line"]:
+            events[name] = dict(live)
+    return events
+
+
 class InteractiveStartObserver:
     """run_nxlink conditional callback with one source-backed START tap."""
 
@@ -71,8 +174,7 @@ class InteractiveStartObserver:
         self.timeout_s = int(timeout_s)
         self.max_capture_timeout_s = float(max_capture_timeout_s)
         self._processed_scene_line = -1
-        self._fb_sync_ok_lines: set[int] = set()
-        self._fb_sync_fail_lines: set[int] = set()
+        self._ready_line = None
         self.record = {
             "runId": run_id,
             "mode": "interactive-start",
@@ -80,13 +182,7 @@ class InteractiveStartObserver:
             "inputTapped": False,
             "inputSent": None,
             "inputTapError": None,
-            "events": {
-                "ready": None,
-                "startBitSeen": None,
-                "transitionEntered": None,
-                "transitionPending": None,
-                "overlay2AfterTransition": None,
-            },
+            "events": {name: None for name in EVENT_NAMES},
             "fbSyncOk": [],
             "fbSyncFail": [],
             "postStartCapture": None,
@@ -117,28 +213,18 @@ class InteractiveStartObserver:
             self.record["freshLogReadError"] = f"{type(exc).__name__}: {exc}"
             return None
 
-    @staticmethod
-    def _scene_event(rec: dict, elapsed_ms) -> dict:
-        return {
-            "utc": trademark.utc_now(),
-            "elapsedMs": round(float(elapsed_ms), 2),
-            "frame": rec.get("frame"),
-            "seq": rec.get("seq"),
-            "line": rec.get("line"),
-            "scene": dict(rec),
-        }
-
     def _trigger_start(self, client, rec: dict, elapsed_ms) -> None:
         # Set the one-shot guard before any I/O so a failure cannot retry.
         self.record["inputTapped"] = True
-        self.record["events"]["ready"] = self._scene_event(rec, elapsed_ms)
+        self._ready_line = rec.get("line")
+        self.record["events"]["ready"] = _scene_event(rec, elapsed_ms)
         request_utc = trademark.utc_now()
         started = time.monotonic()
         try:
             response = client.tap(["PLUS"], 100)
             elapsed = round(
                 float(elapsed_ms) + (time.monotonic() - started) * 1000.0, 2)
-            ok = isinstance(response, dict) and response.get("ok") is not False
+            ok = isinstance(response, dict) and response.get("ok") is True
             self.record["inputSent"] = {
                 "buttons": ["PLUS"],
                 "durationMs": 100,
@@ -162,13 +248,62 @@ class InteractiveStartObserver:
             self.record["inputTapError"] = f"{type(exc).__name__}: {exc}"
         self._write_record()
 
-    def _capture_post_start(self, client, elapsed_ms: int) -> None:
-        stage = {"name": "post_start", "outcome": None, "capture": None,
-                 "captureError": None}
+    def _validate_capture_bracket(self, trigger_rec: dict):
+        fresh = self._fresh_text()
+        if fresh is None:
+            return "fresh-log-unavailable", None, [], [], []
+        lines = op._complete_lines(fresh)
+        start = op._tail_after_run_id(lines, self.run_id)
+        if start is None:
+            return "identity-invalid", None, lines, [], []
+        terminal = _first_terminal_line(lines[start:])
+        if terminal is not None:
+            return "terminated", terminal, lines, [], []
+        records, anomalies, malformed = op._scene_stream(lines, start)
+        anomaly_list = [{"lineIndex": index, "kind": kind}
+                        for index, kind in anomalies]
+        if malformed:
+            return "scene-invalid", None, lines, anomaly_list, records
+        trigger_index = trigger_rec.get("line_index")
+        trigger_line = trigger_rec.get("line")
+        if (trigger_index is None or trigger_index >= len(lines) or
+                op._strip_cr(lines[trigger_index]) != trigger_line):
+            return "mismatch", None, lines, anomaly_list, records
+        for rec in records:
+            if rec["line_index"] > trigger_index:
+                return "transitioned", rec["line"], lines, anomaly_list, records
+        if not records or records[-1]["line_index"] != trigger_index:
+            return "scene-invalid", None, lines, anomaly_list, records
+        if records[-1].get("src") != 2:
+            return "scene-invalid", None, lines, anomaly_list, records
+        return "ok", None, lines, anomaly_list, records
+
+    def _capture_post_start(self, client, elapsed_ms: int,
+                            trigger_rec: dict) -> None:
+        stage = {
+            "name": "post_start",
+            "triggerLine": trigger_rec.get("line"),
+            "triggerLineIndex": trigger_rec.get("line_index"),
+            "triggerFrame": trigger_rec.get("frame"),
+            "triggerSeq": trigger_rec.get("seq"),
+            "outcome": None,
+            "capture": None,
+            "captureError": None,
+            "sceneVerified": False,
+        }
+        self.record["postStartCapture"] = stage
         remaining_s = max(0.0, (self.timeout_s * 1000.0 - float(elapsed_ms)) / 1000.0)
         if remaining_s <= 1.75 + 0.25:
             stage["outcome"] = "timed-out-before-request"
-            self.record["postStartCapture"] = stage
+            self._write_record()
+            return
+        status, detail, _lines, anomalies, _records = \
+            self._validate_capture_bracket(trigger_rec)
+        stage["freshLogAnomaliesBeforeCapture"] = anomalies
+        if status != "ok":
+            stage["outcome"] = f"{status}-before-capture"
+            if detail is not None:
+                stage["detail"] = detail
             self._write_record()
             return
         old_timeout = getattr(client, "timeout", None)
@@ -177,8 +312,11 @@ class InteractiveStartObserver:
                     max(0.25, remaining_s - 1.75))
         if isinstance(old_timeout, (int, float)) and old_timeout > 0:
             short = min(float(short), float(old_timeout))
+        request_timeout = round(min(5.0, max(0.05, float(short))), 3)
+        stage["requestUtc"] = trademark.utc_now()
+        stage["requestTimeoutS"] = request_timeout
         try:
-            client.timeout = min(5.0, max(0.05, float(short)))
+            client.timeout = request_timeout
             result = client.save_screenshot(
                 run_dir=self.run_dir, label="post_start", force=False)
             capture = dict(result) if isinstance(result, dict) else {
@@ -211,9 +349,22 @@ class InteractiveStartObserver:
                     verified = False
             else:
                 verified = False
+            post_status, post_detail, _la, post_anomalies, _lr = \
+                self._validate_capture_bracket(trigger_rec)
+            stage["freshLogAnomaliesAfterCapture"] = post_anomalies
             capture["localVerified"] = verified
+            capture["sceneVerified"] = bool(verified and post_status == "ok")
             stage["capture"] = capture
-            stage["outcome"] = "captured" if verified else "capture-unverified"
+            stage["returnUtc"] = trademark.utc_now()
+            if not verified:
+                stage["outcome"] = "capture-unverified"
+            elif post_status != "ok":
+                stage["outcome"] = f"{post_status}-during-capture"
+                if post_detail is not None:
+                    stage["detail"] = post_detail
+            else:
+                stage["outcome"] = "captured"
+                stage["sceneVerified"] = True
         except Exception as exc:
             message = str(exc)
             stage["captureError"] = f"{type(exc).__name__}: {message}"
@@ -226,41 +377,7 @@ class InteractiveStartObserver:
                     client.timeout = old_timeout
                 except Exception:
                     pass
-        self.record["postStartCapture"] = stage
         self._write_record()
-
-    def _parse_fb_sync(self, lines: list[str], start: int) -> None:
-        for index in range(start, len(lines)):
-            raw = lines[index].rstrip("\r")
-            match = _FB_SYNC_RE.match(raw)
-            if not match:
-                continue
-            kind, rest = match.group(1), match.group(2).strip()
-            if kind == "ok":
-                if index in self._fb_sync_ok_lines:
-                    continue
-                self._fb_sync_ok_lines.add(index)
-                parsed = _FB_SYNC_OK_RE.match(rest)
-                entry = {"line": raw, "lineIndex": index}
-                if parsed:
-                    entry.update({
-                        "source": parsed.group(1),
-                        "width": int(parsed.group(2)),
-                        "height": int(parsed.group(3)),
-                        "nonzero": int(parsed.group(4)),
-                        "fnv": parsed.group(5),
-                    })
-                else:
-                    entry["nonzero"] = 0
-                self.record["fbSyncOk"].append(entry)
-            else:
-                if index in self._fb_sync_fail_lines:
-                    continue
-                self._fb_sync_fail_lines.add(index)
-                self.record["fbSyncFail"].append({
-                    "line": raw, "lineIndex": index,
-                    "reason": rest,
-                })
 
     def observe(self, client, text: str, elapsed_ms, marker_seen):
         if not marker_seen:
@@ -269,23 +386,23 @@ class InteractiveStartObserver:
         start = op._tail_after_run_id(lines, self.run_id)
         if start is None:
             return False
-        self._parse_fb_sync(lines, start)
+        ok_lines, fail_lines = _parse_fb_sync_lines(lines, start)
+        self.record["fbSyncOk"] = ok_lines
+        self.record["fbSyncFail"] = fail_lines
         terminal = _first_terminal_line(lines[start:])
         if terminal is not None and not self.record["inputTapped"]:
             self.record["terminatedBeforeInput"] = terminal
             self._write_record()
             return False
         records, anomalies, malformed = op._scene_stream(lines, start)
-        if self.record["sceneAnomalies"] != [
-                {"lineIndex": index, "kind": kind}
-                for index, kind in anomalies]:
-            self.record["sceneAnomalies"] = [
-                {"lineIndex": index, "kind": kind}
-                for index, kind in anomalies]
+        anomaly_list = [{"lineIndex": index, "kind": kind}
+                        for index, kind in anomalies]
+        if self.record["sceneAnomalies"] != anomaly_list:
+            self.record["sceneAnomalies"] = anomaly_list
         if malformed:
             self.record["sceneMalformed"] = True
-        events = self.record["events"]
         acted = False
+        capture_trigger = None
         for rec in records:
             if rec["line_index"] <= self._processed_scene_line:
                 continue
@@ -294,30 +411,23 @@ class InteractiveStartObserver:
                     is_start_ready_scene(rec)):
                 self._trigger_start(client, rec, elapsed_ms)
                 acted = True
-            sent = self.record.get("inputSent") or {}
-            if not (self.record["inputTapped"] and sent.get("ok")):
-                continue
-            if (events["startBitSeen"] is None and rec.get("src") == 1 and
-                    (rec.get("pad", 0) & START_BUTTON_BIT) != 0):
-                events["startBitSeen"] = self._scene_event(rec, elapsed_ms)
+        if self.record["inputTapped"]:
+            previous = self.record["events"]
+            events = derive_causal_events(records, self._ready_line,
+                                          previous, elapsed_ms)
+            if events != previous:
+                self.record["events"] = events
                 acted = True
-            if (events["transitionEntered"] is None and
-                    rec.get("src") == 1 and rec.get("state") == 10):
-                events["transitionEntered"] = self._scene_event(rec, elapsed_ms)
-                acted = True
-            if (events["transitionPending"] is None and
-                    rec.get("src") == 1 and rec.get("state") == 10 and
-                    rec.get("transition_pending") == 1):
-                events["transitionPending"] = self._scene_event(rec, elapsed_ms)
-                acted = True
-            if (events["overlay2AfterTransition"] is None and
-                    events["transitionPending"] is not None and
-                    rec.get("src") == 2):
-                events["overlay2AfterTransition"] = self._scene_event(
-                    rec, elapsed_ms)
-                acted = True
-                if self.record["postStartCapture"] is None:
-                    self._capture_post_start(client, elapsed_ms)
+            if (events["overlay2AfterTransition"] is not None and
+                    self.record["postStartCapture"] is None):
+                trigger_index = events["overlay2AfterTransition"]["scene"].get(
+                    "line_index")
+                trigger_rec = next((r for r in records
+                                    if r.get("line_index") == trigger_index), None)
+                if trigger_rec is not None:
+                    capture_trigger = trigger_rec
+            if capture_trigger is not None:
+                self._capture_post_start(client, elapsed_ms, capture_trigger)
         if acted:
             self._write_record()
         return acted
@@ -328,7 +438,7 @@ class InteractiveStartObserver:
     def finalize(self):
         fresh = self._fresh_text()
         if fresh is None:
-            missing = ["fresh-log-unavailable"]
+            missing = ["fresh-log-unavailable", "post-start-capture"]
             self.record["missingEvidence"] = missing
             self.record["observerComplete"] = False
             self._write_record()
@@ -336,10 +446,14 @@ class InteractiveStartObserver:
         lines = op._complete_lines(fresh)
         start = op._tail_after_run_id(lines, self.run_id)
         self.record["finalLogIdentityValid"] = start is not None
+        records = []
         if start is not None:
             self.record["finalTerminationLine"] = _first_terminal_line(
                 lines[start:])
-            _, anomalies, malformed = op._scene_stream(lines, start)
+            ok_lines, fail_lines = _parse_fb_sync_lines(lines, start)
+            self.record["fbSyncOk"] = ok_lines
+            self.record["fbSyncFail"] = fail_lines
+            records, anomalies, malformed = op._scene_stream(lines, start)
             self.record["finalSceneAnomalies"] = [
                 {"lineIndex": index, "kind": kind}
                 for index, kind in anomalies]
@@ -348,7 +462,17 @@ class InteractiveStartObserver:
             self.record["finalTerminationLine"] = None
             self.record["finalSceneAnomalies"] = []
             self.record["finalSceneMalformed"] = False
-        events = self.record["events"]
+        events = derive_causal_events(records, self._ready_line,
+                                      self.record.get("events"), None)
+        self.record["events"] = events
+        ready_rec = None
+        if events["ready"] is not None:
+            ready_index = events["ready"]["scene"].get("line_index")
+            ready_rec = next((r for r in records
+                              if r.get("line_index") == ready_index), None)
+            if ready_rec is None or not is_start_ready_scene(ready_rec):
+                ready_rec = None
+                events["ready"] = None
         sent = self.record.get("inputSent") or {}
         missing = []
         if events.get("ready") is None:
@@ -361,11 +485,30 @@ class InteractiveStartObserver:
                      "transitionPending", "overlay2AfterTransition"):
             if events.get(name) is None:
                 missing.append(name)
-        if not any(item.get("nonzero", 0) > 0
-                   for item in self.record.get("fbSyncOk", [])):
+        fb_ok_valid = False
+        if events["ready"] is not None and events["transitionEntered"] is not None:
+            ready_index = events["ready"]["scene"].get("line_index", -1)
+            transition_index = events["transitionEntered"]["scene"].get(
+                "line_index", -1)
+            for item in self.record.get("fbSyncOk", []):
+                if (item.get("nonzero", 0) > 0 and
+                        ready_index < item.get("lineIndex", -1) <
+                        transition_index):
+                    fb_ok_valid = True
+                    break
+        if not fb_ok_valid:
             missing.append("fb-sync")
         if self.record.get("fbSyncFail"):
             missing.append("fb-sync-failure")
+        capture_stage = self.record.get("postStartCapture")
+        capture_ok = (
+            isinstance(capture_stage, dict) and
+            capture_stage.get("outcome") == "captured" and
+            capture_stage.get("sceneVerified") is True and
+            isinstance(capture_stage.get("capture"), dict) and
+            capture_stage["capture"].get("localVerified") is True)
+        if not capture_ok:
+            missing.append("post-start-capture")
         if start is None:
             missing.append("log-identity")
         if self.record.get("finalSceneMalformed"):
@@ -417,6 +560,9 @@ def main(argv=None) -> int:
     input_tap_ok = bool(observer.record.get("inputTapped") and sent.get("ok"))
     inputs_cleared = bool(result and result.get("inputCleared"))
     observer_complete = bool(observer.record.get("observerComplete"))
+    input_plan_absent = bool(
+        isinstance(result, dict) and result.get("inputPlan") == [] and
+        observer.record.get("inputPlan") is None)
     summary = {
         "runId": run_id,
         "mode": "interactive-start",
@@ -426,7 +572,7 @@ def main(argv=None) -> int:
         "inputTapCount": 1 if observer.record.get("inputTapped") else 0,
         "inputTapOk": input_tap_ok,
         "inputCleared": inputs_cleared,
-        "inputPlanAbsent": True,
+        "inputPlanAbsent": input_plan_absent,
         "observerComplete": observer_complete,
     }
     try:
@@ -436,7 +582,8 @@ def main(argv=None) -> int:
         summary["summaryWriteError"] = f"{type(exc).__name__}: {exc}"
     print(json.dumps(summary, indent=2, sort_keys=True))
     ok = (result is not None and result.get("verdict") == "PASS" and
-          observer_complete and input_tap_ok and inputs_cleared)
+          observer_complete and input_tap_ok and inputs_cleared and
+          input_plan_absent)
     return 0 if ok else 1
 
 

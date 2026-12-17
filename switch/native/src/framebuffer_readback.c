@@ -33,6 +33,17 @@ int sssv_native_fb_geometry(const SssvFramebufferTarget* target,
         set_reason(reason, reason_size, "zero-view-dimension");
         return SSSV_FB_ERR;
     }
+    /* Bound every dimension before the aspect numerator multiply so even
+       direct callers of this helper cannot overflow uint64_t. */
+    if (target->source_width > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS ||
+        target->source_height > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS ||
+        target->view_width > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS ||
+        target->view_height > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS ||
+        target->viewport_width > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS ||
+        target->viewport_height > SSSV_NATIVE_FB_MAX_SOURCE_PIXELS) {
+        set_reason(reason, reason_size, "dimension-too-large");
+        return SSSV_FB_ERR;
+    }
     if ((uint64_t)target->view_width * 3u <
         (uint64_t)target->view_height * 4u) {
         set_reason(reason, reason_size, "aspect-narrower-than-4:3");
@@ -201,6 +212,10 @@ int sssv_native_fb_capture(const SssvFramebufferReadbackOps* ops,
     }
     {
         int changed = 0;
+        uint16_t first_sentinel = 0x5A5Au;
+        uint16_t last_sentinel = ((size_t)(pixel_count - 1u) & 1u) != 0u
+                                     ? 0xA5A5u
+                                     : 0x5A5Au;
         for (i = 0; i < (size_t)pixel_count; ++i) {
             uint16_t sentinel = (i & 1u) != 0u ? 0xA5A5u : 0x5A5Au;
             if (scratch[i] != sentinel) {
@@ -210,6 +225,18 @@ int sssv_native_fb_capture(const SssvFramebufferReadbackOps* ops,
         }
         if (!changed) {
             set_reason(reason, reason_size, "readback-unchanged");
+            free(scratch);
+            return SSSV_FB_ERR;
+        }
+        /* The SDK readback is void and clamps w/h silently. A partial or
+           clamped read leaves the tail of the scratch buffer untouched, so
+           require both ends of the requested image to have been written.
+           (For current consumers no job sampling the rewritten storage is
+           submitted until after the guest frame completes, so clearing the
+           address-keyed texture cache before the CPU write is sufficient.) */
+        if (scratch[0] == first_sentinel ||
+            scratch[pixel_count - 1u] == last_sentinel) {
+            set_reason(reason, reason_size, "readback-incomplete");
             free(scratch);
             return SSSV_FB_ERR;
         }

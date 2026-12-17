@@ -64,8 +64,11 @@ typedef struct {
                             uint32_t width, uint32_t height,
                             uint16_t* rgba16_bottom_up,
                             char* reason, size_t reason_size);
-    /* Renderer-owner texture-cache invalidation after dynamic CPU buffers are
-       rewritten at fixed addresses (transition tiles, pause background). */
+    /* Renderer-owner texture-cache invalidation after a successful readback and
+       before the guest CPU consumer rewrites fixed-address texture storage
+       (transition tiles, pause background). No renderer draw may occur between
+       this clear and the guest write for that buffer; the next draw imports
+       the fresh bytes because the address-keyed cache was cleared first. */
     void (*invalidate_texture_cache)(void* user);
 } SssvFramebufferReadbackOps;
 

@@ -103,12 +103,12 @@ void* ResolveToken(void* /*user*/, uint32_t token) {
 }
 
 struct ReadbackContext {
-    Fast::Interpreter* interpreter;
-    Fast::GfxRenderingAPI* rapi;
-    int framebuffer_id;
-    const char* source_name;
-    uint32_t source_width;
-    uint32_t source_height;
+    std::shared_ptr<Fast::Interpreter> interpreter_ref;
+    Fast::GfxRenderingAPI* rapi = nullptr;
+    int framebuffer_id = -1;
+    const char* source_name = nullptr;
+    uint32_t source_width = 0u;
+    uint32_t source_height = 0u;
 };
 
 void ReadbackReason(char* reason, size_t reason_size, const char* text) {
@@ -223,7 +223,7 @@ int ReadbackQueryTarget(void* user, SssvFramebufferTarget* out,
     out->viewport_y = vp_y;
     out->viewport_width = vp_w;
     out->viewport_height = vp_h;
-    ctx->interpreter = interpreter.get();
+    ctx->interpreter_ref = interpreter;
     ctx->rapi = rapi;
     ctx->framebuffer_id = fb_id;
     ctx->source_name = source_name;
@@ -253,16 +253,15 @@ int ReadbackReadFramebuffer(void* user, int framebuffer_id,
 
 void ReadbackInvalidateTextureCache(void* user) {
     ReadbackContext* ctx = static_cast<ReadbackContext*>(user);
-    if (ctx != nullptr && ctx->interpreter != nullptr) {
-        ctx->interpreter->TextureCacheClear();
+    if (ctx != nullptr && ctx->interpreter_ref != nullptr) {
+        ctx->interpreter_ref->TextureCacheClear();
     }
 }
 
 int FramebufferReadbackService(void* /*user*/, void* destination,
                                char* reason, size_t reason_size) {
     ++g_fb_sync_attempts;
-    ReadbackContext ctx;
-    std::memset(&ctx, 0, sizeof(ctx));
+    ReadbackContext ctx{};
     SssvFramebufferReadbackOps ops;
     std::memset(&ops, 0, sizeof(ops));
     ops.user = &ctx;
@@ -1068,9 +1067,9 @@ extern "C" int sssv_native_game_frames(void) {
 
 /* Report the four distinguished stages, never a merged "ok". */
 extern "C" void sssv_native_gfx_report(void) {
-    const char* fb_state = g_fb_sync_successes > 0u
-                               ? "coherent"
-                               : (g_fb_sync_failures > 0u ? "failed" : "untested");
+    const char* fb_state = g_fb_sync_failures > 0u
+                               ? "failed"
+                               : (g_fb_sync_successes > 0u ? "coherent" : "untested");
     std::printf("SSSV_NATIVE_GFX_REPORT accepted=%u translated=%u executed=%u presented=%u "
                 "dropped=%u rejected=%u frames=%u fb_cpu=%s failed=%d reason=%s "
                 "sprite_frames=%u sprite_draws=%u sprite_rects=%u rects_max=%u "

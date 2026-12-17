@@ -12,7 +12,10 @@
 extern "C" {
 #endif
 
-void sssv_native_framebuffer_sync_consumer(void* buffer);
+/* Return values match framebuffer_sync.h: SSSV_FB_SYNC_OK (0),
+   SSSV_FB_SYNC_FAILED (-1), SSSV_FB_SYNC_ABORTED (-2). Callers may ignore
+   the result; the definition is the same extern "C" symbol. */
+int sssv_native_framebuffer_sync_consumer(void* buffer);
 
 #ifdef __cplusplus
 }

@@ -63,13 +63,18 @@ class FramebufferContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.header = (COMPAT / "sssvnx_framebuffer.h").read_text(encoding="utf-8")
+        cls.sync_header = (SRC / "framebuffer_sync.h").read_text(encoding="utf-8")
         cls.gfx_submit = (SRC / "gfx_submit.cpp").read_text(encoding="utf-8")
         cls.game_glue = (SRC / "game_glue.cpp").read_text(encoding="utf-8")
         cls.native_main = (SRC / "native_main.cpp").read_text(encoding="utf-8")
         cls.cmake = CMAKE.read_text(encoding="utf-8")
 
     def test_header_declares_consumer_sync_hook(self):
-        self.assertIn("sssv_native_framebuffer_sync_consumer", self.header)
+        self.assertIn("int sssv_native_framebuffer_sync_consumer(void* buffer);",
+                      self.header)
+        self.assertIn("int sssv_native_framebuffer_sync_consumer(void* destination);",
+                      self.sync_header)
+        self.assertNotIn("void sssv_native_framebuffer_sync_consumer", self.header)
 
     def test_cmake_builds_production_framebuffer_modules(self):
         compat_block = self.cmake[self.cmake.index(

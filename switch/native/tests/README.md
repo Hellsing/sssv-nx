@@ -1134,3 +1134,47 @@ python -m unittest switch\native\tests\test_glyph_widths.py
   `lookat_pointer_path_test` **45/0** (+ legacy control **FAIL 45/15**),
   `rom_identity_test` **11/0**, remaining MSVC suites PASS. Full evidence:
   `out/native/evidence/session46/`.
+
+## Session 47 intro news-image texture-cache coherence and intro observer
+
+- Reproduction and root cause (S47-V01): pinned `src.us/overlay1_6384F0.c`
+  decompresses the five intro broadcast images into the same mutable buffer
+  `D_80302E88 + 0x3A000` and draws them through chunked `TEXRECT`/`Sprite2D`
+  paths; Fast3D cached source memory by address + metadata only, so later
+  news images reused stale earlier entries. The title logo later overwrites
+  `+0x50000` inside the same `[0x3A000, 0x62000)` range.
+- SDK fork (`Hellsing/libultraship-nx` pin
+  `fabbab44c59175cb0a6aa9c754c2fdacd960dee7`): host-testable texture-cache core
+  extracted (`ba546bc8`), RED stale mutable reuse regression (`18f49237`),
+  GREEN byte-range invalidation through existing `OTR_G_INVALTEXCACHE` (`0x34`
+  low 24 bits length; `w1` base; `w1=0,len=0` full clear; `w1!=0,len=0` exact
+  delete) plus `gsSPInvalidateTexCacheRange` (`58657074`), docs (`fabbab44`).
+  SDK host suites: texture cache 76/0, texture import 246/0 + legacy 3/0,
+  render diagnostics 36/0 + OFF variant PASS, render semantics 479/0 + legacy
+  7/0, tools 24 OK (2 optional skips), standalone Switch library build and
+  minimal consumer link rc=0; `test_sdk_consumer.py` 5 OK.
+- Consumer staging contract:
+  `python -m unittest discover -s switch\native\tests -p "test_intro_news_cache_staging.py" -v`
+  -> 4 tests OK (six fail-closed anchors: five broadcast unpacks plus logo
+  `+0x50000`; insertion-only; drift/duplicate/missing reject; both profiles).
+- Producer-to-cache host regression:
+  `python switch\native\tests\build_intro_news_cache_host_test.py`
+  -> `RESULT: PASS checks=16 failures=0`; `--legacy-producer` negative control
+  -> `RESULT: FAIL checks=16 failures=6` (`LEGACY_PRODUCER_CONTROL`). The six
+  in-range keys include the 0x16000 title-logo alias offset.
+- Translator/f3dex acceptance: `gfx_translate_test` **182/0**,
+  `f3dex_accept_test` **23/0** (MSVC); `scene_observe_host_test` **131/0**
+  (WSL GCC ASan/UBSan).
+- Intro-only HIL observer profile: `SSSV_NATIVE_INTRO_PRESENTED` (level 36,
+  30-frame heartbeat + field changes; read-only `objects_used`/
+  `particles_active` nonzero-lifetime-slot approximation), `IntroObserver`
+  20 stages with validated `0.12 s` guard probe, `production_run.py
+  --profile intro` requiring `--seconds=106..112`, one `--save-id=m04-*`,
+  no input plan, matching fresh `SSSV_NATIVE_SAVE_REPORT` and unused local
+  save id; DMA phase validation rejects stale past-phase captures; final
+  scene/intro anomalies, input, gameplay state, and title/PRESS START end
+  state fail closed. Focused tests: `test_intro_observer.py` 12 OK; updated
+  scene-observer/scene-snapshot cases in the native Python suite.
+- Session 47 final discovery: native Python **209 tests OK**, HIL **261 tests
+  OK**, self-check 37/37, hygiene PASS. Full evidence:
+  `out/native/evidence/session47/` (TDD, reviews, hardware summaries).

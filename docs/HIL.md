@@ -1855,3 +1855,52 @@ Session 45 close `recovery-20261217-172846-oqev` succeeded (HOME -> X -> dialog 
 ### 11.20 Session 46 in-level Mission Brief observer fix and gameplay validation (2026-12-17)
 
 Session 46 hardware runs exposed a legitimate in-level screen that the gameplay observer misclassified: when `gLevelProgress` carries `LEVEL_PROGRESS_FLAG_64`, pinned `overlay2_6A6500.c` calls `trigger_mission_brief_screen()`; `overlay2_7A0DA0.c` sets `unk18` (`mscreen`)=40, `unk0` (`menu0`)=1, `mflow`=0 and returns to gameplay on START/A (`unk0=0; unk27=1` reload). `SSSV_NATIVE_GAMEPLAY_PROGRESS` stops while `menu0=1`, so the old observer flagged `unexpectedMenu`, sent no further gameplay probes and misclassified a 12 s no-progress window as `main-thread-stall` (`logSilentMs=0`, `outputStalled=false`). Host-tooling TDD (no game/SDK change; NROs unchanged): RED `88e094f` -> GREEN `99eab3e` adds `observe_gameplay.is_inlevel_mission_brief`, excludes the screen from `unexpectedMenu`, sends one guarded `inlevel_brief` A tap with `pre_inlevel_brief` capture and requires the returning gameplay-ready detail; follow-up RED `172a25a` -> GREEN `09e6700` accepts a benign brief-to-gameplay transition during the guarded pre-capture as `already-dismissed` (no input, no `inputFailure`) and verifies the transition in finalize. HIL tests **246 OK**. Hardware (non-restarting, D-79): unchanged production NRO `5D8A3F98C298B90C5FB2CDC36C9FBAAF31E5060B00A6EFCD4C6C066659BC9D66`; `prod-r3` run `nxlink-20261217-s46-prod-r3` isolated save `m04-s46-prod-r3` PASS with `observerComplete=true`, `missingEvidence=[]`, 397,287.06 ms, 13,671 presented/0 failed frames, `inlevel_brief` confirmed (frame 8809 -> 8961; `pre_inlevel_brief` capture shows the actual Mission Brief screen), `action_a`/soak inputs confirmed, clean user exit. Non-restarting restore `recovery-20261217-194021-vl50` returned `state=netloader-ready`, `screen=home`, `inputCleared=true`, `restartAuthorized=false`; uptime 276,827 -> 277,254 s continuous. Diagnostic run `diag-r1` validated the renderer fix (app PASS, 15,860 frames, all actions confirmed, clean exit) while old observer false-stalled after the 1024-line progress cap; that cap remains a residual (R73). Evidence `out/native/evidence/session46/hardware/` and `observer-brief/`.
+
+### 11.21 Session 47 intro-only observer profile and bounded DMA sampling (2026-12-17)
+
+`tools/hil/production_run.py --profile intro` runs a bounded intro-only
+observation pass without input or gameplay: it requires one
+`--seconds=106..112` window (observed title entry ~87 s; title auto-advance
+flips `pwin`/`tcnt=1800` and fails closed), one fresh isolated
+`--save-id=m04-*` not recorded in prior local run summaries, an empty input
+plan, a matching fresh app `SSSV_NATIVE_SAVE_REPORT mode=isolated id=<id> ...
+path=/switch/sssv-game/saves/<id>/default.sav`, and `--log-path` restricted
+to approved diagnostic paths. The 20-stage `IntroObserver` in
+`tools/hil/observe_production.py` reuses the generic `run_nxlink` conditional
+callback, exclusive device lock and guarded `save_screenshot(force=False)`
+path with a validated low-latency guard probe (`guard_timeout_s` finite in
+`[0.1, 1.5]` s; intro profile uses `0.12` s while the app is foreground).
+Stages: trademark; level-36 DMA stages sampled from `SSSV_NATIVE_SCENE_PRESENTED`
+(dma_intro_start) and `SSSV_NATIVE_INTRO_PRESENTED` offsets +60/+180/+330/+480/+620/+740
+(dog, dog_particles, sheep, sheep_closeup, logo, end; 30-frame heartbeat + field
+changes); newsflash; thumbnails/full space station, professor cheese and
+president; heroes_for_hire; logo_spin; logo_pop_in; title_screen; press_start.
+DMA fresh-log validation requires the trigger to be the first post-start
+level-36 record for its offset phase and rejects once the next offset (or the
+776-frame DMA end) is reached, so a delayed callback cannot relabel an earlier
+phase; final checks reject scene/intro anomalies or malformed records, any
+`pad!=0`, gameplay state/level, expired title (`tcnt>=1800`/`pwin=0`/
+`pdrawn=0`), and non-matching save/input evidence. Host tests
+`test_intro_observer.py` 12 OK; full HIL 261 OK; self-check 37/37.
+
+Hardware (D-79, no restart; uptime monotonic): baseline NRO
+`DE9DEEFE...6606` base-r1 with `--seconds=113` showed the title auto-advance
+boundary (`frame=5949 tcnt=1800 pwin=0`, `finalTitleState=false`) while base-r2
+with `--seconds=110` was **PASS observerComplete 20/20**; fixed-r1 NRO
+`B33AEB97...82A7` **PASS** (V01 proof); final fixed-r2 NRO
+`76FD0616E89A4A6B03BF321531F355ECC017687ADDF7F7082C2728D8E3CAF638` run
+`nxlink-20261217-s47-intro-fixed-r2`/save `m04-s47-fixed-r2` **PASS
+observerComplete=true 20/20**, final title frame 4149 `tcnt=0 pwin=1 pdrawn=1`,
+`finalSceneAnomalies=[] finalIntroAnomalies=[]`, on-card SHA matched, nxlink
+exit 0, elapsed 115,772.64 ms; preflight `recovery-20261217-212415-wczu`
+`sphaira-visible canTransfer=true` uptime 283,489 s; non-restarting restore
+`recovery-20261217-212622-bpbv` `ok=true state=netloader-ready canTransfer=true
+screen=home inputCleared=true restartAuthorized=false` uptime 283,616 s
+(+127 s; no restart). Fixed-r2 captures show distinct corrected news images
+(professor/president/heroes; baseline stale space-station/NEWSFLASH reuse
+proven by center MAD 0.00 vs space station) and intact logo/title/PRESS START;
+DMA captures confirm V02 black fog/white-rectangle only, V03 particles_active
+nonzero slots with no visible RGB particles, V04 sheep dark-triangle wool
+artifacts (diagnosed/localized, not fixed; R74). Evidence:
+`out/native/evidence/session47/hardware/README.md` and raw runs
+`out/hil/runs/nxlink-20261217-s47-intro-*`.

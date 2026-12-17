@@ -533,9 +533,9 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   rewrite. Provenance/licence unchanged: the fork descends from
   `MintCarasique/libultraship-nx` `switch` at `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`
   and carries the upstream MIT `LICENSE` (`Copyright (c) 2022 kenix3`) with
-  no new dependency, vendored code or game-specific identifier; all 27 fork
-  commits are source-only and consumed from a clean out-of-tree checkout with
-  no patches. Fresh remote clone at
+  no new dependency, vendored code or game-specific identifier; all 33 fork
+  commits (through Session 47) are source-only and consumed from a clean
+  out-of-tree checkout with no patches. Fresh remote clone at
   `out/native/evidence/session44/T5-fresh-clone/sdk-fork` verified HEAD =
   `5be0f54ff0262243c18caa8a28a9c7942873549c` clean and passed the SDK host
   suites: render semantics 479/0 + legacy control 7/0, render diagnostics
@@ -570,7 +570,11 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   `18f49237` RED host regression reproducing stale same-address reuse across
   chunked/LOADTILE offsets, `58657074` GREEN range invalidation for opcode
   `0x34` with `w0 & 0xFFFFFF` length and `gsSPInvalidateTexCacheRange`, and
-  `fabbab44` docs). Normal fast-forward push to existing `origin/switch`
+  `fabbab44` docs). Consumer staging uses six fail-closed range-invalidation
+  anchors (five broadcast-image unpacks at `D_80302E88+0x3A000` plus the title
+  logo unpack at `+0x50000`, covered by `[0x3A000, 0x62000)`), with a
+  producer-to-cache host regression including the 0x16000 logo-alias key.
+  Normal fast-forward push to existing `origin/switch`
   (`9e3f42d4..fabbab44`, verified by `git ls-remote`); no new remote, no
   force-push, no history rewrite. Provenance/licence unchanged: fork descends
   from `MintCarasique/libultraship-nx` `switch` at

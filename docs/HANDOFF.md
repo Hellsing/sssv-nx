@@ -9,179 +9,173 @@ Overwritten each handoff. Not a log. Authoritative state and next action: `docs/
 **M02 `DONE`**, **M03 `DONE` (owner accepted 2026-12-12)**, **M04 `ACTIVE`** (legacy Recompile
 artifact, frozen as the N06 regression oracle), **M04A `ACTIVE`** (native source route, production
 path since ADR 0004 / D-73), **HIL `OPERATIONAL`** (bounded non-restarting hardware runs, isolated
-`--save-id` saves, autonomous gameplay observer with in-level Mission Brief handling;
-`docs/HIL.md` §5.1/§5.3/§5.4/§11.20; **D-79 console restart prohibited without fresh explicit
-owner instruction**).
+`--save-id` saves, production observer, and the Session 47 intro-only observer profile;
+`docs/HIL.md` §5.1/§5.3/§5.4/§11.20/§11.21; **D-79 console restart prohibited without fresh
+explicit owner instruction**).
 
-Session 46 (2026-12-17 UTC): started at clean HEAD `156af533a6b348880305d5f146e9618ab92e9737`.
-Proved the Session 45 billboard image-pointer fault, fixed the consumer staging transform, added
-bounded diagnostic provenance, validated on diagnostic and production hardware without restarting,
-and corrected the gameplay observer's handling of the legitimate in-level Mission Brief screen.
-**R72 renderer stall + missing world terrain is RESOLVED / HARDWARE-VALIDATED.** The
-owner-reported sheep visual regression remains **UNRESOLVED / independent**; N08 named-human
-visual/gameplay acceptance remains **NOT VERIFIED**. Audio remains disabled.
+Session 47 (2026-12-17 UTC): started at clean HEAD `f5b3bf28414a4daa4ca665508636cd579f6519e3`.
+Improved intro-sequence visual correctness within the intro-only scope. **S47-V01
+(repeated/stale news images) is FIXED and HARDWARE-VALIDATED** on the final fixed-r2 candidate.
+The intro-only observer profile and fail-closed validation were added and review-hardened.
+**S47-V02 (DMA background/white translucent cells), S47-V03 (missing RGB particles) and S47-V04
+(sheep wool triangular corruption) are DIAGNOSED/LOCALIZED, NOT FIXED** and are recorded in
+`docs/RISKS.md` R74. Named-human N08 visual acceptance remains **NOT VERIFIED**. Audio remains
+disabled. No console restart occurred.
 
-## Session 46 commits (main)
+## Session 47 commits (main)
 
-- `e36d4f6` `test: reproduce KSEG0 offset on dynamic billboard texture pointer` (RED)
-- `d01465f` `fix: drop KSEG0 bias from dynamic billboard texture host pointer` (staging transform)
-- `b84b08f` `feat(diag): record bounded G_SETIMG provenance for late jobs`
-- `72fa1e6` `test: harden Session 46 billboard pointer regressions` (review hardening)
-- `88e094f` `test: reproduce in-level mission brief observer misclassification` (RED)
-- `99eab3e` `fix(hil): dismiss in-level mission brief screen during gameplay` (GREEN)
-- `172a25a` `test: cover in-level mission brief dismissal during capture` (RED)
-- `09e6700` `fix(hil): accept benign in-level mission brief dismissal during capture` (GREEN)
-- Docs commit (this handoff + PROGRESS/RISKS/M04A/HIL/tests README).
+- `2664e3f` `test: reproduce missing news-scene markers on newscaster index change` (RED)
+- `3b33854` `fix(scene): emit presented marker on newscaster index changes` (GREEN)
+- `94ffafd` `test: require bounded guard timeout for low-latency in-run captures` (RED)
+- `f8ff07b` `fix(hil): allow bounded screenshot guard probe timeout` (GREEN)
+- `14b1bca` `test: pin intro news-image cache invalidation staging contract` (RED)
+- `4fad01c` `test: add producer-to-cache regressions for news-image range invalidation` (RED)
+- `a6917f5` `fix: invalidate intro news-image texture cache range` (GREEN)
+- `eae1a6c` `chore(deps): advance libultraship-nx pin for mutable texture ranges`
+- `8c2b83d` `feat(observe): add intro-only production observer and DMA counters`
+- `80ba1c9` `test: cover logo cache range and observer fail-closed gates` (RED)
+- `e3f9358` `fix: invalidate intro logo cache range and harden intro observer` (GREEN)
+- `e478e69` `fix(hil): accept validated dotted save ids in save report check`
+- Docs commit (this handoff + PROGRESS/RISKS/M04A/HIL/deps.lock/tests README).
 
 ## Pins and library fork
 
-- Game source `mkst/sssv` unchanged: `1ed404c386dba09450502b96b631643e343b09e3`.
-- libultraship-nx library fork `Hellsing/libultraship-nx` unchanged:
-  **`9e3f42d407e8b87376260bbbe08443dd7e9a7807`** (`switch`). No SDK pin change; token registry
-  behavior was correct. `switch/native/pins.cmake` and `docs/deps.lock.md` unchanged.
+- Game source `mkst/sssv` unchanged: `1ed404c386dba09450502b96b631643e343b09e3` (clean).
+- libultraship-nx fork `Hellsing/libultraship-nx` (`switch`) advanced
+  `9e3f42d407e8b87376260bbbe08443dd7e9a7807` -> **`fabbab44c59175cb0a6aa9c754c2fdacd960dee7`**
+  (4 commits: `ba546bc8` cache-core extraction, `18f49237` RED stale mutable-texture reuse,
+  `58657074` GREEN byte-range invalidation via existing `OTR_G_INVALTEXCACHE` `0x34` low-24-bit
+  length + `w1` base + `gsSPInvalidateTexCacheRange`, `fabbab44` docs), pushed fast-forward to
+  existing `origin/switch`; `switch/native/pins.cmake`, `docs/deps.lock.md`,
+  `switch/native/tests/test_sdk_consumer.py` updated (5 OK). Fork clean at pin; no new remote.
 
-## Root cause and fix
+## S47-V01 root cause and fix (fixed and hardware-validated)
 
-- Session 45 job 8295 `G_SETIMG` `w0=0xFD88001F` (I8/8b/width 32), `w1=0x0B6A4FED80`:
-  `0x0B6A4FED80 = runtime module base 0x0AE9B65000 + ELF offset 0x998D80
-  (img_D_0103ECB0_78580_i8__png, size 0x2000) + 0x80000000 + 0x1000`, where `0x1000 =
-  (((48 + (8 >> 1)) << 10) - 0xC000)` (category 48, `D_803D2E00=8`).
-- Pinned `src.us/overlay2_6AE5A0.c:258` (`render_dynamic_texture_billboards`) hard-coded
-  `+ 0x80000000` on the LP64 host image pointer instead of the staged `OS_PHYSICAL_TO_K0`
-  identity used by neighbors lines 237/248. It is a normal F3DEX `G_SETIMG` in a runtime-built
-  3D nested list, **not Sprite2D-expanded** (corrects Session 45 wording). The 36-bit pointer
-  passed Fast3D's numerical filters and faulted in `ResourceManager::OtrSignatureCheck`
-  `strncmp("__OTR__",7)`; no `[crash]` log because SSSV skips `Switch::Init` (`sNetLog`
-  NotStarted).
-- Fix: `switch/native/tools/stage_game_sources.py` `transform_overlay2_6ae5a0_kseg_pointers`
-  rewrites line 258 to `OS_PHYSICAL_TO_K0(img_D_0103ECB0_78580_i8__png + (...) - 0xC000)`,
-  fails closed on drift, stages the file in the manifest, and `switch/native/CMakeLists.txt`
-  requires the staged `overlay2_6AE5A0.c`. Diagnostic-only `SSSV_NATIVE_TEX_ORIGIN` logs the
-  first 4 `G_SETIMG` origins per translated list for job sequences 8200..8400
-  (`gfx_translate.h/.cpp`, `gfx_submit.cpp`); production has none of those strings.
-- Independent reviews (`out/native/evidence/session46/reviews.md`): Python REQUEST CHANGES
-  findings addressed in `72fa1e6`; C++ APPROVE with one MEDIUM fixture dangling pointer fixed in
-  `72fa1e6`; no open blockers.
+- Pinned `src.us/overlay1_6384F0.c` decompresses newsflash and four broadcast images
+  (space_station, professor_cheese, president_frank_bloke, heroes_for_hire) into the same mutable
+  buffer `D_80302E88 + 0x3A000` and draws them through chunked `TEXRECT` tiles / `Sprite2D`
+  subimages. Fast3D's texture cache keyed source memory by address + metadata only, so later
+  images reused stale earlier entries. The title logo later overwrites
+  `D_80302E88 + 0x50000`, inside the same `[0x3A000, 0x62000)` range.
+- SDK fork: generic range invalidation clamps `[base, base+len)` (overflow rejected), evicts
+  cache entries whose key start address is in range, keeps legacy exact-delete (`w1!=0,len=0`)
+  and full clear (`w1=0,len=0`) behavior, preserves adjacent entries and repeated A->B->A.
+  Host tests cover all cases (`texture_cache_host_test` 76/0).
+- SSSV staging: `transform_intro_news_image_cache_invalidation` fails closed on drift and inserts
+  `sssvnx_gfx_invalidate_tex_cache_range(gMainDL++, (const void *)(D_80302E88 + 0x3A000), 0x28000u);`
+  after six exact `UnpackRNC` anchors: newsflash, heroes_for_hire, space_station,
+  professor_cheese, president_frank_bloke and `img_sssv_logo` at `+0x50000`. Translator accepts
+  `OTR_G_INVALTEXCACHE` before Sprite2D gates, resolves `w1` token and rejects invalid ranges.
+- Host evidence: staging `test_intro_news_cache_staging.py` 4 OK; producer-to-cache positive
+  `RESULT: PASS checks=16 failures=0`; legacy exact-delete negative control
+  `RESULT: FAIL checks=16 failures=6`; translator 182/0; f3dex acceptance 23/0.
+- Hardware proof (`out/native/evidence/session47/hardware/README.md`): baseline r2 professor/
+  president full+thumbnail images are stale space-station ring (center MAD vs space station
+  0.00) and heroes_for_hire is stale NEWSFLASH card; fixed r2 shows distinct corrected
+  professor/soldiers, President Mrs Frank Bloke, correct thumbnails and HEROES FOR HIRE art
+  (center MAD 68.06 / 73.71 / 72.76), space-station/trademark byte-identical, logo/title/
+  PRESS START intact after adding the logo invalidation.
 
-## Observer fix (host tooling only)
+## Intro observer profile (host tooling + read-only marker)
 
-- Hardware runs exposed the legitimate in-level Mission Brief screen: `gLevelProgress`
-  `LEVEL_PROGRESS_FLAG_64` -> `overlay2_6A6500.c` `trigger_mission_brief_screen()` ->
-  `overlay2_7A0DA0.c` sets `mscreen=40`, `menu0=1`, `mflow=0` and returns to gameplay on START/A
-  (`unk0=0; unk27=1` reload). `GAMEPLAY_PROGRESS` stops while `menu0=1`.
-- `observe_gameplay.is_inlevel_mission_brief` + `interactive_gameplay.py`: records
-  `inlevelMissionBrief`, excludes the screen from `unexpectedMenu`, captures `pre_inlevel_brief`,
-  sends one guarded `inlevel_brief` A tap (`MENU_TAP_MS`), confirms on the returning
-  gameplay-ready detail, and verifies trigger/postcondition in finalize; a benign
-  brief-to-gameplay transition during the pre-capture is recorded as `already-dismissed` (no
-  input, no `inputFailure`). All other capture failures still fail closed.
-- Commits `88e094f`, `99eab3e`, `172a25a`, `09e6700`; HIL suite **246 tests OK**.
+- New `SSSV_NATIVE_INTRO_PRESENTED` level-36 marker (30-frame heartbeat + field changes;
+  read-only `objects_used`/`particles_active`; `particles_active` is nonzero lifetime slots).
+- `tools/hil/observe_production.py` `IntroObserver` (20 stages: trademark, 7 DMA stages,
+  newsflash, 6 news thumbnails/full, heroes, logo_spin, logo_pop_in, title_screen, press_start)
+  with validated low-latency guard probe `0.12 s` (`guard_timeout_s` finite in `[0.1,1.5]`).
+  DMA validation requires trigger to be first post-start level-36 record for its offset phase and
+  rejects past the next offset / 776-frame DMA end; anomalies/malformed/input/gameplay/expired
+  title fail closed in finalize.
+- `production_run.py --profile intro` requires `--seconds=106..112`, fresh isolated
+  `--save-id=m04-*` unused in local run summaries, empty input plan, no post-capture/restore,
+  and a fresh app `SSSV_NATIVE_SAVE_REPORT mode=isolated` matching id/path. No START press, no
+  gameplay, no save selection/loading, no audio.
+- Review hardening: `80ba1c9` RED / `e3f9358` GREEN fixed stale late DMA capture, finalize
+  anomaly handling, guard validation, save-report/uniqueness checks, logo anchor and vacuous
+  spin/nidx test; `e478e69` fixed dotted save ids in report regex.
+
+## S47-V02/V03/V04 (diagnosed/localized; not fixed)
+
+- **V02**: black fog fill is source-correct for INTRO `.dat` fog `(0,0,0)`; the expected white
+  areas are translucent cells 12..23 (white vertices, texture 0, `G_RM_PASS`/`0x1049D8`).
+  Captures show black + partial white rectangle; root cause unproven (candidates: camera A1/B1
+  timing/mask or translucent-pass combiner/depth/blend GPU state). Needs read-only camera/
+  visibility/translucent-pass fields or diagnostic snapshot before changing renderer state.
+  Do not force a white clear.
+- **V03**: source predicts no dog-bite particles for the intro script; only three object-64
+  id35 RGB emitters exist (script 264). Captures show `particles_active=52` nonzero lifetime
+  slots at frame 727 with no visible RGB sprites. High-confidence candidate: pinned SDK TMEM
+  interior-level resolver samples a 1x1 zero byte at `img+0xC00` for the id35 load/tile
+  sequence (`G_IM_FMT_I` 16b load block 2048, render tile tmem 0x0100 I/8b). Preserve the
+  starfield 32x32 path; needs synthetic host TMEM test/fix.
+- **V04**: source-proven double-endian in `sheep.c:487-534` (`func_803622DC_77398C`): reads
+  template/target vertices from raw BE `gfxanim` as host LE, writes host LE into the target
+  raw BE buffer, then the translator BE-swaps again at `G_VTX`. Simulation gives coordinates up
+  to ~32740 vs template tens of units. Captures show sheep with dark triangular wool patches.
+  Needs host RED/GREEN test and smallest BE-aware staged fix preserving LE world-cell/particle
+  pools.
 
 ## Candidates and audits
 
-- Diagnostic `out/native/build-m04a-s46-diag` (`sssv-nx-20261217-s46-diag`, DIAGNOSTIC=ON):
-  NRO `83F0A102A3825764CED90CE10D3197A56F1DE6779F03E91289BEEDA643EF8B45` (13,630,731 B),
-  ELF `0C17AAAB58137B7035F15197F97CE4A65A2575E401F23B08CA8D2FB183D5969B`,
-  map `B9A1065E3015102DE18D5CD2F4ED9705E956C0488B66A1AAD5F94C41A117CB11`,
-  NACP `EC8C18BA...6BE6`; artifact PASS errors=0 mapped=0x1183000 rela=638 relr=984/32742,
-  link PASS bytes=16,367,489, UAM 13/0 trace present, `nm -u` empty,
-  `SSSV_NATIVE_TEX_ORIGIN` present.
-- Production `out/native/build-m04a-s46-prod` (`sssv-nx-20261217-s46-prod`, DIAGNOSTIC=OFF):
-  NRO `5D8A3F98C298B90C5FB2CDC36C9FBAAF31E5060B00A6EFCD4C6C066659BC9D66` (13,581,579 B),
-  ELF `7CFF5A08C246FC3BD2E6D308C5E7C96B7C52B8A909BEEA021A0E02A203E27189`,
-  map `EB6B65ED45FDF3B695E7D85C49D1F939372A7C2C89BA1EF43D47385CB47BE8D4`,
-  NACP `DDAD6FCA...5ED88`; artifact PASS errors=0 mapped=0x1176000 rela=638 relr=984/32736,
-  link PASS bytes=16,321,575, UAM 13/0 trace absent, `nm -u` empty, production diagnostic
-  marker strings absent. Corrected staged `overlay2_6AE5A0.c` SHA
-  `CB3F8C3C1D96F049C6DDCAE6698BAD11438ED890CEE7DC2270AF5E7BBB9F2105` identical in both
-  stages; zero `0x80000000` in the fixed line.
-- Host verification: staging 5 OK; billboard positive `PASS checks=21 failures=0`, legacy
-  control `FAIL checks=22 failures=5` (delta `0x80000000`); LookAt positive 45/0 (legacy
-  45/15); native Python **205 tests OK**; HIL **246 tests OK**; self-check **37/37**; hygiene
-  PASS; MSVC suites PASS (`gfx_translate` 173/0, `sprite2d_path` 246/0, `native_snapshot`
-  135/0, etc.; `rom_identity_test` 11/0 with verified ROM). Evidence:
-  `out/native/evidence/session46/TDD.md`, `research-consolidated.md`, `reviews.md`.
+- Baseline `out/native/build-m04a-s47-base` (`sssv-nx-20261217-s47-base`): NRO
+  `DE9DEEFE0E1AE58D1DF7114F63C1F261A1889DBD9FED0E6CD76C360782466606` (13,585,675 B),
+  ELF `AB00B721...C4BF6D4`, map `C4B57C56...09522E71`; audits PASS.
+- Fixed r1 `out/native/build-m04a-s47-fixed` (`sssv-nx-20261217-s47-fixed`): NRO
+  `B33AEB971E5F92B439B5F18C3A0CC33B29220C0E82D292C09CB06FB4855582A7` (13,585,675 B),
+  ELF `881CF44A...22C373`, map `FB2F0242...650BD6`; audits PASS.
+- Final fixed r2 `out/native/build-m04a-s47-fixed-r2` (`sssv-nx-20261217-s47-fixed-r2`):
+  NRO `76FD0616E89A4A6B03BF321531F355ECC017687ADDF7F7082C2728D8E3CAF638` (13,585,675 B),
+  ELF `8F0A67EF896A2124BDAF6111D798C91A966E8A020D5BE76D344364A2DF457340` (34,626,232 B),
+  map `D0304D606B0E3D048645D6CD906F81B7014269CB5537F5F5B7C644FEA82BB6EA` (16,516,470 B),
+  NACP `DDAD6FCA...5ED88` (16,384 B); artifact PASS errors=0 mapped=0x1178000 rela=638
+  relr=984/32737; link PASS bytes=16,326,000; UAM 13/0 trace absent; `nm -u` 0.
+
+## Verification (host, Session 47)
+
+- native Python **209 OK**; HIL **261 OK**; self-check **37/37**; hygiene PASS; staging 4 OK;
+  producer-to-cache positive 16/0, legacy control 16/6.
+- MSVC all 21 suites freshly rebuilt and PASS (`msvc-all-suites-fresh.txt`): gfx_translate
+  182/0, sprite2d 246/0, sched 38/0, run_verdict 82/0, dma 32/0, overlay_dispatch 4/0,
+  f3dex_accept 23/0, startup_diag 93/0, platform_logging 61/0, diag_store 66/0, boot_diag
+  104/0, early_boot 76/0, native_args 458/0, native_exit 75/0, native_policy 537/0,
+  controller_bridge 29/0, boot_store 36/0, control_core 42/0, text_compat 80/0,
+  draw_stages 5/0, native_snapshot 135/0, eeprom 72/0.
+- `scene_observe_host_test` 131/0 (WSL GCC ASan/UBSan).
+- SDK at `fabbab44`: texture cache 76/0, texture import 246/0 + legacy 3/0, render diagnostics
+  36/0 + OFF variant, render semantics 479/0 + legacy 7/0, tools 24 OK (2 optional skips),
+  standalone Switch library build rc=0, minimal consumer link rc=0, consumer tests 5 OK.
+- Independent reviews: `out/native/evidence/session47/reviews.md`; cpp-reviewer no
+  CRITICAL/HIGH; code-reviewer and security-reviewer re-reviewed fixes with no blockers;
+  python-reviewer verified fixes with non-blocking residuals documented in R74.
 
 ## Hardware results (D-79, no restart)
 
-- `diag-r1` (`nxlink-20261217-s46-render-diag-r1`, diag NRO `83F0A102...8B45`, isolated save
-  `m04-s46-render-diag-r1`): app PASS, NXLink exit 0, 466,107.47 ms, on-card SHA matched,
-  15,860 presented frames, 0 dropped/rejected/failed, `fb_cpu=coherent`; level 1 reached,
-  `pcan=1` at frame 8749; all actions confirmed (start/bank_menu/bank_confirm/stick_probe/
-  action_a/soak_move_1/soak_action_1/soak_move_2/exit), clean user exit; job-8295 stall did
-  not recur; bounded provenance 804 `SSSV_NATIVE_TEX_ORIGIN` records for jobs 8200..8400.
-  Old observer exited 1 with false stall/missing evidence after the 1024-line progress cap
-  (stall after 368 s gameplay) and treating the Mission Brief as `unexpectedMenu`.
-- `prod-r1` (`nxlink-20261217-s46-prod-r1`, prod NRO `5D8A3F98...9D66`, isolated save
-  `m04-s46-prod-r1`): app PASS, 24,351 presented frames, 497,928.13 ms, clean user exit,
-  level 1 control + world rendered; old observer false-stalled on Mission Brief.
-- `prod-r2` (`nxlink-20261217-s46-prod-r2`, same NRO, isolated save `m04-s46-prod-r2`): app
-  PASS, 9,084 frames, 245,216.46 ms, clean exit; Mission Brief returned to gameplay during
-  guarded pre-capture (`state-changed-during-capture`), initially treated as failure; fixed in
-  `172a25a`/`09e6700`.
-- **`prod-r3`** (`nxlink-20261217-s46-prod-r3`, same NRO, isolated save `m04-s46-prod-r3`):
-  **PASS with `observerComplete=true`, `missingEvidence=[]`**, 397,287.06 ms, on-card SHA
-  matched, 13,672 accepted / 13,671 presented, 0 dropped/rejected/failed, `fb_cpu=coherent`,
-  `SSSV_NATIVE_VERDICT PASS reason=user-exit frames_run=35331 game_frames=13671 dma=0 rom=0`,
-  183 progress records, baseline inputFree 71 samples. All actions confirmed:
-  `inlevel_brief` guarded A tap 238,495 ms (frame 8809 -> post frame 8961), `action_a`
-  240,600 ms, soak_move_1 283,734 ms, soak_action_1 325,607 ms, soak_move_2 368,537 ms,
-  exit 397,197 ms. 11/11 captures localVerified/stateVerified true; `pre_inlevel_brief`
-  112,064 B `C53C7B90...15BEF3` shows the actual Mission Brief screen ("Space Station Silicon
-  Valley / Mission Brief / Smashing Start ... Get some energy / Get me a sheep");
-  `pre_action_a` 115,794 B, `pre_soak_move_1` 116,297 B, `pre_soak_action_1` 102,573 B,
-  `pre_soak_move_2` 76,571 B, `pre_exit` 120,654 B show rendered terrain/player/HUD. Clean
-  user exit; save isolated writes=7 write_fail=0 io_failed=0. `native-diag.log` 3,869 B SHA
-  `2FC9BB9C...3069F`; stdout 391,897 B SHA `7E307C14...6D277`. Retrieved
-  `native-snapshot.log` is the stale diagnostic snapshot and not prod evidence.
-- Recovery non-restarting: after each run `status`/`clear`/`netloader --restore`; final restore
-  `recovery-20261217-194021-vl50` (`ok=true`, `state=netloader-ready`, `canTransfer=true`,
-  `inputCleared=true`, `screen=home`, `restartAuthorized=false`); uptime 274,718 -> 277,254 s
-  monotonic; no restart. Summaries:
-  `out/native/evidence/session46/hardware/{diag-r1,prod-r1,prod-r2,prod-r3}-summary.md`.
+- `base-r1` (`nxlink-20261217-s47-intro-base-r1`, baseline NRO, save `m04-s47-base-r1`,
+  `--seconds=113`): app PASS, 20/20 captured, but `finalTitleState=false` at frame 5949
+  `tcnt=1800` (title auto-advance); established 110 s bounded window.
+- `base-r2` (`nxlink-20261217-s47-intro-base-r2`, baseline NRO, save `m04-s47-base-r2`,
+  `--seconds=110`): **PASS observerComplete=true**, 20/20 stages, final title frame 4149
+  `tcnt=0 pwin=1 pdrawn=1`; restore `recovery-20261217-210037-02h4` netloader-ready/home/
+  inputCleared/restartAuthorized=false, uptime 282,071 s.
+- `fixed-r1` (`nxlink-20261217-s47-intro-fixed-r1`, fixed r1 NRO, save `m04-s47-fixed-r1`):
+  **PASS** 20/20; restore `recovery-20261217-210252-i9ml` ok, uptime 282,206 s.
+- **`fixed-r2`** (`nxlink-20261217-s47-intro-fixed-r2`, final fixed r2 NRO, save
+  `m04-s47-fixed-r2`, `--seconds=110`): **PASS observerComplete=true 20/20**, all introChecks
+  true (`sequence`, `finalTitleState`, `noInput`, `noStartOrGameplay`, `noInputPlan`,
+  `isolatedSave`), final title frame 4149 `tcnt=0 pwin=1 pdrawn=1`, final scene/intro anomalies
+  `[]`, on-card SHA matched `76FD...F638`, nxlink exit 0, elapsed 115,772.64 ms; preflight
+  `recovery-20261217-212415-wczu` sphaira-visible canTransfer=true uptime 283,489 s; restore
+  `recovery-20261217-212622-bpbv` ok netloader-ready canTransfer=true screen=home
+  inputCleared=true restartAuthorized=false uptime 283,616 s (+127 s; no restart).
+- Evidence: `out/native/evidence/session47/hardware/README.md`, copies under
+  `hardware/{base-r2,fixed-r1,fixed-r2}/`, raw runs under `out/hil/runs/nxlink-20261217-s47-*`.
 
-## World terrain, sheep regression, controllability, N08
+## Open items / next action
 
-- **World terrain:** rendered in diag and production captures (cliff/ledge, green hills,
-  waterfall, speaker terminal, flower, HUD); no Session 45 frozen 2D-only frame.
-- **First-level controllability:** confirmed (`pcan=1`; stick/A inputs confirmed by
-  source-backed predicates; soak movement/jump actions confirmed).
-- **Sheep visual regression:** host analysis found no defect in sheep ROM/extracted data,
-  BE vertex copy, triangle decode, combiner, normals/winding or nested lists; captures show Evo
-  and terrain but no sheep. Status **UNRESOLVED / independent**, pending owner/named-human
-  exact scene capture and legacy-oracle comparison; do not patch speculatively.
-- **N08 named-human acceptance:** **NOT VERIFIED** (autonomous evidence only).
-- **Audio:** disabled; no claims (R70).
-
-## Open risks / not verified
-
-- R72: **RESOLVED / HARDWARE-VALIDATED 2026-12-17** (Session 46).
-- R73 open: sheep visual regression unresolved/independent; `scene_observe.c` 1024-line
-  `GAMEPLAY_PROGRESS` cap can false-stall very long soaks (diag-r1 after 368 s gameplay;
-  normal 300 s prod-r3 used 183 lines); latent un-fixed pointer-width sites
-  (`sssv/animals/scorpion.c:203,205,208` `(u32)&`, `core/thread9.c:86,91` `(s32)&`), SDK
-  `SegAddr` missing segment bounds, `gfx_check_image_signature` raw `"__OTR__"` prefix
-  false-positive risk, stale upstream FIXME comment preserved above fixed line.
-- R71 autonomous evidence only; N08 named-human acceptance NOT VERIFIED.
-- R56, R59 CmdType89, R60, R64, R65, R66-R70 audio disabled/gates, R48 residual `./default.sav`
-  carried per RISKS. Owner gates D-A..D-E open.
-
-## Next action (one)
-
-> Perform named-human N08 visual acceptance of the Session 46 captures and resolve the
-> owner-reported sheep visual regression: review `out/native/evidence/session46/hardware/prod-r3/`
-> (Mission Brief, `pre_action_a`, `pre_soak_*`, `pre_exit`) and the diag captures against the
-> legacy oracle, identify and capture the exact sheep scene/state if the defect persists, and
-> record the N08 decision. Do not modify renderer, geometry, or sheep data speculatively until
-> the exact scene/state is captured; keep audio disabled, keep isolated saves, and never restart
-> the console without a fresh explicit owner instruction (D-79).
-
-## Persistence
-
-- Authoritative state: `docs/PROGRESS.md`.
-- Evidence: `out/native/evidence/session46/` (`research-consolidated.md`, `TDD.md`, `reviews.md`,
-  `observer-brief/`, `hardware/`), raw HIL runs under `out/hil/runs/nxlink-20261217-s46-*`.
-- Builds: `out/native/build-m04a-s46-diag/`, `out/native/build-m04a-s46-prod/`; staged sources
-  `out/native/staged/sssv-s46-{diag,prod}/src.us/overlay2_6AE5A0.c`.
-- Milestone detail: `docs/milestones/M04A-native-source-route.md` Session 46 paragraph;
-  HIL §11.20; risks R72/R73; tests README Session 46.
+V01 resolved/hardware-validated; V02/V03/V04 open (R74); N08 named-human acceptance NOT VERIFIED;
+R65 output aspect policy open; audio disabled (R70); R48 residual `./default.sav` unchanged.
+Next single action in `docs/PROGRESS.md`: fix S47-V04 (host RED/GREEN BE-aware sheep morph fix,
+then bounded intro-only hardware validation), then V03 TMEM id35 host test/fix, then V02
+read-only camera/visibility/translucent-pass localization. Keep intro-only scope, isolated
+`m04-*` saves, no START/gameplay/save selection, no audio, no console restart without fresh
+explicit owner instruction (D-79).

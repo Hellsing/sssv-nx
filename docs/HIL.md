@@ -381,18 +381,23 @@ claimed here - executing it requires the owner's console session.
   non-restarting `switch_hil.py netloader --restore` remains a separate
   operator step after every run.
   Control release is source-bounded: the fresh-save Smashing Start intro
-  has a strict minimum of 3441 ticks (114.7 s = 101.5 s scripted
-  delays/transitions + 425 ticks serial NPC slot7 sync; realistic 125-140 s
-  with movement/camera waits), so the observer waits up to 180 s of
-  advancing gameplay (`SSSV_NATIVE_GAMEPLAY_PROGRESS` frame/gtick advance)
-  before recording `inputFailure=player-not-controllable` /
+  has a strict minimum of 3441 ticks (114.7 s at 30 Hz = 3016 ticks / 100.5 s
+  scripted delays/transitions to first unlock + 425 ticks / 14.2 s serial
+  NPC slot7 sync; script stop 3046 ticks / 101.5 s; realistic 125-140 s with
+  movement/camera waits), so the observer waits up to 180 s of advancing
+  gameplay (`SSSV_NATIVE_GAMEPLAY_PROGRESS` frame/gtick advance) before
+  recording `inputFailure=player-not-controllable` /
   `failureClassification=control-release-timeout` with `controlRelease`
   evidence. If progress/frames stop for 12 s (~6x the 60-frame progress
   cadence), it fails promptly with `inputFailure=gameplay-stalled` /
   `failureClassification=main-thread-stall` and `stall` evidence (last
   progress frame/tick, log silence, last `SSSV_NATIVE_PROGRESS` heartbeat).
-  An NXLink timeout without a prior classification records
-  `failureClassification=timeout`. No new gameplay input is sent after any
+  `main-thread-stall` is the generic 12 s no-gameplay-progress bucket; its
+  `stall` evidence distinguishes silent output (`outputStalled`/
+  `logSilentMs`/heartbeat age) from a live log with frozen game frames.
+  The final observe runs before an NXLink timeout is classified, and
+  `failureClassification=timeout` is recorded only when no prior failure or
+  stall classification exists. No new gameplay input is sent after any
   failure; malformed/stale/missing markers remain fail-closed, and the
   single guarded failure exit still requires a fresh screenshot + fresh-log
   precondition.

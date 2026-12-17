@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -54,10 +55,11 @@ DEFAULT_BASELINE_S = 4.0
 DEFAULT_SOAK_INTERVAL_S = 40.0
 DEFAULT_ACTION_TIMEOUT_S = 15.0
 MAX_CAPTURE_TIMEOUT_S = 5.0
-# Smashing Start (level 1) fresh-save intro source bound: 3016 ticks of
-# scripted delays/transitions (101.5 s at 30 Hz) plus 425 ticks of serial
-# NPC slot7 synchronisation = 3441 ticks (114.7 s) minimum before the first
-# unlock command (cmd 1177), before adding movement/camera/OSD waits
+# Smashing Start (level 1) fresh-save intro source bound (B1 §1.4):
+# 3016 ticks (100.5 s at 30 Hz) of scripted delays/transitions to first
+# unlock plus 425 ticks (14.2 s) of serial NPC slot7 synchronisation =
+# 3441 ticks (114.7 s) minimum before unlock cmd 1177 (script stop is
+# 3046 ticks / 101.5 s), before adding movement/camera/OSD waits
 # (realistic 125-140 s). Wait 180 s of advancing gameplay before declaring
 # player-not-controllable; a stopped progress/frame stream instead fails
 # promptly as a stall after 12 s (~6x the 60-frame progress cadence).
@@ -98,6 +100,26 @@ def _atomic_write_json(path: Path, obj) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
     os.replace(tmp, path)
+
+
+def _finite_float(value) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(float(value)))
+
+
+def _result_elapsed_ms(result):
+    """Return the runner elapsed time from the production result shape."""
+    if not isinstance(result, dict):
+        return None
+    nxlink_result = result.get("nxlink")
+    if isinstance(nxlink_result, dict):
+        elapsed = nxlink_result.get("elapsedMs")
+        if _finite_float(elapsed):
+            return float(elapsed)
+    elapsed = result.get("elapsedMs")
+    if _finite_float(elapsed):
+        return float(elapsed)
+    return None
 
 
 def default_save_id(run_id: str) -> str:
@@ -155,10 +177,14 @@ class GameplayObserver:
         self.soak_interval_s = float(soak_interval_s)
         self.action_timeout_s = float(action_timeout_s)
         self.max_capture_timeout_s = float(max_capture_timeout_s)
+        if (not _finite_float(control_release_timeout_s) or
+                not _finite_float(stall_timeout_s)):
+            raise ValueError("observer timeouts must be finite and positive")
         self.control_release_timeout_s = float(control_release_timeout_s)
         self.stall_timeout_s = float(stall_timeout_s)
-        if self.control_release_timeout_s <= 0.0 or self.stall_timeout_s <= 0.0:
-            raise ValueError("observer timeouts must be positive")
+        if (self.control_release_timeout_s <= 0.0 or
+                self.stall_timeout_s <= 0.0):
+            raise ValueError("observer timeouts must be finite and positive")
         self.record = {
             "runId": run_id,
             "mode": "interactive-gameplay",
@@ -734,9 +760,10 @@ class GameplayObserver:
         if before_external != after_external:
             acted = True
         # Track live progress cadence/stall and exit request timing.
-        progress = stream["progress"]
-        if progress:
-            latest_prog = progress[-1]
+        ready_progress = [r for r in stream["progress"]
+                          if og.is_gameplay_progress_ready(r)]
+        if ready_progress:
+            latest_prog = ready_progress[-1]
             if self._last_progress_frame_seen is None or (
                     latest_prog["frame"] > self._last_progress_frame_seen):
                 self._last_progress_frame_seen = latest_prog["frame"]
@@ -949,22 +976,35 @@ class GameplayObserver:
                 not policy["violations"])
 
     @staticmethod
-    def _latest_heartbeat(tail: list[str], start: int):
+    def _parse_heartbeat(raw: str, line_index: int):
+        match = _PROGRESS_HEARTBEAT_RE.fullmatch(raw)
+        if match is None:
+            return None
+        return {
+            "line": raw,
+            "line_index": line_index,
+            "elapsed": int(match.group(1)),
+            "frames": int(match.group(2)),
+            "gameFrames": int(match.group(3)),
+        }
+
+    @classmethod
+    def _latest_heartbeat(cls, tail: list[str], start: int):
         found = None
         for offset, raw in enumerate(tail):
-            match = _PROGRESS_HEARTBEAT_RE.fullmatch(raw)
-            if match:
-                found = {
-                    "line": raw,
-                    "line_index": start + offset,
-                    "elapsed": int(match.group(1)),
-                    "frames": int(match.group(2)),
-                    "gameFrames": int(match.group(3)),
-                }
+            record = cls._parse_heartbeat(raw, start + offset)
+            if record is not None:
+                found = record
         return found
 
-    def _build_stall_evidence(self, elapsed_ms, no_progress_ms, tail, start):
-        latest = self._latest_progress(self._stream) if self._stream else None
+    def _build_stall_evidence(self, elapsed_ms: float, no_progress_ms: float,
+                              tail: list[str], start: int) -> dict:
+        latest = None
+        if self._stream is not None:
+            ready = [r for r in self._stream["progress"]
+                     if og.is_gameplay_progress_ready(r)]
+            if ready:
+                latest = ready[-1]
         heartbeat = self._latest_heartbeat(tail, start)
         log_silent_ms = None
         if self._last_log_change_elapsed_ms is not None:
@@ -1002,7 +1042,8 @@ class GameplayObserver:
                 log_silent_ms >= self.stall_timeout_s * 1000.0),
         }
 
-    def _update_gameplay_liveness(self, elapsed_ms, tail, start) -> None:
+    def _update_gameplay_liveness(self, elapsed_ms: float, tail: list[str],
+                                  start: int) -> None:
         if (not self._games_started or self._exit_sent or
                 self._exit_attempted or self._action_in_progress or
                 self._last_new_progress_elapsed_ms is None):
@@ -1011,14 +1052,22 @@ class GameplayObserver:
                           float(self._last_new_progress_elapsed_ms))
         if no_progress_ms < self.stall_timeout_s * 1000.0:
             return
-        self.record["liveStallDetected"] = True
+        changed = False
+        if not self.record["liveStallDetected"]:
+            self.record["liveStallDetected"] = True
+            changed = True
         if self.record["stall"] is None:
             self.record["stall"] = self._build_stall_evidence(
                 elapsed_ms, no_progress_ms, tail, start)
+            changed = True
         if self.record["inputFailure"] is None:
             self.record["inputFailure"] = "gameplay-stalled"
             self._input_failure_elapsed = float(elapsed_ms)
+            changed = True
+        if self.record["failureClassification"] is None:
             self.record["failureClassification"] = "main-thread-stall"
+            changed = True
+        if changed:
             self._write_record()
 
     def _reference_progress(self, stream):
@@ -1733,12 +1782,64 @@ class GameplayObserver:
         if record.get("inputFailure") is not None:
             missing.append("input-response")
         stall = record.get("stall")
-        if isinstance(stall, dict) and ready_progress:
-            last = ready_progress[-1]
-            if (stall.get("lastProgressFrame") != last["frame"] or
-                    stall.get("lastProgressTick") != last["gtick"] or
-                    stall.get("lastProgressLineIndex") != last["line_index"]):
+        if isinstance(stall, dict):
+            mismatch = False
+            if not ready_progress:
+                mismatch = True
+            else:
+                last = ready_progress[-1]
+                if (stall.get("lastProgressFrame") != last["frame"] or
+                        stall.get("lastProgressTick") != last["gtick"] or
+                        stall.get("lastProgressLineIndex") !=
+                        last["line_index"]):
+                    mismatch = True
+            expected_window = round(self.stall_timeout_s * 1000.0, 2)
+            no_progress = stall.get("noProgressMs")
+            window = stall.get("stallWindowMs")
+            if (stall.get("classification") != "main-thread-stall" or
+                    not _finite_float(no_progress) or
+                    not _finite_float(window) or
+                    window != expected_window or
+                    float(no_progress) < float(window)):
+                mismatch = True
+            heartbeat = stall.get("lastHeartbeat")
+            if isinstance(heartbeat, dict):
+                index = heartbeat.get("line_index")
+                if (not isinstance(index, int) or index < 0 or
+                        index >= len(lines)):
+                    mismatch = True
+                else:
+                    parsed = self._parse_heartbeat(
+                        op._strip_cr(lines[index]), index)
+                    if parsed != heartbeat:
+                        mismatch = True
+            elif heartbeat is not None:
+                mismatch = True
+            if mismatch:
                 missing.append("stall-evidence-mismatch")
+        control_release = record.get("controlRelease")
+        if isinstance(control_release, dict):
+            expected_timeout = round(
+                self.control_release_timeout_s * 1000.0, 2)
+            gameplay_elapsed = control_release.get("gameplayElapsedMs")
+            frame_tick_match = any(
+                r["frame"] == control_release.get("lastFrame") and
+                r["gtick"] == control_release.get("lastTick")
+                for r in ready_progress)
+            if (control_release.get("classification") !=
+                    "player-not-controllable" or
+                    control_release.get("sourceMinTicks") !=
+                    CONTROL_RELEASE_SOURCE_MIN_TICKS or
+                    control_release.get("sourceMinSeconds") !=
+                    CONTROL_RELEASE_SOURCE_MIN_SECONDS or
+                    control_release.get("timeoutSeconds") != round(
+                        self.control_release_timeout_s, 3) or
+                    control_release.get("pcan") != 0 or
+                    not _finite_float(gameplay_elapsed) or
+                    float(gameplay_elapsed) < expected_timeout or
+                    control_release.get("progressAdvancing") is not True or
+                    not frame_tick_match):
+                missing.append("control-release-evidence-mismatch")
         if record.get("failureClassification") is not None:
             missing.append(record["failureClassification"])
         if record.get("fatal") is not None:
@@ -1980,21 +2081,25 @@ def main(argv=None) -> int:
                     post_capture=False, restore=False, normal_mode=True)
             finally:
                 try:
-                    if (observer.record.get("failureClassification") is None and
-                            isinstance(result, dict)):
-                        nxlink_result = result.get("nxlink")
-                        if (isinstance(nxlink_result, dict) and
-                                nxlink_result.get("timedOut") is True):
-                            observer.record["failureClassification"] = "timeout"
-                    final_elapsed = (result.get("elapsedMs")
-                                     if isinstance(result, dict) else None)
+                    final_elapsed = _result_elapsed_ms(result)
                     final_text = observer._fresh_text()
-                    if (isinstance(final_elapsed, (int, float)) and
-                            final_text is not None):
+                    if final_elapsed is not None and final_text is not None:
                         observer.observe(client, final_text,
-                                         float(final_elapsed), True)
+                                         final_elapsed, True)
                 except Exception as exc:
                     observer.record["finalObserveError"] = (
+                        f"{type(exc).__name__}: {exc}")
+                try:
+                    nxlink_result = (result.get("nxlink")
+                                     if isinstance(result, dict) else None)
+                    if (isinstance(nxlink_result, dict) and
+                            nxlink_result.get("timedOut") is True and
+                            observer.record.get("failureClassification")
+                            is None and
+                            observer.record.get("inputFailure") is None):
+                        observer.record["failureClassification"] = "timeout"
+                except Exception as exc:
+                    observer.record["timeoutClassifyError"] = (
                         f"{type(exc).__name__}: {exc}")
                 observer.finalize()
             save_hash_after = probe_hash(save_remote)

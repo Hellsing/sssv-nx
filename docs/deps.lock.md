@@ -354,7 +354,7 @@ checkouts are **out-of-tree** and never committed.
 |---|---|
 | Game source | `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (`master`), CC0-1.0 (`LICENSE.md`) |
 | Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
-| Switch host (SDK fork) | `Hellsing/libultraship-nx` `5be0f54ff0262243c18caa8a28a9c7942873549c` (branch `switch`, Session 44, 2026-12-17), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
+| Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `9e3f42d407e8b87376260bbbe08443dd7e9a7807` (branch `switch`, Session 45, 2026-12-17), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
 | Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
 | Display-list/framebuffer reference | `paulodiasred/BM64Switch` `41ae3937a72963cc666fb9661bf82d9d7efe88a6`; no root licence at the pin - reference only |
 | Behaviour reference (optional improvements only) | `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort` `7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; no root licence at the pin; it is a fork of `SSSV_Recomp` (recompilation), **not** a source port |
@@ -429,19 +429,20 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
 - SDK repository: `https://github.com/Hellsing/libultraship-nx` (branch `switch`).
 - Upstream base: `MintCarasique/libultraship-nx` `switch` at
   `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`.
-- SSSV-NX pinned SDK commit: `5be0f54ff0262243c18caa8a28a9c7942873549c`
-  (Session 44, 2026-12-17; supersedes Session 40's
-  `ebc73bafaa2d0db882be5a9da3d30d8d76f079ec`, retained in the history below;
-  includes the T2 review-fix commits `b3e00a6d`/`acaf6011`/`5be0f54f`;
-  published to `origin/switch`; fresh clone verified at this pin: SDK tools
-  24 OK (2 optional skips), render semantics 479/0 + legacy control 7/0,
-  render diagnostics 17/0 + 1/0 + OFF variant PASS, texture import 246/0 +
-  legacy negative control 3/0; evidence
-  `out/native/evidence/session44/T5-fresh-clone/` and `T5-pin.md`).
+- SSSV-NX pinned libultraship-nx library commit: `9e3f42d407e8b87376260bbbe08443dd7e9a7807`
+  (Session 45, 2026-12-17; supersedes Session 44's
+  `5be0f54ff0262243c18caa8a28a9c7942873549c`, retained in the history below;
+  includes `e055a68b` test RED and `9e3f42d4` feat GREEN: generic bounded
+  renderer counters, dropped-trace accounting, late-stage hooks; published to
+  `origin/switch`; fresh clone verified at this pin: SDK tools 24 OK (2 optional
+  skips), render semantics 479/0 + legacy control 7/0, render diagnostics 36/0
+  + OFF variant PASS, texture import 246/0 + legacy negative control 3/0,
+  standalone Switch library build rc=0; evidence
+  `out/native/evidence/session45/T5-fresh-clone/`).
   Session 40 fresh clone at `ebc73baf` had verified SDK tools 21 OK and
   render semantics 370/0
   (`out/native/evidence/session40/fresh-clone*.txt`).
-- Fork commit series (oldest to newest, 27 commits, published to `origin/switch`):
+- Fork commit series (oldest to newest, 29 commits, published to `origin/switch`; items 1-27 are retained below and 28-29 are the Session 45 diagnostics commits `e055a68b`/`9e3f42d4` documented in the Session 45 note):
   1. `386cb9e3ffd5629d00ff1766181300d622c9d31f` UAM private symbol/COMDAT isolation.
   2. `1b737a56c3fe57d870672e80449690d60585dee3` OpenGL template LF normalization.
   3. `95273da2fbc06430cc5bacb535db545bc9d0cd1c` Fast3D prim-depth/alpha corrections.
@@ -542,6 +543,26 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   control 3/0, tools 24 OK (2 optional skips). SSSV-NX consumer pin/clean
   tests and baseline native Python suite re-run; details and exact outputs in
   `out/native/evidence/session44/T5-pin.md` and `T5-fresh-clone/`.
+
+
+- Session 45 (2026-12-17): libultraship-nx library fork pin advanced
+  `5be0f54ff0262243c18caa8a28a9c7942873549c` ->
+  `9e3f42d407e8b87376260bbbe08443dd7e9a7807` (branch `switch`, 2 commits:
+  `e055a68b` test RED -> `9e3f42d4` feat GREEN generic renderer counters /
+  dropped-trace accounting / late-stage hooks) and the SSSV-NX pin in
+  `switch/native/pins.cmake` updated to match. Push to existing `origin/switch`
+  was a normal fast-forward (`5be0f54f..9e3f42d4`, verified by `git ls-remote`);
+  no new remote, no force-push, no history rewrite. Provenance/licence unchanged:
+  fork descends from `MintCarasique/libultraship-nx` `switch` at
+  `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` with MIT `LICENSE`; no new
+  dependency, vendored code or game-specific identifier. Fresh clone at
+  `out/native/evidence/session45/T5-fresh-clone/sdk-fork` verified HEAD =
+  `9e3f42d407e8b87376260bbbe08443dd7e9a7807` clean and passed render diagnostics
+  36/0 + OFF variant PASS, render semantics 479/0 + legacy 7/0, texture import
+  246/0 + legacy negative control 3/0, tools 24 OK (2 optional skips). Consumer
+  `test_sdk_consumer` 5 OK; Session 45 diagnostic/production candidates built,
+  audited (UAM isolation 13/0, artifact errors=0, `nm -u` empty; production
+  diagnostic markers absent) and recorded in `out/native/evidence/session45/T3-tdd.md`.
 
 ### 10.4 Verification commands used 2026-12-13
 

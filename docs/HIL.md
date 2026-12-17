@@ -1839,3 +1839,14 @@ markers in stdout. Non-restarting `netloader --restore` `recovery-20261217-05333
 `restartAuthorized=false`, uptime 226,446 s continuous. Evidence:
 `out/native/evidence/session41/` and raw run directory. Human visual acceptance remains NOT
 VERIFIED.
+
+### 11.19 Session 45 frozen-frame close fingerprint
+
+`close-app --sssv-frame` additionally recognizes the deterministic Session 45 diagnostic frozen
+frame `(28063 B, SHA-256 1C07DF9D6D04CD935D73C7464E188BA1A91700DAB9DC9B925F3EA58A889A32CB)`,
+confirmed by two fresh identical captures and covered by a RED->GREEN `test_recovery.py` test.
+Session 45 close `recovery-20261217-172846-oqev` succeeded (HOME -> X -> dialog -> A -> HOME,
+`state=closed`, `inputCleared=true`, `restartAuthorized=false`); restore
+`recovery-20261217-173945-uc2g` returned `state=netloader-ready`, `canTransfer=true`; uptime
+268,182 -> 270,025 s monotonic, no restart. Initial pre-fingerprint close attempt
+`recovery-20261217-172756-kr0n` failed closed `screen=unknown` (new frame hash).

@@ -13,9 +13,10 @@ static void clear_config(SssvLaunchConfig* config) {
 }
 
 static int fail_config(SssvLaunchConfig* config, const char* error) {
+    /* A rejected launch must not carry any partially parsed identity, path,
+       timing or checkpoint field into the caller's fail-closed path. */
+    clear_config(config);
     config->mode = SSSV_LAUNCH_INVALID;
-    config->seconds = 0;
-    config->stall_seconds = 0;
     config->error[0] = '\0';
     if (error != NULL) {
         size_t n = 0;

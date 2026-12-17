@@ -14,8 +14,10 @@ prohibited without fresh explicit owner instruction**).
 
 Session 44 (2026-12-17 UTC): started at clean HEAD `605de3b464f01dce6235f77a65869b42e0330ca9`.
 Fixed three confirmed defects at the right ownership boundaries, advanced the SDK fork pin, built
-and audited fresh candidate NROs, and launched the bounded diagnostic hardware run. Hardware
-verification of the rendering fix is **PARTIAL / NOT YET VERIFIED**.
+and audited fresh candidate NROs, and ran the bounded diagnostic hardware run. The H1 run
+completed **FAIL / PARTIAL**: the T1/T2 SDK fixes are host-verified latent fixes but did NOT
+alter the frozen frame or frame-8268 stall; hardware verification of the rendering fix remains
+**NOT YET VERIFIED**.
 
 ### Session 44 commits (main)
 
@@ -46,6 +48,27 @@ this docs commit.
   16-entry TMEM loaded-region table, interior mip level resolution/offset, fallback payload
   preservation, resolved-source invalidation/import keys, review-hardened tri sizing/div-zero,
   dimension guards, 4b LoadTile span, non-owning resolved views. LOD fraction heuristic unchanged.
+- **H1 diagnostic hardware outcome (FAIL / PARTIAL, rendering fix NOT verified):**
+  run `nxlink-20261217-s44-render-diag-r1` of diag NRO `7F71941F...AD7997` (13,626,635 B),
+  isolated save `m04-s44-render-diag-r1`, local/on-card SHA matched. Control NEVER released
+  (`pcan=0` throughout 66 progress records, frame 4545→8268, gtick→4500). World rendering
+  still missing/black: frozen frame byte-identical to Session 43 fingerprint
+  `2E988765589B24CE6264AFF730BDD7A24AF1BC1B07F4D782C8BF758BEF87CA01` (pre_exit 27,974 B,
+  99.67% dark, 2D sprites only); first_gameplay 28,750 B SHA `0838ADB5...4C4E6` (planet
+  opening shot). Menus input confirmed: start 90,905.83 ms, bank_menu 93,592.00 ms,
+  bank_confirm 95,757.28 ms, gameplay started 96,053.51 ms; no gameplay probes sent. Stall
+  classified `main-thread-stall`/`gameplay-stalled` at 233,261.43 ms (12,110.94 ms silent;
+  heartbeat `elapsed=210 frames=17567 game_frames=8091`); failure exit attempted 241,805.11 ms
+  exit-timeout; NXLink timed out 480,285.56 ms; `inputCleared=true`. Diag log ends
+  `#116 OVERLAY2_GFX_PRESENT_SEQ=4551`; no fatal/new crash. Non-restarting recovery:
+  `close-app --sssv-frame` `recovery-20261217-162828-6ob4` ok (fingerprint matched, HOME);
+  `netloader --restore` `recovery-20261217-162837-2izu` ok netloader-ready canTransfer=true;
+  input cleared, lock free; uptime 265,206→265,814 s monotonic; no restart (D-79). Named-human
+  N08 not claimed. Evidence `out/native/evidence/session44/hardware/diag-r1-summary.md` SHA
+  `6C112FAD...363FF1`, copies under `hardware/diag-r1/`, raw
+  `out/hil/runs/nxlink-20261217-s44-render-diag-r1/`. Interpretation: T1/T2 SDK fixes (pin
+  `5be0f54f`) are independently verified/tested latent fixes but did NOT alter the frozen frame
+  or frame-8268 stall; missing world terrain/rendering and frame-8268 stall remain unresolved.
 - **T4 HIL observer (`tools/hil/interactive_gameplay.py`, `docs/HIL.md` §5.4):** control-release
   wait is source-bounded to 180 s (B1 strict source minimum 3441 ticks / 114.7 s); 12 s without
   `GAMEPLAY_PROGRESS` advance classifies `main-thread-stall`/`gameplay-stalled` with stall
@@ -96,18 +119,33 @@ this docs commit.
   `hardware/diag-r1/pre-ready.json` (`recovery-20261217-140404-me4f`,
   `recovery-20261217-162010-vd0z`): ok=true, canTransfer=true, netloader-ready/sphaira-visible,
   uptime 257,092 s -> 265,244 s continuous, restartAuthorized=false.
-- **H1 diagnostic run launched at session end:** raw run
-  `out/hil/runs/nxlink-20261217-s44-render-diag-r1` (diag NRO `7F71941F...AD7997`, canonical
-  `/switch/sssv-game/sssv-nx.nro`, isolated `--save-id=m04-...`, bounded normal-mode observer).
-  Outcome/evidence path: `out/native/evidence/session44/hardware/diag-r1-summary.md`. At docs
-  authorship the outcome has **not** been read or verified — hardware fix remains **PARTIAL /
-  NOT YET VERIFIED**. No restart; no hardware claim is made.
+- **H1 diagnostic run (FAIL / PARTIAL, NOT verified):** run `nxlink-20261217-s44-render-diag-r1`,
+  diag NRO `7F71941F98629AFEAB141594CD81BB8B7906D52CABB2622E8A0D9CCACBAD7997` (13,626,635 B),
+  isolated save `m04-s44-render-diag-r1`, local/on-card SHA matched. `pcan=0` throughout 66
+  progress records, frame 4545→8268, gtick→4500 (control never released); frozen frame
+  byte-identical to Session 43 fingerprint
+  `2E988765589B24CE6264AFF730BDD7A24AF1BC1B07F4D782C8BF758BEF87CA01` (pre_exit 27,974 B,
+  99.67% dark, 2D sprites only); first_gameplay 28,750 B `0838ADB5...4C4E6` (planet opening
+  shot). Menus confirmed (start 90,905.83 ms, bank_menu 93,592.00 ms, bank_confirm
+  95,757.28 ms, gameplay started 96,053.51 ms); no gameplay probes sent. Stall classified
+  `main-thread-stall`/`gameplay-stalled` 233,261.43 ms (12,110.94 ms silent; heartbeat
+  `elapsed=210 frames=17567 game_frames=8091`); failure exit attempted 241,805.11 ms
+  exit-timeout; NXLink timed out 480,285.56 ms; inputCleared=true. Diag log ends `#116
+  OVERLAY2_GFX_PRESENT_SEQ=4551`; no fatal/new crash. Recovery: `recovery-20261217-162828-6ob4`
+  close-app --sssv-frame ok (HOME), `recovery-20261217-162837-2izu` netloader --restore ok
+  netloader-ready canTransfer=true; input cleared, lock free; uptime 265,206→265,814 s
+  monotonic; no restart (D-79). Evidence `out/native/evidence/session44/hardware/diag-r1-summary.md`
+  SHA `6C112FAD...363FF1`, copies `hardware/diag-r1/`, raw run under `out/hil/runs/`.
+- **Interpretation:** T1/T2 SDK fixes (pin `5be0f54f`) are independently verified/tested latent
+  fixes but did NOT alter the frozen frame or frame-8268 stall; missing world terrain/rendering
+  and frame-8268 stall remain unresolved. Audio remains disabled (no claims).
 
 ### Residual risks / not verified
 
-- R72 renderer stall/terrain: SDK fixes host-verified only; target pixel/control result pending
-  H1. T3 bounded diagnostics/fix and T5 bitfield staging fix (`Animal.unk4C`,
-  `struct035.behaviourFlags`) not implemented.
+- R72 renderer stall/terrain: H1 diagnostic hardware run FAIL/PARTIAL; T1/T2 latent fixes did not
+  alter the frozen frame or frame-8268 stall; target pixel/control result NOT YET VERIFIED. T3
+  last-stage RenderJob/deko3d + world-cell queue/visibility/texture-import diagnostics and T5
+  bitfield staging fix (`Animal.unk4C`, `struct035.behaviourFlags`) not implemented.
 - N08 named-human visual/gameplay acceptance remains **NOT VERIFIED** (R71; autonomous evidence
   is agent-verified only). Observer normal-mode close/restore remains manual/non-restarting.
 - Audio disabled/blocked (R70); owner decisions D-A..D-E open. R65 aspect policy, R56, R59
@@ -115,12 +153,12 @@ this docs commit.
 
 ### Next action (one)
 
-> Read the H1 diagnostic hardware outcome in
-> `out/native/evidence/session44/hardware/diag-r1-summary.md` and raw run
-> `out/hil/runs/nxlink-20261217-s44-render-diag-r1/`. If control release and terrain render are
-> verified, rebuild the production candidate from final HEAD and run bounded production
-> validation (canonical `/switch/sssv-game/sssv-nx.nro`, isolated `--save-id=m04-...`, fresh
-> screenshot guards, non-restarting close/restore). If the frame-8268 stall persists, implement
-> bounded T3 diagnostics/fix using `B1-progression.md`/`B2-rendering.md`. Never restart the
-> console (D-79); do not force `pcan`/control flags, use timeout-only changes, or skip the intro;
-> audio remains disabled until owner gates D-A..D-E and staged validation.
+> Analyse the deterministic frame-8268 stall and black world-cell rendering using the B1/B2
+> evidence (`out/native/evidence/session44/B1-progression.md`, `B2-rendering.md`) and the H1 raw
+> logs (`out/hil/runs/nxlink-20261217-s44-render-diag-r1/`; diag log ending
+> `OVERLAY2_GFX_PRESENT_SEQ=4551`); implement bounded T3 last-stage RenderJob/deko3d + world-cell
+> queue/visibility/texture-import diagnostics in a diagnostic-only candidate to localize the exact
+> blocking call/state before changing renderer behavior. Do not rerun the same candidate without
+> new diagnostics, do not force `pcan`/control flags, use timeout-only changes, or skip the intro,
+> and never restart the console (D-79). Audio remains disabled (no claims).
+

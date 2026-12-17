@@ -46,6 +46,11 @@ def report_line(reads=5, read_fail=2, writes=5, write_fail=0, io_failed=0):
             f"write_fail={write_fail} io_failed={io_failed} path={SAVE_PATH}")
 
 
+def heartbeat_line(elapsed_s, frames, game_frames):
+    return (f"SSSV_NATIVE_PROGRESS elapsed={int(elapsed_s)} "
+            f"frames={int(frames)} game_frames={int(game_frames)}")
+
+
 def terminal_lines(exit_reason="user-exit"):
     return [
         f"SSSV_NATIVE_EXIT_REQUEST reason={exit_reason}",
@@ -339,6 +344,70 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertFalse(any(item == "unexpected-input-in-baseline"
                              for item in record["missingEvidence"]))
 
+    def test_control_release_timeout_default_is_source_bounded(self):
+        self.assertGreaterEqual(ig.DEFAULT_CONTROL_RELEASE_TIMEOUT_S, 180.0)
+        self.assertGreaterEqual(ig.DEFAULT_CONTROL_RELEASE_TIMEOUT_S,
+                                114.7 * 1.5)
+        self.assertGreater(ig.DEFAULT_GAMEPLAY_STALL_TIMEOUT_S, 0.0)
+        self.assertLess(ig.DEFAULT_GAMEPLAY_STALL_TIMEOUT_S, 30.0)
+
+    def test_long_source_bounded_intro_then_control_release_passes(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        self.assertEqual(h.client.screenshots[-1]["label"], "first_gameplay")
+        frame = 1150
+        tick = 500
+        # Source scripted intro minimum is 3441 ticks = 114.7 s (101.5 s
+        # scripted delays + 425 ticks NPC sync), realistic 125-140 s. Advance
+        # normally through 145 s of dialogue/cutscene without pcan, then let
+        # the script release control.
+        for step in range(1, 30):
+            frame += 150
+            tick += 150
+            pcan = 1 if step == 29 else 0
+            h.append(tg.progress_line(frame, pcan=pcan, gtick=tick))
+            if step % 2 == 0:
+                h.append(heartbeat_line(40 + step * 5, frame + 100, frame))
+            h.call(40000.0 + step * 5000.0)
+            if step < 29:
+                self.assertIsNone(h.observer.record["inputFailure"], step)
+                self.assertFalse(h.observer.record["liveStallDetected"], step)
+                self.assertEqual(h.client.sticks, [])
+                self.assertNotIn(
+                    ["MINUS", "ZR"],
+                    [t["buttons"] for t in h.client.taps])
+            else:
+                self.assertEqual(h.observer.record["inputFailure"], None)
+                self.assertEqual(len(h.client.sticks), 1)
+                self.assertEqual(h.client.screenshots[-1]["label"],
+                                 "pre_stick")
+        # Confirm stick probe response, then A action response, then exit.
+        h.append(tg.progress_line(frame + 60, px=140, pz=-50, phead=70,
+                                  gtick=tick + 60, pcan=1, sx=60, sy=60))
+        h.call(40000.0 + 145500.0)
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_action_a")
+        h.append(
+            tg.progress_line(frame + 120, px=145, pz=-50, phead=70,
+                             gtick=tick + 120, pcan=1, pad=0x8000, ga=0,
+                             sx=60, sy=60),
+            tg.progress_line(frame + 121, px=147, pz=-50, phead=70,
+                             gtick=tick + 121, pcan=1, pad=0x8000, ga=1,
+                             sx=60, sy=60))
+        h.call(40000.0 + 145900.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["MINUS", "ZR"])
+        self.finish_exit(h, 40000.0 + 146000.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        self.assertEqual(record["missingEvidence"], [])
+        self.assertIsNone(record["inputFailure"])
+        self.assertFalse(record["liveStallDetected"])
+
     def test_pcan_zero_failure_retries_guarded_exit_after_grace(self):
         h = self.make()
         h.to_bank_select()
@@ -349,24 +418,175 @@ class GameplayObserverTest(unittest.TestCase):
             tg.progress_line(1150, pcan=0, gtick=500))
         h.call(40000.0)
         h.append(tg.progress_line(1210, pcan=0, gtick=560))
-        h.call(100100.0)  # >60 s in gameplay, inside the 5 s exit grace
+        h.call(100100.0)  # >60 s in gameplay, still below source bound
+        self.assertIsNone(h.observer.record["inputFailure"])
         self.assertNotIn(["MINUS", "ZR"],
                          [t["buttons"] for t in h.client.taps])
-        h.append(tg.progress_line(1270, pcan=0, gtick=620))
-        h.call(106000.0)  # >=5 s after the recorded failure
+        h.append(tg.progress_line(1390, pcan=0, gtick=700))
+        h.call(220100.0)  # 180.1 s gameplay: source-bounded timeout fires
+        self.assertEqual(h.observer.record["inputFailure"],
+                         "player-not-controllable")
+        self.assertEqual(h.observer.record["failureClassification"],
+                         "control-release-timeout")
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+        h.append(tg.progress_line(1450, pcan=0, gtick=760))
+        h.call(226000.0)  # >=5 s after the recorded failure
         self.assertEqual(
             sum(1 for t in h.client.taps if t["buttons"] == ["MINUS", "ZR"]),
             1)
-        self.assertEqual(h.observer.record["inputFailure"],
-                         "player-not-controllable")
-        h.append(tg.progress_line(1330, pcan=0, gtick=680))
-        h.call(107000.0)
+        h.append(tg.progress_line(1510, pcan=0, gtick=820))
+        h.call(227000.0)
         self.assertEqual(
             sum(1 for t in h.client.taps if t["buttons"] == ["MINUS", "ZR"]),
             1)
         record = h.observer.finalize()
         self.assertFalse(record["observerComplete"])
         self.assertIn("input-response", record["missingEvidence"])
+
+    def test_never_pcan_times_out_at_source_bound_not_60s(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        frame = 1150
+        tick = 500
+        for step in range(1, 36):  # 5 s .. 175 s: still inside source bound
+            frame += 150
+            tick += 150
+            h.append(tg.progress_line(frame, pcan=0, gtick=tick))
+            if step % 2 == 0:
+                h.append(heartbeat_line(40 + step * 5, frame + 100, frame))
+            h.call(40000.0 + step * 5000.0)
+            self.assertIsNone(h.observer.record["inputFailure"], step)
+            self.assertFalse(h.observer.record["liveStallDetected"], step)
+        frame += 15
+        tick += 15
+        h.append(tg.progress_line(frame, pcan=0, gtick=tick))
+        h.call(40000.0 + 180100.0)
+        record = h.observer.record
+        self.assertEqual(record["inputFailure"], "player-not-controllable")
+        self.assertEqual(record["failureClassification"],
+                         "control-release-timeout")
+        self.assertFalse(record["liveStallDetected"])
+        evidence = record["controlRelease"]
+        self.assertEqual(evidence["classification"], "player-not-controllable")
+        self.assertEqual(evidence["sourceMinTicks"], 3441)
+        self.assertAlmostEqual(evidence["sourceMinSeconds"], 114.7)
+        self.assertGreaterEqual(evidence["timeoutSeconds"], 180.0)
+        self.assertGreaterEqual(evidence["gameplayElapsedMs"], 180000.0)
+        self.assertEqual(evidence["lastFrame"], frame)
+        self.assertEqual(evidence["lastTick"], tick)
+        self.assertTrue(evidence["progressAdvancing"])
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+        h.append(tg.progress_line(frame + 150, pcan=0, gtick=tick + 150))
+        h.call(40000.0 + 185500.0)  # >=5 s grace -> one guarded exit
+        self.assertEqual(
+            sum(1 for t in h.client.taps if t["buttons"] == ["MINUS", "ZR"]),
+            1)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertIn("input-response", record["missingEvidence"])
+        self.assertIn("control-release-timeout", record["missingEvidence"])
+
+    def test_stalled_frame_output_after_progress_is_classified_stall(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        frame = 1150
+        tick = 500
+        for step in range(1, 5):  # 5..20 s normal advancing intro
+            frame += 150
+            tick += 150
+            h.append(tg.progress_line(frame, pcan=0, gtick=tick))
+            if step == 4:
+                h.append(heartbeat_line(60, frame + 500, frame))
+            h.call(40000.0 + step * 5000.0)
+            self.assertIsNone(h.observer.record["inputFailure"], step)
+        # Frozen output/log: no new progress for 12.5 s (well below 180 s).
+        h.call(40000.0 + 25000.0)
+        self.assertFalse(h.observer.record["liveStallDetected"])
+        h.call(40000.0 + 32500.0)
+        record = h.observer.record
+        self.assertTrue(record["liveStallDetected"])
+        self.assertEqual(record["inputFailure"], "gameplay-stalled")
+        self.assertEqual(record["failureClassification"], "main-thread-stall")
+        stall = record["stall"]
+        self.assertEqual(stall["classification"], "main-thread-stall")
+        self.assertEqual(stall["lastProgressFrame"], frame)
+        self.assertEqual(stall["lastProgressTick"], tick)
+        self.assertGreaterEqual(stall["noProgressMs"], 12000.0)
+        self.assertEqual(stall["stallWindowMs"], 12000.0)
+        self.assertGreaterEqual(stall["logSilentMs"], 12000.0)
+        self.assertEqual(stall["lastHeartbeat"]["gameFrames"], frame)
+        self.assertEqual(stall["lastHeartbeat"]["elapsed"], 60)
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+        self.assertEqual(h.client.sticks, [])
+        # Guarded failure exit is attempted once after the 5 s grace.
+        h.call(40000.0 + 37500.0)
+        self.assertEqual(
+            sum(1 for t in h.client.taps if t["buttons"] == ["MINUS", "ZR"]),
+            1)
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_exit")
+        h.call(40000.0 + 40000.0)
+        self.assertEqual(
+            sum(1 for t in h.client.taps if t["buttons"] == ["MINUS", "ZR"]),
+            1)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertIn("input-response", record["missingEvidence"])
+        self.assertIn("gameplay-stall", record["missingEvidence"])
+        self.assertIn("main-thread-stall", record["missingEvidence"])
+
+    def test_malformed_progress_during_intro_fails_closed(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        bad = tg.progress_line(1210, pcan=0, gtick=560).replace(
+            "gtick=560", "gtick=bad")
+        h.append(bad)
+        h.call(40000.0 + 5000.0)
+        self.assertTrue(h.observer.record["sceneMalformed"])
+        self.assertEqual([t["buttons"] for t in h.client.taps],
+                         [["PLUS"], ["A"], ["A"]])
+        self.assertEqual(h.client.sticks, [])
+        self.assertNotIn("pre_stick",
+                         [s["label"] for s in h.client.screenshots])
+        # A malformed marker must not count as advancing progress evidence;
+        # 12.5 s after the last valid progress the log stream is still
+        # classified as stalled, while the malformed line blocks every input.
+        h.call(40000.0 + 12500.0)
+        self.assertTrue(h.observer.record["liveStallDetected"])
+        self.assertEqual(h.observer.record["failureClassification"],
+                         "main-thread-stall")
+        self.assertEqual(h.client.sticks, [])
+        self.assertEqual([t["buttons"] for t in h.client.taps],
+                         [["PLUS"], ["A"], ["A"]])
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertTrue(record["finalSceneMalformed"])
+        self.assertIn("scene-malformed", record["missingEvidence"])
+        self.assertIn("main-thread-stall", record["missingEvidence"])
+        self.assertIn("exit-request", record["missingEvidence"])
+        self.assertIn("terminal-verdict-pass-user-exit",
+                      record["missingEvidence"])
+        self.assertIn("gameplay-frame-advance", record["missingEvidence"])
 
     def test_pcan_zero_cutscene_still_waits_if_not_ready(self):
         h = self.make()

@@ -520,8 +520,8 @@ class RecoveryScenarios(unittest.TestCase):
         def shot(*args, **kwargs):
             result = capture(*args, **kwargs)
             kind = result["path"]
-            if kind not in {"sssv", "sssv-s34", "sssv-s43", "wrong-size", "wrong-hash",
-                            "same-path"}:
+            if kind not in {"sssv", "sssv-s34", "sssv-s43", "sssv-s45", "wrong-size",
+                            "wrong-hash", "same-path"}:
                 return result
             index = 1 if kind == "same-path" else self.client.captures
             if kind == "sssv-s34":
@@ -530,6 +530,9 @@ class RecoveryScenarios(unittest.TestCase):
             elif kind == "sssv-s43":
                 size = 27974
                 digest = "2E988765589B24CE6264AFF730BDD7A24AF1BC1B07F4D782C8BF758BEF87CA01"
+            elif kind == "sssv-s45":
+                size = 28063
+                digest = "1C07DF9D6D04CD935D73C7464E188BA1A91700DAB9DC9B925F3EA58A889A32CB"
             else:
                 size = 28152 if kind == "wrong-size" else 28153
                 digest = "0" * 64 if kind == "wrong-hash" else \
@@ -566,6 +569,14 @@ class RecoveryScenarios(unittest.TestCase):
 
     def test_sssv_close_accepts_session43_frozen_cutscene_frame(self):
         self._rendered_frames("sssv-s43", "sssv-s43", "home")
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.client.buttons, ["HOME"])
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_sssv_close_accepts_session45_frozen_frame(self):
+        self._rendered_frames("sssv-s45", "sssv-s45", "home")
         result = rec.close_foreground_app(self.client, sssv_frame=True)
         self.assertTrue(result["ok"])
         self.assertEqual(result["state"], "closed")

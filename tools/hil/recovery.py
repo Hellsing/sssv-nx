@@ -374,13 +374,15 @@ class Recovery:
             # locally by save_screenshot. Session 30/31 produced the first;
             # Session 34 (m04a-frame562-20261216-s34, CmdType61 fix) produced
             # the second; Session 43 (nxlink-20261217-s43-gameplay-r2 timed out
-            # in the Smashing Start intro cutscene) produced the third after
-            # three fresh captures returned identical bytes. Both captures
-            # must match the SAME fingerprint.
+            # in the Smashing Start intro cutscene) produced the third; Session
+            # 45 (nxlink-20261217-s45-render-diag-r1 diagnostic run stalled in
+            # the same intro cutscene with added diagnostics) produced the
+            # fourth. Both captures must match the SAME fingerprint.
             rendered_frames = {
                 (28153, "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161"),
                 (25812, "CA1AAA94B3ED3B714899659203E1D74776E8E2030F2910DCB8B9FEBA15130D41"),
                 (27974, "2E988765589B24CE6264AFF730BDD7A24AF1BC1B07F4D782C8BF758BEF87CA01"),
+                (28063, "1C07DF9D6D04CD935D73C7464E188BA1A91700DAB9DC9B925F3EA58A889A32CB"),
             }
 
             def frame_key(shot: dict):

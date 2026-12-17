@@ -235,6 +235,20 @@ class PredicateTest(unittest.TestCase):
         self.assertFalse(og.is_mission_brief(dict(brief, curlev=1)))
         self.assertFalse(og.is_mission_brief(dict(brief, menu0=0)))
 
+    def test_inlevel_mission_brief_requires_level_one_gameplay_state(self):
+        rec = og.parse_detail(detail(
+            41, menu0=1, mflow=0, mscreen=40, msub=1, mchoice=0, bank=0,
+            curlev=0, level=1, loaded=1, lready=1, animals=7, pok=1, pid=31,
+            pstate=4, pmove=1, pcan=1, input_mode=0, init=0, progress=0))
+        self.assertTrue(og.is_inlevel_mission_brief(rec))
+        for field, value in (("src", 1), ("overlay_state", 3), ("menu0", 0),
+                             ("mflow", 1), ("mscreen", 10), ("mscreen", 4),
+                             ("level", 36), ("loaded", 199), ("lready", 0),
+                             ("pok", 0), ("input_mode", 1), ("init", 2)):
+            with self.subTest(field=field, value=value):
+                self.assertFalse(
+                    og.is_inlevel_mission_brief(dict(rec, **{field: value})))
+
     def test_gameplay_ready_detail_requires_source_backed_level_state(self):
         rec = og.parse_detail(gameplay_ready_detail(50))
         self.assertTrue(og.is_gameplay_ready_detail(rec))

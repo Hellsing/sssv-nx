@@ -318,6 +318,73 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertEqual(len([t for t in h.client.taps
                               if t["buttons"] == ["A"]]), 5)
 
+    def test_inlevel_mission_brief_is_dismissed_and_retains_gameplay(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(tg.gameplay_ready_detail(1150), tg.progress_line(1150))
+        h.call(40000.0)
+        self.assertEqual(h.client.screenshots[-1]["label"], "first_gameplay")
+        h.append(tg.progress_line(1210, gtick=560))
+        h.call(41000.0)
+        self.assertEqual(len(h.client.sticks), 1)
+        # Stick response and the legitimate in-level mission brief
+        # (LEVEL_PROGRESS_FLAG_64 / mscreen=40) appear together. The observer
+        # must dismiss it with A instead of flagging an unexpected menu.
+        h.append(
+            tg.progress_line(1270, px=140, pz=-50, phead=70, gtick=620,
+                             sx=60, sy=60),
+            tg.detail(1275, menu0=1, mflow=0, mscreen=40, manim=0, msub=1,
+                      mchoice=0, bank=0, curlev=0, level=1, loaded=1,
+                      lready=1, animals=7, pok=1, pid=31, pstate=4,
+                      pmove=1, pcan=1, input_mode=0, init=0, progress=0))
+        h.call(41500.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
+        self.assertEqual(h.client.screenshots[-1]["label"],
+                         "pre_inlevel_brief")
+        self.assertIsNone(h.observer.record["events"].get("unexpectedMenu"))
+        self.assertIsNotNone(
+            h.observer.record["events"].get("inlevelMissionBrief"))
+        actions = {a["name"]: a for a in h.observer.record["actions"]}
+        self.assertEqual(actions["stick_probe"]["status"], "confirmed")
+        self.assertEqual(actions["inlevel_brief"]["status"], "sent")
+        self.assertIsNone(actions.get("action_a"))
+        # A closes the brief; mscreen=40 remains with menu0=0 and gameplay
+        # ready. Confirmation resumes the normal action_a probe.
+        h.append(
+            tg.gameplay_ready_detail(1280, mscreen=40, pstate=4, pmove=1,
+                                     pcan=1),
+            tg.progress_line(1280, gtick=630))
+        h.call(41800.0)
+        actions = {a["name"]: a for a in h.observer.record["actions"]}
+        self.assertEqual(actions["inlevel_brief"]["status"], "confirmed")
+        self.assertEqual(actions["action_a"]["status"], "sent")
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_action_a")
+        h.append(
+            tg.progress_line(1330, px=145, pz=-50, phead=70, gtick=680,
+                             pad=0x8000, ga=0),
+            tg.progress_line(1331, px=147, pz=-50, phead=70, gtick=681,
+                             pad=0x8000, ga=1))
+        h.call(42000.0)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["MINUS", "ZR"])
+        self.assertEqual(h.client.screenshots[-1]["label"], "pre_exit")
+        self.finish_exit(h, 42100.0)
+        record = h.observer.finalize()
+        self.assertTrue(record["observerComplete"], record["missingEvidence"])
+        self.assertEqual(record["missingEvidence"], [])
+        self.assertIsNone(record["events"].get("unexpectedMenu"))
+        self.assertIsNotNone(record["events"].get("inlevelMissionBrief"))
+        actions = {a["name"]: a for a in record["actions"]}
+        self.assertEqual(actions["inlevel_brief"]["status"], "confirmed")
+        self.assertEqual(actions["inlevel_brief"]["postcondition"]["frame"],
+                         1280)
+        pre_brief = next(c for c in record["captures"]
+                         if c["label"] == "pre_inlevel_brief")
+        self.assertTrue(pre_brief["localVerified"])
+        self.assertTrue(pre_brief["stateVerified"])
+
     def test_cutscene_pcan_zero_waits_before_stick_probe(self):
         h = self.make()
         h.to_bank_select()

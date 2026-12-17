@@ -384,7 +384,8 @@ def transform_intro_trademark_fade(text):
         "                           entry explicitly without changing the fade. */\n"
         "                        spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159];\n"
     )
-    ensure(new not in text,
+    ensure(new not in text and
+               "spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159];" not in text,
            "intro trademark fade is already transformed")
     count = text.count(old)
     ensure(count == 1,

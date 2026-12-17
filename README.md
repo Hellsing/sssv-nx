@@ -15,10 +15,13 @@ ROM-derived files are committed to this repository; the build stages the pinned 
 
 > **Status:** source-only work in progress. **M04A** (native source route) is active; **M03** is
 > done; the earlier Recompile artifact is retained only as a frozen legacy target and regression
-> oracle. Bounded hardware runs have reached game boot, overlay-1/overlay-2 scene progression and
-> the production scene observer, but the actual title screen / PRESS START has not yet been
-> hardware-verified and there are no binary releases. See [`docs/PROGRESS.md`](docs/PROGRESS.md)
-> for the authoritative state and next action.
+> oracle. Session 42 hardware runs reached and documented the title screen / PRESS START and the
+> START -> BANK SELECT transition on the native route; Session 43 extends the validated route
+> through BANK SELECT and Smashing Start loading with isolated disposable saves, but the level-1
+> intro cutscene never releases player control (see [`docs/PROGRESS.md`](docs/PROGRESS.md) for
+> exact evidence and state). Formal named-human N08 acceptance remains pending. Audio remains
+> disabled; there are no binary releases. See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the
+> authoritative state and next action.
 
 ## How it works
 

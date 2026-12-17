@@ -520,13 +520,16 @@ class RecoveryScenarios(unittest.TestCase):
         def shot(*args, **kwargs):
             result = capture(*args, **kwargs)
             kind = result["path"]
-            if kind not in {"sssv", "sssv-s34", "wrong-size", "wrong-hash",
+            if kind not in {"sssv", "sssv-s34", "sssv-s43", "wrong-size", "wrong-hash",
                             "same-path"}:
                 return result
             index = 1 if kind == "same-path" else self.client.captures
             if kind == "sssv-s34":
                 size = 25812
                 digest = "CA1AAA94B3ED3B714899659203E1D74776E8E2030F2910DCB8B9FEBA15130D41"
+            elif kind == "sssv-s43":
+                size = 27974
+                digest = "2E988765589B24CE6264AFF730BDD7A24AF1BC1B07F4D782C8BF758BEF87CA01"
             else:
                 size = 28152 if kind == "wrong-size" else 28153
                 digest = "0" * 64 if kind == "wrong-hash" else \
@@ -555,6 +558,14 @@ class RecoveryScenarios(unittest.TestCase):
 
     def test_sssv_close_accepts_session34_rendered_frame(self):
         self._rendered_frames("sssv-s34", "sssv-s34", "home")
+        result = rec.close_foreground_app(self.client, sssv_frame=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.client.buttons, ["HOME"])
+        self.assertEqual(self.client.restarts, 0)
+
+    def test_sssv_close_accepts_session43_frozen_cutscene_frame(self):
+        self._rendered_frames("sssv-s43", "sssv-s43", "home")
         result = rec.close_foreground_app(self.client, sssv_frame=True)
         self.assertTrue(result["ok"])
         self.assertEqual(result["state"], "closed")

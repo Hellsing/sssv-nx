@@ -339,6 +339,51 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertFalse(any(item == "unexpected-input-in-baseline"
                              for item in record["missingEvidence"]))
 
+    def test_pcan_zero_failure_retries_guarded_exit_after_grace(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        h.append(tg.progress_line(1210, pcan=0, gtick=560))
+        h.call(100100.0)  # >60 s in gameplay, inside the 5 s exit grace
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+        h.append(tg.progress_line(1270, pcan=0, gtick=620))
+        h.call(106000.0)  # >=5 s after the recorded failure
+        self.assertEqual(
+            sum(1 for t in h.client.taps if t["buttons"] == ["MINUS", "ZR"]),
+            1)
+        self.assertEqual(h.observer.record["inputFailure"],
+                         "player-not-controllable")
+        h.append(tg.progress_line(1330, pcan=0, gtick=680))
+        h.call(107000.0)
+        self.assertEqual(
+            sum(1 for t in h.client.taps if t["buttons"] == ["MINUS", "ZR"]),
+            1)
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertIn("input-response", record["missingEvidence"])
+
+    def test_pcan_zero_cutscene_still_waits_if_not_ready(self):
+        h = self.make()
+        h.to_bank_select()
+        h.append(tg.bank_menu_detail(1140))
+        h.call(36200.0)
+        h.append(
+            tg.gameplay_ready_detail(1150, pcan=0),
+            tg.progress_line(1150, pcan=0, gtick=500))
+        h.call(40000.0)
+        h.append(tg.progress_line(1210, pcan=0, gtick=560))
+        h.call(100100.0)
+        h.append(tg.progress_line(1270, pcan=0, gtick=620, loaded=0))
+        h.call(106000.0)
+        self.assertNotIn(["MINUS", "ZR"],
+                         [t["buttons"] for t in h.client.taps])
+
     def test_residual_menu_input_before_clean_baseline_is_allowed(self):
         h = self.make()
         h.to_bank_select()

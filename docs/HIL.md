@@ -336,6 +336,51 @@ claimed here - executing it requires the owner's console session.
   validation within this documented host-timeout/restore workflow; all other
   §5.1 restrictions remain binding and no restart is authorized.
 
+### 5.4 Isolated gameplay save and autonomous gameplay observer (session 43, 2026-12-17)
+
+- **Isolated save selector (`--save-id=m04-...`):** the native strict parser
+  accepts at most one optional `--save-id` in normal or bounded game launches.
+  Grammar is the shared `m04-[A-Za-z0-9][A-Za-z0-9._-]{0,31}` (max 36 chars,
+  no trailing dot, no `..`). The game maps it only to
+  `/switch/sssv-game/saves/<id>/default.sav` (fopen
+  `sdmc:/switch/sssv-game/saves/<id>/default.sav`); default no-selector
+  behavior remains `./default.sav`. Project-owned `sssvnx_eeprom.c` exports
+  `osEeprom*` (SDK copies renamed `lus_osEeprom*`), preserves the exact
+  512-byte read-modify-write contract (short/missing file reads copy nothing),
+  gates the host test path hook out of production, creates only the `saves`
+  parent plus validated `<id>` directory, and fails closed before boot if
+  selection/preparation fails. Markers: `SSSV_NATIVE_SAVE mode=isolated id=...
+  path=/switch/sssv-game/saves/<id>/default.sav ok=1`,
+  `SSSV_NATIVE_SAVE_IO ...`, `SSSV_NATIVE_SAVE_REPORT ...`. Owner
+  `/switch/sssv-game/default.sav` and legacy saves are never targeted by the
+  selector and remain protected read-only by HIL policy.
+- **HIL launch grammar:** `validate_game_launch_args` accepts `--save-id` only
+  for the canonical game NRO grammar; the generic fixture validator
+  `validate_nxlink_args` rejects it unless explicitly enabled by the game
+  grammar. Final serialized args remain capped at 255 bytes.
+- **Observer markers:** unchanged `SSSV_NATIVE_SCENE_PRESENTED` plus
+  edge-triggered `SSSV_NATIVE_SCENE_DETAIL_PRESENTED` (src2 menu/bank/loading/
+  player fields) and bounded `SSSV_NATIVE_GAMEPLAY_PROGRESS` (presented-frame
+  gameplay/input cadence, input-change/active/heartbeat, hard 1024-line cap).
+  Both new formats are emitted only after successful presentation and use
+  read-only staged values.
+- **`interactive_gameplay.py`:** normal-mode canonical NXLink observer with
+  `--save-id`, exclusive device lock, `ensure=False`/`restore=False`. Before
+  every input it takes a fresh screenshot with `force=False`, locally verifies
+  path/SHA/JPEG dimensions inside `run_dir`, calls `require_recent_capture()`,
+  and re-derives the expected state from a fresh log read; stale/duplicate/
+  malformed markers, failed captures/guards, policy violations, or unexpected
+  transitions block input and any retry. It walks title/PRESS START -> BANK
+  SELECT -> bank submenu SELECT -> (zone/brief if non-fresh) -> level 1,
+  requires an input-free baseline, confirms stick/A responses in processed
+  gameplay progress, runs bounded soak input probes for at least 300 s,
+  exits with one 1800 ms Minus+ZR chord only when due, and re-derives final
+  action/capture/terminal evidence from the fresh final log (including exit
+  confirmation without another live callback but deduplicating every terminal
+  token). It never reads/writes owner saves and never restarts the console;
+  non-restarting `switch_hil.py netloader --restore` remains a separate
+  operator step after every run.
+
 ## 6. Capability status (offline)
 
 | Capability | Status |

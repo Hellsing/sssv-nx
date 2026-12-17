@@ -1076,16 +1076,17 @@ class GameplayObserver:
                 # Wait for the level-intro cutscene/waypoint sequence to
                 # release player control (pcan=1) before probing movement.
                 if latest_clean.get("pcan") != 1:
-                    if (self.record["inputFailure"] is None and
-                            gameplay_elapsed_ms >= 60000.0):
+                    if self.record["inputFailure"] is None:
+                        if gameplay_elapsed_ms < 60000.0:
+                            return False
                         self.record["inputFailure"] = (
                             "player-not-controllable")
                         self._input_failure_elapsed = float(elapsed_ms)
                         self._write_record()
-                        return self._maybe_failure_exit(
-                            client, events, latest_detail, progress,
-                            elapsed_ms)
-                    return False
+                    # Keep retrying the bounded failure exit on later
+                    # callbacks so it fires once the 5 s grace expires.
+                    return self._maybe_failure_exit(
+                        client, events, latest_detail, progress, elapsed_ms)
                 clean_ms = (float(elapsed_ms) -
                             float(self._baseline_clean_since_elapsed))
                 if (clean_ms >= self.baseline_s * 1000.0 and

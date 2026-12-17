@@ -373,10 +373,14 @@ class Recovery:
             # Exact live JPEG fingerprints of frozen game frames, computed
             # locally by save_screenshot. Session 30/31 produced the first;
             # Session 34 (m04a-frame562-20261216-s34, CmdType61 fix) produced
-            # the second. Both captures must match the SAME fingerprint.
+            # the second; Session 43 (nxlink-20261217-s43-gameplay-r2 timed out
+            # in the Smashing Start intro cutscene) produced the third after
+            # three fresh captures returned identical bytes. Both captures
+            # must match the SAME fingerprint.
             rendered_frames = {
                 (28153, "A7AC8D8F5830B553CBAAF662D345B357A4733A410DBDDD6F3120D360897E7161"),
                 (25812, "CA1AAA94B3ED3B714899659203E1D74776E8E2030F2910DCB8B9FEBA15130D41"),
+                (27974, "2E988765589B24CE6264AFF730BDD7A24AF1BC1B07F4D782C8BF758BEF87CA01"),
             }
 
             def frame_key(shot: dict):

@@ -1084,3 +1084,11 @@ python -m unittest switch\native\tests\test_glyph_widths.py
   **178 tests OK** (adds normal-launch fail-closed/input-guard tests and shared
   game-launch grammar tests), self-check 37/37, hygiene PASS. Full evidence:
   `out/native/evidence/session42/`.
+- Session 43 final discovery: native Python **204 tests OK** (adds isolated
+  save contract, scene-observe staging/detail-progress, audio contract probe
+  negative controls), HIL **224 tests OK** (adds save-id grammar, gameplay
+  marker parser/predicates, interactive gameplay observer fail-closed/exit/
+  anomaly tests), self-check 37/37, hygiene PASS; `eeprom_store_test` **72/0**
+  (MSVC, `/DSSSVNX_EEPROM_TEST_HOOK=1`), `scene_observe_host_test` **120/0**
+  (WSL GCC ASan/UBSan, includes 1024-line progress cap), `native_args_test`
+  **458/0**. Full evidence: `out/native/evidence/session43/`.

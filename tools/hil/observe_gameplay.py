@@ -171,6 +171,23 @@ def is_mission_brief(rec: dict) -> bool:
             rec.get("bank") == 0 and rec.get("curlev") == 0)
 
 
+def is_inlevel_mission_brief(rec: dict) -> bool:
+    """In-level Smashing Start mission brief (mscreen=40, menu0=1).
+
+    overlay2_6A6500.c calls trigger_mission_brief_screen() when
+    gLevelProgress has LEVEL_PROGRESS_FLAG_64; overlay2_7A0DA0.c sets
+    unk18 (mscreen) = 40, unk0 (menu0) = 1 and returns to gameplay when
+    START or A is pressed. This is a legitimate gameplay screen, not an
+    unexpected return to the title/bank menus.
+    """
+    return (rec.get("src") == 2 and rec.get("overlay_state") == 2 and
+            rec.get("menu0") == 1 and rec.get("mflow") == 0 and
+            rec.get("mscreen") == 40 and rec.get("level") == 1 and
+            rec.get("loaded") == 1 and rec.get("lready") == 1 and
+            rec.get("pok") == 1 and rec.get("input_mode") == 0 and
+            rec.get("init") == 0)
+
+
 def is_gameplay_ready_detail(rec: dict) -> bool:
     return (rec.get("src") == 2 and rec.get("overlay_state") == 2 and
             rec.get("menu0") == 0 and rec.get("mflow") == 0 and

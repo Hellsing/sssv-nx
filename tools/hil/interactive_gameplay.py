@@ -337,6 +337,10 @@ class GameplayObserver:
         brief = next((r for r in detail if og.is_mission_brief(r)), None)
         if brief is not None:
             events["missionBrief"] = self._detail_event(brief)
+        inlevel_brief = next((r for r in detail
+                              if og.is_inlevel_mission_brief(r)), None)
+        if inlevel_brief is not None:
+            events["inlevelMissionBrief"] = self._detail_event(inlevel_brief)
         game_ready = next((r for r in detail
                            if og.is_gameplay_ready_detail(r)), None)
         if game_ready is not None:
@@ -352,6 +356,8 @@ class GameplayObserver:
                 if rec["line_index"] <= game_ready["line_index"]:
                     continue
                 if not og.is_gameplay_ready_detail(rec):
+                    if og.is_inlevel_mission_brief(rec):
+                        continue
                     unexpected = self._detail_event(rec)
                     break
         if unexpected is not None:
@@ -556,6 +562,7 @@ class GameplayObserver:
                 "zone_select": "pre_zone_select",
                 "mission_brief": "pre_mission_brief",
                 "stick_probe": "pre_stick",
+                "inlevel_brief": "pre_inlevel_brief",
                 "action_a": "pre_action_a",
                 "exit": "pre_exit",
             }.get(name, f"pre_{name}")
@@ -905,6 +912,12 @@ class GameplayObserver:
                             og.is_gameplay_ready_detail(rec)):
                         post = self._detail_event(rec)
                         break
+            elif name == "inlevel_brief":
+                for rec in detail:
+                    if (rec["line_index"] > sent_after and
+                            og.is_gameplay_ready_detail(rec)):
+                        post = self._detail_event(rec)
+                        break
             elif action["kind"] in ("stick", "tap_gameplay"):
                 ref = action.get("reference") or {}
                 new_progress = [r for r in progress
@@ -1212,6 +1225,20 @@ class GameplayObserver:
         if self.record["inputFailure"] is not None:
             return self._maybe_failure_exit(
                 client, events, latest_detail, progress, elapsed_ms)
+
+        # Fresh Smashing Start: LEVEL_PROGRESS_FLAG_64 triggers the original
+        # in-level mission brief (mscreen=40). It is a legitimate paused
+        # screen that returns to gameplay on START/A; dismiss it once with A.
+        if (latest_detail is not None and
+                og.is_inlevel_mission_brief(latest_detail)):
+            if self._action_by_name("inlevel_brief") is not None:
+                return False
+            if self._pending_actions():
+                return False
+            return self._send_action(
+                client, "inlevel_brief", "tap", latest_detail,
+                self._verify_detail_predicate(og.is_inlevel_mission_brief),
+                lambda c: c.tap(["A"], MENU_TAP_MS), elapsed_ms)
 
         gameplay_started_ms = self._gameplay_start_elapsed or 0.0
         gameplay_elapsed_ms = float(elapsed_ms) - gameplay_started_ms
@@ -1707,6 +1734,8 @@ class GameplayObserver:
             required.append("zone_select")
         if events.get("missionBrief") is not None:
             required.append("mission_brief")
+        if events.get("inlevelMissionBrief") is not None:
+            required.append("inlevel_brief")
         if self.min_gameplay_s >= 60.0:
             required.append("soak>=")
         for name in required:
@@ -1879,6 +1908,7 @@ class GameplayObserver:
             "pre_bank_confirm": og.is_bank_menu_select,
             "pre_zone_select": og.is_zone_select,
             "pre_mission_brief": og.is_mission_brief,
+            "pre_inlevel_brief": og.is_inlevel_mission_brief,
         }
         if label in menu_preds:
             rec = next((r for r in stream["detail"]
@@ -1943,7 +1973,7 @@ class GameplayObserver:
                     break
                 prev = item["line_index"]
         elif name in ("bank_menu", "bank_confirm", "zone_select",
-                      "mission_brief"):
+                      "mission_brief", "inlevel_brief"):
             found = next((r for r in stream["detail"]
                           if r["line_index"] == post_index), None)
             if found is None:
@@ -1959,6 +1989,9 @@ class GameplayObserver:
                     og.is_gameplay_ready_detail(found)):
                 missing.append(f"action-{name}-postcondition")
             elif name == "mission_brief" and not og.is_gameplay_ready_detail(
+                    found):
+                missing.append(f"action-{name}-postcondition")
+            elif name == "inlevel_brief" and not og.is_gameplay_ready_detail(
                     found):
                 missing.append(f"action-{name}-postcondition")
         elif name in ("stick_probe", "action_a") or name.startswith("soak_"):

@@ -227,12 +227,14 @@ def main(argv=None) -> int:
 
     lines.append(" ".join([
         "cl", "/nologo", "/c", "/Gy", "/std:c++17", "/EHsc", "/W4",
+        "/DSSSVNX_NATIVE_DIAGNOSTIC=1",
         "/I", q(SRC), "/I", q(stage / "include"), "/I", q(lus / "include"),
         "/Fo:" + q(translate_obj), q(SRC / "gfx_translate.cpp")]))
     lines.append("if errorlevel 1 exit /b 1")
 
     lines.append(" ".join([
         "cl", "/nologo", "/c", "/Gy", "/std:c++17", "/EHsc", "/W4", "/wd4310",
+        "/DSSSVNX_NATIVE_DIAGNOSTIC=1",
         "/I", q(SRC), "/I", q(TESTS), "/I", q(COMPAT),
         "/I", q(stage / "include"), "/I", q(lus / "include"),
         "/Fo:" + q(test_obj), q(TESTS / "billboard_pointer_path_test.cpp")]))

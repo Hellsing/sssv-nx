@@ -106,6 +106,19 @@ struct Diagnostics {
     Microcode microcode;
 };
 
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+constexpr uint32_t kMaxTextureOrigins = 4;
+/* One emitted G_SETIMG command's bounded source provenance (diagnostic). */
+struct TextureOrigin {
+    const void* list;
+    uint32_t source_offset;
+    uint32_t opcode;
+    uint32_t token;
+    uintptr_t resolved;
+    uintptr_t w0;
+};
+#endif
+
 /* A translated list. words points into the caller's arena. */
 struct TranslatedList {
     uint64_t* words;
@@ -128,6 +141,11 @@ struct TranslatedList {
     uint32_t tri_commands;
     uint32_t cull_commands;
     uint32_t texture_commands;
+    /* Bounded provenance for the first few emitted G_SETIMG commands:
+       source list identity, source offset, original token and resolved host
+       pointer (diagnostic use only). */
+    uint32_t texture_origin_count;
+    TextureOrigin texture_origins[kMaxTextureOrigins];
 #endif
 };
 

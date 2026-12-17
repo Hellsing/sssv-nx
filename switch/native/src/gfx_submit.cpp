@@ -85,6 +85,8 @@ char g_fb_failure[160];
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 extern "C" uint32_t sssv_native_gfx_diag_next_sequence(void);
 constexpr int kDiagOverlay2MaxTrackedTasks = 8;
+constexpr uint64_t kDiagDetailMinJobSequence = 8200u;
+constexpr uint64_t kDiagDetailMaxJobSequence = 8400u;
 std::atomic<int> g_diagOverlay2RemainingTasks{0};
 std::atomic<int> g_diagOverlay2DoneSeq{-1};
 
@@ -556,8 +558,6 @@ int RenderJob(const SssvNativeGfxJob& job) {
        emitted only for the bounded gameplay window around the deterministic
        frame-8268 stall, keeping overhead out of startup/menus and capping
        the total diagnostic work. */
-    constexpr uint64_t kDiagDetailMinJobSequence = 8200u;
-    constexpr uint64_t kDiagDetailMaxJobSequence = 8400u;
     const bool trace_detail = job.sequence >= kDiagDetailMinJobSequence &&
                               job.sequence <= kDiagDetailMaxJobSequence;
     if (trace_detail) {
@@ -909,6 +909,25 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
         std::fflush(stdout);
     }
     const uint32_t snap_job_seq = sssv_native_gfx_diag_next_sequence();
+    /* Bounded G_SETIMG provenance for the same late-job window as the
+       per-command detail stages: at most kMaxTextureOrigins lines per job. */
+    if (snap_job_seq >= kDiagDetailMinJobSequence &&
+        snap_job_seq <= kDiagDetailMaxJobSequence &&
+        translated.texture_origin_count > 0u) {
+        for (uint32_t ti = 0; ti < translated.texture_origin_count; ++ti) {
+            const sssv_native::TextureOrigin& origin =
+                translated.texture_origins[ti];
+            std::printf("SSSV_NATIVE_TEX_ORIGIN job=%llu idx=%u list=%p "
+                        "offset=0x%X op=0x%02X token=0x%08X resolved=%p "
+                        "w0=0x%llX\n",
+                        (unsigned long long)snap_job_seq, (unsigned)ti,
+                        origin.list, (unsigned)origin.source_offset,
+                        (unsigned)origin.opcode, (unsigned)origin.token,
+                        (void*)origin.resolved,
+                        (unsigned long long)origin.w0);
+        }
+        std::fflush(stdout);
+    }
     sssv_snap_publish_job(SSSV_SNAP_OWNER_GFX_WORKER, SSSV_SNAP_STAGE_GFX_JOB_RUN,
                           SSSV_SNAP_PHASE_ENTER, snap_job_seq,
                           (int64_t)task.list_bytes, (int64_t)translated.word_count);

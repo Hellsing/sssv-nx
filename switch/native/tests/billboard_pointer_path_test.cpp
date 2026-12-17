@@ -116,6 +116,7 @@ struct Translation {
     size_t arena_used = 0;
     Diagnostics diag{};
     TranslatedList list{};
+    const void* source = nullptr;
 };
 
 alignas(16) uint64_t g_arena[256];
@@ -137,6 +138,7 @@ Translation TranslateSetTimg(const SssvnxBillboardPacket& packet) {
     Translation out;
     std::memset(&out.diag, 0, sizeof(out.diag));
     std::memset(&out.list, 0, sizeof(out.list));
+    out.source = source;
     out.ok = TranslateList(source, sizeof(source), resolver, g_arena,
                            sizeof(g_arena) / sizeof(g_arena[0]),
                            &out.arena_used, &out.list, Microcode::F3DEX,
@@ -235,6 +237,23 @@ int main() {
                   static_cast<uint64_t>(expected_addr),
               "translated w1 is the full-width in-image host pointer");
     }
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    Check(translated.list.texture_origin_count == 1,
+          "diagnostic translation records one bounded G_SETIMG origin");
+    if (translated.list.texture_origin_count >= 1) {
+        const TextureOrigin& origin = translated.list.texture_origins[0];
+        Check(origin.list == translated.source,
+              "G_SETIMG origin identifies the source display list");
+        Check(origin.source_offset == 0,
+              "G_SETIMG origin records the exact source command offset");
+        Check(origin.opcode == 0xFD && origin.token == packet[0].w1,
+              "G_SETIMG origin records opcode 0xFD and the original token");
+        Check(origin.resolved == static_cast<uintptr_t>(expected_addr),
+              "G_SETIMG origin records the resolved host pointer");
+        Check(origin.w0 == kSetTimgWord,
+              "G_SETIMG origin records the emitted format/width word");
+    }
+#endif
 
     /* If the legacy expression is compiled, read the actual resolved value
        and verify the fixture does not accidentally dereference it. */

@@ -150,7 +150,36 @@ struct Context {
     uint32_t tri_commands;
     uint32_t cull_commands;
     uint32_t texture_commands;
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    uint32_t texture_origin_count;
+    TextureOrigin texture_origins[kMaxTextureOrigins];
+#endif
 };
+
+void RecordTextureOrigin(Context& ctx, const void* list, size_t source_offset,
+                         uint32_t opcode, uint32_t token, const void* resolved,
+                         uintptr_t w0) {
+#if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
+    if (ctx.texture_origin_count >= kMaxTextureOrigins) {
+        return;
+    }
+    TextureOrigin& origin = ctx.texture_origins[ctx.texture_origin_count++];
+    origin.list = list;
+    origin.source_offset = static_cast<uint32_t>(source_offset);
+    origin.opcode = opcode;
+    origin.token = token;
+    origin.resolved = reinterpret_cast<uintptr_t>(resolved);
+    origin.w0 = w0;
+#else
+    (void)ctx;
+    (void)list;
+    (void)source_offset;
+    (void)opcode;
+    (void)token;
+    (void)resolved;
+    (void)w0;
+#endif
+}
 
 uint16_t Swap16(uint16_t value) {
     return static_cast<uint16_t>((value >> 8) | (value << 8));
@@ -472,8 +501,13 @@ bool EmitTextureImage(Context& ctx, std::vector<uint64_t>& out, uint8_t fmt, uin
     }
     const uint32_t w0 = (kGbi1SetTextureImage << 24) | ((uint32_t)fmt << 21) |
                         ((uint32_t)siz << 19) | (uint32_t)(stride - 1);
-    return EmitCommand(ctx, out, w0, reinterpret_cast<uintptr_t>(image), list,
-                       source_offset, kGbi1SetTextureImage);
+    if (!EmitCommand(ctx, out, w0, reinterpret_cast<uintptr_t>(image), list,
+                     source_offset, kGbi1SetTextureImage)) {
+        return false;
+    }
+    RecordTextureOrigin(ctx, list, source_offset, kGbi1SetTextureImage, 0,
+                        image, w0);
+    return true;
 }
 
 bool EmitSetTile(Context& ctx, std::vector<uint64_t>& out, uint8_t fmt, uint8_t siz,
@@ -1294,6 +1328,9 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
                 ctx.big_endian = saved_big_endian;
                 return false;
             }
+            if (opcode == kGbiSetTImg) {
+                RecordTextureOrigin(ctx, list_id, offset, opcode, w1, operand, w0);
+            }
             offset += kGfxPacketBytes;
             continue;
         }
@@ -1476,6 +1513,10 @@ bool TranslateList(const void* source, size_t list_bytes,
     out->tri_commands = ctx.tri_commands;
     out->cull_commands = ctx.cull_commands;
     out->texture_commands = ctx.texture_commands;
+    out->texture_origin_count = ctx.texture_origin_count;
+    for (uint32_t i = 0; i < ctx.texture_origin_count; ++i) {
+        out->texture_origins[i] = ctx.texture_origins[i];
+    }
 #endif
     return true;
 }

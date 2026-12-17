@@ -570,6 +570,38 @@ class GameplayObserver:
                                     verify_capture_fn, elapsed_ms)
             action["preCapture"] = capture
             if capture.get("outcome") != "captured":
+                if name == "inlevel_brief":
+                    fresh2 = self._fresh_text()
+                    if fresh2 is not None:
+                        flines2 = self._lines_complete(fresh2)
+                        fstart2 = self._identity_start(flines2, self.run_id)
+                        if (fstart2 is not None and
+                                op._first_terminal_line(
+                                    flines2[fstart2:]) is None):
+                            fstream2 = self._parse_stream(flines2, fstart2)
+                            fdetail2 = fstream2["detail"]
+                            trigger_index = trigger_rec.get("line_index")
+                            trigger_line = trigger_rec.get("line")
+                            if (not fstream2["malformed"] and
+                                    not fstream2["anomalies"] and
+                                    fdetail2 and
+                                    isinstance(trigger_index, int) and
+                                    0 <= trigger_index < len(flines2) and
+                                    op._strip_cr(
+                                        flines2[trigger_index]) == trigger_line and
+                                    fdetail2[-1]["line_index"] >
+                                    trigger_index and
+                                    og.is_gameplay_ready_detail(fdetail2[-1])):
+                                action["status"] = "already-dismissed"
+                                action["postcondition"] = self._detail_event(
+                                    fdetail2[-1])
+                                action["dismissedElapsedMs"] = round(
+                                    float(elapsed_ms) +
+                                    (time.monotonic() - mono) * 1000.0, 2)
+                                action["evidence"] = {
+                                    "dismissedBy": "transition-during-capture"}
+                                self._write_record()
+                                return True
                 action["status"] = (
                     "capture-failed" if capture.get("outcome") not in (
                         "state-changed-during-capture", "guard-refused",
@@ -1734,8 +1766,6 @@ class GameplayObserver:
             required.append("zone_select")
         if events.get("missionBrief") is not None:
             required.append("mission_brief")
-        if events.get("inlevelMissionBrief") is not None:
-            required.append("inlevel_brief")
         if self.min_gameplay_s >= 60.0:
             required.append("soak>=")
         for name in required:
@@ -1751,16 +1781,22 @@ class GameplayObserver:
                 continue
             self._verify_action_final(action, lines, stream, missing)
         for action in actions:
-            if action["name"].startswith("soak_"):
+            if (action["name"].startswith("soak_") or
+                    action["name"] == "inlevel_brief"):
                 self._verify_action_final(action, lines, stream, missing)
         for capture in record["captures"]:
             path_text = capture.get("path")
+            label = capture.get("label")
+            brief_race = (
+                label == "pre_inlevel_brief" and
+                capture.get("outcome") == "state-changed-during-capture" and
+                capture.get("localVerified") is True)
             ok = (capture.get("localVerified") is True and
-                  capture.get("stateVerified") is True and
-                  capture.get("outcome") == "captured" and
+                  ((capture.get("stateVerified") is True and
+                    capture.get("outcome") == "captured") or brief_race) and
                   isinstance(path_text, str) and path_text != "")
             if not ok:
-                missing.append(f"capture-{capture['label']}")
+                missing.append(f"capture-{label}")
                 continue
             path = Path(path_text)
             try:
@@ -1778,9 +1814,13 @@ class GameplayObserver:
             except OSError:
                 ok = False
             if not ok:
-                missing.append(f"capture-{capture['label']}-file")
+                missing.append(f"capture-{label}-file")
+            elif brief_race:
+                if not self._capture_brief_transition_final_ok(
+                        capture, lines, stream):
+                    missing.append(f"capture-{label}-trigger")
             elif not self._capture_trigger_final_ok(capture, lines, stream):
-                missing.append(f"capture-{capture['label']}-trigger")
+                missing.append(f"capture-{label}-trigger")
         first_capture = next((c for c in record["captures"]
                               if c["label"] == "first_gameplay"), None)
         if not (first_capture and first_capture.get("localVerified") and
@@ -1890,6 +1930,22 @@ class GameplayObserver:
         self._write_record()
         return record
 
+    def _capture_brief_transition_final_ok(self, capture: dict,
+                                           lines: list[str],
+                                           stream: dict) -> bool:
+        index = capture.get("triggerLineIndex")
+        line = capture.get("triggerLine")
+        if (not isinstance(index, int) or index < 0 or index >= len(lines) or
+                op._strip_cr(lines[index]) != line):
+            return False
+        rec = next((r for r in stream["detail"]
+                    if r["line_index"] == index), None)
+        if rec is None or not og.is_inlevel_mission_brief(rec):
+            return False
+        return any(r["line_index"] > index and
+                   og.is_gameplay_ready_detail(r)
+                   for r in stream["detail"])
+
     def _capture_trigger_final_ok(self, capture: dict, lines: list[str],
                                   stream: dict) -> bool:
         """Re-verify a capture's trigger record against the fresh final log."""
@@ -1928,6 +1984,36 @@ class GameplayObserver:
     def _verify_action_final(self, action: dict, lines: list[str],
                              stream: dict, missing: list[str]) -> None:
         name = action["name"]
+        if name == "inlevel_brief" and action.get(
+                "status") == "already-dismissed":
+            capture = action.get("preCapture") or {}
+            if (capture.get("outcome") != "state-changed-during-capture" or
+                    capture.get("localVerified") is not True):
+                missing.append(f"capture-pre-{name}")
+            trigger_index = action.get("triggerLineIndex")
+            trigger_line = action.get("triggerLine")
+            if (trigger_index is None or trigger_index < 0 or
+                    trigger_index >= len(lines) or
+                    op._strip_cr(lines[trigger_index]) != trigger_line):
+                missing.append(f"action-{name}-trigger")
+            else:
+                trig = next((r for r in stream["detail"]
+                             if r["line_index"] == trigger_index), None)
+                if trig is None or not og.is_inlevel_mission_brief(trig):
+                    missing.append(f"action-{name}-trigger")
+            post = action.get("postcondition")
+            if (not isinstance(post, dict) or
+                    not isinstance(post.get("line_index"), int) or
+                    post["line_index"] <= (trigger_index or -1) or
+                    post["line_index"] >= len(lines) or
+                    op._strip_cr(lines[post["line_index"]]) != post.get("line")):
+                missing.append(f"action-{name}-postcondition")
+                return
+            post_rec = next((r for r in stream["detail"]
+                             if r["line_index"] == post["line_index"]), None)
+            if post_rec is None or not og.is_gameplay_ready_detail(post_rec):
+                missing.append(f"action-{name}-postcondition")
+            return
         if action.get("status") != "confirmed":
             missing.append(f"action-{name}-confirmed")
             return

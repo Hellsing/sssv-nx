@@ -83,12 +83,25 @@ def _atomic_write_json(path: Path, obj) -> None:
 
 
 def default_save_id(run_id: str) -> str:
-    """Derive a deterministic strict m04-* save id from the run id."""
-    clean = re.sub(r"[^A-Za-z0-9._-]", "-", str(run_id or "gameplay"))
+    """Derive a deterministic strict m04-* save id from the run id.
+
+    The isolated-save id is capped at 36 chars (``m04-`` + 32 suffix chars).
+    For long run ids keep a readable prefix and append a stable hash of the
+    full id so distinct runs can never collapse onto the same disposable save
+    folder.
+    """
+    raw = str(run_id or "gameplay")
+    clean = re.sub(r"[^A-Za-z0-9._-]", "-", raw)
     clean = clean.lstrip("._-")
-    suffix = clean[:32]
+    if len(clean) > 32:
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+        suffix = clean[:23].rstrip("._-") + "-" + digest
+    else:
+        suffix = clean
     if not suffix or not re.match(r"[A-Za-z0-9]", suffix[0]):
         suffix = "gameplay"
+    if len(suffix) > 32:
+        suffix = suffix[:32]
     candidate = "m04-" + suffix
     if candidate.endswith(".") or ".." in candidate:
         candidate = "m04-gameplay"

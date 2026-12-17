@@ -380,6 +380,22 @@ claimed here - executing it requires the owner's console session.
   token). It never reads/writes owner saves and never restarts the console;
   non-restarting `switch_hil.py netloader --restore` remains a separate
   operator step after every run.
+  Control release is source-bounded: the fresh-save Smashing Start intro
+  has a strict minimum of 3441 ticks (114.7 s = 101.5 s scripted
+  delays/transitions + 425 ticks serial NPC slot7 sync; realistic 125-140 s
+  with movement/camera waits), so the observer waits up to 180 s of
+  advancing gameplay (`SSSV_NATIVE_GAMEPLAY_PROGRESS` frame/gtick advance)
+  before recording `inputFailure=player-not-controllable` /
+  `failureClassification=control-release-timeout` with `controlRelease`
+  evidence. If progress/frames stop for 12 s (~6x the 60-frame progress
+  cadence), it fails promptly with `inputFailure=gameplay-stalled` /
+  `failureClassification=main-thread-stall` and `stall` evidence (last
+  progress frame/tick, log silence, last `SSSV_NATIVE_PROGRESS` heartbeat).
+  An NXLink timeout without a prior classification records
+  `failureClassification=timeout`. No new gameplay input is sent after any
+  failure; malformed/stale/missing markers remain fail-closed, and the
+  single guarded failure exit still requires a fresh screenshot + fresh-log
+  precondition.
 
 ## 6. Capability status (offline)
 

@@ -39,6 +39,7 @@ int main() {
     Check(config.seconds == 0, "normal mode has no deadline seconds");
     Check(config.stall_seconds == 0, "normal mode has no bounded stall window");
     Check(config.platform_checkpoint == 0, "platform checkpoint defaults off");
+    Check(config.has_run_id == 0, "defaults have no parsed run id");
     Check(config.run_id[0] == '\0', "run id defaults empty");
     Check(config.rom_path == nullptr && config.asset_dir == nullptr,
           "paths default to build constants");
@@ -90,10 +91,18 @@ int main() {
     };
     for (const char* arg : bad_seconds) {
         SssvLaunchConfig c;
+        std::memset(&c, 0xA5, sizeof(c));
         Check(Parse({ arg }, &c) != 0, (std::string("malformed seconds rejected: ") + arg).c_str());
-        Check(c.error[0] != '\0', "malformed seconds exposes an error token");
-        Check(c.mode != SSSV_LAUNCH_BOUNDED, "malformed seconds is never a bounded run");
+        Check(c.mode == SSSV_LAUNCH_INVALID, "malformed seconds sets INVALID mode");
+        Check(std::strcmp(c.error, "invalid-seconds") == 0,
+              "malformed seconds exposes invalid-seconds token");
         Check(c.seconds == 0, "malformed seconds never gets a deadline value");
+        Check(c.stall_seconds == 0, "malformed seconds never gets a stall window");
+        Check(c.has_run_id == 0 && c.run_id[0] == '\0',
+              "malformed seconds carries no run id");
+        Check(c.rom_path == nullptr && c.asset_dir == nullptr,
+              "malformed seconds carries no path override");
+        Check(c.platform_checkpoint == 0, "malformed seconds clears checkpoint flag");
     }
 
     Check(Parse({ "--seconds=60", "--seconds=120" }, &config) != 0,
@@ -113,8 +122,18 @@ int main() {
         "--stall-seconds=+30", "--stall-seconds=30x", "--stall-seconds= 30",
     };
     for (const char* arg : bad_stalls) {
+        std::memset(&config, 0xA5, sizeof(config));
         Check(Parse({ "--seconds=60", arg }, &config) != 0,
               (std::string("malformed stall rejected: ") + arg).c_str());
+        Check(config.mode == SSSV_LAUNCH_INVALID,
+              "malformed stall sets INVALID mode");
+        Check(std::strcmp(config.error, "invalid-stall-seconds") == 0,
+              "malformed stall exposes invalid-stall-seconds token");
+        Check(config.seconds == 0 && config.stall_seconds == 0,
+              "malformed stall clears timing values");
+        Check(config.has_run_id == 0 && config.rom_path == nullptr &&
+                  config.asset_dir == nullptr && config.platform_checkpoint == 0,
+              "malformed stall clears parsed fields");
     }
     Check(Parse({ "--seconds=60", "--stall-seconds=2" }, &config) == 0,
           "minimum stall 2 accepted");
@@ -126,21 +145,48 @@ int main() {
           "stall without seconds error token");
 
     // Run ID strictness.
-    Check(Parse({ "--run-id=" }, &config) != 0, "empty run id rejected");
-    Check(Parse({ "--run-id" }, &config) != 0, "bare run-id rejected");
-    Check(Parse({ "--run-id=bad id" }, &config) != 0, "space in run id rejected");
-    Check(Parse({ "--run-id=.." }, &config) != 0, "dot-leading run id rejected");
-    Check(Parse({ "--run-id=a=b" }, &config) != 0, "equals in run id rejected");
-    Check(Parse({ "--run-id=a/b" }, &config) != 0, "slash in run id rejected");
+    for (const char* bad_id : {"--run-id=", "--run-id", "--run-id=bad id",
+                               "--run-id=..", "--run-id=.", "--run-id=a=b",
+                               "--run-id=a/b", "--run-id=a\nb"}) {
+        Check(Parse({ bad_id }, &config) != 0,
+              (std::string("bad run id rejected: ") + bad_id).c_str());
+        Check(config.mode == SSSV_LAUNCH_INVALID,
+              "bad run id sets INVALID mode");
+        Check(std::strcmp(config.error, "invalid-run-id") == 0,
+              "bad run id exposes invalid-run-id token");
+        Check(config.has_run_id == 0 && config.run_id[0] == '\0',
+              "bad run id clears stored id");
+    }
+    Check(Parse({ "--run-id=-leading-dash" }, &config) == 0,
+          "leading dash run id accepted");
+    Check(Parse({ "--run-id=_leading_under" }, &config) == 0,
+          "leading underscore run id accepted");
     Check(Parse({ "--run-id=run.1_x-2" }, &config) == 0, "valid run id accepted");
+    Check(Parse({ "--run-id=trailing." }, &config) == 0,
+          "trailing dot run id accepted");
     Check(Parse({ "--seconds=60", "--run-id=one", "--run-id=two" }, &config) != 0,
           "duplicate run id rejected");
     Check(std::strcmp(config.error, "duplicate-run-id") == 0,
           "duplicate run id error token");
+    Check(config.mode == SSSV_LAUNCH_INVALID && config.has_run_id == 0 &&
+              config.run_id[0] == '\0' && config.seconds == 0,
+          "duplicate run id clears all parsed fields");
     std::string too_long = "--run-id=" + std::string(65, 'a');
     Check(Parse({ too_long.c_str() }, &config) != 0, "overlong run id rejected");
+    Check(std::strcmp(config.error, "invalid-run-id") == 0,
+          "overlong run id error token");
     std::string max_run_id = "--run-id=" + std::string(64, 'a');
     Check(Parse({ max_run_id.c_str() }, &config) == 0, "64-char run id accepted");
+    Check(sssv_launch_run_id_valid("a") == 1, "direct validator accepts one char");
+    Check(sssv_launch_run_id_valid("-a") == 1, "direct validator accepts leading dash");
+    Check(sssv_launch_run_id_valid("_a") == 1,
+          "direct validator accepts leading underscore");
+    Check(sssv_launch_run_id_valid(std::string(64, 'a').c_str()) == 1,
+          "direct validator accepts 64 chars");
+    Check(sssv_launch_run_id_valid(std::string(65, 'a').c_str()) == 0,
+          "direct validator rejects 65 chars");
+    Check(sssv_launch_run_id_valid("a.b_c-D9") == 1,
+          "direct validator accepts full alphabet");
 
     // Path overrides and platform checkpoint.
     Check(Parse({ "--rom=sdmc:/switch/sssv-game/rom.z64", "--assets=sdmc:/switch/sssv-game/data" }, &config) == 0,
@@ -150,18 +196,59 @@ int main() {
           "rom override stored");
     Check(std::strcmp(config.asset_dir, "sdmc:/switch/sssv-game/data") == 0,
           "asset override stored");
-    Check(Parse({ "--rom=" }, &config) != 0, "empty rom override rejected");
-    Check(Parse({ "--assets=" }, &config) != 0, "empty asset override rejected");
+    for (const char* bad_path :
+         {"--rom=", "--rom", "--assets=", "--assets"}) {
+        Check(Parse({ bad_path }, &config) != 0,
+              (std::string("malformed path override rejected: ") + bad_path).c_str());
+        Check(config.mode == SSSV_LAUNCH_INVALID,
+              "malformed path override sets INVALID mode");
+        Check(std::strcmp(config.error,
+                          std::string(bad_path).rfind("--rom", 0) == 0
+                              ? "invalid-rom"
+                              : "invalid-assets") == 0,
+              "malformed path override exposes stable token");
+        Check(config.rom_path == nullptr && config.asset_dir == nullptr,
+              "malformed path override clears paths");
+    }
     Check(Parse({ "--rom=a", "--rom=b" }, &config) != 0, "duplicate rom override rejected");
+    Check(config.mode == SSSV_LAUNCH_INVALID && config.rom_path == nullptr &&
+              std::strcmp(config.error, "duplicate-rom") == 0,
+          "duplicate rom clears override and reports token");
     Check(Parse({ "--assets=a", "--assets=b" }, &config) != 0, "duplicate asset override rejected");
+    Check(config.mode == SSSV_LAUNCH_INVALID && config.asset_dir == nullptr &&
+              std::strcmp(config.error, "duplicate-assets") == 0,
+          "duplicate assets clears override and reports token");
+    std::string max_rom = "--rom=" + std::string(255, 'r');
     std::string long_rom = "--rom=" + std::string(256, 'r');
+    std::string max_assets = "--assets=" + std::string(255, 'a');
     std::string long_assets = "--assets=" + std::string(256, 'a');
+    Check(Parse({ max_rom.c_str() }, &config) == 0,
+          "255-char rom override accepted");
     Check(Parse({ long_rom.c_str() }, &config) != 0, "overlong rom override rejected");
+    Check(Parse({ max_assets.c_str() }, &config) == 0,
+          "255-char asset override accepted");
     Check(Parse({ long_assets.c_str() }, &config) != 0, "overlong asset override rejected");
     Check(Parse({ "--platform-checkpoint" }, &config) == 0, "platform checkpoint accepted");
     Check(config.platform_checkpoint == 1, "platform checkpoint recorded");
     Check(Parse({ "--platform-checkpoint", "--platform-checkpoint" }, &config) != 0,
           "duplicate platform checkpoint rejected");
+    Check(config.mode == SSSV_LAUNCH_INVALID && config.platform_checkpoint == 0 &&
+              std::strcmp(config.error, "duplicate-platform-checkpoint") == 0,
+          "duplicate platform checkpoint clears flag and reports token");
+
+    // Order independence and combined arguments.
+    Check(Parse({ "--stall-seconds=30", "--seconds=60" }, &config) == 0,
+          "stall before seconds accepted");
+    Check(config.mode == SSSV_LAUNCH_BOUNDED && config.seconds == 60 &&
+              config.stall_seconds == 30,
+          "stall-before-seconds values exact");
+    Check(Parse({ "--run-id=ordered", "--seconds=60", "--stall-seconds=30",
+                  "--platform-checkpoint" },
+                &config) == 0,
+          "combined argument order accepted");
+    Check(config.has_run_id == 1 && config.platform_checkpoint == 1 &&
+              config.seconds == 60 && config.stall_seconds == 30,
+          "combined argument fields exact");
 
     // Unknown/typo arguments fail closed instead of silently becoming an
     // unlimited hardware run or a default 5-second manual run.
@@ -170,22 +257,69 @@ int main() {
         "positional", "",
     };
     for (const char* arg : unknown_args) {
+        std::memset(&config, 0xA5, sizeof(config));
         Check(Parse({ arg }, &config) != 0,
               (std::string("unknown/empty argument rejected: '") + arg + "'").c_str());
+        Check(config.mode == SSSV_LAUNCH_INVALID,
+              "unknown/empty argument sets INVALID mode");
+        Check(std::strcmp(config.error,
+                          *arg == '\0' ? "empty-argument" : "unknown-argument") == 0,
+              "unknown/empty argument exposes stable token");
+        Check(config.seconds == 0 && config.stall_seconds == 0 &&
+                  config.has_run_id == 0 && config.run_id[0] == '\0' &&
+                  config.rom_path == nullptr && config.asset_dir == nullptr &&
+                  config.platform_checkpoint == 0,
+              "unknown/empty argument clears parsed fields");
     }
-    Check(Parse({ "--seconds=60", "--unknown" }, &config) != 0,
-          "unknown argument alongside bounded args rejected");
+    Check(Parse({ "--seconds=60", "--run-id=stale", "--rom=sdmc:/x",
+                  "--assets=sdmc:/y", "--platform-checkpoint", "--unknown" },
+                &config) != 0,
+          "unknown argument after valid fields rejected");
+    Check(config.mode == SSSV_LAUNCH_INVALID &&
+              std::strcmp(config.error, "unknown-argument") == 0 &&
+              config.seconds == 0 && config.stall_seconds == 0 &&
+              config.has_run_id == 0 && config.run_id[0] == '\0' &&
+              config.rom_path == nullptr && config.asset_dir == nullptr &&
+              config.platform_checkpoint == 0,
+          "unknown argument clears all previously parsed fields");
 
     // Explicit zero/invalid seconds fail closed and never turn into normal mode.
     {
         SssvLaunchConfig bad;
+        std::memset(&bad, 0xA5, sizeof(bad));
         Check(Parse({ "--seconds=0" }, &bad) != 0, "explicit zero seconds rejected");
-        Check(bad.mode != SSSV_LAUNCH_NORMAL, "rejected zero seconds is not normal mode");
+        Check(bad.mode == SSSV_LAUNCH_INVALID,
+              "rejected zero seconds is INVALID mode, not normal");
+        Check(bad.seconds == 0 && bad.stall_seconds == 0,
+              "rejected zero seconds leaves no timing state");
     }
 
     sssv_launch_config_defaults(&config);
     Check(sssv_parse_launch_config(1, nullptr, nullptr) == -1,
           "null output rejected");
+    Check(sssv_parse_launch_config(2, nullptr, &config) == -1,
+          "argc>1 null argv rejected");
+    Check(config.mode == SSSV_LAUNCH_INVALID &&
+              std::strcmp(config.error, "invalid-argv") == 0,
+          "null argv reports invalid-argv");
+    {
+        char* argv_null[] = { nullptr, nullptr };
+        Check(sssv_parse_launch_config(2, argv_null, &config) == -1,
+              "null argv element rejected");
+        Check(config.mode == SSSV_LAUNCH_INVALID &&
+                  std::strcmp(config.error, "empty-argument") == 0,
+              "null argv element reports empty-argument");
+    }
+    {
+        char argv0[] = "sdmc:/switch/sssv-game/sssv-nx.nro";
+        char flag0[] = "--seconds=60";
+        char* argv[] = { flag0, nullptr };
+        Check(sssv_parse_launch_config(1, argv, &config) == 0,
+              "argv[0] is ignored as a flag");
+        Check(config.mode == SSSV_LAUNCH_NORMAL && config.seconds == 0,
+              "argv[0] flag-shaped text does not arm bounded mode");
+        (void)argv0;
+    }
     Check(sssv_launch_run_id_valid("abc") == 1, "validator accepts abc");
     Check(sssv_launch_run_id_valid("") == 0, "validator rejects empty");
     Check(sssv_launch_run_id_valid(".abc") == 0, "validator rejects leading dot");

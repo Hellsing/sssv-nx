@@ -86,10 +86,17 @@ class SaveIdGrammarTest(unittest.TestCase):
             nxr.validate_game_launch_args(over, over_run, require_bounded=True)
 
     def test_save_id_remains_rejected_for_non_game_fixture_args_policy(self):
-        # The generic nxlink arg validator only allows the save selector on the
-        # canonical game NRO; the destination check itself is unchanged.
+        # The generic nxlink arg validator is only for probe fixtures; the
+        # isolated save selector is accepted exclusively by the canonical
+        # game-launch grammar path.
         self.assertEqual(nxr.validate_nxlink_destination(
             "/switch/sssv-game/sssv-nx.nro"), "/switch/sssv-game/sssv-nx.nro")
+        self.assertEqual(
+            nxr.validate_game_launch_args(
+                f"--save-id={VALID_ID}", RUN_ID, require_bounded=False),
+            f"--save-id={VALID_ID} --run-id={RUN_ID}")
+        with self.assertRaises(nxr.NxlinkError):
+            nxr.validate_nxlink_args(f"--save-id={VALID_ID} --run-id={RUN_ID}")
         with self.assertRaises(hil.HilError):
             hil.check_remote_write("/switch/sssv-game/saves/other/default.sav")
 

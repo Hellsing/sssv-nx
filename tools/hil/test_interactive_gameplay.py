@@ -395,12 +395,39 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertFalse(h.observer.record["actions"][0]["preCapture"]
                          ["stateVerified"])
 
+    def test_stale_capture_guard_blocks_input_without_retry(self):
+        h = self.make()
+        calls = []
+
+        def stale_guard():
+            calls.append(1)
+            raise hil.HilError(
+                "last screenshot is 999s old; capture the screen again "
+                "before injecting input")
+
+        with mock.patch.object(ig.hil, "require_recent_capture",
+                               stale_guard):
+            h.boot()
+            h.call(35000.0)
+            h.call(36000.0)
+        self.assertEqual(calls, [1])
+        self.assertEqual(h.client.taps, [])
+        self.assertEqual(len(h.client.screenshots), 1)
+        action = h.observer.record["actions"][0]
+        self.assertEqual(action["status"], "guard-refused")
+        self.assertEqual(action["preCapture"]["outcome"], "guard-refused")
+        self.assertFalse(action["preCapture"]["stateVerified"])
+        self.assertEqual(h.client.sticks, [])
+
     def test_stale_duplicate_malformed_and_identity_fail_closed(self):
         h = self.make()
         h.boot()
         h.append(tg.bank_select_detail(1137, level=36),
                  tg.bank_select_detail(1137, level=36))
         h.call(35000.0)
+        h.call(36000.0)
+        self.assertEqual(h.client.taps, [])
+        self.assertEqual(h.client.screenshots, [])
         record = h.observer.finalize()
         self.assertFalse(record["observerComplete"])
         self.assertTrue(any("anomal" in item or "detail" in item
@@ -414,6 +441,22 @@ class GameplayObserverTest(unittest.TestCase):
         rec2 = h2.observer.finalize()
         self.assertFalse(rec2["finalLogIdentityValid"])
         self.assertFalse(rec2["observerComplete"])
+
+    def test_live_progress_anomaly_blocks_next_input(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        # Baseline progress plus a duplicate/stale record before the probe
+        # callback; the pre-stick capture must not permit stick input.
+        h.append(tg.progress_line(1150),
+                 tg.progress_line(1210, gtick=560))
+        h.call(start + 1000.0)
+        self.assertEqual(h.client.sticks, [])
+        capture = h.observer.record["captures"][-1]
+        self.assertNotEqual(capture["outcome"], "captured")
+        record = h.observer.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertTrue(any("anomal" in item
+                            for item in record["missingEvidence"]))
 
     def test_intro_level_36_never_satisfies_gameplay(self):
         h = self.make()
@@ -510,17 +553,62 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertTrue(any("save" in item for item in record["missingEvidence"]))
         self.assertTrue(any("app-exit" in item for item in record["missingEvidence"]))
 
+    def test_terminal_evidence_unique_tokens_required(self):
+        tokens = {
+            "exit-request": "SSSV_NATIVE_EXIT_REQUEST reason=user-exit",
+            "verdict": ("SSSV_NATIVE_VERDICT PASS reason=user-exit "
+                        "frames_run=6000 game_frames=5000 dma=0 rom=0"),
+            "native-result": "SSSV_NATIVE_RESULT PASS",
+            "result": "RESULT: PASS",
+            "app-exit": "APP_EXIT=clean",
+        }
+        for key, line in tokens.items():
+            for mode in ("missing", "duplicate"):
+                with self.subTest(key=key, mode=mode):
+                    h = self.make()
+                    start = h.to_gameplay_fresh(40000.0)
+                    h.probe_and_confirm(start)
+                    lines = list(terminal_lines())
+                    if mode == "missing":
+                        lines.remove(line)
+                    else:
+                        lines.append(line)
+                    h.append(*lines)
+                    h.call(start + 1950.0)
+                    record = h.observer.finalize()
+                    self.assertFalse(record["observerComplete"])
+                    self.assertTrue(record["missingEvidence"])
+
     def test_unexpected_transition_after_gameplay_blocks_capture_and_exit(self):
-        h = self.make(observer_kwargs={"min_gameplay_s": 10.0})
+        # 1.9 s is just after probe_and_confirm ends at 1.8 s and before the
+        # configured in-level duration; exit would be due if the transition
+        # guard were absent.
+        h = self.make(observer_kwargs={"min_gameplay_s": 1.9})
         start = h.to_gameplay_fresh(40000.0)
         h.probe_and_confirm(start)
+        self.assertEqual(h.client.taps[-1]["buttons"], ["A"])
         # Unexpected return to BANK SELECT before the pre-exit capture.
         h.append(tg.bank_select_detail(1400, level=1))
         h.call(start + 1900.0)
         self.assertNotIn(["MINUS", "ZR"],
                          [t["buttons"] for t in h.client.taps])
+        self.assertNotIn("pre_exit",
+                         [s["label"] for s in h.client.screenshots])
         record = h.observer.finalize()
         self.assertFalse(record["observerComplete"])
+        self.assertIn("unexpected-menu", record["missingEvidence"])
+
+    def test_post_gameplay_menu_transition_fails_finalize(self):
+        h = self.make()
+        start = h.to_gameplay_fresh(40000.0)
+        h.probe_and_confirm(start)
+        h.append(*terminal_lines())
+        h.call(start + 1900.0)
+        # Append a valid-order BANK SELECT detail after the gameplay window.
+        h.append(tg.bank_select_detail(1500, level=1))
+        record = h.finalize()
+        self.assertFalse(record["observerComplete"])
+        self.assertIn("unexpected-menu", record["missingEvidence"])
 
     def test_finalize_rederives_from_fresh_log(self):
         h = self.make()

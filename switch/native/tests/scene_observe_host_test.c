@@ -660,6 +660,40 @@ int main(void) {
                   "active progress shows moving position");
         }
 
+        /* Hard progress cap (1024 lines) and reset budget. */
+        {
+            SssvSceneSnapshot held = play;
+            uint32_t emitted_progress = 0;
+            uint32_t i;
+            held.stick_x = 60;
+            sssv_native_scene_reset_emitter();
+            for (i = 0; i <= SSSV_GAMEPLAY_PROGRESS_MAX_LINES + 8u; i++) {
+                int rc = capture_emit(&held, 1000u + i,
+                                      10000u + (uint64_t)i * 6u,
+                                      captured, sizeof(captured));
+                if (rc < 0) {
+                    check(0, "progress cap capture pipe failed");
+                    break;
+                }
+                if (strstr(captured, "SSSV_NATIVE_GAMEPLAY_PROGRESS") != NULL) {
+                    emitted_progress++;
+                }
+                if (i == SSSV_GAMEPLAY_PROGRESS_MAX_LINES) {
+                    check(rc == 0, "no emission at 1024-line progress cap");
+                    check(captured[0] == '\0',
+                          "capped progress emits nothing");
+                }
+            }
+            check(emitted_progress == SSSV_GAMEPLAY_PROGRESS_MAX_LINES,
+                  "exactly 1024 progress lines emitted");
+            sssv_native_scene_reset_emitter();
+            check(capture_emit(&held, 5000u, 90000u, captured,
+                               sizeof(captured)) == 1,
+                  "reset restores progress budget");
+            check(strstr(captured, "SSSV_NATIVE_GAMEPLAY_PROGRESS") != NULL,
+                  "post-reset progress emitted");
+        }
+
         /* Worst-case formatter bounds for detail and progress lines. */
         {
             SssvSceneSnapshot maxs;

@@ -57,7 +57,8 @@ class AudioContractProbeTest(unittest.TestCase):
                 "void alCSPNew(ALCSPlayer *p, ALSeqpConfig *c) {}\n"
             ),
         }
-        stubs = "void alSeqpStop(ALSeqPlayer* p) {}\n"
+        stubs = ("void alSeqpStop(ALSeqPlayer* p) {}\n"
+                 "void* alHeapDBAlloc(u8* f, s32 l, ALHeap* h, s32 n, s32 s) {}\n")
         report = self.probe.analyze_symbol_boundary(game, stubs)
         self.assertTrue(report["ok"] is False)
         self.assertIn("alAudioFrame", report["missing"])
@@ -82,7 +83,7 @@ class AudioContractProbeTest(unittest.TestCase):
         self.assertFalse(self.probe.scan_proprietary_header(mit))
 
     def test_mips_be32_elf_detection_negative_controls(self):
-        mips_be = (b"\x7fELF\x01\x02\x01" + b"\x00" * 9 +
+        mips_be = (b"\x7fELF\x01\x02\x01" + b"\x00" * 11 +
                    (8).to_bytes(2, "big") + b"\x00" * 40)
         # EI_CLASS=2 (64-bit)
         elf64 = bytearray(mips_be)
@@ -129,7 +130,7 @@ class AudioContractProbeTest(unittest.TestCase):
         self.assertFalse(report["ai_timing_implemented"])
         broken = self.probe.analyze_pcm_contract(
             game_text=game, bridge_header="/* bridge removed */",
-            bridge_source=bridge, player_cpp=player_cpp,
+            bridge_source="/* bridge removed */", player_cpp=player_cpp,
             player_h=player_h, sdl_cpp=sdl_cpp, os_cpp=os_cpp)
         self.assertFalse(broken["ok"])
         self.assertFalse(broken["bridge_declared"])

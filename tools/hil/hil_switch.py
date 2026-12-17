@@ -610,16 +610,23 @@ class SwitchClient:
         return data
 
     def save_screenshot(self, run_dir: Path | None = None, label: str = "screen",
-                        force: bool = False) -> dict:
+                        force: bool = False,
+                        guard_timeout_s: float = 1.5) -> dict:
         if not force:
             # Advisory guard only. It refuses when the receiver positively
             # answers discovery (Sphaira is foreground; a capture returns
             # 0xe0ce). A silent probe is not proof of absence: Sphaira may be
             # idle in acceptall(). That is safe to capture because no TCP
             # session exists, and the old wedge came from a TCP connect+close.
+            if isinstance(guard_timeout_s, bool) or \
+                    not isinstance(guard_timeout_s, (int, float)):
+                raise HilError("guard_timeout_s must be a positive number <= 1.5")
+            guard_timeout = float(guard_timeout_s)
+            if not (0.0 < guard_timeout <= 1.5) or guard_timeout != guard_timeout:
+                raise HilError("guard_timeout_s must be a positive number <= 1.5")
             try:
                 host = valid_host(self.config.host or self.config.mdns)
-                probe = probe_netloader_udp(host, timeout=1.5)
+                probe = probe_netloader_udp(host, timeout=guard_timeout)
                 if probe.get("status") == "ready":
                     raise HilError(
                         "refusing screenshot while Sphaira's netloader is active "

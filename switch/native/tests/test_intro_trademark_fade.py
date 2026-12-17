@@ -171,7 +171,7 @@ class IntroTrademarkFadeTest(unittest.TestCase):
     def test_transform_drift_fails_closed(self):
         bad_inputs = [
             "no anchor here\n",
-            OLD_LOOKUP + "\n" + OLD_LOOKUP,
+            (OLD_LOOKUP + "\n") * 2,
             OLD_LOOKUP.replace("+ 233", "+ 232"),
             OLD_LOOKUP.replace("0xFF - ", "0xFF + "),
             OLD_LOOKUP + " // drift",

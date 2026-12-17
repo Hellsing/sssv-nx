@@ -29,7 +29,8 @@ What it does
                           production BASE macro stages the snapshot and encodes
                           the stable copy in w1 (no outer OS_K0_TO_PHYSICAL)
      * overlay2_78E970.c  original 32-bit address-token table
-     * overlay1_6384F0.c  collision-free sound identity literal
+     * overlay1_6384F0.c  collision-free sound identity literal; source-faithful
+                          intro trademark fade lookup (gSineTable, original layout)
      * audiomgr.c         sound identity is a full-width token
      * main_7770.c        overlay code is linked, not DMA'd over a code buffer
      * init.c / animinit.c / fontinit.c
@@ -347,6 +348,47 @@ def _replace_count(text, old, new, expected, label):
     ensure(count == expected,
            "%s: expected %d exact match(es), found %d" % (label, expected, count))
     return text.replace(old, new)
+
+
+def transform_intro_trademark_fade(text):
+    """Preserve the original N64 trademark fade table lookup on the host.
+
+    Pinned overlay1_6384F0.c reads:
+        spC7 = 0xFF - gAsinDegreesQ8Table[D_80299E08_63D4A8 + 233];
+
+    On the original US 1.0 data layout (symbol_addrs.us.txt):
+        gAsinDegreesQ8Table 0x80152040 size 0x208 (260 s16 entries)
+        D_80152248          0x80152248 size 0x108 (264 bytes)
+        gSineTable          0x80152350 size 0x438
+
+    Index (counter + 233) is therefore byte offset 2*(counter + 233) from
+    gAsin, i.e. gSineTable[counter - 159].  The source guards the draw to
+    counter 11..248 and only applies the fade above 160, so it reads
+    gSineTable[2..89]: a monotonic 247..0 RGB intensity ramp.  The native
+    AArch64 link does not preserve that adjacency and the out-of-bounds index
+    lands in sAtanDegreesQ8Table float bytes (the owner-reported flicker).
+    Use the original gSineTable entry explicitly; keep every counter, duration,
+    alpha and transition expression untouched.
+    """
+    old = (
+        "                        spC7 = 0xFF - "
+        "gAsinDegreesQ8Table[D_80299E08_63D4A8 + 233];\n"
+    )
+    new = (
+        "                        /* sssv-nx session 42: the free N64 layout places\n"
+        "                           gAsinDegreesQ8Table (0x208) + D_80152248 (0x108)\n"
+        "                           before gSineTable, so index counter + 233 resolves\n"
+        "                           to gSineTable[counter - 159]. The native layout is\n"
+        "                           not contiguous; use the original source table\n"
+        "                           entry explicitly without changing the fade. */\n"
+        "                        spC7 = 0xFF - gSineTable[D_80299E08_63D4A8 - 159];\n"
+    )
+    ensure(new not in text,
+           "intro trademark fade is already transformed")
+    count = text.count(old)
+    ensure(count == 1,
+           "expected exactly one intro trademark fade lookup, found %d" % count)
+    return text.replace(old, new, 1)
 
 
 def transform_images_buffers(text):
@@ -4023,6 +4065,7 @@ def main():
         "overlay1_6384F0.c",
         lambda text: transform_text_callers("src.us/overlay1_6384F0.c", text))
     patch_staged_text("overlay1_6384F0.c", transform_scene_observe_overlay1)
+    patch_staged_text("overlay1_6384F0.c", transform_intro_trademark_fade)
     stage_transformed("overlay1_63C310.c",
                       transform_framebuffer_consumer_overlay1_63C310)
 

@@ -238,10 +238,10 @@ RESULT: PASS checks=61  failures=0     # platform_logging_test
 RESULT: PASS checks=66  failures=0     # platform_diag_store_test (initial RED 66/14; 13 append defects after test-harness cleanup)
 RESULT: PASS checks=104 failures=0     # boot_diag_test
 RESULT: PASS checks=76  failures=0     # early_boot_sequence_test
-RESULT: PASS checks=343 failures=0     # native_args_test (session 42 launch grammar)
+RESULT: PASS checks=386 failures=0     # native_args_test (session 42 launch grammar)
 RESULT: PASS checks=75  failures=0     # native_exit_test (session 42 Minus+ZR hold policy)
 RESULT: PASS checks=537 failures=0     # native_policy_test (session 14)
-RESULT: PASS checks=25  failures=0     # controller_bridge_test (session 15)
+RESULT: PASS checks=29  failures=0     # controller_bridge_test (session 15 + session 42 exit-chord R mask)
 RESULT: PASS checks=36  failures=0     # boot_store_integration_test
 RESULT: PASS checks=42  failures=0     # control_core_test (session 12 C0)
 RESULT: PASS checks=80  failures=0     # text_compat_test (session 26 registry refresh)
@@ -481,13 +481,15 @@ append permission with 0x307202):
 |---|---|
 | 1 | No args selects normal interactive mode with no deadline or stall window; `--run-id` alone is only an identity tag |
 | 2 | Explicit `--seconds=1..3600` selects bounded mode, default stall 20 s, optional `--stall-seconds=2..3600` |
-| 3 | Empty/zero/sign/whitespace/junk/hex/exponent/overflow seconds and stalls, duplicates, stall-without-seconds, invalid/duplicate run IDs, duplicate/invalid/overlong paths, duplicate platform flags and unknown args all fail closed as invalid (never normal/unbounded) |
+| 3 | Empty/zero/sign/whitespace/junk/hex/exponent/overflow seconds and stalls, duplicates, stall-without-seconds, invalid/duplicate run IDs, duplicate/invalid/overlong/unsafe paths (must be `sdmc:/`, no traversal/dot/empty segment, backslash or control bytes), duplicate platform flags and unknown args all fail closed as INVALID, clear every parsed field and never become normal/unbounded |
+| 4 | 255/256 value-length boundaries, 64/65 run-id boundaries, order independence, argv[0] ignored, null/empty argv handling | |
 
 `native_exit_test`:
 
 | # | Guarantee |
 |---|---|
 | 1 | Minus+ZR triggers only after 20 consecutive held polls (D-53), stays latched while held, and a single released poll resets the hold count |
+| 2 | The raw button-mask predicate accepts only Minus+ZR, ignores unrelated held bits, and rejects either button alone | 
 
 `controller_bridge_test` (session 15; fake libultraship headers; RED = link failure for missing `sssv_native_input_preinit` before implementation):
 
@@ -497,6 +499,7 @@ append permission with 0x307202):
 | 2 | Main-thread `sssv_native_input_preinit` fails closed without a ControlDeck (leaving preinit not ready), then on success calls `ControlDeck::Init` exactly once, keeps persistent `controllerBits` storage, queries the four ports, and is idempotent |
 | 3 | Guest-thread init after preinit returns the cached connected mask without re-initializing or reading the deck |
 | 4 | `sssv_native_input_pump` is a no-op before preinit and otherwise calls `WriteToPad` on main and publishes the converted 6-byte game-visible pad fields for all four ports |
+| 5 | While the platform exit chord is held, N64 R (0x0010) is stripped from all converted pads while A/Start and other bits stay intact; R returns normally when the chord is released |
 
 `text_compat_test` (session 16; RED commit `5b98086` = unresolved
 `sssv_native_decode_language` LNK2019/LNK1120; GREEN commit `bab8d86`):
@@ -1067,3 +1070,8 @@ python -m unittest switch\native\tests\test_glyph_widths.py
   reparse, and launcher wiring preserving the passive input path.
 - Session 41 final discovery: native Python **180 tests OK**, HIL **161 tests OK**,
   self-check 37/37, hygiene PASS. Full evidence: `out/native/evidence/session41/`.
+- Session 42 final discovery: native Python **191 tests OK** (adds intro fade
+  semantic/drift, launch wiring contract, overlay2 contract update), HIL
+  **178 tests OK** (adds normal-launch fail-closed/input-guard tests and shared
+  game-launch grammar tests), self-check 37/37, hygiene PASS. Full evidence:
+  `out/native/evidence/session42/`.

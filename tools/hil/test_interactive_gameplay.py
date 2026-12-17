@@ -560,6 +560,17 @@ class GameplayObserverTest(unittest.TestCase):
         self.assertTrue(ig.default_save_id("weird id!!!").startswith("m04-"))
         nxr.validate_save_id(ig.default_save_id("weird id!!!"))
 
+    def test_default_save_id_preserves_entropy_for_long_run_ids(self):
+        a = "nxlink-gameplay-20261217-123456-aaaa"
+        b = "nxlink-gameplay-20261217-123456-bbbb"
+        sid_a = ig.default_save_id(a)
+        sid_b = ig.default_save_id(b)
+        self.assertNotEqual(sid_a, sid_b)
+        for sid in (sid_a, sid_b):
+            nxr.validate_save_id(sid)
+            self.assertLessEqual(len(sid), 36)
+            self.assertTrue(sid.startswith("m04-"))
+
 
 class GameplayMainTest(unittest.TestCase):
     def setUp(self):

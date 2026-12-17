@@ -1334,6 +1334,113 @@ class GameplayMainTest(unittest.TestCase):
         self.assertIsNone(observer["stall"])
         self.assertIn("timeout", observer["missingEvidence"])
 
+    def test_main_final_observe_is_evidence_only_no_input_after_cleanup(self):
+        captured = {}
+
+        class FakeClient:
+            timeout = 15.0
+
+            def __init__(self):
+                self.taps = []
+                self.sticks = []
+                self.screenshots = []
+
+            def save_screenshot(self, run_dir=None, label="screen", force=False):
+                self.screenshots.append(label)
+                folder = Path(run_dir)
+                folder.mkdir(parents=True, exist_ok=True)
+                path = folder / f"{label}.jpg"
+                path.write_bytes(MINI_JPEG)
+                return {
+                    "path": str(path),
+                    "bytes": len(MINI_JPEG),
+                    "sha256": hashlib.sha256(MINI_JPEG).hexdigest().upper(),
+                }
+
+            def tap(self, buttons, duration_ms=100):
+                self.taps.append(list(buttons))
+                return {"ok": True, "buttons": list(buttons),
+                        "durationMs": duration_ms}
+
+            def stick(self, side, x, y, duration_ms=250):
+                self.sticks.append((side, x, y, duration_ms))
+                return {"ok": True, "side": side, "x": x, "y": y,
+                        "durationMs": duration_ms}
+
+            def hash_file(self, path):
+                return {"hash": "ab" * 32, "size": 512}
+
+        @contextlib.contextmanager
+        def fake_lock(name):
+            yield
+
+        def fake_run(client, **kwargs):
+            run_dir = Path(kwargs["run_dir"])
+            run_dir.mkdir(parents=True, exist_ok=True)
+            log = run_dir / "nxlink.stdout.log"
+            log.write_text("", encoding="utf-8")
+            callback = kwargs["conditional"]
+
+            def append(*lines):
+                with log.open("a", encoding="utf-8") as fh:
+                    for line in lines:
+                        fh.write(line + "\n")
+
+            def call(elapsed_ms):
+                callback(client, log.read_text(encoding="utf-8"),
+                         elapsed_ms, True)
+
+            append("RUN_ID=" + RUN_ID, mode_line(), save_line(),
+                   "SSSV_NATIVE_SAVE_IO mode=isolated op=write ok=1 bytes=512",
+                   "reset all data - 3", "reset all data - 2",
+                   "reset all data - 1", "reset all data - 0",
+                   ready_scene())
+            call(35000.0)
+            append(
+                top.scene(1104, src=1, state=3, overlay_state=1, ctrl=1,
+                          tcnt=18, pwin=1, pdrawn=1, ready=1, pad=4096),
+                top.scene(1105, src=1, state=10, overlay_state=1, ctrl=1,
+                          tcnt=19, g00c=31, pad=4096),
+                top.scene(1136, src=1, state=10, overlay_state=1, ctrl=1,
+                          tcnt=19, pending=1, pad=0),
+                tg.bank_select_detail(1137, level=36))
+            call(36000.0)
+            append(tg.bank_menu_detail(1140))
+            call(36200.0)
+            append(tg.gameplay_ready_detail(1150, pcan=1),
+                   tg.progress_line(1150, pcan=1, gtick=500))
+            call(40000.0)
+            # Progress arrives in the log without another live callback and
+            # the final elapsed jump makes the 4 s input-free baseline due.
+            append(tg.progress_line(1210, pcan=1, gtick=560))
+            captured["client"] = client
+            captured["counts"] = (len(client.taps), len(client.sticks),
+                                  len(client.screenshots))
+            return {"verdict": "FAIL", "failureCategory": "precheck_fail",
+                    "inputCleared": True, "inputPlan": [],
+                    "nxlink": {"timedOut": False, "elapsedMs": 46000.0}}
+
+        with mock.patch.object(ig.hil, "REPO_ROOT", self.repo), \
+                mock.patch.object(ig.hil, "RUNS_DIR", self.runs), \
+                mock.patch.object(ig.hil, "SwitchClient", FakeClient), \
+                mock.patch.object(ig.hil, "device_lock", fake_lock), \
+                mock.patch.object(ig.nxr, "run_nxlink", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = ig.main(self._main_argv())
+        self.assertEqual(rc, 1)
+        client = captured["client"]
+        self.assertEqual(
+            (len(client.taps), len(client.sticks), len(client.screenshots)),
+            captured["counts"])
+        self.assertEqual(len(client.taps), 3)
+        self.assertEqual(client.sticks, [])
+        self.assertNotIn("pre_stick", client.screenshots)
+        summary_path = (self.runs / RUN_ID /
+                        "interactive-gameplay-summary.json")
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        self.assertTrue(summary["inputCleared"])
+        self.assertIsNone(summary["observer"].get("finalObserveError"))
+
     def test_main_non_timeout_has_no_timeout_classification(self):
         class FakeClient:
             timeout = 15.0

@@ -1372,3 +1372,16 @@ python tools\hil\switch_hil.py self-check
   (`TDD.md`, `reviews.md`, `hardware/README.md`, `hardware/final-r1/` timeline,
   metrics, gallery, occlusion/RGB crops, `particle-textures/`). SDK-side tests for
   the paired fix live in the SDK fork (`tests/README.md`, texture import 705/0).
+
+## Session 51 offline root-cause analysis (no production or test source change)
+
+Session 51 changed no production code, game C, SDK, build script or test source;
+the DMA intro upper-right black notch was proven Outcome B (exposed
+expanded-scissor/widescreen margin outside original N64 visible scissor) with
+existing host checks re-run unchanged: native Python **218 tests OK**, HIL
+**262 tests OK**, self-check **37/37**, hygiene **PASS**, SDK consumer **5/5**,
+and local evidence self-test **54/54**. No production TDD RED/GREEN cycle applied
+(no production change); no Session 51 hardware run. Evidence and reproducible
+diagnostic scripts: `out/native/evidence/session51/` (`TDD.md`, `reviews.md`,
+`metrics.json`, sections A-E, host-checks). R65/R78 record the open output-aspect
+policy decision; named-human N08 remains NOT VERIFIED.

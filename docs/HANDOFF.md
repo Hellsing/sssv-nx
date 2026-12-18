@@ -74,7 +74,7 @@ BLOCKED**). No milestone closure and no binary release.
   rgb=(3,2,4,1) masks id20=0x100000/id35=0x8, frame 870 p35=9/p35o=9, max envbad=0, closeup cluster
   32 px bbox `(848,389)-(862,404)` mean RGB `(174,140,157)`, logo sparkle 593+132 px mean
   `(246,246,217)`/`(246,247,221)`, dma_logo/dma_end v02==final byte-identical, dma_sheep outer 255
-  / flat 251 panel (557,553 px) absent in v02. Static stages byte-identical across all five runs
+  / flat 251 panel (557,553 px) effectively absent in v02 (79 stray art px). Static stages byte-identical across all five runs
   (trademark, dma_intro_start, full space-station/professor/president); `dma_dog_particles`
   identical s48/s49/v02/final, diag differs 28 B (minor Session 50 claim correction).
 - **Occlusion attribution is PARTIAL:** visible foreground dog/logo and sheep/logo overlap is

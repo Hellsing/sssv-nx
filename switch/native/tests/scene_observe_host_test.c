@@ -64,6 +64,10 @@ static void* stress_writer(void* arg) {
                                            (i % 7u) == 3u,
                                            (i % 7u) == 3u, 0u, i, i,
                                            (i % 7u) == 3u, 0u, 0u, 0u, 0u);
+        sssv_native_scene_starfield_frame_begin();
+        sssv_native_scene_starfield_dispatch((int)(i & 3u));
+        sssv_native_scene_observe_starfield(
+            fb, (((i % 7u) & 3u) << 6) | 0x1Fu, 0, 210, 177, 0x1Fu);
     }
     atomic_store(&g_stress_done, 1);
     return NULL;
@@ -88,7 +92,11 @@ static void* stress_reader(void* arg) {
                     out.newscaster_index != out.scene_timer ||
                     out.scene_state != out.newscaster_index % 7u ||
                     out.press_window != (out.scene_state == 3u ? 1u : 0u) ||
-                    out.press_drawn != out.press_window) {
+                    out.press_drawn != out.press_window ||
+                    out.cam_mask_full0 !=
+                        (((out.scene_state & 3u) << 6) | 0x1Fu) ||
+                    out.cam_bg_mode != (int32_t)(out.scene_state & 3u) ||
+                    out.cam_area_mode_id != 210) {
                     if (g_stress_bad == 0) {
                         snprintf(g_stress_first_bad, sizeof(g_stress_first_bad),
                                  "v=%u s=%u os=%u cc=%u tc=%u pw=%u pd=%u ni=%u st=%u sc=%u",
@@ -849,7 +857,7 @@ int main(void) {
             0u, 0u, 0u,
             0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
         sssv_native_scene_starfield_init();
-        sssv_native_scene_starfield_frame_begin(0x001Fu);
+        sssv_native_scene_starfield_frame_begin();
         sssv_native_scene_starfield_dispatch(0);
         sssv_native_scene_starfield_producer();
         /* Candidate 1 passes all gates and emits. */
@@ -919,8 +927,8 @@ int main(void) {
                      "cand=6 depthok=5 ndcok=4 phiok=3 rectok=2 boundok=1 "
                      "emitted=1 rdepth=1 rndc=1 rphi=1 rrect=1 rbounds=1") == 0,
               "starfield marker exact field order and values");
-        /* Frame reset clears per-frame counters and updates mask mode. */
-        sssv_native_scene_starfield_frame_begin(0x009Fu);
+        /* Frame reset clears per-frame counters; observe updates mask mode. */
+        sssv_native_scene_starfield_frame_begin();
         sssv_native_scene_starfield_dispatch(2);
         sssv_native_scene_observe_starfield(fb_star, 0x009Fu, 3, 54, 177,
                                             0x0A10u);
@@ -967,12 +975,33 @@ int main(void) {
             check(capture_emit(&level36, 35u, 64u, captured, sizeof(captured)) >= 0 &&
                       strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
                   "intro level 36 never emits starfield marker");
+            SssvSceneSnapshot level0 = changed;
+            level0.level = 0u;
+            check(capture_emit(&level0, 36u, 65u, captured, sizeof(captured)) >= 0 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
+                  "level 0 never emits starfield marker");
+            SssvSceneSnapshot level32 = changed;
+            level32.level = 32u;
+            check(capture_emit(&level32, 37u, 66u, captured, sizeof(captured)) == 1 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED frame=66 seq=37 level=32 ") != NULL,
+                  "level 32 emits starfield marker");
+            SssvSceneSnapshot level33 = changed;
+            level33.level = 33u;
+            check(capture_emit(&level33, 38u, 67u, captured, sizeof(captured)) >= 0 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
+                  "level 33 never emits starfield marker");
+            SssvSceneSnapshot overlay1 = changed;
+            overlay1.source = SSSV_SCENE_SOURCE_OVERLAY1;
+            check(capture_emit(&overlay1, 39u, 68u, captured, sizeof(captured)) >= 0 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
+                  "non-overlay2 source never emits starfield marker");
             SssvSceneSnapshot no_dispatch = star;
             no_dispatch.star_dispatch = 0u;
             sssv_native_scene_reset_emitter();
             check(capture_emit(&no_dispatch, 40u, 41u, captured, sizeof(captured)) >= 0 &&
                       strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
                   "zero dispatch emits no starfield marker");
+            sssv_native_scene_reset_emitter();
         }
         {
             SssvSceneSnapshot capped = star;
@@ -1016,6 +1045,52 @@ int main(void) {
                       &maxs, UINT32_MAX, UINT64_MAX, big, sizeof(big)) == 1 &&
                       strlen(big) < sizeof(big),
                   "worst-case starfield marker fits 768 bytes");
+        }
+        /* Even when all four slots are occupied, starfield observation for
+           an unknown framebuffer must not overwrite a victim slot. */
+        {
+            const void* held[4];
+            const void* unknown = (const void*)(uintptr_t)0xBBBB0000u;
+            unsigned int held_i;
+            for (held_i = 0; held_i < 4u; held_i++) {
+                int before_ok = 1;
+                held[held_i] = (const void*)(uintptr_t)(0xCCCC0000u +
+                                                        held_i * 0x1000u);
+                sssv_native_scene_begin_frame(held[held_i]);
+                sssv_native_scene_observe_overlay2(
+                    held[held_i], 1u, 2u, 0u, 0x80u, 1u, 10u, 0u,
+                    0u, 0u, 0u,
+                    0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
+                    0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
+                    0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u,
+                    7u, 2u,
+                    0u, 0, 0u, 0u,
+                    0, 0, 0, 0, 0, 0, 0,
+                    0u, 0u, 0u,
+                    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+                sssv_native_scene_starfield_frame_begin();
+                sssv_native_scene_starfield_dispatch(0);
+                sssv_native_scene_observe_starfield(
+                    held[held_i], 0x001Fu | (held_i << 6), 0, 210, 177,
+                    0x001Fu);
+                if (sssv_native_scene_lookup(held[held_i], &star2) != 1 ||
+                    star2.cam_mask_full0 != (0x001Fu | (held_i << 6))) {
+                    before_ok = 0;
+                }
+                check(before_ok == 1,
+                      "occupied slot initialized before unknown observe");
+            }
+            sssv_native_scene_observe_starfield(unknown, 0x801Fu, 1, 0, 0, 0);
+            check(sssv_native_scene_lookup(unknown, &star2) == 0,
+                  "unknown starfield observe creates no slot when full");
+            for (held_i = 0; held_i < 4u; held_i++) {
+                check(sssv_native_scene_lookup(held[held_i], &star2) == 1 &&
+                          star2.cam_mask_full0 ==
+                              (0x001Fu | (held_i << 6)) &&
+                          star2.cam_bg_mode == (int32_t)held_i &&
+                          star2.cam_area_mode_id == 210,
+                      "unknown starfield observe leaves occupied slots intact");
+            }
         }
     }
 

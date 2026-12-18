@@ -48,10 +48,12 @@ class StarfieldObserveContractTest(unittest.TestCase):
     def setUp(self):
         self.header = HEADER.read_text(encoding="utf-8")
         self.scene = (SRC / "scene_observe.c").read_text(encoding="utf-8")
-        self.cmake = (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
-            encoding="utf-8")
 
     def test_header_exposes_starfield_diagnostics(self):
+        self.assertIn("void sssv_native_scene_starfield_frame_begin(void);",
+                      self.header)
+        self.assertNotIn("sssv_native_scene_starfield_frame_begin(unsigned int",
+                         self.header)
         for name in (
                 "cam_mask_full0", "cam_bg_mode", "cam_area_index",
                 "cam_area_mode_id", "cam_mode_id", "cam_table_mask0",
@@ -85,7 +87,7 @@ class StarfieldStageTransformTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.stager = load_stager()
-        if not (PIN / "src.us").is_dir():
+        if not (PIN / "src.us").is_dir() or not (PIN / ".git").exists():
             raise unittest.SkipTest("pinned sssv checkout not present")
         cls.raw = (PIN / "src.us" / "sssv" / "starfield.c").read_text(
             encoding="utf-8", errors="replace")
@@ -135,13 +137,20 @@ class StarfieldStageTransformTest(unittest.TestCase):
             drifted = self.raw.replace(anchor, "DRIFTED_ANCHOR\n", 1)
             with self.assertRaises((SystemExit, ValueError), msg=anchor):
                 self.stager.transform_starfield_observe(drifted)
+        duplicate_anchor = (
+            "void func_802B3FAC_6C565C(void) {\n    s16 i;\n")
+        self.assertEqual(self.raw.count(duplicate_anchor), 1)
+        duplicated = self.raw.replace(duplicate_anchor,
+                                      duplicate_anchor * 2, 1)
+        with self.assertRaises((SystemExit, ValueError)):
+            self.stager.transform_starfield_observe(duplicated)
         staged = self.stager.transform_starfield_observe(self.raw)
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_starfield_observe(staged)
 
     def test_overlay2_transform_brackets_dispatcher_read_only(self):
         staged = self.stager.transform_scene_observe_overlay2(self.raw_ov2)
-        begin = "sssv_native_scene_starfield_frame_begin((unsigned int)(gCameraVisibilityMask[0] & 0xFFFFu));"
+        begin = "sssv_native_scene_starfield_frame_begin();"
         dispatch = "        func_802B3EC0_6C5570(&gMainDL, ((gCameraVisibilityMask[0] & 0xC0) >> 6), D_803F2C3C, D_803F2C40, gAnimalState.animals[gCurrentAnimalIndex].animal->position.xPos.h, gAnimalState.animals[gCurrentAnimalIndex].animal->position.zPos.h);\n"
         self.assertEqual(self.raw_ov2.count(dispatch), 1)
         self.assertIn(begin, staged)
@@ -182,14 +191,16 @@ class StarfieldStageTransformTest(unittest.TestCase):
                 if diag:
                     args.append("--diagnostic")
                 proc = subprocess.run(args, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, text=True)
+                                      stderr=subprocess.STDOUT, text=True,
+                                      timeout=300)
                 self.assertEqual(proc.returncode, 0, proc.stdout)
                 staged = (root / "src.us" / "sssv" / "starfield.c").read_text(
                     encoding="utf-8")
                 self.assertIn("sssv_native_scene_starfield_candidate();", staged)
                 self.assertNotIn("SSSV_DIAG_STAGE_GUEST", staged)
                 self.assertNotIn("sssvnx_guest_diag.h", staged)
-                manifest = json.loads((root / "manifest.json").read_text())
+                manifest = json.loads((root / "manifest.json").read_text(
+                    encoding="utf-8"))
                 self.assertIn("src.us/sssv/starfield.c", manifest["code_files"])
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -96,6 +97,9 @@ def main() -> int:
     ap.add_argument("--root", default=str(REPO / "out" / "native" / "tests" / "starfield_host"))
     args = ap.parse_args()
     root = Path(args.root).resolve()
+    tests_root = (REPO / "out" / "native" / "tests").resolve()
+    if root != tests_root and tests_root not in root.parents:
+        raise SystemExit("--root must be under %s (got %s)" % (tests_root, root))
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)
@@ -127,6 +131,9 @@ def main() -> int:
                          "s32 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6) {",
                          "draw_star_billboard_texrect"),
         "\n\n",
+        extract_function(starfield, "void func_802B4148_6C57F8(Gfx **dl) {",
+                         "func_802B4148_6C57F8"),
+        "\n\n",
         extract_function(billboards,
                          "void update_billboard_projection_cache(void) {",
                          "update_billboard_projection_cache"),
@@ -137,12 +144,12 @@ def main() -> int:
     build_sh = root / "build.sh"
     build_sh.write_text(
         "set -e\n"
-        "root=" + wsl_path(REPO) + "\n"
-        "stage=" + wsl_path(stage) + "\n"
+        "root=" + shlex.quote(wsl_path(REPO)) + "\n"
+        "stage=" + shlex.quote(wsl_path(stage)) + "\n"
         "compat=\"$root/switch/native/compat\"\n"
         "src=\"$root/switch/native/src\"\n"
         "tests=\"$root/switch/native/tests\"\n"
-        "work=" + wsl_path(root) + "\n"
+        "work=" + shlex.quote(wsl_path(root)) + "\n"
         "cd \"$work\"\n"
         "cflags=(-std=c17 -O1 -g -Wall -Wextra -Werror -Wno-unused-variable -fwrapv "
         "-fsanitize=address,undefined -fno-sanitize-recover=undefined "

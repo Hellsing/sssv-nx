@@ -3,7 +3,8 @@
  *
  * Links the production switch/native/src/gu_compat.c and extracts the real
  * pinned function bodies:
- *   src.us/sssv/starfield.c   func_802B3FAC_6C565C, draw_star_billboard_texrect
+ *   src.us/sssv/starfield.c   func_802B3FAC_6C565C, draw_star_billboard_texrect,
+ *                             func_802B4148_6C57F8 (producer incl. flag-4 branch)
  *   src.us/sssv/billboards.c  MTX_INTPART_PACK/FRACPART_PACK,
  *                             update_billboard_projection_cache
  * No ROM bytes, textures or target device are used. The expected guRandom
@@ -27,6 +28,67 @@ static s16 D_803D5E00[360];
 static s32 gScreenWidth = 304;
 static s32 gScreenHeight = 240;
 static struct { f32 fovY; } D_803F2D50 = { 100.0f };
+static s16 D_803A05C8_7B1C78 = 10000;
+static s32 D_803E4D30 = 0;
+static u32 gLevelProgress = 0;
+static struct { u32 unk0; } gOverlayMenuState = { 1u };
+static s16 gSineTable[720];
+static u8 img_D_01029E10_636E0_i8__png[0x800];
+#ifndef LEVEL_PROGRESS_FLAG_4
+#define LEVEL_PROGRESS_FLAG_4 4u
+#endif
+#ifndef RAND
+#define RAND(x) (guRandom() % (x))
+#endif
+#ifndef SINB
+#define SINB(x) gSineTable[((s16)(x)) + 360]
+#define COSB(x) gSineTable[((s16)(x)) + 360 + 90]
+#endif
+
+/* Producer-only GBI commands are irrelevant to billboard math; discard them
+   so the extracted pinned producer can drive the real flag-4 loop on host. */
+#undef gDPSetPrimDepth
+#define gDPSetPrimDepth(...) do { } while (0)
+#undef gDPPipeSync
+#define gDPPipeSync(...) do { } while (0)
+#undef gSPClearGeometryMode
+#define gSPClearGeometryMode(...) do { } while (0)
+#undef gDPSetCombineLERP
+#define gDPSetCombineLERP(...) do { } while (0)
+#undef gDPSetRenderMode
+#define gDPSetRenderMode(...) do { } while (0)
+#undef gDPSetCycleType
+#define gDPSetCycleType(...) do { } while (0)
+#undef gDPSetAlphaCompare
+#define gDPSetAlphaCompare(...) do { } while (0)
+#undef gSPTexture
+#define gSPTexture(...) do { } while (0)
+#undef gDPSetBlendColor
+#define gDPSetBlendColor(...) do { } while (0)
+#undef gDPSetDepthSource
+#define gDPSetDepthSource(...) do { } while (0)
+#undef gDPSetTexturePersp
+#define gDPSetTexturePersp(...) do { } while (0)
+#undef gDPSetPrimColor
+#define gDPSetPrimColor(...) do { } while (0)
+#undef gDPSetTextureImage
+#define gDPSetTextureImage(...) do { } while (0)
+#undef gDPSetTile
+#define gDPSetTile(...) do { } while (0)
+#undef gDPLoadSync
+#define gDPLoadSync(...) do { } while (0)
+#undef gDPLoadBlock
+#define gDPLoadBlock(...) do { } while (0)
+#undef gDPSetTileSize
+#define gDPSetTileSize(...) do { } while (0)
+
+static s32 create_particle_effect(s32 x, s32 z, s32 y, s16 id, s32 a5,
+                                  s32 a6, s32 a7, s16 size, u16 color1,
+                                  u16 color2, u16 a11) {
+    (void)x; (void)z; (void)y; (void)id; (void)a5; (void)a6; (void)a7;
+    (void)size; (void)color1; (void)color2; (void)a11;
+    return 0;
+}
 
 typedef struct {
     f32 unk0, unk4, unk8, unkC;
@@ -95,10 +157,6 @@ static void check(int cond, const char* label) {
     }
 }
 
-static s32 shift_fixed(s32 value, unsigned shift) {
-    return (s32)((u32)value << shift);
-}
-
 static void set_opening_like_camera(void) {
     /* Explicit deterministic camera: game coords (x,z,y) in guLookAt order. */
     const float eye_x = -2000.0f, eye_z = 0.0f, eye_y = 0.0f;
@@ -114,32 +172,12 @@ static void set_opening_like_camera(void) {
 static void emit_all_stars(int flag4) {
     Gfx dummy[8];
     Gfx* dl = dummy;
-    s32 scroll = 10000;
-    int i;
     g_rect_count = 0;
-    for (i = 0; i < 360; i++) {
-        const s32 x = D_803D5590[i];
-        const s32 y = (s32)D_803D5860[i] + scroll;
-        const s32 z = D_803D5B30[i];
-        const s32 size = (s32)D_803D5E00[i] << 8;
-        draw_star_billboard_texrect(&dl, shift_fixed(x, 16),
-                                    shift_fixed(y, 16), shift_fixed(z, 17),
-                                    0x1F, 0x1F, size);
-        if (flag4) {
-            draw_star_billboard_texrect(&dl, shift_fixed(x, 16),
-                                        shift_fixed(y, 16),
-                                        shift_fixed(z - 0x2EE0, 17),
-                                        0x1F, 0x1F, size);
-            draw_star_billboard_texrect(&dl, shift_fixed(x, 16),
-                                        shift_fixed(y, 16),
-                                        shift_fixed(z + 0x2EE0, 17),
-                                        0x1F, 0x1F, size);
-            draw_star_billboard_texrect(&dl, shift_fixed(x + 0x2710, 16),
-                                        shift_fixed(y, 16),
-                                        shift_fixed(z + 6000, 17),
-                                        0x1F, 0x1F, size);
-        }
-    }
+    gLevelProgress = flag4 ? LEVEL_PROGRESS_FLAG_4 : 0u;
+    D_803A05C8_7B1C78 = 10000;
+    D_803E4D30 = 0;
+    gOverlayMenuState.unk0 = 1u; /* suppress meteor RAND consumption */
+    func_802B4148_6C57F8(&dl);
 }
 
 static void test_gu_random_and_generation(void) {

@@ -31,7 +31,7 @@ Session 52 residuals. No milestone closure, no binary release.
 ## Session 52 root cause and fix (Issue A)
 
 - Title state 3 (`overlay1_6384F0.c:1280-1290`) draws 3D ship via `draw_intro_logo_model()`
-  (`:558-571`) -> `gOpaqueLit3DRenderSetupDl` (`D_801582C0.c:27-46`), which sets
+  (`:558-571`) -> `gOpaqueLit3DRenderSetupDl` (`D_801582C0.c:27-48`), which sets
   `G_RM_ZB_OPA_SURF`/`G_ZBUFFER` but **no `gDPSetDepthSource`**. On N64 each graphics task starts
   with depth source `G_ZS_PIXEL`. Title logo Sprite2D `256x128 -> 256x126` at `(32,32)` uses prim
   depth `0xFDE8` = `32232/32768` = `0.983643` (`init_sprite2d_render_zdepth`
@@ -121,7 +121,7 @@ Session 52 residuals. No milestone closure, no binary release.
   3/0, texture cache 76/0; standalone Switch library and minimal consumer builds exit 0; fresh
   clone clean at `8a9928f6`, ancestor `90af8e5` true, LICENSE SHA `3CA08065...05C64B`.
 - SSSV: core 22 C++ suites PASS (gfx_translate 182/0, Sprite2D expansion/depth 246/0, f3dex 23/0,
-  native_policy 537/0, etc.); 20 builder suites PASS with negatives (Dan 4734/0 legacy 4734/12,
+  native_policy 537/0, etc.); 19 builder suites PASS with negatives (Dan 4734/0 legacy 4734/12,
   scene 141/0, sheep 74/0 legacy 74/20, GU 62/0+178/0+29/0, lookat 45/0, level compat/loader/RNC,
   framebuffer 131/0, overlay2 473/0, POS/MTX/Cmd61/Cmd77/deleted/first-load/DMA reject all PASS);
   native Python **218 OK**, HIL **262 OK**, self-check **37/37**, hygiene PASS, consumer **5/5**.
@@ -142,7 +142,7 @@ Root: `out/native/evidence/session52/`
 - `section_D_hardware_validation/`: `hardware_metrics.json`, title/DMA compare crops, logo mask.
 - `scripts/`: `analyze_title_orbit.py`, `check_contract_prefix_red.py`,
   `analyze_starfield_captures.py`, `analyze_hardware_r1.py`, `run_sssv_core_host_tests.cmd`,
-  evidence compare/manifest/selftest scripts, exploratory crops.
+  `verify_evidence.py` / `make_manifest.py` / `assemble_metrics.py`, exploratory crops.
 - `host-checks/`: SDK RED/GREEN/contract/tools/import/cache/diag/standalone/minimal/fresh-clone
   logs, SSSV core/builder/Python/HIL/self-check/hygiene/consumer logs, build/stage/audit logs,
   pre/post readiness JSON, production-run summary/stderr, artifact hashes, nm-u.

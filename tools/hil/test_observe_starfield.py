@@ -110,7 +110,6 @@ class StarfieldParserTest(unittest.TestCase):
         self.assertIn("starfield-cap-exceeded", codes)
         clamped = osf.stream_starfield(lines, 0, max_lines=1_000_000)
         self.assertLessEqual(len(clamped["records"]), osf.STARFIELD_MAX_LINES)
-        self.assertTrue(clamped["anomalies_truncated"])
         crlf = osf.stream_starfield([make_line() + "\r\n"], 0)
         self.assertEqual(len(crlf["records"]), 1)
 
@@ -142,6 +141,7 @@ class StarfieldParserTest(unittest.TestCase):
         self.assertEqual([r["frame"] for r in result["records"]], [1])
         self.assertLessEqual(len(result["anomalies"]),
                              osf.STARFIELD_MAX_ANOMALIES)
+        self.assertTrue(result["anomalies_truncated"])
         self.assertTrue(result["malformed"])
 
 

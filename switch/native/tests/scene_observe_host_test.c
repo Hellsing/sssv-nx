@@ -53,6 +53,92 @@ static atomic_int g_stress_done;
 static int g_stress_present;
 static int g_stress_bad;
 static char g_stress_first_bad[160];
+static atomic_int g_star_stress_done;
+static int g_star_stress_present;
+static int g_star_stress_bad;
+
+static void* star_stress_writer(void* arg) {
+    const void* fb = (const void*)(uintptr_t)0x66660000u;
+    unsigned int i;
+    (void)arg;
+    sssv_native_scene_begin_frame(fb);
+    sssv_native_scene_observe_overlay2(
+        fb, 1u, 2u, 0u, 0x80u, 1u, 10u, 0u,
+        0u, 0u, 0u,
+        0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
+        0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
+        0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u,
+        7u, 2u,
+        0u, 0, 0u, 0u,
+        0, 0, 0, 0, 0, 0, 0,
+        0u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    for (i = 0; i < 30000u; ++i) {
+        sssv_native_scene_starfield_frame_begin();
+        sssv_native_scene_starfield_dispatch((int)(i & 3u));
+        sssv_native_scene_starfield_candidate();
+        if ((i & 1u) != 0u) {
+            sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 1u);
+            sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_NDC, 1u);
+            sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_PHI, 1u);
+            sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_RECT, 1u);
+            sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_BOUNDS,
+                                             1u);
+            sssv_native_scene_starfield_emit();
+        } else {
+            sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 0u);
+        }
+        sssv_native_scene_observe_starfield(
+            fb, ((i & 3u) << 6) | 0x1Fu, 0, 210, 177, 0x1Fu);
+    }
+    atomic_store(&g_star_stress_done, 1);
+    return NULL;
+}
+
+static void* star_stress_reader(void* arg) {
+    const void* fb = (const void*)(uintptr_t)0x66660000u;
+    SssvSceneSnapshot out;
+    (void)arg;
+    for (;;) {
+        int more = !atomic_load(&g_star_stress_done);
+        unsigned int i;
+        for (i = 0; i < 64u; ++i) {
+            if (sssv_native_scene_lookup(fb, &out) == 1) {
+                ++g_star_stress_present;
+                if (out.valid != 1u ||
+                    out.source != SSSV_SCENE_SOURCE_OVERLAY2 ||
+                    out.level != 1u ||
+                    out.cam_mask_full0 < 0x1Fu ||
+                    (out.cam_mask_full0 & 0x1Fu) != 0x1Fu ||
+                    out.cam_mask_full0 > 0xDFu ||
+                    out.cam_bg_mode !=
+                        (int32_t)((out.cam_mask_full0 & 0xC0u) >> 6) ||
+                    out.star_bg_mode != out.cam_bg_mode ||
+                    out.cam_area_mode_id != 210 ||
+                    out.cam_mode_id != 177 ||
+                    out.cam_table_mask0 != 0x1Fu ||
+                    out.star_dispatch != 1u ||
+                    out.star_candidates != 1u ||
+                    out.star_pass_depth + out.star_reject_depth != 1u ||
+                    out.star_pass_ndc + out.star_reject_ndc !=
+                        out.star_pass_depth ||
+                    out.star_pass_phi + out.star_reject_phi !=
+                        out.star_pass_ndc ||
+                    out.star_pass_rect + out.star_reject_rect !=
+                        out.star_pass_phi ||
+                    out.star_pass_bounds + out.star_reject_bounds !=
+                        out.star_pass_rect ||
+                    out.star_emitted != out.star_pass_bounds) {
+                    ++g_star_stress_bad;
+                }
+            }
+        }
+        if (!more) {
+            break;
+        }
+    }
+    return NULL;
+}
 
 static void* stress_writer(void* arg) {
     const void* fb = (const void*)(uintptr_t)0x55550000u;
@@ -64,10 +150,6 @@ static void* stress_writer(void* arg) {
                                            (i % 7u) == 3u,
                                            (i % 7u) == 3u, 0u, i, i,
                                            (i % 7u) == 3u, 0u, 0u, 0u, 0u);
-        sssv_native_scene_starfield_frame_begin();
-        sssv_native_scene_starfield_dispatch((int)(i & 3u));
-        sssv_native_scene_observe_starfield(
-            fb, (((i % 7u) & 3u) << 6) | 0x1Fu, 0, 210, 177, 0x1Fu);
     }
     atomic_store(&g_stress_done, 1);
     return NULL;
@@ -92,11 +174,7 @@ static void* stress_reader(void* arg) {
                     out.newscaster_index != out.scene_timer ||
                     out.scene_state != out.newscaster_index % 7u ||
                     out.press_window != (out.scene_state == 3u ? 1u : 0u) ||
-                    out.press_drawn != out.press_window ||
-                    out.cam_mask_full0 !=
-                        (((out.scene_state & 3u) << 6) | 0x1Fu) ||
-                    out.cam_bg_mode != (int32_t)(out.scene_state & 3u) ||
-                    out.cam_area_mode_id != 210) {
+                    out.press_drawn != out.press_window) {
                     if (g_stress_bad == 0) {
                         snprintf(g_stress_first_bad, sizeof(g_stress_first_bad),
                                  "v=%u s=%u os=%u cc=%u tc=%u pw=%u pd=%u ni=%u st=%u sc=%u",
@@ -1114,6 +1192,25 @@ int main(void) {
             printf("FIRST BAD %s\n", g_stress_first_bad);
             g_stress_first_bad[0] = '\0';
         }
+    }
+
+    /* Concurrent partial starfield observation stress. */
+    {
+        pthread_t writer;
+        pthread_t reader;
+        atomic_store(&g_star_stress_done, 0);
+        g_star_stress_present = 0;
+        g_star_stress_bad = 0;
+        check(pthread_create(&writer, NULL, star_stress_writer, NULL) == 0,
+              "starfield stress writer thread creates");
+        check(pthread_create(&reader, NULL, star_stress_reader, NULL) == 0,
+              "starfield stress reader thread creates");
+        pthread_join(writer, NULL);
+        pthread_join(reader, NULL);
+        check(g_star_stress_present > 0,
+              "starfield stress reader observed snapshots");
+        check(g_star_stress_bad == 0,
+              "starfield stress observed no torn partial update");
     }
 
     printf("RESULT: %s checks=%d failures=%d\n",

@@ -354,7 +354,7 @@ checkouts are **out-of-tree** and never committed.
 |---|---|
 | Game source | `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (`master`), CC0-1.0 (`LICENSE.md`) |
 | Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
-| Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `fabbab44c59175cb0a6aa9c754c2fdacd960dee7` (branch `switch`, Session 47, 2026-12-17), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
+| Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3` (branch `switch`, Session 49, 2026-12-18), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
 | Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
 | Display-list/framebuffer reference | `paulodiasred/BM64Switch` `41ae3937a72963cc666fb9661bf82d9d7efe88a6`; no root licence at the pin - reference only |
 | Behaviour reference (optional improvements only) | `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort` `7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; no root licence at the pin; it is a fork of `SSSV_Recomp` (recompilation), **not** a source port |
@@ -429,20 +429,19 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
 - SDK repository: `https://github.com/Hellsing/libultraship-nx` (branch `switch`).
 - Upstream base: `MintCarasique/libultraship-nx` `switch` at
   `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`.
-- SSSV-NX pinned libultraship-nx library commit: `fabbab44c59175cb0a6aa9c754c2fdacd960dee7`
-  (Session 47, 2026-12-17; supersedes Session 45's
-  `9e3f42d407e8b87376260bbbe08443dd7e9a7807`, retained in the history below;
-  includes `ba546bc8` host-testable texture cache extraction,
-  `18f49237` RED stale mutable-texture reuse regression,
-  `58657074` GREEN byte-range invalidation through `OTR_G_INVALTEXCACHE`
-  (`0x34` low 24 bits) plus `gsSPInvalidateTexCacheRange`, and `fabbab44`
-  docs; published to `origin/switch`; host suites and standalone Switch
-  library/minimal-consumer build verified; evidence
-  `out/native/evidence/session47/`).
+- SSSV-NX pinned libultraship-nx library commit: `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3`
+  (Session 49, 2026-12-18; supersedes Session 47's
+  `fabbab44c59175cb0a6aa9c754c2fdacd960dee7`, Session 45's
+  `9e3f42d407e8b87376260bbbe08443dd7e9a7807`, and earlier pins retained in
+  the history below; includes eight Session 49 zero-mask interior I8 TMEM and
+  texture-cache geometry commits `4699185a`..`f7e98b77`; published by normal
+  fast-forward `fabbab44..f7e98b77` to existing `origin/switch`; host suites,
+  fresh-clone verification and standalone Switch library/minimal-consumer
+  build verified; evidence `out/native/evidence/session49/`).
   Session 40 fresh clone at `ebc73baf` had verified SDK tools 21 OK and
   render semantics 370/0
   (`out/native/evidence/session40/fresh-clone*.txt`).
-- Fork commit series (oldest to newest, 33 commits, published to `origin/switch`; items 1-27 are retained below, 28-29 are the Session 45 diagnostics commits `e055a68b`/`9e3f42d4`, and 30-33 are the Session 47 texture-cache coherence commits `ba546bc8`, `18f49237`, `58657074`, `fabbab44` documented in the Session 47 note):
+- Fork commit series (oldest to newest, 41 commits, published to `origin/switch`; items 1-27 are retained below, 28-29 are the Session 45 diagnostics commits `e055a68b`/`9e3f42d4`, 30-33 are the Session 47 texture-cache coherence commits `ba546bc8`, `18f49237`, `58657074`, `fabbab44` documented in the Session 47 note, and 34-41 are the Session 49 zero-mask TMEM/cache-geometry commits documented in the Session 49 note):
   1. `386cb9e3ffd5629d00ff1766181300d622c9d31f` UAM private symbol/COMDAT isolation.
   2. `1b737a56c3fe57d870672e80449690d60585dee3` OpenGL template LF normalization.
   3. `95273da2fbc06430cc5bacb535db545bc9d0cd1c` Fast3D prim-depth/alpha corrections.
@@ -470,6 +469,14 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   25. `b3e00a6dc37a6fa5861a963efbd6c1b7abe680ce` refactor: extract texture tri sizing and make resolved sources non-owning.
   26. `acaf6011082875168fe3de0e93a4d5b92f014802` RED: failing review follow-up texture regressions.
   27. `5be0f54ff0262243c18caa8a28a9c7942873549c` GREEN: address TMEM texture import review findings.
+  34. `4699185afb2ba2f81565606165bbc000a62c6193` test(fast3d): reproduce zero-mask interior I8 TMEM collapse.
+  35. `8cd24d926b57e4042b86206af9377b9914c3bb34` fix(fast3d): resolve zero-mask interior TMEM tiles from tile coordinates.
+  36. `e2d045633ba281650605968b60f5823d0074f2fc` test(fast3d): require interior tile geometry in texture cache identity.
+  37. `df7347561d22959209700d9bbf90cc054cbc1531` fix(fast3d): include interior tile geometry in texture cache key.
+  38. `87f2bcf10842c3d21b20fcd447c78612c438c6cf` fix(fast3d): scope zero-mask interior line check to interior views.
+  39. `e1f7c91f6a5cc637559eb9bfb908a27fa8d5e981` test(fast3d): harden zero-mask TMEM and cache geometry regressions.
+  40. `6d5d6a79fe2181cf72b3648576e7facfcafc67a0` fix(fast3d): harden TMEM coordinate helper and cache layout wiring.
+  41. `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3` test(fast3d): address Session 49 review findings.
 - SSSV-NX consumes the fork directly from a clean checkout verified by
   `switch/native/pins.cmake`; the pin check rejects staged/unstaged changes
   and untracked non-ignored files, no patch application or source-tree staging
@@ -585,6 +592,56 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   tools 24 OK (2 optional skips), standalone Switch library build rc=0 and
   minimal consumer `lus_switch_minimal.elf` link rc=0; SSSV consumes the
   clean fork checkout at the updated pin (`test_sdk_consumer` 5 OK).
+- Session 49 (2026-12-18): libultraship-nx library fork pin advanced
+  `fabbab44c59175cb0a6aa9c754c2fdacd960dee7` ->
+  `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3` (branch `switch`, 8 commits:
+  `4699185a` test RED zero-mask interior I8 TMEM collapse, `8cd24d92`
+  resolve zero-mask interior TMEM tiles from tile coordinates, `e2d04563`
+  test require interior tile geometry in cache identity, `df734756` include
+  interior tile geometry in cache key, `87f2bcf1` scope zero-mask interior
+  line check to interior views, `e1f7c91f` test harden zero-mask TMEM and
+  cache geometry regressions, `6d5d6a79` harden TMEM coordinate helper and
+  cache layout wiring, `f7e98b77` test address Session 49 review findings)
+  and the SSSV-NX pin in `switch/native/pins.cmake` updated to match. Normal
+  fast-forward push to existing `origin/switch` (`fabbab44..f7e98b77`,
+  verified by `git ls-remote`); no new remote, no force-push, no history
+  rewrite. Provenance/licence unchanged: fork descends from
+  `MintCarasique/libultraship-nx` `switch` at
+  `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` and keeps the upstream MIT
+  `LICENSE`; no new dependency, vendored code, or game-specific identifier.
+  Fork total is 41 commits through Session 49. Fresh clone
+  `https://github.com/Hellsing/libultraship-nx.git` branch `switch` at
+  `out/native/evidence/session49/fresh-clone/sdk-fork` verified HEAD =
+  `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3` clean, ancestor `90af8e5` true,
+  `LICENSE` SHA-256
+  `3CA080653574082E8C543E5F2D1943DECB6A7ADA7C5D2ACF7D6C8FD86C05C64B`, and
+  all fresh-clone host suites PASS: texture import 492/0 + legacy 3/0,
+  texture cache 76/0, render diagnostics 36/0 + 1/0 + OFF PASS, render
+  semantics 479/0 + legacy 7/0, tools 25 OK (2 optional skips). SDK host
+  final: standalone Switch library build rc=0; minimal consumer link rc=0,
+  ELF SHA-256
+  `A8753B40F9335A6FCB570B222AA98F0F3903FA803AD3B79477311C1750F9A318`;
+  TDD RED against unchanged `fabbab44` `FAIL checks=411 failures=52`, GREEN
+  `PASS checks=492 failures=0` + `NEGATIVE_CONTROL: PASS checks=3 failures=0`
+  (strict ASan+UBSan; all four SDK host runners now
+  `-fno-sanitize-recover=undefined` +
+  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`). SSSV-NX consumer
+  `test_sdk_consumer.py` 5 OK; native Python **214 OK**; HIL **261 OK**;
+  self-check **37/37**; hygiene PASS; intro news-cache producer positive
+  `PASS checks=16 failures=0` / legacy control `FAIL checks=16 failures=6`
+  (`LEGACY_PRODUCER_CONTROL detected`); no SSSV C++ source changed; MSVC
+  all-suite refresh NOT PERFORMED (pin/SDK header-only change verified by
+  devkitA64 full candidate build + Python/consumer tests). Candidate
+  `out/native/build-m04a-s49-tmem` NRO
+  `DC581709333FE9FFEF1CA5BAA237A4A0798D1EA03617F9BBD5DD40D75E5860FA`
+  (13,585,675 B) passed artifact (errors=0 mapped=0x1178000 rela=638
+  relr=984/32737), link (bytes=16,325,945), UAM 13/0 trace absent and
+  `nm -u` empty; hardware run `nxlink-20261218-s49-intro-tmem-r1` PASS
+  observerComplete 20/20, final GFX 5777/0, non-restarting restore (+127 s
+  continuous), with agent-observed screenshots showing bright dotted circular
+  I8 billboard sprites in previously pure-black particle regions (named-human
+  N08 NOT VERIFIED; S47-V02 remains open). Details/evidence:
+  `out/native/evidence/session49/`.
 
 ### 10.4 Verification commands used 2026-12-13
 

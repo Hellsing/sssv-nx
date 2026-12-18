@@ -877,9 +877,9 @@ static void test_synth_volume_sequence_fifo(void) {
     alClose(&g_globals);
 }
 
-/* Session 55: a burst of >16 same-timestamp parameter updates (including
-   multiple immediate/ramp volume segments) must stay bounded without hitting
-   voice-event-queue-full. */
+/* Session 55: a burst of >32 same-timestamp same-type parameter updates must
+   stay bounded without hitting voice-event-queue-full; consecutive same-type
+   same-timestamp scalar updates collapse to the last one. */
 static void test_synth_many_zero_delta_events(void) {
     init_synth(4);
     static ALRawLoop raw_loop;
@@ -896,11 +896,23 @@ static void test_synth_many_zero_delta_events(void) {
     vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
     expect_int("burst alloc", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
     alSynStartVoice(g_synth, &g_voices[0], &wt);
-    for (int i = 0; i < 5; ++i) {
-        alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
+    for (int i = 0; i < 40; ++i) {
+        alSynSetVol(g_synth, &g_voices[0], i == 39 ? 0x4000 : 0x2000, 0);
+    }
+    for (int i = 0; i < 40; ++i) {
         alSynSetPitch(g_synth, &g_voices[0], 1.0f);
+    }
+    for (int i = 0; i < 40; ++i) {
         alSynSetPan(g_synth, &g_voices[0], AL_PAN_CENTER);
+    }
+    for (int i = 0; i < 40; ++i) {
         alSynSetFXMix(g_synth, &g_voices[0], 0);
+    }
+    /* Alternating ramp/immediate volume pairs must remain distinct FIFO
+       events; 8 pairs (16 events) fit the 32-entry queue. */
+    for (int i = 0; i < 8; ++i) {
+        alSynSetVol(g_synth, &g_voices[0], 0, 500000);
+        alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
     }
     s16 out[1024];
     render_frames(out, 512);

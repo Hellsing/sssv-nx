@@ -26,6 +26,8 @@ void sssv_audio_register_sequence(const void* buffer, uint32_t bytes);
 
 /* ---- runtime control / diagnostics ------------------------------------- */
 
+/* Game SFX IDs are 0..298 (D_80154C4C[299], D_801546E8[345] bank table);
+   no game code references bank slots 299..344. */
 #define SSSV_AUDIO_SFX_ID_COUNT 299u
 #define SSSV_AUDIO_SFX_REQUEST_LOG_CAP 512u
 #define SSSV_AUDIO_SFX_SCHED_LOG_CAP 512u
@@ -64,7 +66,10 @@ typedef struct {
     uint32_t failures;
     /* Session 55 bounded source diagnostics. In SSSV the original game uses
        ALSndPlayer exclusively for SFX and ALCSPlayer exclusively for music;
-       these counters separate the two without changing mixing behavior. */
+       these counters separate the two without changing mixing behavior.
+       RMS values are computed over total generated frames (including
+       silence); *_voices_freed count FREE events and exclude stolen voices
+       (total steals are in the global voices_stolen counter). */
     uint64_t sfx_requests;
     uint64_t sfx_requests_invalid;
     uint64_t sfx_scheduled;
@@ -84,7 +89,9 @@ typedef struct {
     uint64_t sfx_r_nonzero;
     uint64_t sfx_peak_l;
     uint64_t sfx_peak_r;
-    uint64_t sfx_clipped_samples;
+    /* Per-source pre-summation samples whose magnitude exceeds s16 range;
+       not the final mixed output clipping counter (clipped_samples). */
+    uint64_t sfx_preclip_samples;
     double sfx_sum_squares_l;
     double sfx_sum_squares_r;
     uint64_t music_frames_nonzero;
@@ -92,7 +99,7 @@ typedef struct {
     uint64_t music_r_nonzero;
     uint64_t music_peak_l;
     uint64_t music_peak_r;
-    uint64_t music_clipped_samples;
+    uint64_t music_preclip_samples;
     double music_sum_squares_l;
     double music_sum_squares_r;
     int32_t last_sfx_request_id;

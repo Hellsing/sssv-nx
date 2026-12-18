@@ -4634,11 +4634,21 @@ def transform_audio_native_audiomgr(text):
         "        sp50.unk0 = D_80154C4C[id];\n"
         "        sp50.sndID = id;\n"
         "        sp50.unk14 = 0;\n",
-        "        sssv_audio_note_sfx_request((s32)id, (s32)volume, 1.0f, 0x40);\n"
+        "        sssv_audio_note_sfx_request((s32)id, (s32)volume, D_801546E8[id], 0x40);\n"
         "        sp50.unk0 = D_80154C4C[id];\n"
         "        sp50.sndID = id;\n"
         "        sp50.unk14 = 0;\n",
         "native SFX request diagnostic (func_80132F70)",
+    )
+    text = replace_unique(
+        text,
+        "        if (!(sp50.sndPitch > 2.0f)) {\n"
+        "            sp50.object = NULL;\n",
+        "        if (sp50.sndPitch > 2.0f) {\n"
+        "            sssv_audio_note_sfx_rejected((s32)id, \"pitch-range\");\n"
+        "        } else {\n"
+        "            sp50.object = NULL;\n",
+        "native SFX pitch-range rejection diagnostic (func_80132F70)",
     )
     text = replace_unique(
         text,

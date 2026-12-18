@@ -627,11 +627,11 @@ static void print_metrics_line(const char* label) {
            "sfx_stop=%llu sfx_done=%llu sfx_reject=%llu sfx_expire=%llu "
            "sfx_voices=%llu sfx_voices_freed=%llu sfx_frames_nz=%llu "
            "sfx_nz_l=%llu sfx_nz_r=%llu sfx_peak_l=%llu sfx_peak_r=%llu "
-           "sfx_rms_l_milli=%llu sfx_rms_r_milli=%llu sfx_clip=%llu "
+           "sfx_rms_l_milli=%llu sfx_rms_r_milli=%llu sfx_preclip=%llu "
            "music_voices=%llu music_voices_freed=%llu music_frames_nz=%llu "
            "music_nz_l=%llu music_nz_r=%llu music_peak_l=%llu "
            "music_peak_r=%llu music_rms_l_milli=%llu music_rms_r_milli=%llu "
-           "music_clip=%llu last_req_id=%d last_req_vol=%d "
+           "music_preclip=%llu last_req_id=%d last_req_vol=%d "
            "last_req_pitch_milli=%d\n",
            label,
            (unsigned long long)g_al.metrics.sfx_requests,
@@ -653,7 +653,7 @@ static void print_metrics_line(const char* label) {
            (unsigned long long)g_al.metrics.sfx_peak_r,
            (unsigned long long)(sfx_rms_l * 1000.0),
            (unsigned long long)(sfx_rms_r * 1000.0),
-           (unsigned long long)g_al.metrics.sfx_clipped_samples,
+           (unsigned long long)g_al.metrics.sfx_preclip_samples,
            (unsigned long long)g_al.metrics.music_voices_started,
            (unsigned long long)g_al.metrics.music_voices_freed,
            (unsigned long long)g_al.metrics.music_frames_nonzero,
@@ -663,7 +663,7 @@ static void print_metrics_line(const char* label) {
            (unsigned long long)g_al.metrics.music_peak_r,
            (unsigned long long)(mus_rms_l * 1000.0),
            (unsigned long long)(mus_rms_r * 1000.0),
-           (unsigned long long)g_al.metrics.music_clipped_samples,
+           (unsigned long long)g_al.metrics.music_preclip_samples,
            (int)g_al.metrics.last_sfx_request_id,
            (int)g_al.metrics.last_sfx_request_volume,
            (int)g_al.metrics.last_sfx_request_pitch_milli);

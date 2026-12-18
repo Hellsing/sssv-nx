@@ -115,12 +115,34 @@ static void set_pitch_step(SssvAlPVoice* pv, float ratio, int unity) {
     pv->step_q32 = ((int64_t)q15) << 17;
 }
 
+static int vev_is_scalar_param(uint8_t type) {
+    return type == SSSV_AL_VEV_SET_VOL || type == SSSV_AL_VEV_SET_PAN ||
+           type == SSSV_AL_VEV_SET_PITCH || type == SSSV_AL_VEV_SET_FXMIX;
+}
+
 static int pv_push_event(SssvAlPVoice* pv, const SssvAlVoiceEvent* ev) {
-    /* 2.0I AL synthesis parameters are an append-only FIFO: same-timestamp
-       updates execute in call order with zero samples between them. Volume
-       updates in particular must never be coalesced: an immediate set
-       commits the gain that a following ramp starts from, and a trailing
-       immediate set supersedes an earlier pending ramp. */
+    /* 2.0I AL synthesis parameters execute in FIFO call order. An immediate
+       volume set followed by a ramp (or a ramp followed by an immediate set)
+       at the same timestamp must stay distinct: the immediate set commits the
+       gain the ramp starts from, and a trailing immediate set supersedes an
+       earlier pending ramp.
+
+       Consecutive same-type scalar updates at the same timestamp are the one
+       provably equivalent case: with zero samples between them the later one
+       fully supersedes the earlier one (both immediate or both ramp for
+       volume). Collapsing only that pair keeps long same-tick update bursts
+       bounded without changing ordering semantics. */
+    if (ev->generation == pv->generation && vev_is_scalar_param(ev->type) &&
+        pv->event_count > 0) {
+        SssvAlVoiceEvent* prev = &pv->events[pv->event_count - 1];
+        if (prev->type == ev->type && prev->time == ev->time &&
+            prev->generation == ev->generation &&
+            (ev->type != SSSV_AL_VEV_SET_VOL ||
+             (prev->ramp_samples > 0) == (ev->ramp_samples > 0))) {
+            *prev = *ev;
+            return 0;
+        }
+    }
     if (pv->event_count >= SSSV_AL_MAX_VOICE_EVENTS) {
         sssv_audio_fail("voice-event-queue-full");
         return -1;
@@ -678,6 +700,11 @@ void alSynFreeVoice(ALSynth* s, ALVoice* voice) {
             pv->playing = 0;
             pv->stopped = 1;
             ++g_al.metrics.voices_freed;
+            if (pv->is_sfx) {
+                ++g_al.metrics.sfx_voices_freed;
+            } else {
+                ++g_al.metrics.music_voices_freed;
+            }
         }
     }
     voice->pvoice = NULL;
@@ -1000,8 +1027,10 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
         if (sfx_l != 0 || sfx_r != 0) ++g_al.metrics.sfx_frames_nonzero;
         if (sfx_l != 0) ++g_al.metrics.sfx_l_nonzero;
         if (sfx_r != 0) ++g_al.metrics.sfx_r_nonzero;
-        if (sfx_l > 32767 || sfx_l < -32768) ++g_al.metrics.sfx_clipped_samples;
-        if (sfx_r > 32767 || sfx_r < -32768) ++g_al.metrics.sfx_clipped_samples;
+        /* Per-source pre-summation range crossings (not final output
+           clipping; the mix below is what determines clipped_samples). */
+        if (sfx_l > 32767 || sfx_l < -32768) ++g_al.metrics.sfx_preclip_samples;
+        if (sfx_r > 32767 || sfx_r < -32768) ++g_al.metrics.sfx_preclip_samples;
         {
             const uint64_t al = sfx_l < 0 ? (uint64_t)(-sfx_l) : (uint64_t)sfx_l;
             const uint64_t ar = sfx_r < 0 ? (uint64_t)(-sfx_r) : (uint64_t)sfx_r;
@@ -1013,8 +1042,8 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
         if (mus_l != 0 || mus_r != 0) ++g_al.metrics.music_frames_nonzero;
         if (mus_l != 0) ++g_al.metrics.music_l_nonzero;
         if (mus_r != 0) ++g_al.metrics.music_r_nonzero;
-        if (mus_l > 32767 || mus_l < -32768) ++g_al.metrics.music_clipped_samples;
-        if (mus_r > 32767 || mus_r < -32768) ++g_al.metrics.music_clipped_samples;
+        if (mus_l > 32767 || mus_l < -32768) ++g_al.metrics.music_preclip_samples;
+        if (mus_r > 32767 || mus_r < -32768) ++g_al.metrics.music_preclip_samples;
         {
             const uint64_t al = mus_l < 0 ? (uint64_t)(-mus_l) : (uint64_t)mus_l;
             const uint64_t ar = mus_r < 0 ? (uint64_t)(-mus_r) : (uint64_t)mus_r;

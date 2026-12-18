@@ -507,6 +507,7 @@ typedef struct {
     PcmCapture cap;
     uint64_t voices_started;
     uint64_t voices_freed;
+    uint64_t voices_stolen;
     int events;
     int failures;
     int used_end;
@@ -566,6 +567,7 @@ static void run_newscaster_scenario(const char* audio_dir, const char* wav_name,
     sssv_audio_get_runtime_metrics(&m1);
     out->voices_started = m1.voices_started - m0.voices_started;
     out->voices_freed = m1.voices_freed - m0.voices_freed;
+    out->voices_stolen = m1.voices_stolen - m0.voices_stolen;
     out->failures = sssv_audio_failed();
     out->used_end = (int)get_used_sound_count();
     capture_stats(wav_name, &out->cap);
@@ -681,6 +683,7 @@ int main(int argc, char** argv) {
         NewsResult res;
         run_newscaster_scenario(audio_dir, wav_name, with_sfx, with_music, &res);
         expect_int("news runtime clear", res.failures, 0);
+        expect_int("news no voice steals", (int64_t)res.voices_stolen, 0);
         if (with_sfx) {
             expect_int("news all events produced", res.events, 55);
             expect_true("news voices started (55 + reward)", res.voices_started >= 56);

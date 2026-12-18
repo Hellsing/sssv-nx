@@ -49,6 +49,11 @@ AUDIOMGR_SAMPLE = (
     "        sp50.unk0 = D_80154C4C[id];\n"
     "        sp50.sndID = id;\n"
     "        sp50.unk14 = 0;\n"
+    "        sp50.sndPitch = D_801546E8[id];\n"
+    "        if (!(sp50.sndPitch > 2.0f)) {\n"
+    "            sp50.object = NULL;\n"
+    "            func_80132174(sp50, &D_8028631C, &D_80286320);\n"
+    "        }\n"
     "    }\n"
     "}\n"
     "void func_801328F8(void) {\n"
@@ -107,8 +112,15 @@ class NativeAudioStagingTest(unittest.TestCase):
             "sssv_audio_note_sfx_request((s32)id, (s32)volume, pitch, (s32)pan);",
             out)
         self.assertIn(
-            "sssv_audio_note_sfx_request((s32)id, (s32)volume, 1.0f, 0x40);",
+            "sssv_audio_note_sfx_request((s32)id, (s32)volume, D_801546E8[id], 0x40);",
             out)
+        self.assertIn(
+            "        if (sp50.sndPitch > 2.0f) {\n"
+            '            sssv_audio_note_sfx_rejected((s32)id, "pitch-range");\n'
+            "        } else {\n"
+            "            sp50.object = NULL;\n",
+            out)
+        self.assertNotIn("if (!(sp50.sndPitch > 2.0f)) {", out)
         self.assertIn(
             'sssv_audio_note_sfx_rejected((s32)sound->sndID, "sndp-allocate");',
             out)
@@ -127,7 +139,7 @@ class NativeAudioStagingTest(unittest.TestCase):
         # func_80132F70 both emit one request hook).
         self.assertEqual(out.count("sssv_audio_note_sfx_request("), 2)
         self.assertEqual(out.count("sssv_audio_note_sfx_allocated("), 1)
-        self.assertEqual(out.count("sssv_audio_note_sfx_rejected("), 2)
+        self.assertEqual(out.count("sssv_audio_note_sfx_rejected("), 3)
         self.assertEqual(out.count("sssv_audio_note_sfx_expired("), 1)
         self.assertEqual(out.count("if (id != SFX_INVALID) {"), 2)
 

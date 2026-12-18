@@ -20,7 +20,9 @@ extern "C" {
 #define SSSV_AL_MAX_SEQ_BUFFERS 8u
 #define SSSV_AL_MAX_PVOICES 32
 #define SSSV_AL_MAX_PLAYERS 8
-#define SSSV_AL_MAX_VOICE_EVENTS 32
+/* Traced SSSV same-tick update bursts stay well below this bound; same-type
+   same-timestamp scalar updates also coalesce in pv_push_event(). */
+#define SSSV_AL_MAX_VOICE_EVENTS 64
 
 typedef struct {
     const void* ptr;

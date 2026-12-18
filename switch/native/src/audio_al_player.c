@@ -505,6 +505,17 @@ static void sndp_remove_events(ALEventQueue* evtq, ALSoundState* state) {
     }
 }
 
+static void sndp_purge_state(ALSndPlayer* sndp, ALSoundState* state) {
+    sndp_remove_events(&sndp->evtq, state);
+    /* sndp_voice_handler keeps one event latched ahead in nextEvent. */
+    ALSndpEvent* latched = (ALSndpEvent*)&sndp->nextEvent;
+    if (latched->common.type != AL_SNDP_API_EVT &&
+        latched->common.state == state) {
+        memset(&sndp->nextEvent, 0, sizeof(sndp->nextEvent));
+        latched->common.type = AL_SNDP_API_EVT;
+    }
+}
+
 static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
     ALSoundState* state = event->common.state;
     if (state == NULL) {
@@ -572,7 +583,7 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
             } else {
                 alSynStopVoice(sndp->drvr, &state->voice);
                 alSynFreeVoice(sndp->drvr, &state->voice);
-                sndp_remove_events(&sndp->evtq, state);
+                sndp_purge_state(sndp, state);
                 state->state = AL_STOPPED;
                 ++g_al.metrics.sfx_plays_completed;
             }
@@ -638,7 +649,7 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
         case AL_SNDP_END_EVT: {
             alSynStopVoice(sndp->drvr, &state->voice);
             alSynFreeVoice(sndp->drvr, &state->voice);
-            sndp_remove_events(&sndp->evtq, state);
+            sndp_purge_state(sndp, state);
             state->state = AL_STOPPED;
             ++g_al.metrics.sfx_plays_completed;
             break;
@@ -734,7 +745,7 @@ ALSndId alSndpAllocate(ALSndPlayer* sndp, ALSound* sound) {
         if (states[i].sound == NULL) {
             /* Never let queued events from a previous occupant of this slot
                act on the new sound. */
-            sndp_remove_events(&sndp->evtq, &states[i]);
+            sndp_purge_state(sndp, &states[i]);
             states[i].sound = sound;
             states[i].priority = AL_DEFAULT_PRIORITY;
             states[i].state = AL_STOPPED;
@@ -765,7 +776,7 @@ void alSndpDeallocate(ALSndPlayer* sndp, ALSndId id) {
         sssv_al_unlock();
         return;
     }
-    sndp_remove_events(&sndp->evtq, &states[id]);
+    sndp_purge_state(sndp, &states[id]);
     states[id].sound = NULL;
     if (sndp->target == id) {
         sndp->target = -1;

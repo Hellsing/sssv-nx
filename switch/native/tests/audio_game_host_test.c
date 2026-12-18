@@ -508,6 +508,7 @@ typedef struct {
     uint64_t voices_started;
     uint64_t voices_freed;
     uint64_t voices_stolen;
+    uint64_t clipped;
     int events;
     int failures;
     int used_end;
@@ -568,6 +569,7 @@ static void run_newscaster_scenario(const char* audio_dir, const char* wav_name,
     out->voices_started = m1.voices_started - m0.voices_started;
     out->voices_freed = m1.voices_freed - m0.voices_freed;
     out->voices_stolen = m1.voices_stolen - m0.voices_stolen;
+    out->clipped = m1.clipped_samples - m0.clipped_samples;
     out->failures = sssv_audio_failed();
     out->used_end = (int)get_used_sound_count();
     capture_stats(wav_name, &out->cap);
@@ -684,6 +686,7 @@ int main(int argc, char** argv) {
         run_newscaster_scenario(audio_dir, wav_name, with_sfx, with_music, &res);
         expect_int("news runtime clear", res.failures, 0);
         expect_int("news no voice steals", (int64_t)res.voices_stolen, 0);
+        expect_int("news isolated mix no output clip", (int64_t)res.clipped, 0);
         if (with_sfx) {
             expect_int("news all events produced", res.events, 55);
             expect_true("news voices started (55 + reward)", res.voices_started >= 56);

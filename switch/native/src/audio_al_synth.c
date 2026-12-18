@@ -130,8 +130,9 @@ static int pv_push_event(SssvAlPVoice* pv, const SssvAlVoiceEvent* ev) {
        Consecutive same-type scalar updates at the same timestamp are the one
        provably equivalent case: with zero samples between them the later one
        fully supersedes the earlier one (both immediate or both ramp for
-       volume). Collapsing only that pair keeps long same-tick update bursts
-       bounded without changing ordering semantics. */
+       volume). Collapsing that pair bounds long same-type update bursts;
+       interleaved distinct updates rely on the 64-entry queue margin (traced
+       game paths stay around 10-16 events per voice per callback). */
     if (ev->generation == pv->generation && vev_is_scalar_param(ev->type) &&
         pv->event_count > 0) {
         SssvAlVoiceEvent* prev = &pv->events[pv->event_count - 1];

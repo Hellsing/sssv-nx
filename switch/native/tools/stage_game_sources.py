@@ -4669,8 +4669,8 @@ def transform_audio_native_audiomgr(text):
         "                sound->sndState = 9;\n",
         "                alSndpSetVol(D_80286310, volume);\n"
         "                alSndpSetFXMix(D_80286310, D_80155178);\n"
-        "                sssv_audio_note_sfx_allocated((s32)sound->sndID, (s32)volume, sound->sndPitch);\n"
         "                alSndpPlay(D_80286310);\n"
+        "                sssv_audio_note_sfx_allocated((s32)sound->sndID, (s32)volume, sound->sndPitch);\n"
         "                sound->sndState = 9;\n",
         "native SFX scheduled diagnostic",
     )

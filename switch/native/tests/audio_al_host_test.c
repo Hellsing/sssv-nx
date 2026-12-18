@@ -1164,6 +1164,60 @@ static void test_sndp_deallocate_purges_pending_events(void) {
     alClose(&g_globals);
 }
 
+/* Session 55: an event already latched ahead in sndp->nextEvent must also be
+   purged when its slot is deallocated/reused. */
+static void test_sndp_purge_latched_event(void) {
+    init_synth(4);
+    ALSndpConfig scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.maxSounds = 4;
+    scfg.maxEvents = 64;
+    scfg.heap = &g_synth_hp;
+    ALSndPlayer sndp;
+    memset(&sndp, 0, sizeof(sndp));
+    alSndpNew(&sndp, &scfg);
+
+    static ALRawLoop loop;
+    loop.start = 0; loop.end = 8; loop.count = 0xFFFFFFFFu;
+    ALEnvelope env; ALKeyMap km; ALWaveTable wt; ALSound sound_a, sound_b;
+    make_test_sound(&sound_a, &env, &km, &wt, &loop,
+                    0, 500000, 10000, 127, 127);
+    ALEnvelope env_b; ALKeyMap km_b; ALWaveTable wt_b;
+    make_test_sound(&sound_b, &env_b, &km_b, &wt_b, &loop,
+                    0, 500000, 10000, 127, 127);
+
+    const ALSndId ida = alSndpAllocate(&sndp, &sound_a);
+    expect_true("latched alloc a", ida >= 0);
+    alSndpSetSound(&sndp, ida);
+    alSndpSetVol(&sndp, 0x4000);
+    alSndpPlayAt(&sndp, 32000);
+    s16 out[1024];
+    render_frames(out, 512);
+    render_frames(out, 512);
+    /* The delayed PLAY event is now latched ahead in nextEvent. */
+    expect_int("latched play event pending", sndp.nextEvent.type, 0);
+    expect_int("latched state still stopped", alSndpGetState(&sndp), AL_STOPPED);
+    alSndpDeallocate(&sndp, ida);
+    const ALSndId idb = alSndpAllocate(&sndp, &sound_b);
+    expect_int("latched slot reused", idb, ida);
+    alSndpSetSound(&sndp, idb);
+    SssvAudioRuntimeMetrics m0, m1;
+    sssv_audio_get_runtime_metrics(&m0);
+    for (int i = 0; i < 4; ++i) {
+        render_frames(out, 512);
+    }
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("latched stale play does not start new sound",
+               alSndpGetState(&sndp), AL_STOPPED);
+    expect_int("latched no voice started",
+               (int)(m1.sfx_voices_started - m0.sfx_voices_started), 0);
+    expect_int("latched no play started",
+               (int)(m1.sfx_plays_started - m0.sfx_plays_started), 0);
+    alSndpDeallocate(&sndp, idb);
+    expect_int("latched runtime clear", sssv_audio_failed(), 0);
+    alClose(&g_globals);
+}
+
 /* Session 55: eight-slot utilization, multiple sounds starting in one audio
    frame, completion and slot recycling. */
 static void test_sndp_eight_slots_and_recycling(void) {
@@ -1405,6 +1459,7 @@ int main(void) {
     test_sndp_preplay_volume_semantics();
     test_sndp_stop_before_callback_release();
     test_sndp_deallocate_purges_pending_events();
+    test_sndp_purge_latched_event();
     test_sndp_eight_slots_and_recycling();
     test_sndp_repeated_and_alternating();
     test_synth_scalar_order_and_sndp_pitch();

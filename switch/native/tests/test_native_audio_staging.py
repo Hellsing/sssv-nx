@@ -125,7 +125,8 @@ class NativeAudioStagingTest(unittest.TestCase):
             'sssv_audio_note_sfx_rejected((s32)sound->sndID, "sndp-allocate");',
             out)
         self.assertIn(
-            "sssv_audio_note_sfx_allocated((s32)sound->sndID, (s32)volume, sound->sndPitch);",
+            "                alSndpPlay(D_80286310);\n"
+            "                sssv_audio_note_sfx_allocated((s32)sound->sndID, (s32)volume, sound->sndPitch);\n",
             out)
         self.assertIn(
             "sssv_audio_note_sfx_expired((s32)snd->sndID);", out)

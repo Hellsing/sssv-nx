@@ -358,6 +358,8 @@ def main() -> int:
         return 1
 
     # Verify the production mixing sum across the three fresh-process runs.
+    # The C test asserts each isolated run has clipped_samples == 0, so the
+    # clipped s16 WAVs are valid operands for clip(sfx + music) == combined.
     arrays = []
     for name in news_names:
         path = EVIDENCE_AUDIO / name

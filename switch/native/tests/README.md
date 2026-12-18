@@ -1239,3 +1239,88 @@ gfxspecific) remain unchanged.
   (`gfx_translate_test` 182/0, `f3dex_accept_test` 23/0). Detailed evidence:
   `out/native/evidence/session48/` (`TDD.md`, `reviews.md`,
   `research-sheep-morph.md`, `hardware/README.md`).
+
+## Session 49 S47-V03 zero-mask interior I8 TMEM fix and cache geometry
+
+```powershell
+# in the libultraship-nx fork checkout
+python tests/run_texture_import_host_test.py
+```
+
+Pinned id35 sequence (research only) loads 2048 16-bit texels = 4096 bytes at
+TMEM word 0 from `img+0x400`; the I8 render tile is at TMEM word `0x100`
+(byte offset `0x800`), line=4 words (32 B), explicit coordinates 32x128,
+`masks=0`/`maskt=0`. `n64_tmem_level_layout` derived dimensions only from
+`1<<mask`, so it collapsed to 1x1 and sampled only `img+0xC00` (row96 col0=0).
+Per N64 manual 13.4.7/13.4.11, mask=0 clamps to explicit tile coordinates
+`(SL,TL)-(SH,TH)` while nonzero masks keep `2^mask` wrap; the addressable
+interior view is the remaining 2048 bytes = 32x64 at stride 32, distinct from
+the 32x192 complete source and 32x128 declared tile. Session 49 fixes
+`include/fast/n64_tmem.h` with `n64_tmem_level_axis_extent` (nonzero mask ->
+`1<<mask`; zero mask -> finite explicit coordinate extent, equal -> 1,
+invalid/nonfinite/out-of-range fail closed; existing `lround +4` convention
+for positive spans), defaulted coords on `n64_tmem_level_layout`, tile coords
+passed by the resolver, interior layout height/`level_bytes` clamped to
+remaining whole rows, zero-mask interior `line<row_bytes` failing closed and
+exact-base metadata preserved; the coordinate helper is finite/range guarded.
+`include/fast/texture_cache.h` and `src/fast/interpreter.cpp` add trailing
+defaulted `layout_width`/`layout_height`/`layout_row_bytes` to
+`TextureCacheKey`/`MakeTextureCacheKey` and a `MakeTextureCacheKeyForLayout`
+helper that passes geometry only when `interior_level` (non-interior
+exact-base/fallback/HD keys use zeros), preventing stale cross-geometry cache
+aliasing (32x64/row32 vs 16x128/row16, both 2048 B). No renderer, shader,
+audio, framebuffer or game-specific changes; no new dependency or ROM data.
+
+- TDD RED against unchanged SDK `fabbab44`: `RESULT: FAIL checks=411
+  failures=52`, `NEGATIVE_CONTROL: PASS checks=3 failures=0` (layout width
+  expected 32 got 1, height expected 64 got 1, row stride 32 got 1, usable
+  bytes 2048 got 1, view size 2048 got 1; evidence
+  `out/native/evidence/session49/red-zeromask-host.txt`). Cache-key second
+  cycle had intended compile/contract RED (`red-cache-key-compile.txt`,
+  `red-cache-key-contract.txt`).
+- GREEN final: `RESULT: PASS checks=492 failures=0`,
+  `NEGATIVE_CONTROL: PASS checks=3 failures=0`, `TEXTURE_IMPORT_HOST_TEST:
+  PASS` (strict ASan+UBSan; all four SDK host runners now
+  `-fno-sanitize-recover=undefined` + `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`;
+  `-Wall -Wextra -Wpedantic` clean for host test). Independent synthetic
+  fixture: 32x192 I8 source=6144 B; loaded region source
+  `[0x400,0x1400)=4096 B`; interior source `0xC00..0x1400=2048 B=32x64`; I8
+  R=G=B=A=intensity; reference samples `(0,0)=0`, `(16,31)=172`, `(31,63)=57`,
+  2040 nonzero pixels; tri width2=32 height2=128, tri/import 32x64. Coverage
+  includes explicit masks/starfield 32x32, 1x1, RGBA16 mip chain,
+  partial/multi-row/insufficient/unsupported/invalid coords/inf/NaN, HD/null,
+  overlap/newest-gen, geometry source-key/cache key+map separation and legacy
+  7-arg back-compat.
+- SDK host final at `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3`: tools 25 OK
+  (2 optional skips); render diagnostics 36/0 + 1/0 + OFF PASS; render
+  semantics 479/0 + legacy 7/0; texture cache 76/0; texture import 492/0 +
+  legacy 3/0; standalone Switch library build rc=0; minimal consumer link
+  rc=0 (ELF SHA-256
+  `A8753B40F9335A6FCB570B222AA98F0F3903FA803AD3B79477311C1750F9A318`).
+  Fresh clone at `out/native/evidence/session49/fresh-clone/sdk-fork` verified
+  HEAD `f7e98b77` clean, ancestor `90af8e5` true and all host suites PASS.
+- SSSV-NX pin advanced in `switch/native/pins.cmake` to `f7e98b77`;
+  `test_sdk_consumer.py` 5 OK; native Python **214 OK**; HIL **261 OK**;
+  self-check **37/37**; hygiene PASS; intro news-cache producer positive
+  `RESULT: PASS checks=16 failures=0`, legacy control `RESULT: FAIL checks=16
+  failures=6` (`LEGACY_PRODUCER_CONTROL detected`). No SSSV C++ source changed;
+  MSVC all-suite refresh NOT PERFORMED (pin/SDK header-only change verified by
+  devkitA64 full candidate build + Python/consumer tests).
+- Candidate build/audits: `out/native/build-m04a-s49-tmem` (`sssv-nx-20261218-s49-tmem`)
+  NRO `DC581709333FE9FFEF1CA5BAA237A4A0798D1EA03617F9BBD5DD40D75E5860FA`
+  (13,585,675 B), ELF
+  `E97B85B2792ED45585741451D20E7A7A9A614367106B9E86422EF5AAA83C7C87`,
+  map `E7CE90A39C699C229F9226518358ED3913EE4B3E1E197F203AFD4615C0B9A155`;
+  artifact PASS errors=0 `nro_bytes=13585675` mapped=0x1178000 rela=638
+  relr=984/32737; link PASS bytes=16,325,945; UAM 13/0 trace absent; `nm -u`
+  empty.
+- Hardware (D-79 non-restarting): intro-only run
+  `nxlink-20261218-s49-intro-tmem-r1` (save `m04-s49-tmem-r1`, 110 s) PASS
+  observerComplete 20/20, final title frame 4149, final GFX 5777/0, clean
+  exit; restore netloader-ready (+127 s continuous, no restart). Agent-observed
+  captures show newly rendered bright dotted circular I8 billboard sprites in
+  previously pure-black particle regions, static stages byte-identical and
+  `dma_sheep_closeup` changed `F4F5F1C7...` 58,164 B -> `F98DEA55...` 66,295 B.
+  Named-human N08 NOT VERIFIED; S47-V02 remains open. Detailed evidence:
+  `out/native/evidence/session49/` (`TDD.md`, `reviews.md`,
+  `research-tmem-zeromask.md`, `hardware/README.md`).

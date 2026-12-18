@@ -1938,3 +1938,60 @@ in frame; static news full images/trademark/title/PRESS START remain intact.
 Agent-observed evidence only; named-human N08 visual acceptance remains NOT
 VERIFIED. Evidence `out/native/evidence/session48/hardware/README.md` and
 raw run `out/hil/runs/nxlink-20261217-s48-intro-sheep-r1/`.
+
+### 11.23 Session 49 zero-mask TMEM intro-only hardware run (2026-12-18)
+
+The Session 49 production candidate `out/native/build-m04a-s49-tmem` (build ID
+`sssv-nx-20261218-s49-tmem`, fresh stage `out/native/staged/sssv-s49-tmem`,
+DIAGNOSTIC=OFF, LINK_GAME/OVERLAY2_LINKED ON, pinned `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3`, SDK fork
+`f7e98b7757a0c56ef95c652de2ae3648e7c59ac3`, NRO SHA-256
+`DC581709333FE9FFEF1CA5BAA237A4A0798D1EA03617F9BBD5DD40D75E5860FA`,
+13,585,675 B; ELF
+`E97B85B2792ED45585741451D20E7A7A9A614367106B9E86422EF5AAA83C7C87`,
+34,625,216 B; map
+`E7CE90A39C699C229F9226518358ED3913EE4B3E1E197F203AFD4615C0B9A155`,
+16,516,417 B; NACP `DDAD6FCA...5ED88`) passed `audit_artifact --profile
+full-native` (errors=0 nro_bytes=13585675 mapped=0x1178000 rela=638
+relr=984/32737), `audit_link --phase native` (bytes=16,325,945),
+`audit_uam_isolation --expect-trace off` (13/0) and `nm -u` empty.
+Non-restarting preflight `ready` `recovery-20261218-055355-bogd` was
+`ok=true state=netloader-ready canTransfer=true authEnforced=true` battery
+100% charging, uptime 314,068 s, firmware 22.5.0 Atmosphere 1.12.2,
+`restartAuthorized=false`. One bounded intro-profile run
+`nxlink-20261218-s49-intro-tmem-r1` (fresh isolated save
+`m04-s49-tmem-r1`, `--seconds=110 --stall-seconds=30`,
+`--save-id=m04-s49-tmem-r1`, `--run-id=nxlink-20261218-s49-intro-tmem-r1`,
+empty input plan, canonical `/switch/sssv-game/sssv-nx.nro`) returned
+**PASS observerComplete=true missingStages=[] finalLogIdentityValid=true
+20/20 stages**, all `introChecks` true, final title frame 4149 seq 4148
+`tcnt=0 pwin=1 pdrawn=1 level=0 state=3 overlay_state=1`,
+`finalSceneAnomalies=[] finalIntroAnomalies=[]`, local/on-card SHA matched,
+nxlink exit 0, elapsed 116,901.19 ms, `deployment_method = nxlink`,
+`RESULT: PASS`, `APP_EXIT=clean`, `inputPlan=[]`, `inputsApplied=[]`,
+`inputCleared=true`, save report `mode=isolated id=m04-s49-tmem-r1
+path=/switch/sssv-game/saves/m04-s49-tmem-r1/default.sav` reads=4
+read_fail=4 writes=6 write_fail=0, final GFX report accepted=5777
+translated=5777 executed=5777 presented=5777 dropped=0 rejected=0 failed=0.
+Non-restarting restore `recovery-20261218-055602-ywp8` was `ok=true
+state=netloader-ready canTransfer=true screen=home inputCleared=true
+restartAuthorized=false` uptime 314,195 s (+127 s continuous; console
+restarted **NO**). Compared with Session 48, particle trigger phases are
+identical (`dma_dog_particles` frame 436 particles 0; `dma_sheep` frame 580
+particles 4; `dma_sheep_closeup` frame 727 seq 726 tick 481 particles 52
+animals 11 objects 8); trademark, `dma_intro_start`, `dma_dog_particles`,
+`dma_sheep`, news thumbnail/full space_station and news_full
+professor/president are static byte-identical; `dma_sheep_closeup` changed
+from `F4F5F1C789BD...` 58,164 B to `F98DEA55B76A...` 66,295 B. Particle
+regions that were previously pure black `(0,0,0)` now show newly rendered
+bright dotted circular I8 billboard sprites, e.g. `(587,672)-(638,687)`
+537 px old avg `(0,0,0)` new avg `(82.3,81.4,76.7)`;
+`(910,605)-(958,633)` 1182 px old 0 new `(64.1,64.3,60.2)`;
+`(614,608)-(667,639)` 1201 px old 0 new `(84.9,83.4,78.9)`;
+`(412,581)-(458,603)` 735 px old 0 new `(69.9,69.4,65.5)`.
+Agent-observed screenshots only; named-human N08 visual acceptance remains
+NOT VERIFIED. S47-V02 black fog/missing white translucent cells 12..23 are
+unchanged/open; no white clear was forced. Evidence
+`out/native/evidence/session49/hardware/README.md`,
+`hardware-stage-comparison.txt`, `hardware/r1/` and comparison images, raw
+run `out/hil/runs/nxlink-20261218-s49-intro-tmem-r1/`.

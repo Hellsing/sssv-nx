@@ -58,11 +58,11 @@ global config and unrelated rendering were not changed. No console restart occur
 
 ## TDD, host verification and reviews
 
-- Commits on local `main`: `009e01b` RED mixer/AI -> `6ce4d9a` GREEN (mixer **85/0**, AI
+- Commits pushed to existing `origin/main` (fast-forward `f3bf278..057ba9c`): `009e01b` RED mixer/AI -> `6ce4d9a` GREEN (mixer **85/0**, AI
   **36064/0**); `7128bfe` GREEN AL runtime (**148/0**); `24eef45` integration +
   review/security hardening (final AL **182/0**; original staged `audiomgr.c` + pinned
   `csplayer.c` + local owner ROM integration **1374/0**; scheduler route/validation **18/0**;
-  probe/staging **15 OK**; native Python discovery **232 OK**; docs commit follows).
+  probe/staging **15 OK**; native Python discovery **232 OK**; `057ba9c` docs record + wording follow-up pushed).
 - CSeq multi-track positive-delta regression RED `out/native/evidence/session54/host-checks/cycle2-cseq-red.txt`
   (`checks=169 failures=3`) -> GREEN `cycle2-cseq-green.txt` `169/0`; cause was absolute-tick
   subtraction clamping relative deltas to 0, fixed to relative per-track deltas.

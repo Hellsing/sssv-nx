@@ -67,7 +67,7 @@
 - `6ce4d9a` `feat(audio): add VADPCM mixer primitives and AI timing model` (GREEN mixer 85/0, AI 36064/0)
 - `7128bfe` `feat(audio): implement native 2.0I AL runtime with synthetic host proofs` (GREEN AL 148/0)
 - `24eef45` `feat(audio): wire original game audio to native 2.0I AL runtime` (integration, CSeq fix, reviews/security hardening, tests/probe)
-- docs commit for Session 54 records evidence, HIL 11.28, R81 and tests index (local `main`; pins unchanged).
+- `057ba9c` `docs(m04a): record Session 54 native audio implementation and hardware validation` records evidence, HIL 11.28, R81 and tests index; pushed to existing `origin/main` (fast-forward `f3bf278..057ba9c`; pins unchanged) along with this wording follow-up.
 
 ### Session 53 commits (SSSV `main`)
 

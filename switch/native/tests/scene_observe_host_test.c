@@ -824,6 +824,201 @@ int main(void) {
         (void)fb_play;
     }
 
+    /* Session 53: full camera visibility mask/background mode + starfield
+       projection counters roundtrip, formatter, emission dedup/heartbeat/cap,
+       and negative controls. */
+    {
+        const void* fb_star = (const void*)(uintptr_t)0x99990000u;
+        const void* fb_missing = (const void*)(uintptr_t)0xAAAA0000u;
+        SssvSceneSnapshot star;
+        SssvSceneSnapshot star2;
+        char star_line[768];
+        char captured[4096];
+        unsigned int i;
+
+        sssv_native_scene_begin_frame(fb_star);
+        sssv_native_scene_observe_overlay2(
+            fb_star, 1u, 2u, 0u, 0x80u, 1u, 10u, 0u,
+            0u, 0u, 0u,
+            0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
+            0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
+            0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u,
+            7u, 2u,
+            0u, 0, 0u, 0u,
+            0, 0, 0, 0, 0, 0, 0,
+            0u, 0u, 0u,
+            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+        sssv_native_scene_starfield_init();
+        sssv_native_scene_starfield_frame_begin(0x001Fu);
+        sssv_native_scene_starfield_dispatch(0);
+        sssv_native_scene_starfield_producer();
+        /* Candidate 1 passes all gates and emits. */
+        sssv_native_scene_starfield_candidate();
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_NDC, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_PHI, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_RECT, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_BOUNDS, 1u);
+        sssv_native_scene_starfield_emit();
+        /* Candidate 2 fails depth. */
+        sssv_native_scene_starfield_candidate();
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 0u);
+        /* Candidate 3 fails projected NDC depth. */
+        sssv_native_scene_starfield_candidate();
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_NDC, 0u);
+        /* Candidate 4 fails positive phi footprint. */
+        sssv_native_scene_starfield_candidate();
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_NDC, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_PHI, 0u);
+        /* Candidate 5 fails rectangle extent validity. */
+        sssv_native_scene_starfield_candidate();
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_NDC, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_PHI, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_RECT, 0u);
+        /* Candidate 6 fails screen bounds. */
+        sssv_native_scene_starfield_candidate();
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_NDC, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_PHI, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_RECT, 1u);
+        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_BOUNDS, 0u);
+        sssv_native_scene_starfield_gate(99u, 1u); /* invalid gate ignored */
+        sssv_native_scene_observe_starfield(fb_star, 0x001Fu, 0, 210, 177,
+                                            0x001Fu);
+        /* Missing framebuffer slot is not created or modified. */
+        sssv_native_scene_observe_starfield(fb_missing, 0x801Fu, 1, 0, 0, 0);
+        check(sssv_native_scene_lookup(fb_missing, &star2) == 0,
+              "starfield observe does not allocate a missing slot");
+        check(sssv_native_scene_lookup(fb_star, &star) == 1 &&
+                  star.level == 1u && star.source == SSSV_SCENE_SOURCE_OVERLAY2 &&
+                  star.cam_mask == 0u &&
+                  star.cam_mask_full0 == 0x001Fu &&
+                  star.cam_bg_mode == 0 && star.cam_area_index == 0 &&
+                  star.cam_area_mode_id == 210 && star.cam_mode_id == 177 &&
+                  star.cam_table_mask0 == 0x001Fu &&
+                  star.star_init_calls == 1u && star.star_bg_mode == 0 &&
+                  star.star_dispatch == 1u && star.star_producer == 1u &&
+                  star.star_candidates == 6u && star.star_pass_depth == 5u &&
+                  star.star_pass_ndc == 4u && star.star_pass_phi == 3u &&
+                  star.star_pass_rect == 2u && star.star_pass_bounds == 1u &&
+                  star.star_emitted == 1u && star.star_reject_depth == 1u &&
+                  star.star_reject_ndc == 1u && star.star_reject_phi == 1u &&
+                  star.star_reject_rect == 1u && star.star_reject_bounds == 1u,
+              "session 53 camera/starfield fields roundtrip and preserve old fields");
+        check(sssv_native_scene_format_starfield_presented(
+                  &star, 30u, 31u, star_line, sizeof(star_line)) == 1,
+              "starfield marker formats");
+        check(strcmp(star_line,
+                     "SSSV_NATIVE_STARFIELD_PRESENTED frame=31 seq=30 level=1 "
+                     "src=2 cmask=0 camfull=31 cambg=0 camid=0 cmode=0 "
+                     "cammodeid=177 camarea=0 ccell=0 careaidx=0 careamode=210 "
+                     "camtable=31 starinit=1 bgarg=0 dispatch=1 producer=1 "
+                     "cand=6 depthok=5 ndcok=4 phiok=3 rectok=2 boundok=1 "
+                     "emitted=1 rdepth=1 rndc=1 rphi=1 rrect=1 rbounds=1") == 0,
+              "starfield marker exact field order and values");
+        /* Frame reset clears per-frame counters and updates mask mode. */
+        sssv_native_scene_starfield_frame_begin(0x009Fu);
+        sssv_native_scene_starfield_dispatch(2);
+        sssv_native_scene_observe_starfield(fb_star, 0x009Fu, 3, 54, 177,
+                                            0x0A10u);
+        check(sssv_native_scene_lookup(fb_star, &star2) == 1 &&
+                  star2.cam_mask_full0 == 0x009Fu && star2.cam_bg_mode == 2 &&
+                  star2.star_bg_mode == 2 && star2.star_dispatch == 1u &&
+                  star2.star_producer == 0u && star2.star_candidates == 0u &&
+                  star2.star_emitted == 0u && star2.star_init_calls == 1u &&
+                  star2.cam_area_index == 3 && star2.cam_area_mode_id == 54 &&
+                  star2.cam_table_mask0 == 0x0A10u && star2.level == 1u &&
+                  star2.cam_mask == 0u,
+              "starfield frame begin resets counters and preserves existing fields");
+
+        /* Emission: excludes level 36, dedups, re-emits changes, heartbeat
+           every 30 frames, ignores volatile camera position, bounded to 512. */
+        sssv_native_scene_reset_emitter();
+        check(capture_emit(&star, 30u, 31u, captured, sizeof(captured)) == 1 &&
+                  strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED frame=31 seq=30 level=1 ") != NULL,
+              "starfield marker emitted after presentation");
+        check(capture_emit(&star, 31u, 32u, captured, sizeof(captured)) == 0 &&
+                  captured[0] == '\0',
+              "unchanged starfield snapshot dedups");
+        {
+            SssvSceneSnapshot changed = star;
+            changed.cam_mask_full0 = 0x009Fu;
+            changed.cam_bg_mode = 2;
+            changed.star_bg_mode = 2;
+            check(capture_emit(&changed, 32u, 33u, captured, sizeof(captured)) == 1 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED frame=33 seq=32 level=1 ") != NULL &&
+                      strstr(captured, "camfull=159 cambg=2 ") != NULL &&
+                      strstr(captured, "bgarg=2 ") != NULL,
+                  "background mode change re-emits starfield marker");
+            SssvSceneSnapshot volatile_only = changed;
+            volatile_only.cam_x += 16;
+            check(capture_emit(&volatile_only, 33u, 34u, captured,
+                               sizeof(captured)) == 0 &&
+                      captured[0] == '\0',
+                  "volatile camera position alone does not emit");
+            check(capture_emit(&changed, 34u, 63u, captured, sizeof(captured)) == 1 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED frame=63 seq=34 ") != NULL,
+                  "starfield 30-frame heartbeat emits");
+            SssvSceneSnapshot level36 = changed;
+            level36.level = 36u;
+            check(capture_emit(&level36, 35u, 64u, captured, sizeof(captured)) >= 0 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
+                  "intro level 36 never emits starfield marker");
+            SssvSceneSnapshot no_dispatch = star;
+            no_dispatch.star_dispatch = 0u;
+            sssv_native_scene_reset_emitter();
+            check(capture_emit(&no_dispatch, 40u, 41u, captured, sizeof(captured)) >= 0 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
+                  "zero dispatch emits no starfield marker");
+        }
+        {
+            SssvSceneSnapshot capped = star;
+            uint32_t emitted_star = 0;
+            sssv_native_scene_reset_emitter();
+            for (i = 0; i <= SSSV_STARFIELD_PRESENTED_MAX_LINES + 8u; i++) {
+                capped.cam_mask_full0 = 0x001Fu | ((i & 1u) << 6);
+                capped.cam_bg_mode = (int32_t)(i & 1u);
+                capped.star_bg_mode = (int32_t)(i & 1u);
+                rc = capture_emit(&capped, 100u + i, 1000u + i,
+                                  captured, sizeof(captured));
+                if (rc < 0) {
+                    check(0, "starfield cap capture pipe failed");
+                    break;
+                }
+                if (strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") != NULL) {
+                    emitted_star++;
+                }
+                if (i == SSSV_STARFIELD_PRESENTED_MAX_LINES) {
+                    check(rc == 0 &&
+                              strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") == NULL,
+                          "no starfield marker at cap");
+                }
+            }
+            check(emitted_star == SSSV_STARFIELD_PRESENTED_MAX_LINES,
+                  "exactly 512 starfield lines emitted");
+            sssv_native_scene_reset_emitter();
+            check(capture_emit(&capped, 9000u, 90000u, captured,
+                               sizeof(captured)) == 1 &&
+                      strstr(captured, "SSSV_NATIVE_STARFIELD_PRESENTED") != NULL,
+                  "reset restores starfield marker budget");
+        }
+        /* Worst-case formatter bounds. */
+        {
+            SssvSceneSnapshot maxs;
+            char big[768];
+            memset(&maxs, 0xFF, sizeof(maxs));
+            maxs.valid = 1u;
+            maxs.source = SSSV_SCENE_SOURCE_OVERLAY2;
+            check(sssv_native_scene_format_starfield_presented(
+                      &maxs, UINT32_MAX, UINT64_MAX, big, sizeof(big)) == 1 &&
+                      strlen(big) < sizeof(big),
+                  "worst-case starfield marker fits 768 bytes");
+        }
+    }
+
     /* Concurrent single-producer / single-reader seqlock stress. */
     {
         pthread_t writer;

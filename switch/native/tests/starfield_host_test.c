@@ -111,19 +111,34 @@ static void set_opening_like_camera(void) {
     update_billboard_projection_cache();
 }
 
-static void emit_all_stars(void) {
+static void emit_all_stars(int flag4) {
     Gfx dummy[8];
     Gfx* dl = dummy;
     s32 scroll = 10000;
     int i;
     g_rect_count = 0;
     for (i = 0; i < 360; i++) {
-        draw_star_billboard_texrect(
-            &dl,
-            shift_fixed(D_803D5590[i], 16),
-            shift_fixed((s32)D_803D5860[i] + scroll, 16),
-            shift_fixed(D_803D5B30[i], 17),
-            0x1F, 0x1F, (s32)D_803D5E00[i] << 8);
+        const s32 x = D_803D5590[i];
+        const s32 y = (s32)D_803D5860[i] + scroll;
+        const s32 z = D_803D5B30[i];
+        const s32 size = (s32)D_803D5E00[i] << 8;
+        draw_star_billboard_texrect(&dl, shift_fixed(x, 16),
+                                    shift_fixed(y, 16), shift_fixed(z, 17),
+                                    0x1F, 0x1F, size);
+        if (flag4) {
+            draw_star_billboard_texrect(&dl, shift_fixed(x, 16),
+                                        shift_fixed(y, 16),
+                                        shift_fixed(z - 0x2EE0, 17),
+                                        0x1F, 0x1F, size);
+            draw_star_billboard_texrect(&dl, shift_fixed(x, 16),
+                                        shift_fixed(y, 16),
+                                        shift_fixed(z + 0x2EE0, 17),
+                                        0x1F, 0x1F, size);
+            draw_star_billboard_texrect(&dl, shift_fixed(x + 0x2710, 16),
+                                        shift_fixed(y, 16),
+                                        shift_fixed(z + 6000, 17),
+                                        0x1F, 0x1F, size);
+        }
     }
 }
 
@@ -172,7 +187,7 @@ static void test_gu_random_and_generation(void) {
               "star X spans both sides of the camera (original distribution)");
     }
     set_opening_like_camera();
-    emit_all_stars();
+    emit_all_stars(0);
     check(g_rect_count == 66, "opening-like camera emits sixty-six star rects");
     if (g_rect_count > 0) {
         check(g_rects[0].xl == 276 && g_rects[0].yl == 290 &&
@@ -182,6 +197,23 @@ static void test_gu_random_and_generation(void) {
         check(g_rects[0].s == 0 && g_rects[0].t == -353 &&
                   g_rects[0].dsdx == 17476 && g_rects[0].dtdy == 22542,
               "first emitted star rect texture deltas match reference");
+    }
+    /* SMASHING_START base 69 cmd 71 sets level_progress=4|8|16, so the
+       original starfield draws four copies per star (1440 candidates). */
+    emit_all_stars(1);
+    check(g_rect_count == 119,
+          "level_progress flag 4 emits four-copy star rects");
+    {
+        int found_xp = 0;
+        int k;
+        for (k = 0; k < g_rect_count; k++) {
+            if (g_rects[k].xl == 854 && g_rects[k].yl == 166 &&
+                g_rects[k].xh == 861 && g_rects[k].yh == 172) {
+                found_xp = 1;
+                break;
+            }
+        }
+        check(found_xp == 1, "four-copy +10000 X star emits reference rect");
     }
 }
 

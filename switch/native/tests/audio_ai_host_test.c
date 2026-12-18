@@ -140,7 +140,7 @@ static void test_current_buffer_and_double_buffering(void) {
 static void test_queue_capacity_and_rejections(void) {
     int16_t pcm[64];
     reset_all(32000);
-    for (int i = 0; i < SSSV_AUDIO_AI_MAX_BUFFERS; ++i) {
+    for (uint32_t i = 0; i < SSSV_AUDIO_AI_MAX_BUFFERS; ++i) {
         submit_buffer(pcm, 16);
     }
     expect_int("queue full submits", g_sink.calls, SSSV_AUDIO_AI_MAX_BUFFERS);
@@ -183,16 +183,16 @@ static void test_rate_change(void) {
 }
 
 static void test_long_duration_clock(void) {
-    int16_t pcm[600];
+    int16_t pcm[1200];
     reset_all(32000);
-    /* Ten minutes simulated at exactly 60 Hz with frames 534,533,533 repeating
-       (average 533.333 = 32000/60). The fixed-point nanosecond clock must not
-       drift and the queue must not grow unboundedly. */
+    /* Ten minutes simulated at exactly 60 Hz with 16-sample-aligned frames
+       544,528,528 repeating (average 533.333 = 32000/60). The fixed-point
+       nanosecond clock must not drift and the queue must stay bounded. */
     uint64_t total_submitted = 0;
     const int ticks = 600 * 60;
     for (int tick = 0; tick < ticks; ++tick) {
         g_now_ns = ((uint64_t)tick * 1000000000ULL) / 60ULL;
-        uint32_t frames = (tick % 3 == 0) ? 534 : 533;
+        uint32_t frames = (tick % 3 == 0) ? 544 : 528;
         submit_buffer(pcm, frames);
         total_submitted += frames;
         uint32_t len = osAiGetLength();

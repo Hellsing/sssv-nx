@@ -37,7 +37,7 @@ static void test_vadpcm_zero_predictor_frame(void) {
     int16_t out[16];
     int rc = sssv_vadpcm_decode_frame(&book, frame, &state, out);
     expect_int("zero_pred rc", rc, 0);
-    const int16_t want[16] = { 1, 2, 3, 4, 5, 6, 7, 8, -7, -6, -5, -4, -3, -2, -1, 0 };
+    const int16_t want[16] = { 1, 2, 3, 4, 5, 6, 7, -8, -7, -6, -5, -4, -3, -2, -1, 0 };
     for (int i = 0; i < 16; ++i) {
         char label[48];
         snprintf(label, sizeof(label), "zero_pred[%d]", i);
@@ -140,12 +140,12 @@ static void test_vadpcm_saturation(void) {
     expect_int("sat rc", sssv_vadpcm_decode_frame(&book, frame, &state, out), 0);
     expect_int("sat clamp hi", out[0], 32767);
     expect_int("sat clamp hi last", out[15], 32767);
-    /* Negative overflow clamps to -32768. */
-    coeffs[0] = -32768;
-    coeffs[8] = -32768;
+    /* Negative overflow clamps to -32768 for both vectors. */
+    coeffs[0] = 32767;
+    coeffs[8] = 32767;
     memset(&state, 0, sizeof(state));
-    state.last8[6] = 32767;
-    state.last8[7] = 32767;
+    state.last8[6] = -32768;
+    state.last8[7] = -32768;
     const uint8_t frame_neg[9] = { 0xC0, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88 };
     expect_int("sat neg rc", sssv_vadpcm_decode_frame(&book, frame_neg, &state, out), 0);
     expect_int("sat clamp lo", out[0], -32768);

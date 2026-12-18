@@ -20,7 +20,7 @@ extern "C" {
 #define SSSV_AL_MAX_SEQ_BUFFERS 8u
 #define SSSV_AL_MAX_PVOICES 32
 #define SSSV_AL_MAX_PLAYERS 8
-#define SSSV_AL_MAX_VOICE_EVENTS 16
+#define SSSV_AL_MAX_VOICE_EVENTS 32
 
 typedef struct {
     const void* ptr;
@@ -46,6 +46,10 @@ typedef struct {
     uint32_t alloc_count;
     SssvAlSeqRecord seqs[SSSV_AL_MAX_SEQ_BUFFERS];
     uint32_t seq_count;
+    uint32_t sfx_request_logs;
+    uint32_t sfx_sched_logs;
+    uint32_t sfx_reject_logs;
+    uint32_t sfx_expire_logs;
     SssvAudioRuntimeMetrics metrics;
 } SssvAlRuntimeState;
 
@@ -93,6 +97,7 @@ typedef struct {
     int used;
     int playing;
     int stopped;
+    int is_sfx;
     ALVoice* vvoice;
     uint32_t generation;
     int16_t priority;
@@ -152,6 +157,7 @@ extern SssvAlSynthState g_al_synth;
 
 int sssv_al_synth_initialised(void);
 void sssv_audio_progress_report(void);
+void sssv_al_synth_mark_sfx_voice(ALVoice* voice);
 
 #ifdef __cplusplus
 }

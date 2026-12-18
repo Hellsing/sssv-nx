@@ -116,19 +116,11 @@ static void set_pitch_step(SssvAlPVoice* pv, float ratio, int unity) {
 }
 
 static int pv_push_event(SssvAlPVoice* pv, const SssvAlVoiceEvent* ev) {
-    /* Control changes scheduled for the same timestamp supersede earlier ones
-       (the reference AL updates voice state immediately; last call wins). */
-    if (ev->type == SSSV_AL_VEV_SET_VOL || ev->type == SSSV_AL_VEV_SET_PAN ||
-        ev->type == SSSV_AL_VEV_SET_PITCH || ev->type == SSSV_AL_VEV_SET_FXMIX) {
-        for (int i = 0; i < pv->event_count; ++i) {
-            if (pv->events[i].type == ev->type &&
-                pv->events[i].time == ev->time &&
-                pv->events[i].generation == ev->generation) {
-                pv->events[i] = *ev;
-                return 0;
-            }
-        }
-    }
+    /* 2.0I AL synthesis parameters are an append-only FIFO: same-timestamp
+       updates execute in call order with zero samples between them. Volume
+       updates in particular must never be coalesced: an immediate set
+       commits the gain that a following ramp starts from, and a trailing
+       immediate set supersedes an earlier pending ramp. */
     if (pv->event_count >= SSSV_AL_MAX_VOICE_EVENTS) {
         sssv_audio_fail("voice-event-queue-full");
         return -1;
@@ -435,6 +427,11 @@ static void apply_voice_event(SssvAlPVoice* pv, const SssvAlVoiceEvent* ev) {
             }
             if (pv->playing) {
                 ++g_al.metrics.voices_started;
+                if (pv->is_sfx) {
+                    ++g_al.metrics.sfx_voices_started;
+                } else {
+                    ++g_al.metrics.music_voices_started;
+                }
             }
             if (pv->vvoice != NULL) {
                 pv->vvoice->state = AL_PLAYING;
@@ -502,10 +499,24 @@ static void apply_voice_event(SssvAlPVoice* pv, const SssvAlVoiceEvent* ev) {
             pv->stopped = 1;
             pv->event_count = 0;
             ++g_al.metrics.voices_freed;
+            if (pv->is_sfx) {
+                ++g_al.metrics.sfx_voices_freed;
+            } else {
+                ++g_al.metrics.music_voices_freed;
+            }
             break;
         default:
             break;
     }
+}
+
+void sssv_al_synth_mark_sfx_voice(ALVoice* voice) {
+    sssv_al_lock();
+    if (voice != NULL && voice->pvoice != NULL) {
+        SssvAlPVoice* pv = (SssvAlPVoice*)voice->pvoice;
+        pv->is_sfx = 1;
+    }
+    sssv_al_unlock();
 }
 
 /* ---- public synth API --------------------------------------------------- */
@@ -926,8 +937,10 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
     const int64_t base = synth->curSamples;
     for (int32_t i = 0; i < outLen; ++i) {
         const int64_t t = base + i;
-        int64_t mix_l = 0;
-        int64_t mix_r = 0;
+        int64_t sfx_l = 0;
+        int64_t sfx_r = 0;
+        int64_t mus_l = 0;
+        int64_t mus_r = 0;
         for (int v = 0; v < g_al_synth.pvoice_count; ++v) {
             SssvAlPVoice* pv = &g_al_synth.pvoices[v];
             if (!pv->used) {
@@ -971,8 +984,44 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
             }
             const int64_t gl = (int64_t)(pv->gain_l + (pv->gain_l >= 0 ? 0.5f : -0.5f));
             const int64_t gr = (int64_t)(pv->gain_r + (pv->gain_r >= 0 ? 0.5f : -0.5f));
-            mix_l += ((int64_t)sample * gl) >> 15;
-            mix_r += ((int64_t)sample * gr) >> 15;
+            const int64_t dl = ((int64_t)sample * gl) >> 15;
+            const int64_t dr = ((int64_t)sample * gr) >> 15;
+            if (pv->is_sfx) {
+                sfx_l += dl;
+                sfx_r += dr;
+            } else {
+                mus_l += dl;
+                mus_r += dr;
+            }
+        }
+        const int64_t mix_l = sfx_l + mus_l;
+        const int64_t mix_r = sfx_r + mus_r;
+        /* Diagnostic-only per-source taps before final summation/clipping. */
+        if (sfx_l != 0 || sfx_r != 0) ++g_al.metrics.sfx_frames_nonzero;
+        if (sfx_l != 0) ++g_al.metrics.sfx_l_nonzero;
+        if (sfx_r != 0) ++g_al.metrics.sfx_r_nonzero;
+        if (sfx_l > 32767 || sfx_l < -32768) ++g_al.metrics.sfx_clipped_samples;
+        if (sfx_r > 32767 || sfx_r < -32768) ++g_al.metrics.sfx_clipped_samples;
+        {
+            const uint64_t al = sfx_l < 0 ? (uint64_t)(-sfx_l) : (uint64_t)sfx_l;
+            const uint64_t ar = sfx_r < 0 ? (uint64_t)(-sfx_r) : (uint64_t)sfx_r;
+            if (al > g_al.metrics.sfx_peak_l) g_al.metrics.sfx_peak_l = al;
+            if (ar > g_al.metrics.sfx_peak_r) g_al.metrics.sfx_peak_r = ar;
+            g_al.metrics.sfx_sum_squares_l += (double)sfx_l * (double)sfx_l;
+            g_al.metrics.sfx_sum_squares_r += (double)sfx_r * (double)sfx_r;
+        }
+        if (mus_l != 0 || mus_r != 0) ++g_al.metrics.music_frames_nonzero;
+        if (mus_l != 0) ++g_al.metrics.music_l_nonzero;
+        if (mus_r != 0) ++g_al.metrics.music_r_nonzero;
+        if (mus_l > 32767 || mus_l < -32768) ++g_al.metrics.music_clipped_samples;
+        if (mus_r > 32767 || mus_r < -32768) ++g_al.metrics.music_clipped_samples;
+        {
+            const uint64_t al = mus_l < 0 ? (uint64_t)(-mus_l) : (uint64_t)mus_l;
+            const uint64_t ar = mus_r < 0 ? (uint64_t)(-mus_r) : (uint64_t)mus_r;
+            if (al > g_al.metrics.music_peak_l) g_al.metrics.music_peak_l = al;
+            if (ar > g_al.metrics.music_peak_r) g_al.metrics.music_peak_r = ar;
+            g_al.metrics.music_sum_squares_l += (double)mus_l * (double)mus_l;
+            g_al.metrics.music_sum_squares_r += (double)mus_r * (double)mus_r;
         }
         if (mix_l > 32767 || mix_l < -32768) ++g_al.metrics.clipped_samples;
         if (mix_r > 32767 || mix_r < -32768) ++g_al.metrics.clipped_samples;

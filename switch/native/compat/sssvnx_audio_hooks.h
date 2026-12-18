@@ -26,6 +26,12 @@ void sssv_audio_register_sequence(const void* buffer, uint32_t bytes);
 
 /* ---- runtime control / diagnostics ------------------------------------- */
 
+#define SSSV_AUDIO_SFX_ID_COUNT 299u
+#define SSSV_AUDIO_SFX_REQUEST_LOG_CAP 512u
+#define SSSV_AUDIO_SFX_SCHED_LOG_CAP 512u
+#define SSSV_AUDIO_SFX_REJECT_LOG_CAP 256u
+#define SSSV_AUDIO_SFX_EXPIRE_LOG_CAP 256u
+
 typedef struct {
     uint64_t frames_generated;
     uint64_t samples_generated;
@@ -56,6 +62,44 @@ typedef struct {
     uint32_t heap_used;
     uint32_t heap_peak;
     uint32_t failures;
+    /* Session 55 bounded source diagnostics. In SSSV the original game uses
+       ALSndPlayer exclusively for SFX and ALCSPlayer exclusively for music;
+       these counters separate the two without changing mixing behavior. */
+    uint64_t sfx_requests;
+    uint64_t sfx_requests_invalid;
+    uint64_t sfx_scheduled;
+    uint64_t sfx_allocations;
+    uint64_t sfx_allocation_failures;
+    uint64_t sfx_plays_started;
+    uint64_t sfx_plays_stopped;
+    uint64_t sfx_plays_completed;
+    uint64_t sfx_rejections;
+    uint64_t sfx_expirations;
+    uint64_t sfx_voices_started;
+    uint64_t sfx_voices_freed;
+    uint64_t music_voices_started;
+    uint64_t music_voices_freed;
+    uint64_t sfx_frames_nonzero;
+    uint64_t sfx_l_nonzero;
+    uint64_t sfx_r_nonzero;
+    uint64_t sfx_peak_l;
+    uint64_t sfx_peak_r;
+    uint64_t sfx_clipped_samples;
+    double sfx_sum_squares_l;
+    double sfx_sum_squares_r;
+    uint64_t music_frames_nonzero;
+    uint64_t music_l_nonzero;
+    uint64_t music_r_nonzero;
+    uint64_t music_peak_l;
+    uint64_t music_peak_r;
+    uint64_t music_clipped_samples;
+    double music_sum_squares_l;
+    double music_sum_squares_r;
+    int32_t last_sfx_request_id;
+    int32_t last_sfx_request_volume;
+    int32_t last_sfx_request_pitch_milli;
+    int32_t last_sfx_request_pan;
+    uint32_t sfx_request_counts[SSSV_AUDIO_SFX_ID_COUNT];
 } SssvAudioRuntimeMetrics;
 
 typedef void* (*SssvAudioOutputResolveFn)(uint32_t token);
@@ -73,6 +117,13 @@ void sssv_audio_report(void);
 /* Failure recording API used by the runtime modules and the audio task path. */
 void sssv_audio_fail(const char* reason);
 void sssv_audio_note_task(void);
+
+/* Session 55 bounded original-SFX diagnostics (read-only counters + capped
+   markers; no gameplay/audio state is changed). */
+void sssv_audio_note_sfx_request(int32_t id, int32_t volume, float pitch, int32_t pan);
+void sssv_audio_note_sfx_allocated(int32_t id, int32_t volume, float pitch);
+void sssv_audio_note_sfx_rejected(int32_t id, const char* reason);
+void sssv_audio_note_sfx_expired(int32_t id);
 
 #ifdef __cplusplus
 }

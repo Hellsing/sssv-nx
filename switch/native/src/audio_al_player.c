@@ -525,8 +525,10 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
             vc.unityPitch = 0;
             ALVoice* voice = &state->voice;
             if (!alSynAllocVoice(sndp->drvr, voice, &vc)) {
+                ++g_al.metrics.sfx_rejections;
                 return;
             }
+            sssv_al_synth_mark_sfx_voice(voice);
             const s16 vol =
                 (s16)(((s32)snd->envelope->attackVolume * (s32)state->vol) /
                       AL_VOL_FULL);
@@ -538,6 +540,7 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
             const ALMicroTime attack = snd->envelope->attackTime;
             alSynStartVoice(sndp->drvr, voice, snd->wavetable);
             state->state = AL_PLAYING;
+            ++g_al.metrics.sfx_plays_started;
             alSynSetPan(sndp->drvr, voice, pan);
             alSynSetVol(sndp->drvr, voice, vol, attack);
             alSynSetPitch(sndp->drvr, voice, pitch);
@@ -558,6 +561,7 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
             const ALMicroTime delta = div_s32_by_f32(
                 snd->envelope->releaseTime, state->pitch);
             alSynSetVol(sndp->drvr, &state->voice, 0, delta);
+            ++g_al.metrics.sfx_plays_stopped;
             if (delta > 0) {
                 ALSndpEvent evt;
                 memset(&evt, 0, sizeof(evt));
@@ -570,6 +574,7 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
                 alSynFreeVoice(sndp->drvr, &state->voice);
                 sndp_remove_events(&sndp->evtq, state);
                 state->state = AL_STOPPED;
+                ++g_al.metrics.sfx_plays_completed;
             }
             break;
         }
@@ -612,7 +617,8 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
             break;
         }
         case AL_SNDP_DECAY_EVT: {
-            if (snd == NULL || snd->envelope == NULL) {
+            if (snd == NULL || snd->envelope == NULL ||
+                state->state != AL_PLAYING) {
                 return;
             }
             if (snd->envelope->decayTime != -1) {
@@ -634,6 +640,7 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
             alSynFreeVoice(sndp->drvr, &state->voice);
             sndp_remove_events(&sndp->evtq, state);
             state->state = AL_STOPPED;
+            ++g_al.metrics.sfx_plays_completed;
             break;
         }
         default:
@@ -718,12 +725,16 @@ void alSndpNew(ALSndPlayer* sndp, ALSndpConfig* c) {
 ALSndId alSndpAllocate(ALSndPlayer* sndp, ALSound* sound) {
     sssv_al_lock();
     if (sndp == NULL || sound == NULL || sndp->sndState == NULL) {
+        ++g_al.metrics.sfx_allocation_failures;
         sssv_al_unlock();
         return -1;
     }
     ALSoundState* states = (ALSoundState*)sndp->sndState;
     for (s32 i = 0; i < sndp->maxSounds; ++i) {
         if (states[i].sound == NULL) {
+            /* Never let queued events from a previous occupant of this slot
+               act on the new sound. */
+            sndp_remove_events(&sndp->evtq, &states[i]);
             states[i].sound = sound;
             states[i].priority = AL_DEFAULT_PRIORITY;
             states[i].state = AL_STOPPED;
@@ -733,10 +744,12 @@ ALSndId alSndpAllocate(ALSndPlayer* sndp, ALSound* sound) {
             states[i].vol = (s16)((32767 * (s32)sound->sampleVolume) /
                                   AL_VOL_FULL);
             memset(&states[i].voice, 0, sizeof(states[i].voice));
+            ++g_al.metrics.sfx_allocations;
             sssv_al_unlock();
             return (ALSndId)i;
         }
     }
+    ++g_al.metrics.sfx_allocation_failures;
     sssv_al_unlock();
     return -1;
 }
@@ -752,6 +765,7 @@ void alSndpDeallocate(ALSndPlayer* sndp, ALSndId id) {
         sssv_al_unlock();
         return;
     }
+    sndp_remove_events(&sndp->evtq, &states[id]);
     states[id].sound = NULL;
     if (sndp->target == id) {
         sndp->target = -1;

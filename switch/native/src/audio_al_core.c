@@ -93,6 +93,115 @@ void sssv_audio_note_task(void) {
     sssv_al_unlock();
 }
 
+/* ---- Session 55 bounded SFX diagnostics --------------------------------- */
+
+static int32_t pitch_to_milli(float pitch) {
+    if (!(pitch > 0.0f) || pitch > 1000.0f) {
+        return 0;
+    }
+    return (int32_t)(pitch * 1000.0f + 0.5f);
+}
+
+void sssv_audio_note_sfx_request(int32_t id, int32_t volume, float pitch,
+                                 int32_t pan) {
+    const int32_t pitch_milli = pitch_to_milli(pitch);
+    uint32_t log_n = 0;
+    uint64_t aframe = 0;
+    sssv_al_lock();
+    ++g_al.metrics.sfx_requests;
+    if (id >= 0 && (uint32_t)id < SSSV_AUDIO_SFX_ID_COUNT) {
+        ++g_al.metrics.sfx_request_counts[(uint32_t)id];
+    } else {
+        ++g_al.metrics.sfx_requests_invalid;
+    }
+    g_al.metrics.last_sfx_request_id = id;
+    g_al.metrics.last_sfx_request_volume = volume;
+    g_al.metrics.last_sfx_request_pitch_milli = pitch_milli;
+    g_al.metrics.last_sfx_request_pan = pan;
+    if (g_al.sfx_request_logs < SSSV_AUDIO_SFX_REQUEST_LOG_CAP) {
+        log_n = ++g_al.sfx_request_logs;
+        aframe = g_al.metrics.frames_generated;
+    }
+    sssv_al_unlock();
+    if (log_n != 0) {
+        printf("SSSV_NATIVE_SFX_REQUEST n=%u id=%d vol=%d req_pitch_milli=%d "
+               "pan=%d aframe=%llu\n",
+               log_n, (int)id, (int)volume, (int)pitch_milli, (int)pan,
+               (unsigned long long)aframe);
+        fflush(stdout);
+    }
+}
+
+void sssv_audio_note_sfx_allocated(int32_t id, int32_t volume, float pitch) {
+    const int32_t pitch_milli = pitch_to_milli(pitch);
+    uint32_t log_n = 0;
+    uint64_t aframe = 0;
+    sssv_al_lock();
+    ++g_al.metrics.sfx_scheduled;
+    if (g_al.sfx_sched_logs < SSSV_AUDIO_SFX_SCHED_LOG_CAP) {
+        log_n = ++g_al.sfx_sched_logs;
+        aframe = g_al.metrics.frames_generated;
+    }
+    sssv_al_unlock();
+    if (log_n != 0) {
+        printf("SSSV_NATIVE_SFX_SCHED n=%u id=%d vol=%d pitch_milli=%d "
+               "aframe=%llu\n",
+               log_n, (int)id, (int)volume, (int)pitch_milli,
+               (unsigned long long)aframe);
+        fflush(stdout);
+    }
+}
+
+void sssv_audio_note_sfx_rejected(int32_t id, const char* reason) {
+    char reason_buf[64];
+    size_t reason_len = 0;
+    if (reason != NULL) {
+        while (reason[reason_len] != '\0' &&
+               reason_len + 1 < sizeof(reason_buf)) {
+            const unsigned char c = (unsigned char)reason[reason_len];
+            reason_buf[reason_len] =
+                (c >= 32u && c < 127u) ? (char)c : '?';
+            ++reason_len;
+        }
+    }
+    if (reason_len == 0) {
+        memcpy(reason_buf, "unknown", 8);
+    } else {
+        reason_buf[reason_len] = '\0';
+    }
+    uint32_t log_n = 0;
+    uint64_t aframe = 0;
+    sssv_al_lock();
+    ++g_al.metrics.sfx_rejections;
+    if (g_al.sfx_reject_logs < SSSV_AUDIO_SFX_REJECT_LOG_CAP) {
+        log_n = ++g_al.sfx_reject_logs;
+        aframe = g_al.metrics.frames_generated;
+    }
+    sssv_al_unlock();
+    if (log_n != 0) {
+        printf("SSSV_NATIVE_SFX_REJECT n=%u id=%d reason=%s aframe=%llu\n",
+               log_n, (int)id, reason_buf, (unsigned long long)aframe);
+        fflush(stdout);
+    }
+}
+
+void sssv_audio_note_sfx_expired(int32_t id) {
+    uint32_t log_n = 0;
+    uint64_t aframe = 0;
+    sssv_al_lock();
+    ++g_al.metrics.sfx_expirations;
+    if (g_al.sfx_expire_logs < SSSV_AUDIO_SFX_EXPIRE_LOG_CAP) {
+        log_n = ++g_al.sfx_expire_logs;
+        aframe = g_al.metrics.frames_generated;
+    }
+    sssv_al_unlock();
+    if (log_n != 0) {
+        printf("SSSV_NATIVE_SFX_EXPIRE n=%u id=%d aframe=%llu\n",
+               log_n, (int)id, (unsigned long long)aframe);
+        fflush(stdout);
+    }
+}
+
 const char* sssv_audio_failure_reason(void) {
     failure_lock();
     const char* text = g_al.failed ? g_al.failure_reason : "none";
@@ -504,12 +613,84 @@ static void print_metrics_line(const char* label) {
            (unsigned long long)ai.submit_errors,
            (unsigned long long)ai.current_remaining_bytes,
            ai.queue_peak_buffers);
+    const double frames = (double)g_al.metrics.frames_generated;
+    const double sfx_rms_l = frames > 0.0
+        ? sqrt(g_al.metrics.sfx_sum_squares_l / frames) : 0.0;
+    const double sfx_rms_r = frames > 0.0
+        ? sqrt(g_al.metrics.sfx_sum_squares_r / frames) : 0.0;
+    const double mus_rms_l = frames > 0.0
+        ? sqrt(g_al.metrics.music_sum_squares_l / frames) : 0.0;
+    const double mus_rms_r = frames > 0.0
+        ? sqrt(g_al.metrics.music_sum_squares_r / frames) : 0.0;
+    printf("SSSV_NATIVE_AUDIO_SOURCES %s sfx_req=%llu sfx_req_invalid=%llu "
+           "sfx_sched=%llu sfx_alloc=%llu sfx_alloc_fail=%llu sfx_start=%llu "
+           "sfx_stop=%llu sfx_done=%llu sfx_reject=%llu sfx_expire=%llu "
+           "sfx_voices=%llu sfx_voices_freed=%llu sfx_frames_nz=%llu "
+           "sfx_nz_l=%llu sfx_nz_r=%llu sfx_peak_l=%llu sfx_peak_r=%llu "
+           "sfx_rms_l_milli=%llu sfx_rms_r_milli=%llu sfx_clip=%llu "
+           "music_voices=%llu music_voices_freed=%llu music_frames_nz=%llu "
+           "music_nz_l=%llu music_nz_r=%llu music_peak_l=%llu "
+           "music_peak_r=%llu music_rms_l_milli=%llu music_rms_r_milli=%llu "
+           "music_clip=%llu last_req_id=%d last_req_vol=%d "
+           "last_req_pitch_milli=%d\n",
+           label,
+           (unsigned long long)g_al.metrics.sfx_requests,
+           (unsigned long long)g_al.metrics.sfx_requests_invalid,
+           (unsigned long long)g_al.metrics.sfx_scheduled,
+           (unsigned long long)g_al.metrics.sfx_allocations,
+           (unsigned long long)g_al.metrics.sfx_allocation_failures,
+           (unsigned long long)g_al.metrics.sfx_plays_started,
+           (unsigned long long)g_al.metrics.sfx_plays_stopped,
+           (unsigned long long)g_al.metrics.sfx_plays_completed,
+           (unsigned long long)g_al.metrics.sfx_rejections,
+           (unsigned long long)g_al.metrics.sfx_expirations,
+           (unsigned long long)g_al.metrics.sfx_voices_started,
+           (unsigned long long)g_al.metrics.sfx_voices_freed,
+           (unsigned long long)g_al.metrics.sfx_frames_nonzero,
+           (unsigned long long)g_al.metrics.sfx_l_nonzero,
+           (unsigned long long)g_al.metrics.sfx_r_nonzero,
+           (unsigned long long)g_al.metrics.sfx_peak_l,
+           (unsigned long long)g_al.metrics.sfx_peak_r,
+           (unsigned long long)(sfx_rms_l * 1000.0),
+           (unsigned long long)(sfx_rms_r * 1000.0),
+           (unsigned long long)g_al.metrics.sfx_clipped_samples,
+           (unsigned long long)g_al.metrics.music_voices_started,
+           (unsigned long long)g_al.metrics.music_voices_freed,
+           (unsigned long long)g_al.metrics.music_frames_nonzero,
+           (unsigned long long)g_al.metrics.music_l_nonzero,
+           (unsigned long long)g_al.metrics.music_r_nonzero,
+           (unsigned long long)g_al.metrics.music_peak_l,
+           (unsigned long long)g_al.metrics.music_peak_r,
+           (unsigned long long)(mus_rms_l * 1000.0),
+           (unsigned long long)(mus_rms_r * 1000.0),
+           (unsigned long long)g_al.metrics.music_clipped_samples,
+           (int)g_al.metrics.last_sfx_request_id,
+           (int)g_al.metrics.last_sfx_request_volume,
+           (int)g_al.metrics.last_sfx_request_pitch_milli);
+    fflush(stdout);
+}
+
+static void print_source_ids_line(void) {
+    printf("SSSV_NATIVE_AUDIO_SFX_IDS");
+    int printed = 0;
+    for (uint32_t i = 0; i < SSSV_AUDIO_SFX_ID_COUNT; ++i) {
+        const uint32_t count = g_al.metrics.sfx_request_counts[i];
+        if (count != 0) {
+            printf(" %d:%u", i, (unsigned)count);
+            ++printed;
+        }
+    }
+    if (printed == 0) {
+        printf(" none");
+    }
+    printf("\n");
     fflush(stdout);
 }
 
 void sssv_audio_report(void) {
     sssv_al_lock();
     print_metrics_line("REPORT");
+    print_source_ids_line();
     sssv_al_unlock();
 }
 

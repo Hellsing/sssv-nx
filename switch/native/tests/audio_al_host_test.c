@@ -793,6 +793,589 @@ static void test_subsample_player_delta(void) {
     alClose(&g_globals);
 }
 
+static int pcm_peak(const s16* out, int frames, int channel) {
+    int peak = 0;
+    for (int i = 0; i < frames; ++i) {
+        int v = out[i * 2 + channel];
+        if (v < 0) v = -v;
+        if (v > peak) peak = v;
+    }
+    return peak;
+}
+
+/* Session 55 regression: two alSynSetVol calls at the same synth callback
+   time must apply sequentially. An immediate set (delta 0) followed by a
+   long ramp to the same volume must remain at the immediate level, not ramp
+   up from silence over the second call's ramp duration. */
+static void test_synth_same_time_volume_order(void) {
+    init_synth(4);
+    static ALRawLoop raw_loop;
+    raw_loop.start = 0; raw_loop.end = 8; raw_loop.count = 0xFFFFFFFFu;
+    ALWaveTable wt;
+    memset(&wt, 0, sizeof(wt));
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+
+    ALVoiceConfig vc;
+    vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("same-time vol alloc", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoice(g_synth, &g_voices[0], &wt);
+    alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
+    alSynSetVol(g_synth, &g_voices[0], 0x4000, 500000);
+
+    s16 out[1024];
+    render_frames(out, 512);
+    /* 0x4000 volume -> v^2/2^15 = 0x2000; center pan eqpower ~0x5A82;
+       raw sample 1000 -> ~1000 * 0.25 * 0.7071 = ~177. */
+    const int early = out[0];
+    const int early_abs = early < 0 ? -early : early;
+    expect_true("same-time vol immediate audible", early_abs > 150);
+    expect_true("same-time vol immediate bounded", early_abs < 220);
+    alSynStopVoice(g_synth, &g_voices[0]);
+    alSynFreeVoice(g_synth, &g_voices[0]);
+    alClose(&g_globals);
+}
+
+/* Session 55: same-time volume update sequence immediate -> ramp -> immediate
+   must execute in FIFO order. The trailing immediate update supersedes the
+   pending ramp (upstream 2.0I appends every update; it never coalesces). */
+static void test_synth_volume_sequence_fifo(void) {
+    init_synth(4);
+    static ALRawLoop raw_loop;
+    raw_loop.start = 0; raw_loop.end = 8; raw_loop.count = 0xFFFFFFFFu;
+    ALWaveTable wt;
+    memset(&wt, 0, sizeof(wt));
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+
+    ALVoiceConfig vc;
+    vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("vol-seq alloc", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoice(g_synth, &g_voices[0], &wt);
+    alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
+    alSynSetVol(g_synth, &g_voices[0], 0, 500000);
+    alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
+
+    s16 out[1024];
+    for (int f = 0; f < 32; ++f) {
+        render_frames(out, 512);
+    }
+    /* Global frame 16382 (510 within the last rendered frame) carries raw
+       sample 4000; the final immediate 0x4000 set must keep it at the full
+       target (~702). */
+    const int v = out[510 * 2];
+    const int av = v < 0 ? -v : v;
+    expect_true("vol-seq trailing immediate wins", av > 640 && av < 760);
+    alSynStopVoice(g_synth, &g_voices[0]);
+    alSynFreeVoice(g_synth, &g_voices[0]);
+    alClose(&g_globals);
+}
+
+/* Session 55: a burst of >16 same-timestamp parameter updates (including
+   multiple immediate/ramp volume segments) must stay bounded without hitting
+   voice-event-queue-full. */
+static void test_synth_many_zero_delta_events(void) {
+    init_synth(4);
+    static ALRawLoop raw_loop;
+    raw_loop.start = 0; raw_loop.end = 8; raw_loop.count = 0xFFFFFFFFu;
+    ALWaveTable wt;
+    memset(&wt, 0, sizeof(wt));
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+
+    ALVoiceConfig vc;
+    vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("burst alloc", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoice(g_synth, &g_voices[0], &wt);
+    for (int i = 0; i < 5; ++i) {
+        alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
+        alSynSetPitch(g_synth, &g_voices[0], 1.0f);
+        alSynSetPan(g_synth, &g_voices[0], AL_PAN_CENTER);
+        alSynSetFXMix(g_synth, &g_voices[0], 0);
+    }
+    s16 out[1024];
+    render_frames(out, 512);
+    expect_int("burst runtime clear", sssv_audio_failed(), 0);
+    const int v = out[0];
+    const int av = v < 0 ? -v : v;
+    expect_true("burst final immediate volume audible", av > 150 && av < 220);
+    alSynStopVoice(g_synth, &g_voices[0]);
+    alSynFreeVoice(g_synth, &g_voices[0]);
+    alClose(&g_globals);
+}
+
+/* Negative control for the same-time ordering fix: a single nonzero-delta
+   volume ramp from silence must still ramp instead of jumping immediately. */
+static void test_synth_volume_ramp_still_ramps(void) {
+    init_synth(4);
+    static ALRawLoop raw_loop;
+    raw_loop.start = 0; raw_loop.end = 8; raw_loop.count = 0xFFFFFFFFu;
+    ALWaveTable wt;
+    memset(&wt, 0, sizeof(wt));
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+
+    ALVoiceConfig vc;
+    vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("ramp alloc", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoice(g_synth, &g_voices[0], &wt);
+    alSynSetVol(g_synth, &g_voices[0], 0x4000, 500000);
+
+    s16 out[1024];
+    render_frames(out, 512);
+    const int early = out[0] < 0 ? -out[0] : out[0];
+    expect_true("nonzero ramp starts near silence", early < 20);
+    /* After ~0.5 s the ramp reaches the target (peak sample 4000 -> ~707). */
+    int late = 0;
+    for (int i = 0; i < 32; ++i) {
+        render_frames(out, 512);
+        const int p = pcm_peak(out, 512, 0);
+        if (p > late) late = p;
+    }
+    expect_true("nonzero ramp reaches target", late > 600);
+    alSynStopVoice(g_synth, &g_voices[0]);
+    alSynFreeVoice(g_synth, &g_voices[0]);
+    alClose(&g_globals);
+}
+
+/* Session 55: original sound-player sequence (allocate -> select -> pitch ->
+   volume -> play) with an envelope whose attack is zero and whose decay
+   volume equals its attack volume must start at full level, not fade in over
+   the decay time. */
+static void test_sndp_preplay_volume_semantics(void) {
+    init_synth(4);
+    ALSndpConfig scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.maxSounds = 8;
+    scfg.maxEvents = 64;
+    scfg.heap = &g_synth_hp;
+    ALSndPlayer sndp;
+    memset(&sndp, 0, sizeof(sndp));
+    alSndpNew(&sndp, &scfg);
+    expect_int("sndp new no failure", sssv_audio_failed(), 0);
+
+    static ALRawLoop raw_loop;
+    raw_loop.start = 0; raw_loop.end = 8; raw_loop.count = 0xFFFFFFFFu;
+    ALWaveTable wt;
+    memset(&wt, 0, sizeof(wt));
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+
+    ALEnvelope env;
+    memset(&env, 0, sizeof(env));
+    env.attackTime = 0;
+    env.decayTime = 500000;
+    env.releaseTime = 10000;
+    env.attackVolume = 127;
+    env.decayVolume = 127;
+
+    ALKeyMap km;
+    memset(&km, 0, sizeof(km));
+    km.velocityMin = 0; km.velocityMax = 127;
+    km.keyMin = 0; km.keyMax = 127;
+    km.keyBase = 60;
+
+    ALSound sound;
+    memset(&sound, 0, sizeof(sound));
+    sound.envelope = &env;
+    sound.keyMap = &km;
+    sound.wavetable = &wt;
+    sound.samplePan = AL_PAN_CENTER;
+    sound.sampleVolume = AL_VOL_FULL;
+    sound.flags = 1;
+
+    const ALSndId id = alSndpAllocate(&sndp, &sound);
+    expect_true("sndp allocate id", id >= 0);
+    alSndpSetSound(&sndp, id);
+    alSndpSetPitch(&sndp, 1.0f);
+    alSndpSetVol(&sndp, 0x5500);
+    alSndpSetFXMix(&sndp, 0);
+    alSndpPlay(&sndp);
+    expect_int("sndp state stopped before callback", alSndpGetState(&sndp), AL_STOPPED);
+
+    s16 out[1024];
+    render_frames(out, 512);
+    expect_int("sndp state playing after callback", alSndpGetState(&sndp), AL_PLAYING);
+    const int early_raw = out[0] < 0 ? -out[0] : out[0];
+    /* 0x5500 volume: (0x5500/32767)^2 * 0.7071 * 1000 = ~312. */
+    expect_true("sndp preplay volume immediate audible", early_raw > 260);
+    expect_true("sndp preplay volume immediate bounded", early_raw < 360);
+
+    /* The first-frame level must not drift upward over time (the regression
+       produced a slow fade-in over the 500 ms decay). */
+    render_frames(out, 512);
+    const int second = out[0] < 0 ? -out[0] : out[0];
+    expect_true("sndp level stable on second frame", second > 260 && second < 360);
+
+    alSndpStop(&sndp);
+    for (int i = 0; i < 8; ++i) render_frames(out, 512);
+    expect_int("sndp stopped after stop/release", alSndpGetState(&sndp), AL_STOPPED);
+    alClose(&g_globals);
+}
+
+static void make_test_sound(ALSound* sound, ALEnvelope* env, ALKeyMap* km,
+                            ALWaveTable* wt, ALRawLoop* loop,
+                            ALMicroTime attack, ALMicroTime decay,
+                            ALMicroTime release, u8 attack_vol, u8 decay_vol) {
+    memset(wt, 0, sizeof(*wt));
+    wt->base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt->len = RAW16_LEN;
+    wt->type = AL_RAW16_WAVE;
+    wt->flags = 1;
+    wt->waveInfo.rawWave.loop = loop;
+    memset(env, 0, sizeof(*env));
+    env->attackTime = attack;
+    env->decayTime = decay;
+    env->releaseTime = release;
+    env->attackVolume = attack_vol;
+    env->decayVolume = decay_vol;
+    memset(km, 0, sizeof(*km));
+    km->velocityMin = 0; km->velocityMax = 127;
+    km->keyMin = 0; km->keyMax = 127; km->keyBase = 60;
+    memset(sound, 0, sizeof(*sound));
+    sound->envelope = env;
+    sound->keyMap = km;
+    sound->wavetable = wt;
+    sound->samplePan = AL_PAN_CENTER;
+    sound->sampleVolume = AL_VOL_FULL;
+    sound->flags = 1;
+}
+
+/* Session 55: stop during the pending PLAY/DECAY callback must not let the
+   queued decay event override the release ramp. */
+static void test_sndp_stop_before_callback_release(void) {
+    init_synth(4);
+    ALSndpConfig scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.maxSounds = 8;
+    scfg.maxEvents = 64;
+    scfg.heap = &g_synth_hp;
+    ALSndPlayer sndp;
+    memset(&sndp, 0, sizeof(sndp));
+    alSndpNew(&sndp, &scfg);
+
+    static ALRawLoop loop;
+    loop.start = 0; loop.end = 8; loop.count = 0xFFFFFFFFu;
+    ALEnvelope env; ALKeyMap km; ALWaveTable wt; ALSound sound;
+    make_test_sound(&sound, &env, &km, &wt, &loop,
+                    0, 500000, 50000, 127, 127);
+
+    const ALSndId id = alSndpAllocate(&sndp, &sound);
+    expect_true("stop-before-callback alloc", id >= 0);
+    alSndpSetSound(&sndp, id);
+    alSndpSetPitch(&sndp, 1.0f);
+    alSndpSetVol(&sndp, 0x4000);
+    alSndpSetFXMix(&sndp, 0);
+    alSndpPlay(&sndp);
+    alSndpStop(&sndp); /* queued behind PLAY in the same callback */
+
+    s16 out[1024];
+    render_frames(out, 512);
+    /* The release ramp (50 ms = 1600 samples) must have pulled the signal
+       close to silence by sample 300..511; an unguarded decay event would
+       keep the voice at full volume. */
+    int late_peak = 0;
+    for (int i = 300; i < 512; ++i) {
+        int v = out[i * 2];
+        if (v < 0) v = -v;
+        if (v > late_peak) late_peak = v;
+    }
+    expect_true("stop-before-callback release decays", late_peak < 100);
+    for (int f = 0; f < 24 && alSndpGetState(&sndp) != AL_STOPPED; ++f) {
+        render_frames(out, 512);
+    }
+    expect_int("stop-before-callback reaches stopped",
+               alSndpGetState(&sndp), AL_STOPPED);
+    alClose(&g_globals);
+}
+
+/* Session 55: deallocating a stopped slot with a pending PLAY event must not
+   leave stale events that start the next sound allocated in the same slot. */
+static void test_sndp_deallocate_purges_pending_events(void) {
+    init_synth(4);
+    ALSndpConfig scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.maxSounds = 8;
+    scfg.maxEvents = 64;
+    scfg.heap = &g_synth_hp;
+    ALSndPlayer sndp;
+    memset(&sndp, 0, sizeof(sndp));
+    alSndpNew(&sndp, &scfg);
+
+    static ALRawLoop loop;
+    loop.start = 0; loop.end = 8; loop.count = 0xFFFFFFFFu;
+    ALEnvelope env; ALKeyMap km; ALWaveTable wt; ALSound sound_a, sound_b;
+    make_test_sound(&sound_a, &env, &km, &wt, &loop,
+                    0, 500000, 10000, 127, 127);
+    ALEnvelope env_b; ALKeyMap km_b; ALWaveTable wt_b;
+    make_test_sound(&sound_b, &env_b, &km_b, &wt_b, &loop,
+                    0, 500000, 10000, 127, 127);
+
+    const ALSndId ida = alSndpAllocate(&sndp, &sound_a);
+    expect_true("purge alloc a", ida >= 0);
+    alSndpSetSound(&sndp, ida);
+    alSndpSetVol(&sndp, 0x4000);
+    alSndpPlay(&sndp);
+    /* Slot state is still AL_STOPPED before the audio callback runs. */
+    expect_int("purge state stopped before callback",
+               alSndpGetState(&sndp), AL_STOPPED);
+    alSndpDeallocate(&sndp, ida);
+    const ALSndId idb = alSndpAllocate(&sndp, &sound_b);
+    expect_int("purge slot reused", idb, ida);
+    alSndpSetSound(&sndp, idb);
+    /* Deliberately do not call alSndpPlay for sound B. */
+    SssvAudioRuntimeMetrics m0, m1;
+    sssv_audio_get_runtime_metrics(&m0);
+    s16 out[64];
+    render_frames(out, 16);
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("purge stale play does not start new sound",
+               alSndpGetState(&sndp), AL_STOPPED);
+    expect_int("purge no voice started",
+               (int)(m1.sfx_voices_started - m0.sfx_voices_started), 0);
+    alSndpDeallocate(&sndp, idb);
+    alClose(&g_globals);
+}
+
+/* Session 55: eight-slot utilization, multiple sounds starting in one audio
+   frame, completion and slot recycling. */
+static void test_sndp_eight_slots_and_recycling(void) {
+    init_synth(20);
+    ALSndpConfig scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.maxSounds = 8;
+    scfg.maxEvents = 256;
+    scfg.heap = &g_synth_hp;
+    ALSndPlayer sndp;
+    memset(&sndp, 0, sizeof(sndp));
+    alSndpNew(&sndp, &scfg);
+
+    static ALRawLoop loop;
+    loop.start = 0; loop.end = 8; loop.count = 0xFFFFFFFFu;
+    ALEnvelope env; ALKeyMap km; ALWaveTable wt; ALSound sound;
+    make_test_sound(&sound, &env, &km, &wt, &loop,
+                    0, 30000, 5000, 127, 127);
+
+    ALSndId ids[8];
+    for (int i = 0; i < 8; ++i) {
+        ids[i] = alSndpAllocate(&sndp, &sound);
+        expect_int("eight-slot allocate id", ids[i], i);
+    }
+    expect_int("ninth allocation rejected", alSndpAllocate(&sndp, &sound), -1);
+    for (int i = 0; i < 8; ++i) {
+        alSndpSetSound(&sndp, ids[i]);
+        alSndpSetPitch(&sndp, 1.0f);
+        alSndpSetVol(&sndp, 0x5500);
+        alSndpSetFXMix(&sndp, 0);
+        alSndpPlay(&sndp);
+    }
+    SssvAudioRuntimeMetrics m0, m1;
+    sssv_audio_get_runtime_metrics(&m0);
+    s16 out[1024];
+    render_frames(out, 512);
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("eight simultaneous sfx voices started",
+               (int)(m1.sfx_voices_started - m0.sfx_voices_started), 8);
+    expect_int("eight simultaneous sfx plays started",
+               (int)(m1.sfx_plays_started - m0.sfx_plays_started), 8);
+    expect_int("eight simultaneous no steal",
+               (int)(m1.voices_stolen - m0.voices_stolen), 0);
+    for (int i = 0; i < 8; ++i) {
+        alSndpSetSound(&sndp, ids[i]);
+        expect_int("eight slot playing", alSndpGetState(&sndp), AL_PLAYING);
+    }
+    /* Let the finite decay (30 ms) and release finish, then recycle. */
+    for (int f = 0; f < 16; ++f) {
+        render_frames(out, 512);
+    }
+    for (int i = 0; i < 8; ++i) {
+        alSndpSetSound(&sndp, ids[i]);
+        expect_int("eight slot completed", alSndpGetState(&sndp), AL_STOPPED);
+        alSndpDeallocate(&sndp, ids[i]);
+    }
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("eight slots freed voices",
+               (int)(m1.sfx_voices_freed - m0.sfx_voices_freed), 8);
+    expect_int("eight slots completed",
+               (int)(m1.sfx_plays_completed - m0.sfx_plays_completed), 8);
+    ALSndId reused[8];
+    for (int i = 0; i < 8; ++i) {
+        reused[i] = alSndpAllocate(&sndp, &sound);
+        expect_int("eight-slot recycle id", reused[i], i);
+    }
+    for (int i = 0; i < 8; ++i) {
+        alSndpDeallocate(&sndp, reused[i]);
+    }
+    expect_int("eight-slot runtime clear", sssv_audio_failed(), 0);
+    alClose(&g_globals);
+}
+
+/* Session 55: repeated playback of one sample and rapid alternating sounds. */
+static void test_sndp_repeated_and_alternating(void) {
+    init_synth(20);
+    ALSndpConfig scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.maxSounds = 8;
+    scfg.maxEvents = 256;
+    scfg.heap = &g_synth_hp;
+    ALSndPlayer sndp;
+    memset(&sndp, 0, sizeof(sndp));
+    alSndpNew(&sndp, &scfg);
+
+    static ALRawLoop loop;
+    loop.start = 0; loop.end = 8; loop.count = 0xFFFFFFFFu;
+    ALEnvelope env_a; ALKeyMap km_a; ALWaveTable wt_a; ALSound sound_a;
+    make_test_sound(&sound_a, &env_a, &km_a, &wt_a, &loop,
+                    0, 120000, 4000, 127, 127);
+    ALEnvelope env_b; ALKeyMap km_b; ALWaveTable wt_b; ALSound sound_b;
+    make_test_sound(&sound_b, &env_b, &km_b, &wt_b, &loop,
+                    0, 120000, 4000, 127, 127);
+
+    s16 out[1024];
+    SssvAudioRuntimeMetrics m0, m1;
+    sssv_audio_get_runtime_metrics(&m0);
+    for (int rep = 0; rep < 4; ++rep) {
+        const ALSndId id = alSndpAllocate(&sndp, &sound_a);
+        expect_true("repeat allocate", id >= 0);
+        alSndpSetSound(&sndp, id);
+        alSndpSetPitch(&sndp, 1.0f + 0.25f * (float)rep);
+        alSndpSetVol(&sndp, 0x5000);
+        alSndpSetFXMix(&sndp, 0);
+        alSndpPlay(&sndp);
+        render_frames(out, 512);
+        for (int f = 0; f < 24 && alSndpGetState(&sndp) != AL_STOPPED; ++f) {
+            render_frames(out, 512);
+        }
+        expect_int("repeat completed", alSndpGetState(&sndp), AL_STOPPED);
+        alSndpDeallocate(&sndp, id);
+    }
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("repeat four voices",
+               (int)(m1.sfx_voices_started - m0.sfx_voices_started), 4);
+
+    /* Rapidly alternate two sounds started in the same audio frame. */
+    sssv_audio_get_runtime_metrics(&m0);
+    const ALSndId a = alSndpAllocate(&sndp, &sound_a);
+    const ALSndId b = alSndpAllocate(&sndp, &sound_b);
+    expect_true("alternate allocs", a >= 0 && b >= 0 && a != b);
+    alSndpSetSound(&sndp, a);
+    alSndpSetPitch(&sndp, 0.75f);
+    alSndpSetVol(&sndp, 0x5000);
+    alSndpPlay(&sndp);
+    alSndpSetSound(&sndp, b);
+    alSndpSetPitch(&sndp, 1.5f);
+    alSndpSetVol(&sndp, 0x4000);
+    alSndpPlay(&sndp);
+    render_frames(out, 512);
+    alSndpSetSound(&sndp, a);
+    expect_int("alternate a playing", alSndpGetState(&sndp), AL_PLAYING);
+    alSndpSetSound(&sndp, b);
+    expect_int("alternate b playing", alSndpGetState(&sndp), AL_PLAYING);
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("alternate two voices started",
+               (int)(m1.sfx_voices_started - m0.sfx_voices_started), 2);
+    expect_int("alternate two plays started",
+               (int)(m1.sfx_plays_started - m0.sfx_plays_started), 2);
+    int alt_peak = 0;
+    for (int i = 0; i < 512 * 2; ++i) {
+        int v = out[i];
+        if (v < 0) v = -v;
+        if (v > alt_peak) alt_peak = v;
+    }
+    expect_true("alternate produced mixed PCM", alt_peak > 50);
+    alSndpSetSound(&sndp, a);
+    alSndpStop(&sndp);
+    alSndpSetSound(&sndp, b);
+    alSndpStop(&sndp);
+    for (int f = 0; f < 16; ++f) {
+        render_frames(out, 512);
+    }
+    alSndpSetSound(&sndp, a);
+    expect_int("alternate a completed", alSndpGetState(&sndp), AL_STOPPED);
+    alSndpSetSound(&sndp, b);
+    expect_int("alternate b completed", alSndpGetState(&sndp), AL_STOPPED);
+    alSndpDeallocate(&sndp, a);
+    alSndpDeallocate(&sndp, b);
+    expect_int("alternate runtime clear", sssv_audio_failed(), 0);
+    alClose(&g_globals);
+}
+
+/* Session 55: same-timestamp scalar controls stay FIFO (last pan/pitch wins)
+   and the SNDP pitch value affects decoded resampling. */
+static void test_synth_scalar_order_and_sndp_pitch(void) {
+    init_synth(4);
+    static ALRawLoop raw_loop;
+    raw_loop.start = 0; raw_loop.end = 8; raw_loop.count = 0xFFFFFFFFu;
+    ALWaveTable wt;
+    memset(&wt, 0, sizeof(wt));
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+
+    ALVoiceConfig vc;
+    vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("scalar alloc", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoice(g_synth, &g_voices[0], &wt);
+    alSynSetPan(g_synth, &g_voices[0], AL_PAN_LEFT);
+    alSynSetPitch(g_synth, &g_voices[0], 1.0f);
+    alSynSetPan(g_synth, &g_voices[0], AL_PAN_RIGHT);
+    alSynSetPitch(g_synth, &g_voices[0], 2.0f);
+    alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
+    s16 out[1024];
+    render_frames(out, 512);
+    expect_true("scalar final pan right silences left",
+                out[0] > -4 && out[0] < 4);
+    expect_true("scalar final pan right audible right",
+                out[1] > 230 && out[1] < 270);
+    /* Pitch 2 advances two samples: frame 1 uses raw sample index 2 (+2000)
+       instead of index 1 (-1000), so it stays positive at 0x4000 gain. */
+    expect_true("scalar final pitch 2 advances two samples", out[3] > 100);
+    alSynStopVoice(g_synth, &g_voices[0]);
+    alSynFreeVoice(g_synth, &g_voices[0]);
+
+    ALSndpConfig scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.maxSounds = 4;
+    scfg.maxEvents = 64;
+    scfg.heap = &g_synth_hp;
+    ALSndPlayer sndp;
+    memset(&sndp, 0, sizeof(sndp));
+    alSndpNew(&sndp, &scfg);
+    ALEnvelope env; ALKeyMap km; ALSound sound;
+    make_test_sound(&sound, &env, &km, &wt, &raw_loop,
+                    0, 100000, 10000, 127, 127);
+    const ALSndId id = alSndpAllocate(&sndp, &sound);
+    expect_true("sndp pitch alloc", id >= 0);
+    alSndpSetSound(&sndp, id);
+    alSndpSetPitch(&sndp, 2.0f);
+    alSndpSetVol(&sndp, 0x4000);
+    alSndpPlay(&sndp);
+    render_frames(out, 512);
+    expect_true("sndp pitch 2 advances two samples", out[3] > 100);
+    alSndpStop(&sndp);
+    for (int f = 0; f < 8; ++f) render_frames(out, 512);
+    alSndpDeallocate(&sndp, id);
+    expect_int("scalar/sndp pitch runtime clear", sssv_audio_failed(), 0);
+    alClose(&g_globals);
+}
+
 int main(void) {
     test_heap_list_events();
     test_bank_parse();
@@ -803,6 +1386,16 @@ int main(void) {
     test_synth_raw16_and_controls();
     test_synth_adpcm_loop_and_stealing();
     test_subsample_player_delta();
+    test_synth_same_time_volume_order();
+    test_synth_volume_sequence_fifo();
+    test_synth_many_zero_delta_events();
+    test_synth_volume_ramp_still_ramps();
+    test_sndp_preplay_volume_semantics();
+    test_sndp_stop_before_callback_release();
+    test_sndp_deallocate_purges_pending_events();
+    test_sndp_eight_slots_and_recycling();
+    test_sndp_repeated_and_alternating();
+    test_synth_scalar_order_and_sndp_pitch();
     printf("RESULT: %s checks=%d failures=%d\n",
            g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

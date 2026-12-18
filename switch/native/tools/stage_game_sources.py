@@ -4580,7 +4580,10 @@ def transform_audio_native_audiomgr(text):
     Only applied when --native-audio is selected. The original game logic is
     preserved; the raw ROM seqfile is decoded into a native ALSeqFile and the
     loaded compact sequence bytes are registered with their exact length for
-    the bounds-checked CSeq parser.
+    the bounds-checked CSeq parser. Session 55 also inserts bounded read-only
+    SFX diagnostics hooks (request/allocation/rejection/expiry counters and
+    capped markers) that never change game state, queue ordering, volume,
+    pitch, or playback arguments.
     """
     text = replace_once(
         text,
@@ -4612,6 +4615,82 @@ def transform_audio_native_audiomgr(text):
         "    dma_read(offset, D_80286314[destIndex], length);\n"
         "    sssv_audio_register_sequence(D_80286314[destIndex], (u32)length);\n",
         "native sequence buffer bounds registration",
+    )
+    # Session 55: read-only SFX event diagnostics (never alter game state or
+    # playback arguments; the runtime caps every marker line and only counts).
+    text = replace_unique(
+        text,
+        "        sound.unk0 = D_80154C4C[id];\n"
+        "        sound.sndID = id;\n"
+        "        sound.sndArrayIndex = arg1;\n",
+        "        sssv_audio_note_sfx_request((s32)id, (s32)volume, pitch, (s32)pan);\n"
+        "        sound.unk0 = D_80154C4C[id];\n"
+        "        sound.sndID = id;\n"
+        "        sound.sndArrayIndex = arg1;\n",
+        "native SFX request diagnostic (play_sound_effect)",
+    )
+    text = replace_unique(
+        text,
+        "        sp50.unk0 = D_80154C4C[id];\n"
+        "        sp50.sndID = id;\n"
+        "        sp50.unk14 = 0;\n",
+        "        sssv_audio_note_sfx_request((s32)id, (s32)volume, 1.0f, 0x40);\n"
+        "        sp50.unk0 = D_80154C4C[id];\n"
+        "        sp50.sndID = id;\n"
+        "        sp50.unk14 = 0;\n",
+        "native SFX request diagnostic (func_80132F70)",
+    )
+    text = replace_unique(
+        text,
+        "            sound->sndSlot = alSndpAllocate(D_80286310, inst->soundArray[sound->sndArrayIndex]);\n"
+        "            if (sound->sndSlot >= 0) {\n",
+        "            sound->sndSlot = alSndpAllocate(D_80286310, inst->soundArray[sound->sndArrayIndex]);\n"
+        "            if (sound->sndSlot < 0) {\n"
+        "                sssv_audio_note_sfx_rejected((s32)sound->sndID, \"sndp-allocate\");\n"
+        "            }\n"
+        "            if (sound->sndSlot >= 0) {\n",
+        "native SFX allocation rejection diagnostic",
+    )
+    text = replace_unique(
+        text,
+        "                alSndpSetVol(D_80286310, volume);\n"
+        "                alSndpSetFXMix(D_80286310, D_80155178);\n"
+        "                alSndpPlay(D_80286310);\n"
+        "                sound->sndState = 9;\n",
+        "                alSndpSetVol(D_80286310, volume);\n"
+        "                alSndpSetFXMix(D_80286310, D_80155178);\n"
+        "                sssv_audio_note_sfx_allocated((s32)sound->sndID, (s32)volume, sound->sndPitch);\n"
+        "                alSndpPlay(D_80286310);\n"
+        "                sound->sndState = 9;\n",
+        "native SFX scheduled diagnostic",
+    )
+    text = replace_unique(
+        text,
+        "            if ((D_80241D0E - snd->unk10) >= 16) {\n"
+        "                func_801322EC(snd, &D_8028631C, &D_80286320);\n"
+        "                goto start;\n",
+        "            if ((D_80241D0E - snd->unk10) >= 16) {\n"
+        "                sssv_audio_note_sfx_expired((s32)snd->sndID);\n"
+        "                func_801322EC(snd, &D_8028631C, &D_80286320);\n"
+        "                goto start;\n",
+        "native SFX pending-expiry diagnostic",
+    )
+    text = replace_unique(
+        text,
+        "                if (((D_80241D0E - snd->unk20) & 0xFFFF) >= 7) {\n"
+        "                    if (alSndpGetState(sndp) == 0) {\n"
+        "                        alSndpDeallocate(sndp, snd->sndSlot);\n"
+        "                        func_801322EC(snd, &D_8028631C, &D_80286320);\n"
+        "                    }\n"
+        "                }\n",
+        "                if (((D_80241D0E - snd->unk20) & 0xFFFF) >= 7) {\n"
+        "                    if (alSndpGetState(sndp) == 0) {\n"
+        "                        sssv_audio_note_sfx_rejected((s32)snd->sndID, \"not-started-7ticks\");\n"
+        "                        alSndpDeallocate(sndp, snd->sndSlot);\n"
+        "                        func_801322EC(snd, &D_8028631C, &D_80286320);\n"
+        "                    }\n"
+        "                }\n",
+        "native SFX startup-grace rejection diagnostic",
     )
     return text
 

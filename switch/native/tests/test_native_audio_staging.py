@@ -1,10 +1,12 @@
-"""Tests for the opt-in --native-audio staging transforms (Session 54).
+"""Tests for the opt-in --native-audio staging transforms (Sessions 54-55).
 
 The default staging path keeps original game audio disabled. With
---native-audio the stager keeps the original thread-6 initialise_audio call
-and adds only the LP64/big-endian sequence-file adaptations required by the
-native AL runtime. These tests pin the exact anchors and fail-closed drift
-handling. No ROM or console data is used.
+--native-audio the stager keeps the original thread-6 initialise_audio call,
+adds the LP64/big-endian sequence-file adaptations required by the native AL
+runtime, and inserts bounded read-only SFX request/allocation/rejection/expiry
+diagnostic hooks (no game state or playback arguments are changed). These
+tests pin the exact anchors and fail-closed drift handling. No ROM or console
+data is used.
 """
 
 from __future__ import annotations
@@ -35,6 +37,43 @@ AUDIOMGR_SAMPLE = (
     "    offset = D_8028630C->seqArray[seqArrayIndex].offset;\n"
     "    dma_read(offset, D_80286314[destIndex], length);\n"
     "}\n"
+    "void play_sound_effect(s16 id, s16 arg1, s16 volume, f32 pitch, u8 pan) {\n"
+    "    if (id != SFX_INVALID) {\n"
+    "        sound.unk0 = D_80154C4C[id];\n"
+    "        sound.sndID = id;\n"
+    "        sound.sndArrayIndex = arg1;\n"
+    "    }\n"
+    "}\n"
+    "void func_80132F70(s16 id, s16 volume) {\n"
+    "    if (id != SFX_INVALID) {\n"
+    "        sp50.unk0 = D_80154C4C[id];\n"
+    "        sp50.sndID = id;\n"
+    "        sp50.unk14 = 0;\n"
+    "    }\n"
+    "}\n"
+    "void func_801328F8(void) {\n"
+    "            sound->sndSlot = alSndpAllocate(D_80286310, inst->soundArray[sound->sndArrayIndex]);\n"
+    "            if (sound->sndSlot >= 0) {\n"
+    "                alSndpSetVol(D_80286310, volume);\n"
+    "                alSndpSetFXMix(D_80286310, D_80155178);\n"
+    "                alSndpPlay(D_80286310);\n"
+    "                sound->sndState = 9;\n"
+    "            }\n"
+    "}\n"
+    "void func_80132474(void) {\n"
+    "            if ((D_80241D0E - snd->unk10) >= 16) {\n"
+    "                func_801322EC(snd, &D_8028631C, &D_80286320);\n"
+    "                goto start;\n"
+    "            }\n"
+    "}\n"
+    "void func_80132D84(void) {\n"
+    "                if (((D_80241D0E - snd->unk20) & 0xFFFF) >= 7) {\n"
+    "                    if (alSndpGetState(sndp) == 0) {\n"
+    "                        alSndpDeallocate(sndp, snd->sndSlot);\n"
+    "                        func_801322EC(snd, &D_8028631C, &D_80286320);\n"
+    "                    }\n"
+    "                }\n"
+    "}\n"
 )
 
 
@@ -64,6 +103,33 @@ class NativeAudioStagingTest(unittest.TestCase):
         self.assertNotIn("D_80286308->seqCount << 3", out)
         self.assertNotIn(
             "offset = D_8028630C->seqArray[seqArrayIndex].offset;", out)
+        self.assertIn(
+            "sssv_audio_note_sfx_request((s32)id, (s32)volume, pitch, (s32)pan);",
+            out)
+        self.assertIn(
+            "sssv_audio_note_sfx_request((s32)id, (s32)volume, 1.0f, 0x40);",
+            out)
+        self.assertIn(
+            'sssv_audio_note_sfx_rejected((s32)sound->sndID, "sndp-allocate");',
+            out)
+        self.assertIn(
+            "sssv_audio_note_sfx_allocated((s32)sound->sndID, (s32)volume, sound->sndPitch);",
+            out)
+        self.assertIn(
+            "sssv_audio_note_sfx_expired((s32)snd->sndID);", out)
+        self.assertIn(
+            'sssv_audio_note_sfx_rejected((s32)snd->sndID, "not-started-7ticks");',
+            out)
+        # Diagnostics must not alter the original playback arguments or guards.
+        self.assertIn("alSndpPlay(D_80286310);", out)
+        self.assertIn("goto start;", out)
+        # Each diagnostic hook is inserted exactly once (play_sound_effect and
+        # func_80132F70 both emit one request hook).
+        self.assertEqual(out.count("sssv_audio_note_sfx_request("), 2)
+        self.assertEqual(out.count("sssv_audio_note_sfx_allocated("), 1)
+        self.assertEqual(out.count("sssv_audio_note_sfx_rejected("), 2)
+        self.assertEqual(out.count("sssv_audio_note_sfx_expired("), 1)
+        self.assertEqual(out.count("if (id != SFX_INVALID) {"), 2)
 
     def test_audiomgr_transform_fails_closed_on_anchor_drift(self):
         with self.assertRaises(SystemExit):

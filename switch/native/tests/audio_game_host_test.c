@@ -19,6 +19,7 @@
 
 #include "sssvnx_audio_hooks.h"
 #include "audio_ai.h"
+#include "newscaster_events.h"
 
 #define EXTRA_SAMPLES 180
 
@@ -150,7 +151,14 @@ extern s16 gMusicChannel1NoteOn;
 extern f32 gMusicSpeakerVolumeScale;
 extern s16 gMusicVolumeScale;
 extern s16 D_801546E0;
+extern f32 gSfxVolume;
+extern f32 gMusicVolume;
+extern void start_sfx_volume_fade(f32 arg0, f32 arg1, f32 arg2);
+extern void set_sfx_volume(s16 arg0);
+extern void set_music_volume(s16 arg0);
+extern void func_80132F70(s16 id, s16 volume);
 
+#define MUSIC_TRACK_NEWSCASTER 18
 #define MUSIC_TRACK_TITLE_SCREEN 19
 
 /* ---- fake AI clock and sink -------------------------------------------- */
@@ -173,6 +181,7 @@ static void expect_true(const char* label, int cond) {
 
 static uint64_t g_now_ns;
 static uint64_t host_now_ns(void* user) { (void)user; return g_now_ns; }
+static SssvAudioAiHooks g_hooks;
 typedef struct {
     uint32_t calls;
     uint32_t frames;
@@ -325,9 +334,255 @@ static void flush_last_buffer(void) {
     }
 }
 
+static void make_wav_path(char* out, size_t cap, const char* dir,
+                          const char* name) {
+    if (dir == NULL || dir[0] == '\0') {
+        out[0] = '\0';
+        return;
+    }
+    snprintf(out, cap, "%s/%s", dir, name);
+}
+
+static void reset_between_cases(void) {
+    stop_all_sounds();
+    gCurrentMusicTrack = 0;
+    gSfxVolume = 1.0f;
+    run_audio_ticks(120, NULL);
+}
+
+/* Deterministic AI clock/frame schedule for the three newscaster runs so the
+   captured PCM streams are sample-aligned for the exact-sum comparison. */
+static void reset_ai_phase(void) {
+    flush_last_buffer();
+    sssv_audio_ai_reset();
+    sssv_audio_ai_bind(&g_hooks);
+    g_tick = 0;
+    g_have_prev = 0;
+    g_sink.calls = 0;
+    g_sink.frames = 0;
+    g_sink.last_frames = 0;
+    g_sink.nonzero_frames = 0;
+}
+
+typedef struct {
+    int id;
+    int volume;
+    float pitch;
+    int pan;
+    int min_peak;
+    int max_peak;
+    const char* wav_name;
+} SfxCase;
+
+static void run_empty_and_sentinel_cases(void) {
+    /* ID 188 is one of the 37 zero-slot bank-2 instruments (intentional
+       empty entry); verify rejection and pending expiration through the
+       original audio manager with the bounded diagnostics. */
+    reset_between_cases();
+    SssvAudioRuntimeMetrics m0, m1;
+    sssv_audio_get_runtime_metrics(&m0);
+    play_sound_effect(188, 0, 0x5500, 1.0f, 0);
+    run_audio_ticks(30, NULL);
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("empty instrument request recorded",
+               (int64_t)(m1.sfx_requests - m0.sfx_requests), 1);
+    expect_true("empty instrument allocation failures",
+                m1.sfx_allocation_failures > m0.sfx_allocation_failures);
+    expect_true("empty instrument rejected",
+                m1.sfx_rejections > m0.sfx_rejections);
+    expect_true("empty instrument expired",
+                m1.sfx_expirations > m0.sfx_expirations);
+    expect_int("empty instrument no voice started",
+               (int64_t)(m1.voices_started - m0.voices_started), 0);
+    expect_int("empty instrument queue cleared",
+               (int)get_used_sound_count(), 0);
+    expect_int("empty instrument runtime clear", sssv_audio_failed(), 0);
+
+    /* SFX_INVALID (10000) is the original sentinel; it must not enqueue. */
+    reset_between_cases();
+    sssv_audio_get_runtime_metrics(&m0);
+    play_sound_effect(10000, 0, 0x5500, 1.0f, 0);
+    run_audio_ticks(5, NULL);
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_int("sfx invalid sentinel ignored",
+               (int64_t)(m1.sfx_requests - m0.sfx_requests), 0);
+    expect_int("sfx invalid sentinel runtime clear", sssv_audio_failed(), 0);
+
+    /* Audio-callback stall: a freshly allocated slot that never reaches a
+       non-stopped state in 7 ticks is rejected and removed (not-started). */
+    reset_between_cases();
+    sssv_audio_get_runtime_metrics(&m0);
+    play_sound_effect(143, 0, 0x5000, 1.0f, 64);
+    for (int i = 0; i < 10; ++i) {
+        func_801328F8(); /* deliberately no alAudioFrame callback */
+    }
+    sssv_audio_get_runtime_metrics(&m1);
+    expect_true("not-started grace rejected",
+                m1.sfx_rejections > m0.sfx_rejections);
+    expect_int("not-started grace no voice started",
+               (int64_t)(m1.voices_started - m0.voices_started), 0);
+    expect_int("not-started grace queue cleared",
+               (int)get_used_sound_count(), 0);
+    run_audio_ticks(10, NULL);
+    expect_int("not-started grace runtime clear", sssv_audio_failed(), 0);
+}
+
+static void run_individual_sfx_cases(const char* audio_dir) {
+    const SfxCase cases[] = {
+        { 143, 0x5000, 1.0f, 64, 3000, 8000, "sfx_143_control.wav" },
+        { 87, 0x2500, 1.2f, 0, 1400, 2600, "sfx_087_control.wav" },
+        { 288, 0x5500, 1.2f, 0, 4500, 9500, "sfx_288.wav" },
+        { 289, 0x5500, 1.2f, 0, 4500, 9500, "sfx_289.wav" },
+        { 290, 0x5500, 1.2f, 0, 4500, 9500, "sfx_290.wav" },
+        { 291, 0x5500, 1.2f, 0, 4500, 9500, "sfx_291.wav" },
+        { 292, 0x5500, 1.2f, 0, 4500, 9500, "sfx_292.wav" },
+        { 293, 0x5500, 1.2f, 0, 4500, 9500, "sfx_293.wav" },
+        { 294, 0x5500, 1.2f, 0, 4500, 9500, "sfx_294.wav" },
+        { 295, 0x5500, 1.2f, 0, 4500, 9500, "sfx_295.wav" },
+        { 296, 0x5500, 1.2f, 0, 4500, 9500, "sfx_296.wav" },
+        { 297, 0x5500, 1.2f, 0, 4500, 9500, "sfx_297.wav" },
+        { 298, 0x5500, 1.2f, 0, 4500, 9500, "sfx_298.wav" },
+    };
+    int peak_288 = 0;
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k) {
+        const SfxCase* sc = &cases[k];
+        reset_between_cases();
+        SssvAudioRuntimeMetrics m0, m1;
+        sssv_audio_get_runtime_metrics(&m0);
+        PcmCapture cap;
+        capture_init(&cap, 64000u);
+        play_sound_effect((s16)sc->id, 0, (s16)sc->volume, sc->pitch,
+                          (u8)sc->pan);
+        run_audio_ticks(90, &cap);
+        sssv_audio_get_runtime_metrics(&m1);
+        char label[40];
+        snprintf(label, sizeof(label), "sfx_%d", sc->id);
+        capture_stats(label, &cap);
+        printf("HOST_SFX_CASE id=%d vol=0x%X pitch=%.2f pan=%d voices=%llu "
+               "freed=%llu failed=%d used=%d\n",
+               sc->id, sc->volume, (double)sc->pitch, sc->pan,
+               (unsigned long long)(m1.voices_started - m0.voices_started),
+               (unsigned long long)(m1.voices_freed - m0.voices_freed),
+               sssv_audio_failed(), (int)get_used_sound_count());
+        expect_true("individual SFX nonzero", cap.nonzero > 500);
+        expect_true("individual SFX peak range",
+                    cap.peak >= (uint64_t)sc->min_peak &&
+                    cap.peak <= (uint64_t)sc->max_peak);
+        expect_int("individual SFX started one voice",
+                   (int64_t)(m1.voices_started - m0.voices_started), 1);
+        expect_true("individual SFX freed voice",
+                    m1.voices_freed > m0.voices_freed);
+        expect_int("individual SFX runtime clear", sssv_audio_failed(), 0);
+        expect_int("individual SFX queue drained", (int)get_used_sound_count(), 0);
+        if (sc->id == 288) {
+            peak_288 = (int)cap.peak;
+        }
+        char path[512];
+        char name[64];
+        snprintf(name, sizeof(name), "%s", sc->wav_name);
+        make_wav_path(path, sizeof(path), audio_dir, name);
+        write_wav(path, &cap);
+        free(cap.samples);
+    }
+
+    /* The original introduction runs start_sfx_volume_fade(2.0f, 1.0f, 20.0f)
+       in state 1 frame 20 well before the newscaster sequence. Verify the fade
+       completes and the newscaster volume/pitch/gain are unaffected. */
+    reset_between_cases();
+    start_sfx_volume_fade(2.0f, 1.0f, 20.0f);
+    run_audio_ticks(6, NULL);
+    PcmCapture faded;
+    capture_init(&faded, 64000u);
+    play_sound_effect(288, 0, 0x5500, 1.2f, 0);
+    run_audio_ticks(90, &faded);
+    capture_stats("sfx_288_after_intro_fade", &faded);
+    const int fd = (int)faded.peak - peak_288;
+    expect_true("intro sfx fade completed before newscaster",
+                fd >= -8 && fd <= 8);
+    expect_int("fade case runtime clear", sssv_audio_failed(), 0);
+    free(faded.samples);
+}
+
+typedef struct {
+    PcmCapture cap;
+    uint64_t voices_started;
+    uint64_t voices_freed;
+    int events;
+    int failures;
+    int used_end;
+} NewsResult;
+
+static void run_newscaster_scenario(const char* audio_dir, const char* wav_name,
+                                    int with_sfx, int with_music,
+                                    NewsResult* out) {
+    reset_between_cases();
+    reset_ai_phase();
+    memset(out, 0, sizeof(*out));
+    capture_init(&out->cap, (size_t)(NEWSCASTER_FINAL_FRAME + 8) * 560u);
+    /* Fresh EEPROM defaults (eeprom.c: sfxVol=musicVol=16) applied by
+       overlay2 func_8038FD74_7A1424 before entering the intro. */
+    set_sfx_volume(16);
+    set_music_volume(16);
+    gMusicSpeakerVolumeScale = 1.0f;
+    D_801546E0 = 2048;
+    gMusicVolumeScale = with_music ? 1936 : 0;
+    gCurrentMusicTrack = with_music ? MUSIC_TRACK_NEWSCASTER : 0;
+
+    /* State-1 lead-in frames 200..436: newscaster track starts; the original
+       state-1 SFX fade (2.0f, 1.0f, 20.0f) completes long before state 2. */
+    for (int f = 1; f <= 236; ++f) {
+        if (f == 5) {
+            start_sfx_volume_fade(2.0f, 1.0f, 20.0f);
+        }
+        run_audio_ticks(1, NULL);
+    }
+    expect_true("eeprom default sfx volume 0.8",
+                gSfxVolume > 0.799f && gSfxVolume < 0.801f);
+    expect_true("eeprom default music volume 0.8",
+                gMusicVolume > 0.799f && gMusicVolume < 0.801f);
+
+    SssvAudioRuntimeMetrics m0, m1;
+    sssv_audio_get_runtime_metrics(&m0);
+    int next_event = 0;
+    for (int frame = 1; frame <= NEWSCASTER_FINAL_FRAME; ++frame) {
+        if (with_sfx) {
+            while (next_event < NEWSCASTER_EVENT_COUNT &&
+                   kNewscasterEvents[next_event].frame == frame) {
+                const NewscasterEvent* ev = &kNewscasterEvents[next_event];
+                play_sound_effect((s16)ev->id, 0, (s16)ev->volume,
+                                  ev->pitch, 0);
+                ++out->events;
+                ++next_event;
+            }
+            if (frame == NEWSCASTER_REWARD_FRAME) {
+                /* Original state-2 completion calls
+                   func_80132F70(SFX_CHEAT_ENABLED=86, 0x5000). */
+                func_80132F70(86, 0x5000);
+            }
+        }
+        run_audio_ticks(1, &out->cap);
+    }
+    run_audio_ticks(60, &out->cap);
+    sssv_audio_get_runtime_metrics(&m1);
+    out->voices_started = m1.voices_started - m0.voices_started;
+    out->voices_freed = m1.voices_freed - m0.voices_freed;
+    out->failures = sssv_audio_failed();
+    out->used_end = (int)get_used_sound_count();
+    capture_stats(wav_name, &out->cap);
+    printf("HOST_NEWS %s events=%d voices_started=%llu voices_freed=%llu "
+           "failed=%d used=%d\n",
+           wav_name, out->events,
+           (unsigned long long)out->voices_started,
+           (unsigned long long)out->voices_freed,
+           out->failures, out->used_end);
+    char path[512];
+    make_wav_path(path, sizeof(path), audio_dir, wav_name);
+    write_wav(path, &out->cap);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
-        printf("usage: audio_game_host_test <rom.z64> [title.wav] [sfx.wav]\n");
+        printf("usage: audio_game_host_test <rom.z64> [audio_dir] [base|news_sfx|news_music|news_combined]\n");
         return 2;
     }
     FILE* rf = fopen(argv[1], "rb");
@@ -351,16 +606,16 @@ int main(int argc, char** argv) {
         return 1;
     }
     fclose(rf);
+    const char* audio_dir = argc > 2 ? argv[2] : NULL;
 
     sssv_audio_runtime_reset();
     sssv_audio_runtime_set_rom(g_rom, g_rom_size);
     sssv_audio_runtime_set_output_resolver(resolve_token);
     sssv_audio_ai_reset();
-    SssvAudioAiHooks hooks;
-    hooks.now_ns = host_now_ns;
-    hooks.submit = host_submit;
-    hooks.user = &g_sink;
-    sssv_audio_ai_bind(&hooks);
+    g_hooks.now_ns = host_now_ns;
+    g_hooks.submit = host_submit;
+    g_hooks.user = &g_sink;
+    sssv_audio_ai_bind(&g_hooks);
     memset(&g_sink, 0, sizeof(g_sink));
     g_tick = 0;
     g_have_prev = 0;
@@ -388,7 +643,6 @@ int main(int argc, char** argv) {
        game music-selection and alCSeq/alCSP player path. */
     PcmCapture title;
     capture_init(&title, 32000u * 5u);
-    /* Title screen setup (overlay1_6384F0.c case 3). */
     gMusicSpeakerVolumeScale = 1.0f;
     D_801546E0 = 2048;
     gMusicVolumeScale = 2048;
@@ -408,36 +662,69 @@ int main(int argc, char** argv) {
            (unsigned long long)m.events_posted);
     expect_true("title music allocated notes/voices", m.voices_started >= 4);
     expect_true("title music no audio failure", sssv_audio_failed() == 0);
-    write_wav(argc > 2 ? argv[2] : NULL, &title);
+    char title_path[512];
+    make_wav_path(title_path, sizeof(title_path), audio_dir,
+                  "title_music_host.wav");
+    write_wav(title_path, &title);
     free(title.samples);
 
-    /* Stop music and drain before testing an original game-triggered SFX. */
-    stop_all_sounds();
-    gCurrentMusicTrack = 0;
-    run_audio_ticks(90, NULL);
-    expect_int("post-stop runtime clear of failure", sssv_audio_failed(), 0);
+    const char* mode = argc > 3 ? argv[3] : "base";
+    if (strcmp(mode, "news_sfx") == 0 ||
+        strcmp(mode, "news_music") == 0 ||
+        strcmp(mode, "news_combined") == 0) {
+        const int with_sfx = strcmp(mode, "news_music") != 0;
+        const int with_music = strcmp(mode, "news_sfx") != 0;
+        const char* wav_name =
+            strcmp(mode, "news_sfx") == 0 ? "newscaster_sfx_only.wav" :
+            strcmp(mode, "news_music") == 0 ? "newscaster_music_only.wav" :
+                                              "newscaster_combined.wav";
+        NewsResult res;
+        run_newscaster_scenario(audio_dir, wav_name, with_sfx, with_music, &res);
+        expect_int("news runtime clear", res.failures, 0);
+        if (with_sfx) {
+            expect_int("news all events produced", res.events, 55);
+            expect_true("news voices started (55 + reward)", res.voices_started >= 56);
+            expect_true("news voices freed (55 + reward)", res.voices_freed >= 56);
+            expect_int("news queue drained", res.used_end, 0);
+        } else {
+            expect_int("news music-only no sfx events", res.events, 0);
+            expect_true("news music-only voices started", res.voices_started > 10);
+        }
+        if (with_sfx && with_music) {
+            expect_true("news combined PCM", res.cap.peak > 2500);
+        } else if (with_sfx) {
+            expect_true("news sfx-only audible PCM",
+                        res.cap.peak > 2500 && res.cap.nonzero > 10000);
+        } else {
+            expect_true("news music-only PCM",
+                        res.cap.peak > 200 && res.cap.nonzero > 20000);
+        }
+        free(res.cap.samples);
+    } else {
+        /* Original newscaster timeline summary (derived from pinned overlay1). */
+        int high_events = 0;
+        for (int i = 0; i < NEWSCASTER_EVENT_COUNT; ++i) {
+            const int id = kNewscasterEvents[i].id;
+            if (id >= 288 && id <= 298) {
+                ++high_events;
+                expect_true("newscaster event volume 0x5500",
+                            kNewscasterEvents[i].volume == 0x5500);
+            } else {
+                expect_int("only 0x57 low-ID newscaster sound",
+                           id, 0x57);
+                expect_int("0x57 event volume", kNewscasterEvents[i].volume, 0x2500);
+            }
+        }
+        expect_int("newscaster runtime event count", NEWSCASTER_EVENT_COUNT, 55);
+        expect_int("newscaster high-ID event count", high_events, 37);
+        expect_int("newscaster reward frame", NEWSCASTER_REWARD_FRAME, 2534);
 
-    PcmCapture sfx;
-    capture_init(&sfx, 32000u * 3u);
-    const uint64_t voices_before = m.voices_started;
-    const uint32_t sink_calls_before = g_sink.calls;
-    play_sound_effect(143, 0, 0x5000, 1.0f, 64);
-    run_audio_ticks(120, &sfx);
-    capture_stats("sfx", &sfx);
-    sssv_audio_get_runtime_metrics(&m);
-    printf("HOST_SFX voices_started=%llu voices_freed=%llu failed=%d "
-           "sink_calls_delta=%u used_sound_count=%d\n",
-           (unsigned long long)m.voices_started,
-           (unsigned long long)m.voices_freed, sssv_audio_failed(),
-           (unsigned)(g_sink.calls - sink_calls_before),
-           (int)get_used_sound_count());
-    expect_true("SFX produced nonzero PCM", sfx.nonzero > 0 && sfx.peak > 100);
-    expect_true("SFX allocated a voice through original player",
-                m.voices_started > voices_before);
-    expect_true("SFX freed voice after release", m.voices_freed > 0);
-    expect_int("SFX runtime clear of failure", sssv_audio_failed(), 0);
-    write_wav(argc > 3 ? argv[3] : NULL, &sfx);
-    free(sfx.samples);
+        /* Empty bank slot / sentinel / 7-tick grace diagnostics, then
+           individual original sample verification through the staged audio
+           manager. */
+        run_empty_and_sentinel_cases();
+        run_individual_sfx_cases(audio_dir);
+    }
 
     flush_last_buffer();
     SssvAudioAiMetrics ai;

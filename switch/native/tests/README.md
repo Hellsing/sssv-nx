@@ -1481,3 +1481,48 @@ No game-specific identifiers or scene workarounds were added.
   continuous), **no console restart (D-79)**, no milestone closure/binary
   release; named-human N08 remains **NOT VERIFIED**. R65 deferred; R80 updated
   (marker cap frame5877, GPU sampling/filter residual).
+
+
+## Session 54 opt-in original game audio tests
+
+- **Staging/probe:** `test_native_audio_staging.py` (5 tests) pins
+  `transform_audio_native_audiomgr` exact anchors, duplicate-anchor rejection
+  (`replace_unique`), both `audio_initialise_statement` modes, `--native-audio`
+  flag/manifest wiring and pinned-source anchors. `test_audio_contract.py`
+  extended for the strictly opt-in `SSSVNX_NATIVE_AUDIO` infrastructure
+  (`analyze_native_audio_enabled`, scoped CMake guard blocks, negative controls
+  for default-OFF/disabled marker/CMake source/define/bridge/SDK rename, LUS
+  32000 Hz stereo settings, game_glue/scheduler wiring, staging guarded call);
+  default audio-disabled checks remain unchanged. Run:
+  `python -m unittest switch.native.tests.test_audio_contract switch.native.tests.test_native_audio_staging`
+  -> **15 OK**.
+- **AL runtime host (`build_audio_al_host_test.py`, WSL GCC ASan+UBSan):**
+  mixer primitives 85/0, AI model 36064/0, AL runtime including CSeq relative
+  multi-track deltas, malformed seqfile lengths (>0x7FFF), safe native empty
+  `ALSeqFile`/`ALBankFile` headers, registration bounds, CSeq idempotent
+  division and sub-sample ALPlayer delta -> **182/0**.
+- **Original game integration (`build_audio_game_host_test.py`):** compiles
+  staged `core/audiomgr.c` + pinned `csplayer.c` + AL runtime against the local
+  owner ROM with host DMA/token shims, ASan+UBSan; requires WSL GCC. Verifies
+  2 banks / 318 instruments / 381 sounds / 110 loops / 381 books / 30 sequences,
+  heap 250000/278000, arena 101632/393216, title track 19 -> seq 18 (128,208
+  stereo frames, peak 4312, RMS 1153.9 milli, 0 clipped, voices 10/6), SFX 143
+  (64,000 frames, peak 4216), stop/drain, AI 240,208 submitted=accepted with
+  0 rejects/underruns/errors; writes local-only WAVs under
+  `out/native/evidence/session54/audio/`; returns 77 (not PASS) if the local ROM
+  is absent -> **1374/0**.
+- **Scheduler route/task (`build_audio_sched_route_host_test.py`):** pure
+  routing classifier + `sssv_native_audio_task_execute` exactly-one 8-byte
+  `A_SPNOOP` validation, rejects GFX/wrong ucode/oversized/multi-command/
+  non-SPNOOP -> **18/0**.
+- **Probe/discovery:** `python -m unittest discover -s switch/native/tests -p
+  "test_*.py"` -> **232 OK**; `python tools/m04/audio_contract_probe.py`
+  -> `ok=true`, `native_audio_enabled.ok=true`, 32000 Hz/2ch.
+- **Hardware evidence (D-79 non-restarting):** final candidate
+  `out/native/build-m04a-s54-audio` NRO
+  `DF709DB700E91286A9ADD8B42BA61C5A5C1B332FB9A0DCDE5458B180C660EF3C`; runs
+  `nxlink-20261218-s54-audio-r2` (150 s) and `-r3` (180 s) **PASS** with audio
+  failures=0, 5,759,328 AI/bridge frames accepted, zero rejects/skips/drops/
+  underruns/errors, GFX 9,973/0 presented, title state 3, uptime continuous
+  +188 s (no restart). Agent-observed only; named-human audible/N08 NOT
+  VERIFIED. Evidence `out/native/evidence/session54/`.

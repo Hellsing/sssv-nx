@@ -2171,3 +2171,75 @@ PERFORMED. R65/R78/older risks preserved; R80 updated (post-save marker/visual
 stars observed; cap frame5877; GPU sampling/filter residual); owner-confirmed
 prior Take-Two intro/title visual improvements remain recorded and are not
 reopened; no N08 closure is claimed.
+
+
+### 11.28 Session 54 opt-in native audio bounded hardware validation (2026-12-18, no console restart)
+
+**Artifact:** `out/native/build-m04a-s54-audio/sssv-nx.nro` (build `m04a-s54-audio-20261218`,
+`SSSVNX_NATIVE_AUDIO=ON`, DIAGNOSTIC=OFF, LINK_GAME/OVERLAY2_LINKED ON, pinned game
+`1ed404c`, SDK `8a9928f6`): NRO
+`DF709DB700E91286A9ADD8B42BA61C5A5C1B332FB9A0DCDE5458B180C660EF3C` (13,651,211 B), ELF
+`E70A365C82671A441E25D4F5653DA97565A0ACD68082A0BC13DE3A331C4244DD` (34,908,408 B), map
+`2BAB7D2B68FE5CD501370E3FBE838DD6A3CFEB2430F176A276960682BF0309DF` (16,573,967 B), NACP
+`DDAD6FCA4D99500DBBABEA19F7D73C93C71B4BBAA6B2E224B48FD7A767A5ED88`. Link audit PASS
+bytes=16,382,648; UAM isolation 13/0 trace absent.
+
+**Pre-fix r1 failure diagnosed on hardware (not shipped):** run
+`nxlink-20261218-s54-audio-r1` (earlier NRO `8AE406...`, 150 s bound, isolated save
+`m04-s54-audio-r1`) stopped at intro frame 610 with `SSSV_NATIVE_AUDIO_ERROR
+reason=player-zero-delta` / `SSSV_NATIVE_FATAL audio_runtime`; audio had generated
+536,064 stereo frames and submitted 535,520 accepted frames with 0 rejected/errors before
+the failure. Root cause: a positive csplayer ALMicroTime delta shorter than one 32000 Hz
+sample rounded to 0 samples and was treated fatal. `audio_al_synth.c` now fails only on
+`delta <= 0` (`player-nonpositive-delta`) and advances a positive sub-sample delta by one
+output sample; host regression `test_subsample_player_delta` added (AL host 182/0).
+
+**Final artifact runs (all canonical `/switch/sssv-game/sssv-nx.nro`, D-79 non-restarting):**
+
+- `nxlink-20261218-s54-audio-r2` (`--seconds=150 --stall-seconds=30 --save-id=m04-s54-audio-r2`,
+  timeout 220 s): **PASS**, elapsed 155,640.91 ms, on-card SHA matched, `RESULT: PASS`,
+  `APP_EXIT=clean`, inputCleared=true. Audio report frames=4,799,952 nonzero=8,036,678
+  peak=9848 rms_milli=806470 clipped=0 voices=1993 failures=0 ai_sub=ai_acc=4,799,408
+  rej/drop/under/over/err=0; bridge accepted 4,799,408 rejected/skipped/errors=0
+  queue_max=1856 desired=3200 channels=2; GFX 8,169 presented/0 failed. Restore
+  netloader-ready/home, restartAuthorized=false, uptime 374,503 -> 374,661 s (+158 s).
+- `nxlink-20261218-s54-audio-r3` (`--seconds=180 --stall-seconds=30 --save-id=m04-s54-audio-r3`,
+  timeout 250 s; preflight `recovery-20261218-224418-r3dq` sphaira-visible canTransfer=true
+  uptime 374,689 s): **PASS**, elapsed 185,806.78 ms, nxlink exit 0, local/on-card SHA match,
+  `SSSV_NATIVE_RESULT PASS`, `RESULT: PASS`, `APP_EXIT=clean`, isolated save
+  `m04-s54-audio-r3` reads=4 read_fail=4 writes=6 write_fail=0 io_failed=0, inputCleared=true.
+  No audio/fatal error markers in 11,493 live lines. Markers:
+  `SSSV_NATIVE_AUDIO_INIT engine=native-2.0i rate=32000 pvoices=20 vvoices=24 banks=2
+  instruments=318 sounds=381 loops=110 books=381 seqs=30 fx=6`,
+  `SSSV_NATIVE audio=enabled engine=native-2.0i`,
+  `SSSV_NATIVE_AUDIO_CONFIG requested_rate=32000 sample_length=1024 desired_buffered=3200
+  channels=2`, bridge `rate=32000 channels=2 format=s16 desired=3200`; 29 PROGRESS lines.
+  Final audio report: frames=5,759,872 (179.996 s @32 kHz), samples=11,519,744,
+  nonzero=9,849,814, peak=9848, rms_milli=834930, clipped=0, voices_started=2334, stolen=0,
+  freed=2325, arena=101632/393216, heap=250000/278000, failures=0, ai_sub=ai_acc=5,759,328,
+  ai_rej=0, ai_drop=0, ai_under=0, ai_over=0, ai_err=0, q=676, peak_q=2. Bridge:
+  submit_calls=10,779, submit_frames=accepted_frames=5,759,328, rejected_frames=0,
+  skipped_buffers=0, skipped_frames=0, errors=0, queue_min=0/max=1904/last=1328
+  (desired 3200, never reached SDK 6000 silent-drop gate), channels=2. Graphics preserved:
+  `SSSV_NATIVE_GFX_REPORT` accepted=translated=9974, executed=presented=9973, dropped=0,
+  rejected=0, failed=0, frames=9973, sprite_frames=5400, sprite_draws=8224,
+  sprite_rects=238732, rects_max=60, arena_peak=12004. Scene states observed
+  0,1,2,3,5,6,9; title state 3 at frame 4149 (`tcnt=0 pwin=1 pdrawn=1`) and frame 9159
+  (`tcnt=0 pwin=1 pdrawn=1`); 388 `SSSV_NATIVE_INTRO_PRESENTED` lines; audio progress across
+  the title window grew nonzero samples 3,676,075 -> 8,982,883 and voices 1211 -> 2265 with
+  zero failures. Non-restarting restore
+  `out/hil/runs/nxlink-20261218-s54-audio-r3/restore.json`: netloader-ready/home,
+  inputCleared=true, restartAuthorized=false, uptime 374,689 -> 374,877 s (**+188 s
+  continuous; console restarted NO**).
+
+**Evidence levels:** backend initialized VERIFIED; PCM generated VERIFIED; PCM
+submitted/accepted VERIFIED; device queue consumption VERIFIED INDIRECTLY (bounded SDL
+queued-audio depth 0..1904 frames over 10,779 submissions while AI underrun=0; no direct
+speaker capture); original game content verified on host (original staged `audiomgr.c` +
+pinned `csplayer.c` against local ROM: title seq 18 128,208 frames peak 4312, SFX 143
+64,000 frames peak 4216; WAVs local-only under `out/native/evidence/session54/audio/`)
+and on hardware path; **named-human audible confirmation and N08 NOT VERIFIED**;
+SysDVR capture remained deferred. Raw runs:
+`out/hil/runs/nxlink-20261218-s54-audio-{r1,r2,r3}/`. Evidence:
+`out/native/evidence/session54/hardware/hardware-summary.md`,
+`audio-hardware-extract-r3.txt`, `metrics.json`, `reviews.md`, `TDD.md`.

@@ -13,11 +13,16 @@
  * values. Particle ID bitmasks cover IDs 0..127 (four 32-bit words); IDs
  * 128..255 remain counted in particles_active/particles_other.
  *
+ *   Session 53 adds read-only camera/background-mode and starfield projection
+ *   counters. The new marker is emitted only for overlay2 levels 1..32 after
+ *   the starfield dispatcher ran; the legacy markers and fields are unchanged.
+ *
  * Markers (all emitted by the renderer owner only after presentation):
  *   SSSV_NATIVE_SCENE_PRESENTED            unchanged session-37 baseline
  *   SSSV_NATIVE_SCENE_DETAIL_PRESENTED     overlay2 menu/load/player state
  *   SSSV_NATIVE_GAMEPLAY_PROGRESS          bounded gameplay/input telemetry
  *   SSSV_NATIVE_INTRO_PRESENTED            level-36 intro read-only snapshot
+ *   SSSV_NATIVE_STARFIELD_PRESENTED        bounded overlay2 camera/starfield
  */
 #pragma once
 
@@ -127,7 +132,44 @@ typedef struct {
     uint32_t id35_blue;            /* id35 primary color blue-dominant */
     uint32_t id35_other_color;     /* id35 primary color other */
     uint32_t id35_env_mismatch;    /* id35 envColor != primaryColor */
+
+    /* Session 53 read-only camera/background + starfield diagnostics.
+       Existing fields above remain unchanged and compatible. The camera
+       fields below are captured at the starfield dispatch boundary; the
+       legacy cam_mask stays the frame-entry 24-bit cell mask. */
+    uint32_t cam_mask_full0;       /* full gCameraVisibilityMask[0] (incl. 0xC0) */
+    int32_t cam_bg_mode;           /* (gCameraVisibilityMask[0] & 0xC0) >> 6, 0..3 */
+    int32_t cam_area_index;        /* D_803F2C6D selected visibility table index */
+    int32_t cam_area_mode_id;      /* D_803F2C6C selected camera mode id */
+    int32_t cam_mode_id;           /* gCameras[gCameraId].modeId */
+    uint32_t cam_table_mask0;      /* D_803A7114_7B87C4[index].unk4 */
+    uint32_t star_init_calls;      /* cumulative func_802B3FAC calls */
+    int32_t star_bg_mode;          /* arg1 passed to func_802B3EC0 (-1 absent) */
+    uint32_t star_dispatch;        /* func_802B3EC0 calls this frame */
+    uint32_t star_producer;        /* func_802B4148 calls this frame */
+    uint32_t star_candidates;      /* draw_star_billboard_texrect calls */
+    uint32_t star_pass_depth;      /* passed temp_f0 <= -3.0 */
+    uint32_t star_pass_ndc;        /* passed projected depth > 0 */
+    uint32_t star_pass_phi;        /* passed phi_f2 > 0 */
+    uint32_t star_pass_rect;       /* passed xl < xh && yl < yh */
+    uint32_t star_pass_bounds;     /* passed screen bounds */
+    uint32_t star_emitted;         /* gSPScisTextureRectangle emitted */
+    uint32_t star_reject_depth;    /* failed depth gate */
+    uint32_t star_reject_ndc;      /* failed projected-depth gate */
+    uint32_t star_reject_phi;      /* failed positive phi gate */
+    uint32_t star_reject_rect;     /* failed extent-validity gate */
+    uint32_t star_reject_bounds;   /* failed screen-bounds gate */
 } SssvSceneSnapshot;
+
+/* Starfield projection gates passed to sssv_native_scene_starfield_gate(). */
+#define SSSV_NATIVE_STAR_GATE_DEPTH  0u
+#define SSSV_NATIVE_STAR_GATE_NDC    1u
+#define SSSV_NATIVE_STAR_GATE_PHI    2u
+#define SSSV_NATIVE_STAR_GATE_RECT   3u
+#define SSSV_NATIVE_STAR_GATE_BOUNDS 4u
+
+/* Hard cap on SSSV_NATIVE_STARFIELD_PRESENTED lines per run. */
+#define SSSV_STARFIELD_PRESENTED_MAX_LINES 512u
 
 /* Staged producer calls, thread 7 only. The key is the FrameContext
    framebuffer pointer (task->framebuffer), which stays owned until the task
@@ -220,6 +262,26 @@ void sssv_native_scene_observe_overlay2(
     unsigned int id35_other_color,
     unsigned int id35_env_mismatch);
 
+/* Session 53 read-only starfield/camera telemetry. Staged guest code calls
+   these on thread 7; they only update host-owned observer counters/slots and
+   never write game state. sssv_native_scene_observe_starfield updates the
+   already-allocated slot for the current framebuffer (a missing slot is left
+   untouched). */
+void sssv_native_scene_starfield_init(void);
+void sssv_native_scene_starfield_frame_begin(unsigned int mask0_full);
+void sssv_native_scene_starfield_dispatch(int bg_mode);
+void sssv_native_scene_starfield_producer(void);
+void sssv_native_scene_starfield_candidate(void);
+void sssv_native_scene_starfield_gate(unsigned int gate, unsigned int passed);
+void sssv_native_scene_starfield_emit(void);
+void sssv_native_scene_observe_starfield(
+    const void* framebuffer,
+    unsigned int mask0_full,
+    int area_index,
+    int area_mode_id,
+    int cam_mode_id,
+    unsigned int table_mask0);
+
 /* Worker-side read for the task's framebuffer pointer. Returns 1 on a valid
    snapshot, 0 when absent/invalid. Never reads game memory. */
 int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out);
@@ -237,6 +299,9 @@ int sssv_native_scene_format_intro_presented(const SssvSceneSnapshot* snapshot,
                                              uint32_t task_seq,
                                              uint64_t game_frame,
                                              char* out, size_t out_len);
+int sssv_native_scene_format_starfield_presented(
+    const SssvSceneSnapshot* snapshot, uint32_t task_seq, uint64_t game_frame,
+    char* out, size_t out_len);
 int sssv_native_scene_should_emit_detail(const SssvSceneSnapshot* snapshot);
 int sssv_native_scene_is_gameplay(const SssvSceneSnapshot* snapshot);
 int sssv_native_scene_format_gameplay_progress(const SssvSceneSnapshot* snapshot,

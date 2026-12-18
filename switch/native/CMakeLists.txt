@@ -353,6 +353,11 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
                 "staged scene-observed overlay2_6A6500.c missing: "
                 "${SSSVNX_GAME_STAGE_DIR}/src.us/overlay2_6A6500.c")
         endif()
+        if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/starfield.c")
+            message(FATAL_ERROR
+                "staged starfield-observed sssv/starfield.c missing: "
+                "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/starfield.c")
+        endif()
     endif()
     if(SSSVNX_NATIVE_DIAGNOSTIC AND SSSVNX_NATIVE_OVERLAY2_LINKED)
         foreach(_sssvnx_diag_rel IN ITEMS

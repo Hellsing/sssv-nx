@@ -36,6 +36,29 @@ static SssvSceneSnapshot g_last_progress;
 static uint64_t g_last_progress_frame;
 static uint32_t g_progress_count;
 static int g_have_progress;
+static SssvSceneSnapshot g_last_starfield;
+static uint64_t g_last_starfield_frame;
+static uint32_t g_starfield_count;
+static int g_have_starfield;
+/* Host-owned per-frame starfield counters. Only the staged guest thread
+   updates them before presentation; snapshots copy them to worker-visible
+   slots through the existing seqlock. */
+static uint32_t g_star_init_calls;
+static uint32_t g_star_dispatch_count;
+static int32_t g_star_bg_mode = -1;
+static uint32_t g_star_producer_count;
+static uint32_t g_star_candidate_count;
+static uint32_t g_star_pass_depth_count;
+static uint32_t g_star_pass_ndc_count;
+static uint32_t g_star_pass_phi_count;
+static uint32_t g_star_pass_rect_count;
+static uint32_t g_star_pass_bounds_count;
+static uint32_t g_star_emit_count;
+static uint32_t g_star_reject_depth_count;
+static uint32_t g_star_reject_ndc_count;
+static uint32_t g_star_reject_phi_count;
+static uint32_t g_star_reject_rect_count;
+static uint32_t g_star_reject_bounds_count;
 
 static SssvSceneSnapshot empty_snapshot(void) {
     SssvSceneSnapshot s;
@@ -169,6 +192,28 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     SSSV_SCENE_STORE_FIELD(id35_blue);
     SSSV_SCENE_STORE_FIELD(id35_other_color);
     SSSV_SCENE_STORE_FIELD(id35_env_mismatch);
+    SSSV_SCENE_STORE_FIELD(cam_mask_full0);
+    SSSV_SCENE_STORE_FIELD(cam_bg_mode);
+    SSSV_SCENE_STORE_FIELD(cam_area_index);
+    SSSV_SCENE_STORE_FIELD(cam_area_mode_id);
+    SSSV_SCENE_STORE_FIELD(cam_mode_id);
+    SSSV_SCENE_STORE_FIELD(cam_table_mask0);
+    SSSV_SCENE_STORE_FIELD(star_init_calls);
+    SSSV_SCENE_STORE_FIELD(star_bg_mode);
+    SSSV_SCENE_STORE_FIELD(star_dispatch);
+    SSSV_SCENE_STORE_FIELD(star_producer);
+    SSSV_SCENE_STORE_FIELD(star_candidates);
+    SSSV_SCENE_STORE_FIELD(star_pass_depth);
+    SSSV_SCENE_STORE_FIELD(star_pass_ndc);
+    SSSV_SCENE_STORE_FIELD(star_pass_phi);
+    SSSV_SCENE_STORE_FIELD(star_pass_rect);
+    SSSV_SCENE_STORE_FIELD(star_pass_bounds);
+    SSSV_SCENE_STORE_FIELD(star_emitted);
+    SSSV_SCENE_STORE_FIELD(star_reject_depth);
+    SSSV_SCENE_STORE_FIELD(star_reject_ndc);
+    SSSV_SCENE_STORE_FIELD(star_reject_phi);
+    SSSV_SCENE_STORE_FIELD(star_reject_rect);
+    SSSV_SCENE_STORE_FIELD(star_reject_bounds);
 #undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
@@ -384,6 +429,146 @@ void sssv_native_scene_observe_overlay2(
     write_slot(slot, framebuffer, &snapshot);
 }
 
+void sssv_native_scene_starfield_init(void) {
+    g_star_init_calls++;
+}
+
+void sssv_native_scene_starfield_frame_begin(unsigned int mask0_full) {
+    (void)mask0_full;
+    g_star_dispatch_count = 0u;
+    g_star_bg_mode = -1;
+    g_star_producer_count = 0u;
+    g_star_candidate_count = 0u;
+    g_star_pass_depth_count = 0u;
+    g_star_pass_ndc_count = 0u;
+    g_star_pass_phi_count = 0u;
+    g_star_pass_rect_count = 0u;
+    g_star_pass_bounds_count = 0u;
+    g_star_emit_count = 0u;
+    g_star_reject_depth_count = 0u;
+    g_star_reject_ndc_count = 0u;
+    g_star_reject_phi_count = 0u;
+    g_star_reject_rect_count = 0u;
+    g_star_reject_bounds_count = 0u;
+}
+
+void sssv_native_scene_starfield_dispatch(int bg_mode) {
+    g_star_dispatch_count++;
+    g_star_bg_mode = (int32_t)bg_mode;
+}
+
+void sssv_native_scene_starfield_producer(void) {
+    g_star_producer_count++;
+}
+
+void sssv_native_scene_starfield_candidate(void) {
+    g_star_candidate_count++;
+}
+
+void sssv_native_scene_starfield_gate(unsigned int gate, unsigned int passed) {
+    switch (gate) {
+    case SSSV_NATIVE_STAR_GATE_DEPTH:
+        if (passed != 0u) g_star_pass_depth_count++;
+        else g_star_reject_depth_count++;
+        break;
+    case SSSV_NATIVE_STAR_GATE_NDC:
+        if (passed != 0u) g_star_pass_ndc_count++;
+        else g_star_reject_ndc_count++;
+        break;
+    case SSSV_NATIVE_STAR_GATE_PHI:
+        if (passed != 0u) g_star_pass_phi_count++;
+        else g_star_reject_phi_count++;
+        break;
+    case SSSV_NATIVE_STAR_GATE_RECT:
+        if (passed != 0u) g_star_pass_rect_count++;
+        else g_star_reject_rect_count++;
+        break;
+    case SSSV_NATIVE_STAR_GATE_BOUNDS:
+        if (passed != 0u) g_star_pass_bounds_count++;
+        else g_star_reject_bounds_count++;
+        break;
+    default:
+        break;
+    }
+}
+
+void sssv_native_scene_starfield_emit(void) {
+    g_star_emit_count++;
+}
+
+void sssv_native_scene_observe_starfield(
+    const void* framebuffer,
+    unsigned int mask0_full,
+    int area_index,
+    int area_mode_id,
+    int cam_mode_id,
+    unsigned int table_mask0) {
+    SssvSceneSlot* slot;
+    uint32_t seq;
+    if (framebuffer == NULL) {
+        return;
+    }
+    slot = find_or_allocate_slot(framebuffer);
+    if (slot == NULL) {
+        return;
+    }
+    seq = __atomic_load_n(&slot->seq, __ATOMIC_RELAXED);
+    if (seq == 0u) {
+        return;
+    }
+    if ((seq & 1u) != 0u) {
+        seq += 1u;
+    }
+    __atomic_store_n(&slot->seq, seq + 1u, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    mask0_full &= 0xFFFFu;
+    __atomic_store_n(&slot->value.cam_mask_full0, mask0_full, __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.cam_bg_mode,
+                     (int32_t)((mask0_full & 0xC0u) >> 6), __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.cam_area_index, (int32_t)area_index,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.cam_area_mode_id, (int32_t)area_mode_id,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.cam_mode_id, (int32_t)cam_mode_id,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.cam_table_mask0, table_mask0 & 0xFFFFu,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_init_calls, g_star_init_calls,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_bg_mode, g_star_bg_mode,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_dispatch, g_star_dispatch_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_producer, g_star_producer_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_candidates, g_star_candidate_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_pass_depth, g_star_pass_depth_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_pass_ndc, g_star_pass_ndc_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_pass_phi, g_star_pass_phi_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_pass_rect, g_star_pass_rect_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_pass_bounds, g_star_pass_bounds_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_emitted, g_star_emit_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_reject_depth, g_star_reject_depth_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_reject_ndc, g_star_reject_ndc_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_reject_phi, g_star_reject_phi_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_reject_rect, g_star_reject_rect_count,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.star_reject_bounds, g_star_reject_bounds_count,
+                     __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
+}
+
 int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
     unsigned int i;
     int attempts;
@@ -489,6 +674,28 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(id35_blue);
             SSSV_SCENE_LOAD_FIELD(id35_other_color);
             SSSV_SCENE_LOAD_FIELD(id35_env_mismatch);
+            SSSV_SCENE_LOAD_FIELD(cam_mask_full0);
+            SSSV_SCENE_LOAD_FIELD(cam_bg_mode);
+            SSSV_SCENE_LOAD_FIELD(cam_area_index);
+            SSSV_SCENE_LOAD_FIELD(cam_area_mode_id);
+            SSSV_SCENE_LOAD_FIELD(cam_mode_id);
+            SSSV_SCENE_LOAD_FIELD(cam_table_mask0);
+            SSSV_SCENE_LOAD_FIELD(star_init_calls);
+            SSSV_SCENE_LOAD_FIELD(star_bg_mode);
+            SSSV_SCENE_LOAD_FIELD(star_dispatch);
+            SSSV_SCENE_LOAD_FIELD(star_producer);
+            SSSV_SCENE_LOAD_FIELD(star_candidates);
+            SSSV_SCENE_LOAD_FIELD(star_pass_depth);
+            SSSV_SCENE_LOAD_FIELD(star_pass_ndc);
+            SSSV_SCENE_LOAD_FIELD(star_pass_phi);
+            SSSV_SCENE_LOAD_FIELD(star_pass_rect);
+            SSSV_SCENE_LOAD_FIELD(star_pass_bounds);
+            SSSV_SCENE_LOAD_FIELD(star_emitted);
+            SSSV_SCENE_LOAD_FIELD(star_reject_depth);
+            SSSV_SCENE_LOAD_FIELD(star_reject_ndc);
+            SSSV_SCENE_LOAD_FIELD(star_reject_phi);
+            SSSV_SCENE_LOAD_FIELD(star_reject_rect);
+            SSSV_SCENE_LOAD_FIELD(star_reject_bounds);
 #undef SSSV_SCENE_LOAD_FIELD
             /* Full sequential-consistency fence between the payload loads
                and the closing seq load so the closing check observes every
@@ -821,6 +1028,94 @@ int sssv_native_scene_format_intro_presented(
     return 1;
 }
 
+int sssv_native_scene_format_starfield_presented(
+    const SssvSceneSnapshot* snapshot, uint32_t task_seq, uint64_t game_frame,
+    char* out, size_t out_len) {
+    char temp[768];
+    int written;
+    size_t length;
+    if (snapshot == NULL || out == NULL || out_len == 0u) {
+        return 0;
+    }
+    written = snprintf(
+        temp, sizeof(temp),
+        "SSSV_NATIVE_STARFIELD_PRESENTED frame=%llu seq=%u level=%u src=%u "
+        "cmask=%u camfull=%u cambg=%d camid=%d cmode=%d cammodeid=%d "
+        "camarea=%d ccell=%d careaidx=%d careamode=%d camtable=%u "
+        "starinit=%u bgarg=%d dispatch=%u producer=%u cand=%u "
+        "depthok=%u ndcok=%u phiok=%u rectok=%u boundok=%u emitted=%u "
+        "rdepth=%u rndc=%u rphi=%u rrect=%u rbounds=%u",
+        (unsigned long long)game_frame, (unsigned)task_seq,
+        (unsigned)snapshot->level, (unsigned)snapshot->source,
+        (unsigned)snapshot->cam_mask, (unsigned)snapshot->cam_mask_full0,
+        (int)snapshot->cam_bg_mode, (int)snapshot->cam_id,
+        (int)snapshot->cam_mode, (int)snapshot->cam_mode_id,
+        (int)snapshot->cam_area, (int)snapshot->cam_cell,
+        (int)snapshot->cam_area_index, (int)snapshot->cam_area_mode_id,
+        (unsigned)snapshot->cam_table_mask0,
+        (unsigned)snapshot->star_init_calls, (int)snapshot->star_bg_mode,
+        (unsigned)snapshot->star_dispatch, (unsigned)snapshot->star_producer,
+        (unsigned)snapshot->star_candidates,
+        (unsigned)snapshot->star_pass_depth,
+        (unsigned)snapshot->star_pass_ndc,
+        (unsigned)snapshot->star_pass_phi,
+        (unsigned)snapshot->star_pass_rect,
+        (unsigned)snapshot->star_pass_bounds,
+        (unsigned)snapshot->star_emitted,
+        (unsigned)snapshot->star_reject_depth,
+        (unsigned)snapshot->star_reject_ndc,
+        (unsigned)snapshot->star_reject_phi,
+        (unsigned)snapshot->star_reject_rect,
+        (unsigned)snapshot->star_reject_bounds);
+    if (written < 0 || (size_t)written >= sizeof(temp)) {
+        return 0;
+    }
+    length = (size_t)written;
+    if (out_len <= length) {
+        return 0;
+    }
+    memcpy(out, temp, length + 1u);
+    return 1;
+}
+
+static int same_starfield_key(const SssvSceneSnapshot* a,
+                              const SssvSceneSnapshot* b) {
+    if (a->valid != b->valid || a->source != b->source) {
+        return 0;
+    }
+    if (a->valid == 0u) {
+        return 1;
+    }
+    return a->level == b->level &&
+           a->cam_mask == b->cam_mask &&
+           a->cam_mask_full0 == b->cam_mask_full0 &&
+           a->cam_bg_mode == b->cam_bg_mode &&
+           a->cam_id == b->cam_id &&
+           a->cam_mode == b->cam_mode &&
+           a->cam_mode_id == b->cam_mode_id &&
+           a->cam_area == b->cam_area &&
+           a->cam_cell == b->cam_cell &&
+           a->cam_area_index == b->cam_area_index &&
+           a->cam_area_mode_id == b->cam_area_mode_id &&
+           a->cam_table_mask0 == b->cam_table_mask0 &&
+           a->star_init_calls == b->star_init_calls &&
+           a->star_bg_mode == b->star_bg_mode &&
+           a->star_dispatch == b->star_dispatch &&
+           a->star_producer == b->star_producer &&
+           a->star_candidates == b->star_candidates &&
+           a->star_pass_depth == b->star_pass_depth &&
+           a->star_pass_ndc == b->star_pass_ndc &&
+           a->star_pass_phi == b->star_pass_phi &&
+           a->star_pass_rect == b->star_pass_rect &&
+           a->star_pass_bounds == b->star_pass_bounds &&
+           a->star_emitted == b->star_emitted &&
+           a->star_reject_depth == b->star_reject_depth &&
+           a->star_reject_ndc == b->star_reject_ndc &&
+           a->star_reject_phi == b->star_reject_phi &&
+           a->star_reject_rect == b->star_reject_rect &&
+           a->star_reject_bounds == b->star_reject_bounds;
+}
+
 int sssv_native_scene_format_gameplay_progress(
     const SssvSceneSnapshot* snapshot, uint32_t task_seq, uint64_t game_frame,
     char* out, size_t out_len) {
@@ -983,6 +1278,28 @@ int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
             }
         }
     }
+    if (snapshot->valid != 0u &&
+        snapshot->source == SSSV_SCENE_SOURCE_OVERLAY2 &&
+        snapshot->level >= 1u && snapshot->level <= 32u &&
+        snapshot->star_dispatch != 0u &&
+        g_starfield_count < SSSV_STARFIELD_PRESENTED_MAX_LINES) {
+        const int starfield_due =
+            !g_have_starfield || !same_starfield_key(&g_last_starfield, snapshot) ||
+            game_frame < g_last_starfield_frame ||
+            game_frame - g_last_starfield_frame >= 30u;
+        if (starfield_due &&
+            sssv_native_scene_format_starfield_presented(
+                snapshot, task_seq, game_frame, line, sizeof(line))) {
+            if (printf("%s\n", line) >= 0) {
+                fflush(stdout);
+                g_last_starfield = *snapshot;
+                g_last_starfield_frame = game_frame;
+                g_starfield_count++;
+                g_have_starfield = 1;
+                emitted = 1;
+            }
+        }
+    }
     return emitted;
 }
 
@@ -998,4 +1315,8 @@ void sssv_native_scene_reset_emitter(void) {
     g_last_progress_frame = 0;
     g_progress_count = 0;
     g_have_progress = 0;
+    g_last_starfield = empty_snapshot();
+    g_last_starfield_frame = 0;
+    g_starfield_count = 0;
+    g_have_starfield = 0;
 }

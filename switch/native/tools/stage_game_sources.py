@@ -3609,7 +3609,9 @@ def transform_scene_observe_overlay2(text):
         text,
         '#include "common.h"\n',
         '#include "common.h"\n#include "sssvnx_scene_observe.h"\n'
-        'extern struct084 D_803D6120;\n',
+        'extern struct084 D_803D6120;\n'
+        'extern u8 D_803F2C6D;\n'
+        'extern struct074 D_803A7114_7B87C4[128];\n',
         1,
         "overlay2 scene header",
     )
@@ -3819,6 +3821,144 @@ def transform_scene_observe_overlay2(text):
         "        sssvObsP35EnvBad);\n"
     )
     text = _replace_count(text, old, new, 1, "overlay2 scene observe call")
+    # Session 53: bracket the level-frame starfield dispatcher with read-only
+    # per-frame projection counters and capture the full camera visibility
+    # word/background mode after setup_world_perspective updated it. Existing
+    # observe_overlay2 arguments and legacy cam_mask semantics stay unchanged.
+    dispatch_old = (
+        "        func_802B3EC0_6C5570(&gMainDL, ((gCameraVisibilityMask[0] & 0xC0) >> 6), "
+        "D_803F2C3C, D_803F2C40, "
+        "gAnimalState.animals[gCurrentAnimalIndex].animal->position.xPos.h, "
+        "gAnimalState.animals[gCurrentAnimalIndex].animal->position.zPos.h);\n"
+    )
+    dispatch_new = (
+        "        sssv_native_scene_starfield_frame_begin("
+        "(unsigned int)(gCameraVisibilityMask[0] & 0xFFFFu));\n" +
+        dispatch_old +
+        "        sssv_native_scene_observe_starfield(\n"
+        "            (const void *)gFrameContextPtr->framebuffer,\n"
+        "            (unsigned int)(gCameraVisibilityMask[0] & 0xFFFFu),\n"
+        "            (int)D_803F2C6D,\n"
+        "            (int)D_803F2C6C,\n"
+        "            (int)(((gCameraId >= 0) && (gCameraId < 2)) ? "
+        "gCameras[gCameraId].modeId : 0),\n"
+        "            (unsigned int)((D_803F2C6D < 128u) ? "
+        "D_803A7114_7B87C4[D_803F2C6D].unk4 : 0u));\n"
+    )
+    text = _replace_count(text, dispatch_old, dispatch_new, 1,
+                          "overlay2 starfield dispatcher observer")
+    return text
+
+
+def transform_starfield_observe(text):
+    """Session 53 read-only camera/starfield projection instrumentation.
+
+    Inserts only observer calls into pinned sssv/starfield.c; no game state is
+    written and no original line is modified. Exact unique anchors fail closed
+    on drift, duplication or an already-transformed source.
+    """
+    ensure("sssv_native_scene_starfield_candidate();" not in text,
+           "starfield observe is already transformed")
+    text = _replace_count(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_scene_observe.h"\n',
+        1,
+        "starfield scene header",
+    )
+    text = _replace_count(
+        text,
+        "void func_802B3FAC_6C565C(void) {\n    s16 i;\n",
+        "void func_802B3FAC_6C565C(void) {\n    s16 i;\n"
+        "    sssv_native_scene_starfield_init();\n",
+        1,
+        "starfield init observer",
+    )
+    text = _replace_count(
+        text,
+        "void func_802B3EC0_6C5570(Gfx **dl, s16 arg1, f32 arg2, f32 arg3, "
+        "f32 arg4, f32 arg5) {\n"
+        "    D_803A05C0_7B1C70 = 1 - D_803A05C0_7B1C70;\n",
+        "void func_802B3EC0_6C5570(Gfx **dl, s16 arg1, f32 arg2, f32 arg3, "
+        "f32 arg4, f32 arg5) {\n"
+        "    sssv_native_scene_starfield_dispatch((int)arg1);\n"
+        "    D_803A05C0_7B1C70 = 1 - D_803A05C0_7B1C70;\n",
+        1,
+        "starfield dispatcher observer",
+    )
+    text = _replace_count(
+        text,
+        "    s16 temp_s6;\n\n    gDPSetPrimDepth((*dl)++, 0, 0);\n",
+        "    s16 temp_s6;\n\n"
+        "    sssv_native_scene_starfield_producer();\n"
+        "    gDPSetPrimDepth((*dl)++, 0, 0);\n",
+        1,
+        "starfield producer observer",
+    )
+    text = _replace_count(
+        text,
+        "    temp_f12 = arg1 / 65536.0;\n",
+        "    sssv_native_scene_starfield_candidate();\n"
+        "    temp_f12 = arg1 / 65536.0;\n",
+        1,
+        "starfield candidate observer",
+    )
+    text = _replace_count(
+        text,
+        "    if (temp_f0 <= -3.0) {\n",
+        "    sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_DEPTH, "
+        "(unsigned int)(temp_f0 <= -3.0));\n"
+        "    if (temp_f0 <= -3.0) {\n",
+        1,
+        "starfield depth observer",
+    )
+    text = _replace_count(
+        text,
+        "        if (xl > 0.0) {\n",
+        "        sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_NDC, "
+        "(unsigned int)(xl > 0.0));\n"
+        "        if (xl > 0.0) {\n",
+        1,
+        "starfield ndc observer",
+    )
+    text = _replace_count(
+        text,
+        "            if (phi_f2 > 0.0f) {\n",
+        "            sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_PHI, "
+        "(unsigned int)(phi_f2 > 0.0f));\n"
+        "            if (phi_f2 > 0.0f) {\n",
+        1,
+        "starfield phi observer",
+    )
+    text = _replace_count(
+        text,
+        "                if ((xl < xh) && (yl < yh)) {\n",
+        "                sssv_native_scene_starfield_gate(SSSV_NATIVE_STAR_GATE_RECT, "
+        "(unsigned int)((xl < xh) && (yl < yh)));\n"
+        "                if ((xl < xh) && (yl < yh)) {\n",
+        1,
+        "starfield rect observer",
+    )
+    text = _replace_count(
+        text,
+        "                    if ((xl < (gScreenWidth * 4)) && (yl < 960.0f) && "
+        "(xh > 0.0f) && (yh > 0.0f)) {\n",
+        "                    sssv_native_scene_starfield_gate("
+        "SSSV_NATIVE_STAR_GATE_BOUNDS, (unsigned int)((xl < (gScreenWidth * 4)) && "
+        "(yl < 960.0f) && (xh > 0.0f) && (yh > 0.0f)));\n"
+        "                    if ((xl < (gScreenWidth * 4)) && (yl < 960.0f) && "
+        "(xh > 0.0f) && (yh > 0.0f)) {\n",
+        1,
+        "starfield bounds observer",
+    )
+    text = _replace_count(
+        text,
+        "                        gSPScisTextureRectangle(\n",
+        "                        sssv_native_scene_starfield_emit();\n"
+        "                        gSPScisTextureRectangle(\n",
+        1,
+        "starfield emit observer",
+    )
     return text
 
 
@@ -5407,6 +5547,8 @@ def main():
         patch_staged_text("overlay2_6A6500.c",
                           transform_world_cell_state_barrier)
         overlay2_code_files.append("src.us/overlay2_6A6500.c")
+        stage_transformed("sssv/starfield.c", transform_starfield_observe)
+        overlay2_code_files.append("src.us/sssv/starfield.c")
         if args.diagnostic:
             patch_staged_text("overlay2_6A6500.c", transform_overlay2_frame_diag)
     if args.diagnostic and args.overlay2_linked:

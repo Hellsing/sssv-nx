@@ -104,6 +104,12 @@ static void* star_stress_reader(void* arg) {
         unsigned int i;
         for (i = 0; i < 64u; ++i) {
             if (sssv_native_scene_lookup(fb, &out) == 1) {
+                /* Ignore the valid pre-stress overlay2 snapshot before the
+                   writer publishes its first starfield fields. */
+                if (out.star_dispatch == 0u && out.star_candidates == 0u &&
+                    out.cam_mask_full0 == 0u) {
+                    continue;
+                }
                 ++g_star_stress_present;
                 if (out.valid != 1u ||
                     out.source != SSSV_SCENE_SOURCE_OVERLAY2 ||

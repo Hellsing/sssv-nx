@@ -360,9 +360,15 @@ void guPerspective(Mtx* m, u16* perspNorm, float fovy, float aspect, float near,
 }
 
 int guRandom(void) {
-    static u32 seed = 0x12345678u;
-    seed = seed * 1103515245u + 12345u;
-    return (int)((seed >> 16) & 0x7FFF);
+    /* Match the original libultra_rom.a random.o implementation used by the
+       pinned mkst/sssv ROM: xseed starts at 0x0A6B99CD; x = (xseed << 2) + 2;
+       x = (x * (x + 1)) >> 2; store x; return x (a 30-bit nonnegative value). */
+    static u32 xseed = 0x0A6B99CDu;
+    u32 x = (xseed << 2) + 2u;
+    x *= x + 1u;
+    x >>= 2;
+    xseed = x;
+    return (int)x;
 }
 
 void guSprite2DInit(uSprite* sprite, void* source, void* tlut, int stride,

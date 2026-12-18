@@ -1385,3 +1385,51 @@ and local evidence self-test **54/54**. No production TDD RED/GREEN cycle applie
 diagnostic scripts: `out/native/evidence/session51/` (`TDD.md`, `reviews.md`,
 `metrics.json`, sections A-E, host-checks). R65/R78 record the open output-aspect
 policy decision; named-human N08 remains NOT VERIFIED.
+
+## Session 52 RDP task defaults, N64 viewport Z and title depth regression (SDK `8a9928f6`)
+
+SDK fork `Hellsing/libultraship-nx` branch `switch` advanced `4a206097` ->
+`8a9928f666ac3870a3ac85aac17803d6c5d91188` (5 commits `1e0c83f7`..`8a9928f6`:
+task-default RDP state RED/GREEN `1e0c83f7`->`b1462b43`; contract hardening
+`9eb8535c`; tiny-`w` clip-Z RED/GREEN `b5cc38e8`->`8a9928f6`). The fix is
+generic N64 semantics: `Interpreter::Run` applies the documented task-start
+RDP defaults (`other_mode_l=0`, `other_mode_h=0x00080CFF`, restoring
+`G_ZS_PIXEL`) after `SpReset`; `CalcAndSetViewport` captures
+`vscale[2]/vtrans[2]`; `n64_viewport_clip_z` maps clip Z through the N64
+chapter 12.7.6 window-Z formula in a division-free affine form; and
+`n64_vertex_clip_z(is_rect, ...)` keeps legacy near depth for screen-space/
+Sprite2D-expanded rectangles while 3D triangles use the viewport mapping.
+No game-specific identifiers or scene workarounds were added.
+
+- SDK host checks (fork and fresh remote clone): contract **14 OK**; tools
+  **27 OK** (2 optional skips); render diagnostics **36/0 + 1/0 + OFF PASS**;
+  texture import **705/0 + negative 3/0**; texture cache **76/0**; render
+  semantics **PASS checks=560 failures=0** + legacy negative control **7/0**
+  (was RED `checks=557 failures=1` tiny-`w` non-finite before `8a9928f6`);
+  standalone Switch library and minimal Switch consumer builds
+  `FINAL_BUILD_EXIT=0`.
+- SSSV host checks: core 22 C++ suites PASS including `gfx_translate_test`
+  **182/0**, `f3dex_accept_test` **23/0**, `sprite2d_path_test` **246/0**
+  (sections 15-17/25-26 cover 320x240 title background, 160x128->320x241
+  `0xFFFF` clipped prim depth, 256x128->256x126 at `(32,32)` `0xFDE8` prim
+  depth, expansion band tiling and preserved primitive-depth/depth-source/
+  render-mode state plus malformed/unsupported negatives),
+  `native_policy_test` **537/0**, plus Dan **4734/0** (legacy 4734/12),
+  scene-observe **141/0**, sheep-morph **74/0** (legacy 74/20), GU
+  **62/0+178/0+29/0**, lookat **45/0**, level loader/compat/RNC, overlay2,
+  DMA reject, first-load, framebuffer, pos/mtx/cmd61/cmd77/deleted-guard
+  suites all PASS. Full discovery: native Python **218 OK**, HIL **262 OK**,
+  self-check **37/37**, hygiene PASS, `test_sdk_consumer.py` **5 OK**.
+- Hardware (`out/native/build-m04a-s52-final`, run
+  `nxlink-20261218-s52-intro-r1`, save `m04-s52-intro-r1`, D-79
+  non-restarting): **PASS observerComplete=true 20/20**, all introChecks true,
+  empty input, isolated save, final GFX 5777/0, clean exit, on-card SHA
+  matched; restore netloader-ready/home/inputCleared with uptime
+  348,876 -> 349,002 s (+126 s continuous, console restarted NO). Title
+  `title_screen` capture shows the 3D ship overlapping the logo in front:
+  **1,582 px** inside the decoded title-logo alpha mask changed from baseline
+  dark-blue logo extrusion mean RGB `(31.1,4.6,53.4)` to fixed purple ship
+  mean RGB `(127.4,37.5,156.4)` in bbox `(599,270)-(744,344)`. Agent-observed
+  screenshots only; named-human N08 remains **NOT VERIFIED**. Evidence:
+  `out/native/evidence/session52/` (`README.md`, `TDD.md`, `reviews.md`,
+  `metrics.json`, sections A-D, host-checks).

@@ -2274,6 +2274,147 @@ def transform_sheep_morph_big_endian(text):
     return result
 
 
+def transform_dan_rig_modelview_balance(text):
+    """Balance render_rig_instance_xlu's MODELVIEW stack for every variant.
+
+    Pinned dan.c render_rig_instance_xlu() emits an extra middle-joint
+    transform unconditionally and finishes with three MODELVIEW pops for four
+    pushes (one unmatched push on every path, as also fixed independently in
+    the reference PC port). Variant 4 (the DMA letters rig) is the only rig
+    that needs the second middle-joint transform. Restore the paired push/pop
+    contract: keep the second middle-joint push only for idx == 4 and return
+    to the caller's MODELVIEW depth with two unconditional pops, one extra
+    conditional variant-4 pop, and the final return pop. Every anchor is exact
+    and fails closed on drift, duplication or already-transformed input.
+    """
+    ensure("if (idx == 4) {" not in text and
+           "/* sssv-nx S47-V02: balanced MODELVIEW stack: two pops close the" not in text,
+           "dan.c rig modelview balance is already transformed")
+    ensure(text.count("void render_rig_instance_xlu(") == 1,
+           "expected exactly one render_rig_instance_xlu definition")
+    old_middle = (
+        "    if (arg7 != 2) {\n"
+        "        append_rig_modelview_transform_xlu(\n"
+        "            1,\n"
+        "            gRigPoseStates[arg7][2].current.pos[0],\n"
+        "            gRigPoseStates[arg7][2].current.pos[1],\n"
+        "            gRigPoseStates[arg7][2].current.pos[2],\n"
+        "            gRigPoseStates[arg7][2].current.rot[0],\n"
+        "            gRigPoseStates[arg7][2].current.rot[1],\n"
+        "            gRigPoseStates[arg7][2].current.rot[2]\n"
+        "        );\n"
+        "        gSPDisplayList(gXluDL++, gRigPartDisplayLists[idx][8]);\n"
+        "        gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "    }\n"
+        "    append_rig_modelview_transform_xlu(\n"
+        "        1,\n"
+        "        gRigPoseStates[arg7][1].current.pos[0],\n"
+        "        gRigPoseStates[arg7][1].current.pos[1],\n"
+        "        gRigPoseStates[arg7][1].current.pos[2],\n"
+        "        gRigPoseStates[arg7][1].current.rot[0],\n"
+        "        gRigPoseStates[arg7][1].current.rot[1],\n"
+        "        gRigPoseStates[arg7][1].current.rot[2]\n"
+        "    );\n"
+        "\n"
+        "    if (arg7 == 1) {"
+    )
+    new_middle = (
+        "    if (arg7 != 2) {\n"
+        "        append_rig_modelview_transform_xlu(\n"
+        "            1,\n"
+        "            gRigPoseStates[arg7][2].current.pos[0],\n"
+        "            gRigPoseStates[arg7][2].current.pos[1],\n"
+        "            gRigPoseStates[arg7][2].current.pos[2],\n"
+        "            gRigPoseStates[arg7][2].current.rot[0],\n"
+        "            gRigPoseStates[arg7][2].current.rot[1],\n"
+        "            gRigPoseStates[arg7][2].current.rot[2]\n"
+        "        );\n"
+        "        gSPDisplayList(gXluDL++, gRigPartDisplayLists[idx][8]);\n"
+        "        gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "    }\n"
+        "    /* sssv-nx S47-V02: only variant 4 (DMA letters) needs the second\n"
+        "       middle-joint transform; other rigs must not inherit it. */\n"
+        "    if (idx == 4) {\n"
+        "        append_rig_modelview_transform_xlu(\n"
+        "            1,\n"
+        "            gRigPoseStates[arg7][1].current.pos[0],\n"
+        "            gRigPoseStates[arg7][1].current.pos[1],\n"
+        "            gRigPoseStates[arg7][1].current.pos[2],\n"
+        "            gRigPoseStates[arg7][1].current.rot[0],\n"
+        "            gRigPoseStates[arg7][1].current.rot[1],\n"
+        "            gRigPoseStates[arg7][1].current.rot[2]\n"
+        "        );\n"
+        "    }\n"
+        "\n"
+        "    if (arg7 == 1) {"
+    )
+    text = _replace_count(text, old_middle, new_middle, 1,
+                          "dan.c render_rig_instance_xlu middle-joint stack")
+    old_tail = (
+        "    gSPDisplayList(gXluDL++, gRigPartDisplayLists[idx][9]);\n"
+        "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "}\n"
+    )
+    new_tail = (
+        "    gSPDisplayList(gXluDL++, gRigPartDisplayLists[idx][9]);\n"
+        "    /* sssv-nx S47-V02: balanced MODELVIEW stack: two pops close the\n"
+        "       part-7/part-9 chains, variant 4 closes its extra joint push,\n"
+        "       and the final pop returns to the caller's stack depth. */\n"
+        "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "    if (idx == 4) {\n"
+        "        gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "    }\n"
+        "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+        "}\n"
+    )
+    text = _replace_count(text, old_tail, new_tail, 1,
+                          "dan.c render_rig_instance_xlu stack return pops")
+    ensure(text.count("if (idx == 4) {") == 2,
+           "dan.c rig modelview transform is partial or ambiguous")
+    return text
+
+
+def transform_world_cell_state_barrier(text):
+    """Re-emit canonical world render state before gXluDL and both cell passes.
+
+    Pinned overlay2_6A6500.c displays the translucent gXluDL list after the
+    opaque list, then emits the geometry-only world-cell opaque and translucent
+    passes without a state barrier. Any modelview/projection state left by the
+    opaque or translucent objects (including rig draws) therefore leaks into
+    the world cells. Emit setup_frame_render_state(gDisplayListContext,
+    &gMainDL) immediately before the gXluDL display and before each world-cell
+    pass. Exact anchors fail closed on drift, duplication or already transformed
+    input.
+    """
+    barrier = "setup_frame_render_state(gDisplayListContext, &gMainDL);"
+    ensure(text.count(barrier) == 1,
+           "overlay2_6A6500.c expected one frame-start world state setup, found %d" %
+           text.count(barrier))
+    anchors = (
+        ("        gSPDisplayList(gMainDL++, &gDisplayListContext->gXluDL);",
+         "gXluDL world state barrier"),
+        ("            draw_visible_world_cell_opaque_pass(gDisplayListContext);",
+         "opaque world cell state barrier"),
+        ("        draw_visible_world_cell_translucent_pass(gDisplayListContext);",
+         "translucent world cell state barrier"),
+    )
+    for anchor, label in anchors:
+        ensure(text.count(anchor) == 1,
+               "overlay2_6A6500.c expected exactly one %s anchor, found %d" %
+               (label, text.count(anchor)))
+        indent = anchor[:len(anchor) - len(anchor.lstrip(" "))]
+        marker = ("/* sssv-nx S50 world-state barrier: restore canonical "
+                  "projection/MODELVIEW before %s */\n" % label)
+        replacement = (indent + marker + indent + barrier + "\n" + anchor)
+        text = text.replace(anchor, replacement, 1)
+    ensure(text.count(barrier) == 4,
+           "overlay2_6A6500.c world state barrier transform is ambiguous")
+    return text
+
+
 def transform_overlay2_6ae5a0_kseg_pointers(text):
     """Remove the KSEG0 bias on the dynamic billboard I8 texture host pointer.
 
@@ -3451,9 +3592,19 @@ def transform_scene_observe_overlay2(text):
     """Read-only production scene snapshot at overlay2 frame entry.
 
     Session 43 adds the source-backed menu/bank, level-load, guarded player
-    and input fields. Every inserted assignment targets a function-local
-    sssvObs* variable; no original game state is written.
+    and input fields. Session 50 adds read-only fade, camera visibility/cell,
+    translucent world-cell queue, particle ID masks and ID35 color summaries.
+    Every inserted assignment targets a function-local sssvObs* variable; no
+    original game state is written.
     """
+    ensure("sssvnx_scene_observe.h" not in text and
+           "sssvObsParticleIds0" not in text,
+           "overlay2 scene observe is already transformed")
+    # Diagnostic classification only: particle 0x23 is table row 35
+    # (D_803A20C0_7B3770[35]); primaryColor is RGBA5551, so 5-bit R/G/B >= 24
+    # with the other two <= 8 identifies a saturated primary RGB emitter.
+    # Everything else (including the warm neutral dizzy-star palette) counts
+    # as other. The particle ID masks cover IDs 0..127 in four 32-bit words.
     text = _replace_count(
         text,
         '#include "common.h"\n',
@@ -3499,6 +3650,57 @@ def transform_scene_observe_overlay2(text):
         "    unsigned int sssvObsObjects = (unsigned int)D_801E9EB8.used;\n"
         "    unsigned int sssvObsParticles = 0u;\n"
         "    unsigned int sssvObsParticleIndex = 0u;\n"
+        "    unsigned int sssvObsFadeState = (unsigned int)gScreenTransition.unk0;\n"
+        "    int sssvObsFadeId = (int)gScreenTransition.transitionId;\n"
+        "    unsigned int sssvObsFadeStep = (unsigned int)gScreenTransition.unk2;\n"
+        "    unsigned int sssvObsFadeTimer = (unsigned int)gScreenTransition.unk6;\n"
+        "    int sssvObsCamId = (int)gCameraId;\n"
+        "    int sssvObsCamMode = 0;\n"
+        "    int sssvObsCamArea = 0;\n"
+        "    int sssvObsCamCell = 0;\n"
+        "    int sssvObsCamX = 0;\n"
+        "    int sssvObsCamY = 0;\n"
+        "    int sssvObsCamZ = 0;\n"
+        "    unsigned int sssvObsCamMask = 0u;\n"
+        "    unsigned int sssvObsXluEnabled = 0u;\n"
+        "    unsigned int sssvObsXluDl = 0u;\n"
+        "    unsigned int sssvObsParticles35 = 0u;\n"
+        "    unsigned int sssvObsParticlesOther = 0u;\n"
+        "    unsigned int sssvObsParticleIds0 = 0u;\n"
+        "    unsigned int sssvObsParticleIds1 = 0u;\n"
+        "    unsigned int sssvObsParticleIds2 = 0u;\n"
+        "    unsigned int sssvObsParticleIds3 = 0u;\n"
+        "    unsigned int sssvObsP35Red = 0u;\n"
+        "    unsigned int sssvObsP35Green = 0u;\n"
+        "    unsigned int sssvObsP35Blue = 0u;\n"
+        "    unsigned int sssvObsP35Other = 0u;\n"
+        "    unsigned int sssvObsP35EnvBad = 0u;\n"
+        "    unsigned int sssvObsColorR = 0u;\n"
+        "    unsigned int sssvObsColorG = 0u;\n"
+        "    unsigned int sssvObsColorB = 0u;\n"
+        "    int sssvObsCellX = 0;\n"
+        "    int sssvObsCellZ = 0;\n"
+        "    if ((gCameraId >= 0) && (gCameraId < 2)) {\n"
+        "        sssvObsCamMode = (int)gCameras[gCameraId].cameraMode;\n"
+        "        sssvObsCamArea = (int)gCameras[gCameraId].useAreaVisibility;\n"
+        "        sssvObsCamCell = (int)gCameras[gCameraId].cellIndex;\n"
+        "        sssvObsCamX = (int)gCameras[gCameraId].eyeX;\n"
+        "        sssvObsCamY = (int)gCameras[gCameraId].eyeY;\n"
+        "        sssvObsCamZ = (int)gCameras[gCameraId].eyeZ;\n"
+        "    }\n"
+        "    for (sssvObsCellZ = 0; sssvObsCellZ < 6; ++sssvObsCellZ) {\n"
+        "        for (sssvObsCellX = 0; sssvObsCellX < 4; ++sssvObsCellX) {\n"
+        "            if ((gCameraVisibilityMask[sssvObsCellZ] & (1u << sssvObsCellX)) != 0u) {\n"
+        "                sssvObsCamMask |= 1u << (sssvObsCellZ * 4 + sssvObsCellX);\n"
+        "            }\n"
+        "            if (gWorldCellTranslucentEnabled[sssvObsCellX][sssvObsCellZ] == 1) {\n"
+        "                sssvObsXluEnabled |= 1u << (sssvObsCellZ * 4 + sssvObsCellX);\n"
+        "            }\n"
+        "            if (gWorldCellTranslucentDisplayLists[sssvObsCellX][sssvObsCellZ] != NULL) {\n"
+        "                sssvObsXluDl |= 1u << (sssvObsCellZ * 4 + sssvObsCellX);\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
         "    if ((gNumAnimalsInLevel > 0) && (gCurrentAnimalIndex >= 0) && (gCurrentAnimalIndex < 50) && (gAnimalState.animals[gCurrentAnimalIndex].animal != NULL)) {\n"
         "        Animal *sssvObsPlayer = gAnimalState.animals[gCurrentAnimalIndex].animal;\n"
         "        sssvObsPlayerOk = 1u;\n"
@@ -3514,6 +3716,35 @@ def transform_scene_observe_overlay2(text):
         "    for (sssvObsParticleIndex = 0u; sssvObsParticleIndex < 255u; ++sssvObsParticleIndex) {\n"
         "        if (D_803D6120.particles[sssvObsParticleIndex].unk18 != 0) {\n"
         "            sssvObsParticles++;\n"
+        "            if (D_803D6120.particles[sssvObsParticleIndex].id < 32) {\n"
+        "                sssvObsParticleIds0 |= 1u << (unsigned int)D_803D6120.particles[sssvObsParticleIndex].id;\n"
+        "            } else if (D_803D6120.particles[sssvObsParticleIndex].id < 64) {\n"
+        "                sssvObsParticleIds1 |= 1u << ((unsigned int)D_803D6120.particles[sssvObsParticleIndex].id - 32u);\n"
+        "            } else if (D_803D6120.particles[sssvObsParticleIndex].id < 96) {\n"
+        "                sssvObsParticleIds2 |= 1u << ((unsigned int)D_803D6120.particles[sssvObsParticleIndex].id - 64u);\n"
+        "            } else if (D_803D6120.particles[sssvObsParticleIndex].id < 128) {\n"
+        "                sssvObsParticleIds3 |= 1u << ((unsigned int)D_803D6120.particles[sssvObsParticleIndex].id - 96u);\n"
+        "            }\n"
+        "            if (D_803D6120.particles[sssvObsParticleIndex].id == 0x23) {\n"
+        "                sssvObsParticles35++;\n"
+        "                sssvObsColorR = (unsigned int)((D_803D6120.particles[sssvObsParticleIndex].primaryColor >> 11) & 0x1Fu);\n"
+        "                sssvObsColorG = (unsigned int)((D_803D6120.particles[sssvObsParticleIndex].primaryColor >> 6) & 0x1Fu);\n"
+        "                sssvObsColorB = (unsigned int)((D_803D6120.particles[sssvObsParticleIndex].primaryColor >> 1) & 0x1Fu);\n"
+        "                if ((sssvObsColorR >= 24u) && (sssvObsColorG <= 8u) && (sssvObsColorB <= 8u)) {\n"
+        "                    sssvObsP35Red++;\n"
+        "                } else if ((sssvObsColorG >= 24u) && (sssvObsColorR <= 8u) && (sssvObsColorB <= 8u)) {\n"
+        "                    sssvObsP35Green++;\n"
+        "                } else if ((sssvObsColorB >= 24u) && (sssvObsColorR <= 8u) && (sssvObsColorG <= 8u)) {\n"
+        "                    sssvObsP35Blue++;\n"
+        "                } else {\n"
+        "                    sssvObsP35Other++;\n"
+        "                }\n"
+        "                if (D_803D6120.particles[sssvObsParticleIndex].envColor != D_803D6120.particles[sssvObsParticleIndex].primaryColor) {\n"
+        "                    sssvObsP35EnvBad++;\n"
+        "                }\n"
+        "            } else {\n"
+        "                sssvObsParticlesOther++;\n"
+        "            }\n"
         "        }\n"
         "    }\n"
         "\n"
@@ -3560,7 +3791,32 @@ def transform_scene_observe_overlay2(text):
         "        sssvObsTasks,\n"
         "        sssvObsPowercells,\n"
         "        sssvObsObjects,\n"
-        "        sssvObsParticles);\n"
+        "        sssvObsParticles,\n"
+        "        sssvObsFadeState,\n"
+        "        sssvObsFadeId,\n"
+        "        sssvObsFadeStep,\n"
+        "        sssvObsFadeTimer,\n"
+        "        sssvObsCamId,\n"
+        "        sssvObsCamMode,\n"
+        "        sssvObsCamArea,\n"
+        "        sssvObsCamCell,\n"
+        "        sssvObsCamX,\n"
+        "        sssvObsCamY,\n"
+        "        sssvObsCamZ,\n"
+        "        sssvObsCamMask,\n"
+        "        sssvObsXluEnabled,\n"
+        "        sssvObsXluDl,\n"
+        "        sssvObsParticles35,\n"
+        "        sssvObsParticlesOther,\n"
+        "        sssvObsParticleIds0,\n"
+        "        sssvObsParticleIds1,\n"
+        "        sssvObsParticleIds2,\n"
+        "        sssvObsParticleIds3,\n"
+        "        sssvObsP35Red,\n"
+        "        sssvObsP35Green,\n"
+        "        sssvObsP35Blue,\n"
+        "        sssvObsP35Other,\n"
+        "        sssvObsP35EnvBad);\n"
     )
     text = _replace_count(text, old, new, 1, "overlay2 scene observe call")
     return text
@@ -5026,7 +5282,10 @@ def main():
     # The pinned dan.h declares the 33 rigs as arrays while the two C data
     # controls define scalar flexible-array RigAnimation objects. Stage both
     # dan.c and a declaration-compatible dan.h so quoted includes see the fix.
-    stage_code("sssv/dan.c", [])
+    # S47-V02: balance render_rig_instance_xlu's MODELVIEW stack so later
+    # translucent objects and the geometry-only world-cell passes inherit the
+    # caller's modelview depth instead of a leaked rig transform.
+    stage_transformed("sssv/dan.c", transform_dan_rig_modelview_balance)
     dan_header_src = os.path.join(args.sssv, "src.us", "sssv", "dan.h")
     ensure(os.path.exists(dan_header_src), "missing source " + dan_header_src)
     with open(dan_header_src, encoding="utf-8", errors="replace") as handle:
@@ -5145,6 +5404,8 @@ def main():
         stage_transformed("overlay2_6A6500.c", transform_scene_observe_overlay2)
         patch_staged_text("overlay2_6A6500.c",
                           transform_framebuffer_consumer_overlay2)
+        patch_staged_text("overlay2_6A6500.c",
+                          transform_world_cell_state_barrier)
         overlay2_code_files.append("src.us/overlay2_6A6500.c")
         if args.diagnostic:
             patch_staged_text("overlay2_6A6500.c", transform_overlay2_frame_diag)

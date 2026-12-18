@@ -350,8 +350,32 @@ class SceneObserveTransformTest(unittest.TestCase):
                     "sssvObsGameB,", "sssvObsGameLr,", "sssvObsGameDpad,",
                     "sssvObsStickX,", "sssvObsStickY,", "sssvObsGameplayTick,",
                     "sssvObsTasks,", "sssvObsPowercells,",
-                    "sssvObsObjects,", "sssvObsParticles);"):
+                    "sssvObsObjects,", "sssvObsParticles,",
+                    "sssvObsFadeState,", "sssvObsFadeId,",
+                    "sssvObsFadeStep,", "sssvObsFadeTimer,",
+                    "sssvObsCamId,", "sssvObsCamMode,",
+                    "sssvObsCamArea,", "sssvObsCamCell,",
+                    "sssvObsCamX,", "sssvObsCamY,", "sssvObsCamZ,",
+                    "sssvObsCamMask,", "sssvObsXluEnabled,",
+                    "sssvObsXluDl,", "sssvObsParticles35,",
+                    "sssvObsParticlesOther,", "sssvObsParticleIds0,",
+                    "sssvObsParticleIds1,", "sssvObsParticleIds2,",
+                    "sssvObsParticleIds3,", "sssvObsP35Red,",
+                    "sssvObsP35Green,", "sssvObsP35Blue,",
+                    "sssvObsP35Other,", "sssvObsP35EnvBad);"):
             self.assertIn(arg, staged)
+        self.assertIn(
+            "unsigned int sssvObsFadeState = (unsigned int)gScreenTransition.unk0;",
+            inserted)
+        self.assertIn(
+            "if (gWorldCellTranslucentEnabled[sssvObsCellX][sssvObsCellZ] == 1) {",
+            inserted)
+        self.assertIn(
+            "if (gWorldCellTranslucentDisplayLists[sssvObsCellX][sssvObsCellZ] != NULL) {",
+            inserted)
+        self.assertIn(
+            "if (D_803D6120.particles[sssvObsParticleIndex].id == 0x23) {",
+            inserted)
         # The original game functions are not reassigned by the transform.
         assignments = set(re.findall(r"(sssvObs[A-Za-z0-9_]+)\s*=", "\n".join(inserted)))
         self.assertTrue(assignments)
@@ -362,6 +386,65 @@ class SceneObserveTransformTest(unittest.TestCase):
             1)
         with self.assertRaises((SystemExit, ValueError)):
             self.stager.transform_scene_observe_overlay2(drifted)
+        with self.assertRaises((SystemExit, ValueError)):
+            self.stager.transform_scene_observe_overlay2(staged)
+        # Computed observer snippets: camera guard, cell mask shifts, particle
+        # ID bitmask ranges and ID35 color/env classification.
+        for snippet in (
+            "if ((gCameraId >= 0) && (gCameraId < 2)) {",
+            "sssvObsCamMode = (int)gCameras[gCameraId].cameraMode;",
+            "for (sssvObsCellZ = 0; sssvObsCellZ < 6; ++sssvObsCellZ) {",
+            "for (sssvObsCellX = 0; sssvObsCellX < 4; ++sssvObsCellX) {",
+            "if ((gCameraVisibilityMask[sssvObsCellZ] & (1u << sssvObsCellX)) != 0u) {",
+            "sssvObsCamMask |= 1u << (sssvObsCellZ * 4 + sssvObsCellX);",
+            "sssvObsXluEnabled |= 1u << (sssvObsCellZ * 4 + sssvObsCellX);",
+            "sssvObsXluDl |= 1u << (sssvObsCellZ * 4 + sssvObsCellX);",
+            "if (D_803D6120.particles[sssvObsParticleIndex].id < 32) {",
+            "sssvObsParticleIds0 |= 1u << (unsigned int)D_803D6120.particles[sssvObsParticleIndex].id;",
+            "sssvObsParticleIds3 |= 1u << ((unsigned int)D_803D6120.particles[sssvObsParticleIndex].id - 96u);",
+            "if (D_803D6120.particles[sssvObsParticleIndex].id == 0x23) {",
+            "if ((sssvObsColorR >= 24u) && (sssvObsColorG <= 8u) && (sssvObsColorB <= 8u)) {",
+            "if (D_803D6120.particles[sssvObsParticleIndex].envColor != D_803D6120.particles[sssvObsParticleIndex].primaryColor) {",
+            "sssvObsP35EnvBad++;",
+        ):
+            self.assertIn(snippet, inserted)
+        # Exact publisher call argument order.
+        publisher = re.search(
+            r"    sssv_native_scene_observe_overlay2\(\n(.*?)\);\n",
+            staged, re.S)
+        self.assertIsNotNone(publisher)
+        args = [line.strip().rstrip(",").rstrip(");")
+                for line in publisher.group(1).splitlines()]
+        self.assertEqual(args, [
+            "(const void *)gFrameContextPtr->framebuffer",
+            "(unsigned int)gGameState.level", "(unsigned int)gOverlayState",
+            "(unsigned int)D_80152E90", "(unsigned int)gLevelProgress",
+            "(unsigned int)gInputMode", "(unsigned int)gAttractModeState",
+            "(unsigned int)gCameraUiState",
+            "(unsigned int)gOverlayMenuState.unk0",
+            "(unsigned int)gInitialisationState",
+            "(unsigned int)D_803C0426", "sssvObsMenuFlow",
+            "sssvObsMenuScreen", "sssvObsMenuAnim", "sssvObsMenuSub",
+            "sssvObsMenuChoice", "sssvObsBank", "sssvObsCurLevel",
+            "sssvObsLevelReady", "sssvObsLoadedLevel", "sssvObsAnimals",
+            "sssvObsPlayerOk", "sssvObsPlayerId", "sssvObsPlayerX",
+            "sssvObsPlayerY", "sssvObsPlayerZ", "sssvObsPlayerHeading",
+            "sssvObsPlayerHealth", "sssvObsPlayerMove",
+            "sssvObsPlayerState", "sssvObsPlayerCanMove", "sssvObsPad",
+            "sssvObsGameA", "sssvObsGameB", "sssvObsGameLr",
+            "sssvObsGameDpad", "sssvObsStickX", "sssvObsStickY",
+            "sssvObsGameplayTick", "sssvObsTasks", "sssvObsPowercells",
+            "sssvObsObjects", "sssvObsParticles", "sssvObsFadeState",
+            "sssvObsFadeId", "sssvObsFadeStep", "sssvObsFadeTimer",
+            "sssvObsCamId", "sssvObsCamMode", "sssvObsCamArea",
+            "sssvObsCamCell", "sssvObsCamX", "sssvObsCamY", "sssvObsCamZ",
+            "sssvObsCamMask", "sssvObsXluEnabled", "sssvObsXluDl",
+            "sssvObsParticles35", "sssvObsParticlesOther",
+            "sssvObsParticleIds0", "sssvObsParticleIds1",
+            "sssvObsParticleIds2", "sssvObsParticleIds3", "sssvObsP35Red",
+            "sssvObsP35Green", "sssvObsP35Blue", "sssvObsP35Other",
+            "sssvObsP35EnvBad",
+        ])
 
     def test_thread7_begin_frame_transform_is_production_and_exact(self):
         self.assertTrue(hasattr(self.stager, "TRANSFORM_THREAD6_BEGIN_FRAME_ANCHOR"))

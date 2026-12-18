@@ -86,6 +86,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--sssv", default=str(PIN))
     parser.add_argument("--rom", default=str(ROM))
+    parser.add_argument("--legacy-dan", action="store_true",
+                        help="compile the pinned unfixed dan.c as a controlled "
+                             "RED/negative control (expected to fail the "
+                             "MODELVIEW balance checks)")
     args = parser.parse_args(argv)
     sssv = Path(args.sssv).resolve()
     rom = Path(args.rom).resolve()
@@ -101,6 +105,22 @@ def main(argv=None):
     run([sys.executable, str(TOOLS / "stage_game_sources.py"),
          "--sssv", str(sssv), "--stage", str(stage),
          "--pin", PIN_COMMIT, "--repo", str(REPO), "--overlay2-linked"])
+    if args.legacy_dan:
+        shutil.copyfile(sssv / "src.us" / "sssv" / "dan.c",
+                        stage / "src.us" / "sssv" / "dan.c")
+        print("dan source: pinned (controlled legacy/negative control)")
+    else:
+        staged_dan = (stage / "src.us" / "sssv" / "dan.c").read_text(
+            encoding="utf-8", errors="replace")
+        marker = ("/* sssv-nx S47-V02: balanced MODELVIEW stack: "
+                  "two pops close the")
+        if (marker not in staged_dan or
+                staged_dan.count("if (idx == 4) {") != 2 or
+                staged_dan.count(
+                    "gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);") != 6):
+            raise SystemExit(
+                "staged dan.c is missing the balanced MODELVIEW transform")
+        print("dan source: staged (balanced MODELVIEW transform verified)")
     rom_stage = root / "rom_stage"
     run([sys.executable, str(TOOLS / "gen_rom_segments.py"),
          "--sssv", str(sssv), "--rom", str(rom),

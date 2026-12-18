@@ -5,6 +5,7 @@
  * guarded host arrays defined in dan_host_doubles.c. Never part of production.
  */
 
+#include <string.h>
 #include <ultra64.h>
 #include "common.h"
 #include "dan_host_banks.h"
@@ -177,4 +178,94 @@ int sssvnx_test_slot_frame(int slot) {
 
 int sssvnx_test_slot_sfx_index(int slot) {
     return (int)D_803F7144[slot];
+}
+
+/* Synthetic display-list capture for render_rig_instance_xlu() stack balance. */
+#define SSSVNX_TEST_RIG_DL_CAPACITY 1024u
+static DisplayList sssvnx_rig_context;
+static Gfx sssvnx_rig_dl[SSSVNX_TEST_RIG_DL_CAPACITY];
+static Gfx *sssvnx_rig_begin;
+static Gfx *sssvnx_rig_end;
+
+int sssvnx_test_rig_capacity(void) {
+    return (int)SSSVNX_TEST_RIG_DL_CAPACITY;
+}
+
+void sssvnx_test_rig_begin(void) {
+    int bank;
+    int bone;
+    int axis;
+    memset(&sssvnx_rig_context, 0, sizeof(sssvnx_rig_context));
+    memset(sssvnx_rig_dl, 0, sizeof(sssvnx_rig_dl));
+    gDisplayListContext = &sssvnx_rig_context;
+    for (bank = 0; bank < 3; ++bank) {
+        for (bone = 0; bone < 10; ++bone) {
+            for (axis = 0; axis < 3; ++axis) {
+                const float rot = (float)(100 * bank + 10 * bone + axis + 1) * 0.5f;
+                const float pos = (float)(100 * bank + 10 * bone + axis + 1) * 300.0f;
+                gRigPoseStates[bank][bone].current.rot[axis] = rot;
+                gRigPoseStates[bank][bone].previous.rot[axis] = rot - 1.0f;
+                gRigPoseStates[bank][bone].target.rot[axis] = rot + 2.0f;
+                gRigPoseStates[bank][bone].current.pos[axis] = pos;
+                gRigPoseStates[bank][bone].previous.pos[axis] = pos - 3.0f;
+                gRigPoseStates[bank][bone].target.pos[axis] = pos + 4.0f;
+            }
+        }
+    }
+    sssvnx_rig_begin = sssvnx_rig_dl;
+    sssvnx_rig_end = sssvnx_rig_dl;
+    gXluDL = sssvnx_rig_dl;
+}
+
+int sssvnx_test_rig_emit(int idx, int arg7) {
+    sssvnx_rig_begin = gXluDL;
+    render_rig_instance_xlu(123456, -234567, 345678, 15, -25, 0x1800,
+                            (u8)idx, (u8)arg7);
+    sssvnx_rig_end = gXluDL;
+    return (int)(sssvnx_rig_end - sssvnx_rig_begin);
+}
+
+int sssvnx_test_rig_command_count(void) {
+    return (int)(sssvnx_rig_end - sssvnx_rig_begin);
+}
+
+int sssvnx_test_rig_matrix_push_count(void) {
+    int count = 0;
+    Gfx *cmd;
+    for (cmd = sssvnx_rig_begin; cmd < sssvnx_rig_end; ++cmd) {
+        const unsigned int opcode = (cmd->words.w0 >> 24) & 0xFFu;
+        const unsigned int attr = (cmd->words.w0 >> 16) & 0xFFu;
+        if (opcode == G_MTX && (attr & G_MTX_PUSH) != 0u) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+int sssvnx_test_rig_matrix_pop_count(void) {
+    int count = 0;
+    Gfx *cmd;
+    for (cmd = sssvnx_rig_begin; cmd < sssvnx_rig_end; ++cmd) {
+        const unsigned int opcode = (cmd->words.w0 >> 24) & 0xFFu;
+        if (opcode == ((unsigned int)G_POPMTX & 0xFFu)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+int sssvnx_test_rig_display_list_count(void) {
+    int count = 0;
+    Gfx *cmd;
+    for (cmd = sssvnx_rig_begin; cmd < sssvnx_rig_end; ++cmd) {
+        const unsigned int opcode = (cmd->words.w0 >> 24) & 0xFFu;
+        if (opcode == G_DL) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+int sssvnx_test_rig_modelview_used(void) {
+    return (int)sssvnx_rig_context.usedModelViewMtxs;
 }

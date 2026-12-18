@@ -197,7 +197,11 @@ int main(void) {
                                        0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
                                        0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
                                        0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u,
-                                       7u, 2u);
+                                       7u, 2u,
+                                       0u, 0, 0u, 0u,
+                                       0, 0, 0, 0, 0, 0, 0,
+                                       0u, 0u, 0u,
+                                       0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     rc = sssv_native_scene_lookup(fb_b, &out);
     check(rc == 1 && out.valid == 1u &&
               out.source == SSSV_SCENE_SOURCE_OVERLAY2,
@@ -345,7 +349,11 @@ int main(void) {
                                        0u, 0, 0, 0u, 0u, 0u, 0, 0u, 0, 0u,
                                        0u, 0, 0, 0, 0, 0, 0u, 0u, 0u, 0u,
                                        0u, 0, 0, 0u, 0u, 0, 0, 0u, 0u, 0u,
-                                       0u, 0u);
+                                       0u, 0u,
+                                       0u, 0, 0u, 0u,
+                                       0, 0, 0, 0, 0, 0, 0,
+                                       0u, 0u, 0u,
+                                       0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     check(sssv_native_scene_lookup(fb_b, &out) == 1 && out.level == 36u,
           "null framebuffer calls leave slots unchanged");
     check(capture_emit(NULL, 0u, 1u, line, sizeof(line)) == 0,
@@ -590,7 +598,12 @@ int main(void) {
             fb_menu, 36u, 2u, 0u, 0u, 0u, 0u, 0u, 1u, 0u, 17u,
             0u, 3, 7, 1u, 0u, 0u, 0, 0u, 199, 0u, 0u, 27,
             0, 0, 0, 0, 0, 0u, 0u, 1u,
-            0u, 1u, 0u, 2u, 5u, 33, -44, 12u, 3u, 4u, 9u, 3u);
+            0u, 1u, 0u, 2u, 5u, 33, -44, 12u, 3u, 4u, 9u, 3u,
+            2u, 2, 3u, 4u,
+            1, 145, 1, 1, 2976, 384, 5024,
+            0x00F000u, 0x00F000u, 0x00A000u,
+            3u, 0u, 0x80000008u, 0u, 0u, 0u,
+            1u, 1u, 1u, 0u, 0u);
         check(sssv_native_scene_lookup(fb_menu, &out) == 1,
               "overlay2 extended lookup present");
         check(out.menu_screen == 3 && out.menu_sub == 1u &&
@@ -601,6 +614,22 @@ int main(void) {
                   out.game_dpad == 5u && out.tasks == 3u &&
                   out.powercells == 4u,
               "overlay2 extended fields roundtrip");
+        check(out.fade_state == 2u && out.fade_id == 2 &&
+                  out.fade_step == 3u && out.fade_timer == 4u &&
+                  out.cam_id == 1 && out.cam_mode == 145 &&
+                  out.cam_area == 1 && out.cam_cell == 1 &&
+                  out.cam_x == 2976 && out.cam_y == 384 &&
+                  out.cam_z == 5024 && out.cam_mask == 0x00F000u &&
+                  out.xlu_enabled == 0x00F000u && out.xlu_dl == 0x00A000u,
+              "session 50 fade/camera/cell fields roundtrip");
+        check(out.particles_id35 == 3u && out.particles_other == 0u &&
+                  out.particle_ids0 == 0x80000008u &&
+                  out.particle_ids1 == 0u && out.particle_ids2 == 0u &&
+                  out.particle_ids3 == 0u &&
+                  out.id35_red == 1u && out.id35_green == 1u &&
+                  out.id35_blue == 1u && out.id35_other_color == 0u &&
+                  out.id35_env_mismatch == 0u,
+              "session 50 particle summary roundtrip");
         check(capture_emit(&out, 30u, 31u, captured, sizeof(captured)) == 1,
               "first menu emit returns 1");
         check(strstr(captured, "SSSV_NATIVE_SCENE_PRESENTED frame=31 ") != NULL,
@@ -616,6 +645,13 @@ int main(void) {
         check(strstr(captured,
                      "objects=9 particles=3 pid=27 pstate=0 pmove=0 pcan=1") != NULL,
               "intro detail counters and player fields formatted");
+        check(strstr(captured,
+                     "fade=2 fid=2 fstep=3 ftime=4 camid=1 cmode=145 carea=1 ccell=1") != NULL &&
+                  strstr(captured, "cmask=61440 xlu=61440 xludl=40960") != NULL,
+              "intro fade/camera/cell fields formatted");
+        check(strstr(captured,
+                     "p35=3 poth=0 pidm0=2147483656 pidm1=0 pidm2=0 pidm3=0 p35r=1 p35g=1 p35b=1 p35o=0 p35envbad=0") != NULL,
+              "intro particle summary fields formatted");
         {
             SssvSceneSnapshot intro_same = out;
             char again[1024];
@@ -629,6 +665,47 @@ int main(void) {
             check(capture_emit(&intro_same, 33u, 64u, again, sizeof(again)) == 1 &&
                       strstr(again, "frame=64") != NULL,
                   "30-frame intro cadence emits while level 36");
+        }
+
+        /* Intro dedup key: discrete fade/particle/camera-mask changes re-emit;
+           volatile camera eye position and fade timer are heartbeat-only. */
+        {
+            SssvSceneSnapshot base = out;
+            char keyline[1024];
+            sssv_native_scene_reset_emitter();
+            check(capture_emit(&base, 60u, 100u, keyline, sizeof(keyline)) == 1 &&
+                      strstr(keyline, "SSSV_NATIVE_INTRO_PRESENTED") != NULL,
+                  "intro key baseline emits");
+            SssvSceneSnapshot fade_changed = base;
+            fade_changed.fade_state = base.fade_state + 1u;
+            check(capture_emit(&fade_changed, 61u, 101u, keyline,
+                               sizeof(keyline)) == 1 &&
+                      strstr(keyline, "fade=3") != NULL,
+                  "intro key includes fade state");
+            SssvSceneSnapshot ids_changed = fade_changed;
+            ids_changed.particle_ids0 ^= 0x00100000u;
+            check(capture_emit(&ids_changed, 62u, 102u, keyline,
+                               sizeof(keyline)) == 1 &&
+                      strstr(keyline, "pidm0=") != NULL,
+                  "intro key includes particle ID mask");
+            SssvSceneSnapshot mask_changed = ids_changed;
+            mask_changed.cam_mask ^= 0x000001u;
+            check(capture_emit(&mask_changed, 63u, 103u, keyline,
+                               sizeof(keyline)) == 1 &&
+                      strstr(keyline, "cmask=") != NULL,
+                  "intro key includes camera visibility mask");
+            SssvSceneSnapshot cam_changed = mask_changed;
+            cam_changed.cam_x += 16;
+            check(capture_emit(&cam_changed, 64u, 104u, keyline,
+                               sizeof(keyline)) >= 0 &&
+                      strstr(keyline, "SSSV_NATIVE_INTRO_PRESENTED") == NULL,
+                  "intro key excludes volatile camera x position");
+            SssvSceneSnapshot timer_changed = cam_changed;
+            timer_changed.fade_timer += 1u;
+            check(capture_emit(&timer_changed, 65u, 105u, keyline,
+                               sizeof(keyline)) >= 0 &&
+                      strstr(keyline, "SSSV_NATIVE_INTRO_PRESENTED") == NULL,
+                  "intro key excludes volatile fade timer");
         }
 
         /* Detail edge on an unchanged base scene key. */

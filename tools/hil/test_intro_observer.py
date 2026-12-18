@@ -37,13 +37,25 @@ def scene(frame, seq=None, src=1, state=0, overlay_state=1, ctrl=1,
 
 
 def intro(frame, seq=None, level=36, animals=8, objects=7, particles=0,
-          pid=61, pstate=2, pmove=1, pcan=0, progress=24, tick=0):
+          pid=61, pstate=2, pmove=1, pcan=0, progress=24, tick=0,
+          fade=0, fid=0, fstep=0, ftime=0, camid=0, cmode=0, carea=0,
+          ccell=0, camx=0, camy=0, camz=0, cmask=0, xlu=0, xludl=0,
+          p35=0, poth=0, pidm0=0, pidm1=0, pidm2=0, pidm3=0,
+          p35r=0, p35g=0, p35b=0, p35o=0, p35envbad=0):
     if seq is None:
         seq = frame - 1
     return (f"SSSV_NATIVE_INTRO_PRESENTED frame={frame} seq={seq} "
             f"level={level} animals={animals} objects={objects} "
             f"particles={particles} pid={pid} pstate={pstate} "
-            f"pmove={pmove} pcan={pcan} progress={progress} tick={tick}")
+            f"pmove={pmove} pcan={pcan} progress={progress} tick={tick} "
+            f"fade={fade} fid={fid} fstep={fstep} ftime={ftime} "
+            f"camid={camid} cmode={cmode} carea={carea} ccell={ccell} "
+            f"camx={camx} camy={camy} camz={camz} "
+            f"cmask={cmask} xlu={xlu} xludl={xludl} "
+            f"p35={p35} poth={poth} "
+            f"pidm0={pidm0} pidm1={pidm1} pidm2={pidm2} pidm3={pidm3} "
+            f"p35r={p35r} p35g={p35g} p35b={p35b} p35o={p35o} "
+            f"p35envbad={p35envbad}")
 
 
 def presented(frame, seq=None):
@@ -136,6 +148,44 @@ def full_intro_lines():
 
 
 class IntroDetectionTest(unittest.TestCase):
+    def test_parse_intro_maps_all_fields_and_rejects_old_or_unbounded(self):
+        line = intro(
+            870, seq=869, level=36, animals=11, objects=7, particles=10,
+            pid=61, pstate=2, pmove=1, pcan=0, progress=24, tick=481,
+            fade=2, fid=-1, fstep=3, ftime=4, camid=-2, cmode=145,
+            carea=1, ccell=2, camx=2976, camy=384, camz=5024,
+            cmask=16773120, xlu=16773120, xludl=10485760, p35=10, poth=42,
+            pidm0=2147483656, pidm1=8, pidm2=123456, pidm3=987654,
+            p35r=3, p35g=2, p35b=4, p35o=1, p35envbad=1)
+        rec = op._parse_intro(line)
+        self.assertIsNotNone(rec)
+        expected = {
+            "frame": 870, "seq": 869, "level": 36, "animals": 11,
+            "objects": 7, "particles": 10, "player_id": 61,
+            "player_state": 2, "player_move": 1, "player_can_move": 0,
+            "progress": 24, "tick": 481, "fade_state": 2, "fade_id": -1,
+            "fade_step": 3, "fade_timer": 4, "cam_id": -2, "cam_mode": 145,
+            "cam_area": 1, "cam_cell": 2, "cam_x": 2976, "cam_y": 384,
+            "cam_z": 5024, "cam_mask": 16773120, "xlu_enabled": 16773120,
+            "xlu_dl": 10485760, "particles_id35": 10, "particles_other": 42,
+            "particle_ids0": 2147483656, "particle_ids1": 8,
+            "particle_ids2": 123456, "particle_ids3": 987654,
+            "id35_red": 3, "id35_green": 2, "id35_blue": 4,
+            "id35_other_color": 1, "id35_env_mismatch": 1,
+        }
+        for key, value in expected.items():
+            self.assertEqual(rec[key], value, key)
+        self.assertEqual(rec["line"], line)
+        # Pre-Session-50 12-field lines fail closed (malformed marker).
+        old = ("SSSV_NATIVE_INTRO_PRESENTED frame=250 seq=249 level=36 "
+               "animals=8 objects=7 particles=0 pid=61 pstate=2 pmove=1 "
+               "pcan=0 progress=24 tick=0")
+        self.assertIsNone(op._parse_intro(old))
+        # Oversized numeric tokens do not reach int() and are rejected.
+        huge = line.replace("camx=2976", "camx=" + "9" * 5000, 1)
+        self.assertIsNone(op._parse_intro(huge))
+        self.assertIsNone(op._parse_intro(line.replace("camx=2976", "camx=NaN", 1)))
+
     def test_intro_profile_detects_only_source_backed_stages(self):
         stages = op.detect_intro_stages(
             live_text(*full_intro_lines()), RUN_ID)

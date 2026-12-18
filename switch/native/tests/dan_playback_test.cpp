@@ -39,6 +39,15 @@ int sssvnx_test_slot_mask(int slot);
 int sssvnx_test_slot_frame(int slot);
 int sssvnx_test_slot_sfx_index(int slot);
 
+void sssvnx_test_rig_begin(void);
+int sssvnx_test_rig_capacity(void);
+int sssvnx_test_rig_emit(int idx, int arg7);
+int sssvnx_test_rig_command_count(void);
+int sssvnx_test_rig_matrix_push_count(void);
+int sssvnx_test_rig_matrix_pop_count(void);
+int sssvnx_test_rig_display_list_count(void);
+int sssvnx_test_rig_modelview_used(void);
+
 void sssvnx_test_reset_host_state(void);
 uint32_t sssvnx_test_dma_calls(void);
 uint32_t sssvnx_test_last_dma_dev(void);
@@ -435,12 +444,63 @@ void TestPlayback() {
     CHECK(sssvnx_test_clip_anim(0) == saved_anim);
 }
 
+void TestRigModelviewBalance() {
+    struct RigCase {
+        int idx;
+        int pose_bank;
+        int pushes;
+        int pops;
+        int display_lists;
+        const char* label;
+    };
+    const RigCase cases[] = {
+        { 4, 2, 4, 4, 3, "variant-4 DMA rig balance" },
+        { 1, 0, 6, 6, 10, "rig variant 1 balance" },
+        { 3, 1, 6, 6, 10, "rig variant 3 balance with color block" },
+        { 0, 0, 6, 6, 10, "rig variant 0 balance" },
+        { 4, 1, 7, 7, 10, "variant-4 DMA rig with non-DMA pose balance" },
+    };
+    const int capacity = sssvnx_test_rig_capacity();
+    CHECK(capacity >= 256);
+    for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); ++i) {
+        const RigCase& c = cases[i];
+        sssvnx_test_rig_begin();
+        const int emitted = sssvnx_test_rig_emit(c.idx, c.pose_bank);
+        CHECK(emitted > 0 && emitted < capacity);
+        CHECK(sssvnx_test_rig_matrix_push_count() == c.pushes);
+        CHECK(sssvnx_test_rig_matrix_pop_count() == c.pops);
+        CHECK(sssvnx_test_rig_display_list_count() == c.display_lists);
+        CHECK(sssvnx_test_rig_matrix_push_count() ==
+              sssvnx_test_rig_matrix_pop_count());
+        CHECK(sssvnx_test_rig_modelview_used() <= 64);
+        if (sssvnx_test_rig_matrix_push_count() !=
+            sssvnx_test_rig_matrix_pop_count()) {
+            std::printf("DETAIL %s pushes=%d pops=%d\n", c.label,
+                        sssvnx_test_rig_matrix_push_count(),
+                        sssvnx_test_rig_matrix_pop_count());
+        }
+    }
+    /* Asymmetric multi-rig frame sequence: two consecutive calls must each
+       return to the entry depth (4+4 then 6+6 pushes/pops). */
+    sssvnx_test_rig_begin();
+    CHECK(sssvnx_test_rig_emit(4, 2) > 0);
+    const int first_pushes = sssvnx_test_rig_matrix_push_count();
+    const int first_pops = sssvnx_test_rig_matrix_pop_count();
+    CHECK(first_pushes == 4);
+    CHECK(first_pops == 4);
+    sssvnx_test_rig_begin();
+    CHECK(sssvnx_test_rig_emit(1, 0) > 0);
+    CHECK(sssvnx_test_rig_matrix_push_count() == 6);
+    CHECK(sssvnx_test_rig_matrix_pop_count() == 6);
+}
+
 }  // namespace
 
 int main() {
     TestTableAndData();
     TestSelection();
     TestPlayback();
+    TestRigModelviewBalance();
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

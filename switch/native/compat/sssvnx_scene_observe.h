@@ -1,13 +1,17 @@
 /*
  * Production read-only scene observation for sssv-nx (M04A N08, session 37;
- * overlay2 menu/gameplay detail + progress telemetry session 43).
+ * overlay2 menu/gameplay detail + progress telemetry session 43; session 50
+ * intro fade/camera/cell/translucent-queue and particle ID/color summaries).
  *
  * The staged game code snapshots the original scene state on thread 7 at the
  * producer boundary, keyed by the task's framebuffer pointer. The scheduler
  * worker copies the matching snapshot into the job, and the renderer owner
  * emits edge-triggered production markers only after the presentation path
  * returned success. No game state is written; no diagnostic-only module is
- * required.
+ * required. Camera eye coordinates are integer-truncated f32 globals (finite,
+ * integral values in observed frames); fade fields are non-negative s16 state
+ * values. Particle ID bitmasks cover IDs 0..127 (four 32-bit words); IDs
+ * 128..255 remain counted in particles_active/particles_other.
  *
  * Markers (all emitted by the renderer owner only after presentation):
  *   SSSV_NATIVE_SCENE_PRESENTED            unchanged session-37 baseline
@@ -95,6 +99,34 @@ typedef struct {
     /* Session 47 overlay2 DMA intro observation fields. */
     uint32_t objects_used;         /* D_801E9EB8.used active spawn slots */
     uint32_t particles_active;     /* D_803D6120 active particle count */
+
+    /* Session 50 read-only intro diagnostics: fade timing, camera/cell
+       visibility and particle ID/color summaries. */
+    uint32_t fade_state;           /* gScreenTransition.unk0 */
+    int32_t fade_id;               /* gScreenTransition.transitionId */
+    uint32_t fade_step;            /* gScreenTransition.unk2 */
+    uint32_t fade_timer;           /* gScreenTransition.unk6 */
+    int32_t cam_id;                /* gCameraId */
+    int32_t cam_mode;              /* gCameras[gCameraId].cameraMode */
+    int32_t cam_area;              /* gCameras[gCameraId].useAreaVisibility */
+    int32_t cam_cell;              /* gCameras[gCameraId].cellIndex */
+    int32_t cam_x;                 /* gCameras[gCameraId].eyeX */
+    int32_t cam_y;                 /* gCameras[gCameraId].eyeY */
+    int32_t cam_z;                 /* gCameras[gCameraId].eyeZ */
+    uint32_t cam_mask;             /* 24-bit cell visibility mask, bit z*4+x */
+    uint32_t xlu_enabled;          /* 24-bit translucent-enabled cell mask */
+    uint32_t xlu_dl;               /* 24-bit non-null translucent DL mask */
+    uint32_t particles_id35;       /* active id 0x23 particles */
+    uint32_t particles_other;      /* active non-id35 particles */
+    uint32_t particle_ids0;        /* bitmask of active particle ids 0..31 */
+    uint32_t particle_ids1;        /* bitmask of active particle ids 32..63 */
+    uint32_t particle_ids2;        /* bitmask of active particle ids 64..95 */
+    uint32_t particle_ids3;        /* bitmask of active particle ids 96..127 */
+    uint32_t id35_red;             /* id35 primary color red-dominant */
+    uint32_t id35_green;           /* id35 primary color green-dominant */
+    uint32_t id35_blue;            /* id35 primary color blue-dominant */
+    uint32_t id35_other_color;     /* id35 primary color other */
+    uint32_t id35_env_mismatch;    /* id35 envColor != primaryColor */
 } SssvSceneSnapshot;
 
 /* Staged producer calls, thread 7 only. The key is the FrameContext
@@ -161,7 +193,32 @@ void sssv_native_scene_observe_overlay2(
     unsigned int tasks,
     unsigned int powercells,
     unsigned int objects_used,
-    unsigned int particles_active);
+    unsigned int particles_active,
+    unsigned int fade_state,
+    int fade_id,
+    unsigned int fade_step,
+    unsigned int fade_timer,
+    int cam_id,
+    int cam_mode,
+    int cam_area,
+    int cam_cell,
+    int cam_x,
+    int cam_y,
+    int cam_z,
+    unsigned int cam_mask,
+    unsigned int xlu_enabled,
+    unsigned int xlu_dl,
+    unsigned int particles_id35,
+    unsigned int particles_other,
+    unsigned int particle_ids0,
+    unsigned int particle_ids1,
+    unsigned int particle_ids2,
+    unsigned int particle_ids3,
+    unsigned int id35_red,
+    unsigned int id35_green,
+    unsigned int id35_blue,
+    unsigned int id35_other_color,
+    unsigned int id35_env_mismatch);
 
 /* Worker-side read for the task's framebuffer pointer. Returns 1 on a valid
    snapshot, 0 when absent/invalid. Never reads game memory. */

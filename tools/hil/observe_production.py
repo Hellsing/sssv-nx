@@ -77,9 +77,29 @@ INTRO_STAGES = (
 )
 
 _INTRO_RE = re.compile(
-    r"^SSSV_NATIVE_INTRO_PRESENTED frame=(\d+) seq=(\d+) level=(\d+) "
-    r"animals=(\d+) objects=(\d+) particles=(\d+) pid=(-?\d+) "
-    r"pstate=(\d+) pmove=(\d+) pcan=(\d+) progress=(\d+) tick=(\d+)\r?$")
+    r"^SSSV_NATIVE_INTRO_PRESENTED frame=(\d{1,10}) seq=(\d{1,10}) "
+    r"level=(\d{1,10}) animals=(\d{1,10}) objects=(\d{1,10}) "
+    r"particles=(\d{1,10}) pid=(-?\d{1,10}) pstate=(\d{1,10}) "
+    r"pmove=(\d{1,10}) pcan=(\d{1,10}) progress=(\d{1,10}) "
+    r"tick=(\d{1,10}) fade=(\d{1,10}) fid=(-?\d{1,10}) "
+    r"fstep=(\d{1,10}) ftime=(\d{1,10}) camid=(-?\d{1,10}) "
+    r"cmode=(-?\d{1,10}) carea=(-?\d{1,10}) ccell=(-?\d{1,10}) "
+    r"camx=(-?\d{1,10}) camy=(-?\d{1,10}) camz=(-?\d{1,10}) "
+    r"cmask=(\d{1,10}) xlu=(\d{1,10}) xludl=(\d{1,10}) "
+    r"p35=(\d{1,10}) poth=(\d{1,10}) "
+    r"pidm0=(\d{1,10}) pidm1=(\d{1,10}) pidm2=(\d{1,10}) pidm3=(\d{1,10}) "
+    r"p35r=(\d{1,10}) p35g=(\d{1,10}) p35b=(\d{1,10}) "
+    r"p35o=(\d{1,10}) p35envbad=(\d{1,10})\r?$")
+_INTRO_FIELDS = (
+    "frame", "seq", "level", "animals", "objects", "particles",
+    "player_id", "player_state", "player_move", "player_can_move",
+    "progress", "tick", "fade_state", "fade_id", "fade_step", "fade_timer",
+    "cam_id", "cam_mode", "cam_area", "cam_cell", "cam_x", "cam_y", "cam_z",
+    "cam_mask", "xlu_enabled", "xlu_dl", "particles_id35", "particles_other",
+    "particle_ids0", "particle_ids1", "particle_ids2", "particle_ids3",
+    "id35_red", "id35_green", "id35_blue", "id35_other_color",
+    "id35_env_mismatch",
+)
 _NEWS_STAGE_NIDX = {
     "news_thumbnail_space_station": 1,
     "news_full_space_station": 3,
@@ -105,12 +125,15 @@ TERMINAL_PREFIXES = (
 )
 
 _SCENE_RE = re.compile(
-    r"^SSSV_NATIVE_SCENE_PRESENTED frame=(\d+) seq=(\d+) src=(\d+) "
-    r"state=(\d+) overlay_state=(\d+) ctrl=(\d+) tcnt=(\d+) pwin=(\d+) "
-    r"pdrawn=(\d+) spin=(\d+) nidx=(\d+) timer=(\d+) level=(\d+) "
-    r"overlay_id=(\d+) progress=(\d+) input_mode=(\d+) attract=(\d+) "
-    r"camui=(\d+) menu0=(\d+) init=(\d+) c0426=(\d+) "
-    r"ready=(\d+) pad=(\d+) g00c=(\d+) g020=(\d+) pending=(\d+)\r?$")
+    r"^SSSV_NATIVE_SCENE_PRESENTED frame=(\d{1,10}) seq=(\d{1,10}) "
+    r"src=(\d{1,10}) state=(\d{1,10}) overlay_state=(\d{1,10}) "
+    r"ctrl=(\d{1,10}) tcnt=(\d{1,10}) pwin=(\d{1,10}) "
+    r"pdrawn=(\d{1,10}) spin=(\d{1,10}) nidx=(\d{1,10}) "
+    r"timer=(\d{1,10}) level=(\d{1,10}) overlay_id=(\d{1,10}) "
+    r"progress=(\d{1,10}) input_mode=(\d{1,10}) attract=(\d{1,10}) "
+    r"camui=(\d{1,10}) menu0=(\d{1,10}) init=(\d{1,10}) "
+    r"c0426=(\d{1,10}) ready=(\d{1,10}) pad=(\d{1,10}) "
+    r"g00c=(\d{1,10}) g020=(\d{1,10}) pending=(\d{1,10})\r?$")
 
 
 def _complete_lines(text: str) -> list[str]:
@@ -144,7 +167,7 @@ def _has_terminal_after_run_id(lines: list[str], start: int) -> str | None:
 
 def _parse_scene(line: str):
     m = _SCENE_RE.fullmatch(_strip_cr(line))
-    if not m:
+    if not m or len(m.groups()) != 26:
         return None
     values = [int(m.group(i)) for i in range(1, 27)]
     if values[0] < 1 or values[2] not in (0, 1, 2):
@@ -182,24 +205,15 @@ def _parse_scene(line: str):
 
 def _parse_intro(line: str):
     m = _INTRO_RE.fullmatch(_strip_cr(line))
-    if not m:
+    if not m or len(m.groups()) != len(_INTRO_FIELDS):
         return None
-    values = [int(m.group(i)) for i in range(1, 13)]
-    return {
-        "line": _strip_cr(line),
-        "frame": values[0],
-        "seq": values[1],
-        "level": values[2],
-        "animals": values[3],
-        "objects": values[4],
-        "particles": values[5],
-        "player_id": values[6],
-        "player_state": values[7],
-        "player_move": values[8],
-        "player_can_move": values[9],
-        "progress": values[10],
-        "tick": values[11],
-    }
+    rec = {"line": _strip_cr(line)}
+    for name, raw in zip(_INTRO_FIELDS, m.groups()):
+        try:
+            rec[name] = int(raw)
+        except ValueError:
+            return None
+    return rec
 
 
 def _intro_stream(lines: list[str], start: int):

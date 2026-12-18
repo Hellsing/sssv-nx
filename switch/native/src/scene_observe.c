@@ -144,6 +144,31 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     SSSV_SCENE_STORE_FIELD(powercells);
     SSSV_SCENE_STORE_FIELD(objects_used);
     SSSV_SCENE_STORE_FIELD(particles_active);
+    SSSV_SCENE_STORE_FIELD(fade_state);
+    SSSV_SCENE_STORE_FIELD(fade_id);
+    SSSV_SCENE_STORE_FIELD(fade_step);
+    SSSV_SCENE_STORE_FIELD(fade_timer);
+    SSSV_SCENE_STORE_FIELD(cam_id);
+    SSSV_SCENE_STORE_FIELD(cam_mode);
+    SSSV_SCENE_STORE_FIELD(cam_area);
+    SSSV_SCENE_STORE_FIELD(cam_cell);
+    SSSV_SCENE_STORE_FIELD(cam_x);
+    SSSV_SCENE_STORE_FIELD(cam_y);
+    SSSV_SCENE_STORE_FIELD(cam_z);
+    SSSV_SCENE_STORE_FIELD(cam_mask);
+    SSSV_SCENE_STORE_FIELD(xlu_enabled);
+    SSSV_SCENE_STORE_FIELD(xlu_dl);
+    SSSV_SCENE_STORE_FIELD(particles_id35);
+    SSSV_SCENE_STORE_FIELD(particles_other);
+    SSSV_SCENE_STORE_FIELD(particle_ids0);
+    SSSV_SCENE_STORE_FIELD(particle_ids1);
+    SSSV_SCENE_STORE_FIELD(particle_ids2);
+    SSSV_SCENE_STORE_FIELD(particle_ids3);
+    SSSV_SCENE_STORE_FIELD(id35_red);
+    SSSV_SCENE_STORE_FIELD(id35_green);
+    SSSV_SCENE_STORE_FIELD(id35_blue);
+    SSSV_SCENE_STORE_FIELD(id35_other_color);
+    SSSV_SCENE_STORE_FIELD(id35_env_mismatch);
 #undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
@@ -251,7 +276,32 @@ void sssv_native_scene_observe_overlay2(
     unsigned int tasks,
     unsigned int powercells,
     unsigned int objects_used,
-    unsigned int particles_active) {
+    unsigned int particles_active,
+    unsigned int fade_state,
+    int fade_id,
+    unsigned int fade_step,
+    unsigned int fade_timer,
+    int cam_id,
+    int cam_mode,
+    int cam_area,
+    int cam_cell,
+    int cam_x,
+    int cam_y,
+    int cam_z,
+    unsigned int cam_mask,
+    unsigned int xlu_enabled,
+    unsigned int xlu_dl,
+    unsigned int particles_id35,
+    unsigned int particles_other,
+    unsigned int particle_ids0,
+    unsigned int particle_ids1,
+    unsigned int particle_ids2,
+    unsigned int particle_ids3,
+    unsigned int id35_red,
+    unsigned int id35_green,
+    unsigned int id35_blue,
+    unsigned int id35_other_color,
+    unsigned int id35_env_mismatch) {
     SssvSceneSlot* slot;
     SssvSceneSnapshot snapshot;
     if (framebuffer == NULL) {
@@ -306,6 +356,31 @@ void sssv_native_scene_observe_overlay2(
     snapshot.powercells = powercells;
     snapshot.objects_used = objects_used;
     snapshot.particles_active = particles_active;
+    snapshot.fade_state = fade_state;
+    snapshot.fade_id = fade_id;
+    snapshot.fade_step = fade_step;
+    snapshot.fade_timer = fade_timer;
+    snapshot.cam_id = cam_id;
+    snapshot.cam_mode = cam_mode;
+    snapshot.cam_area = cam_area;
+    snapshot.cam_cell = cam_cell;
+    snapshot.cam_x = cam_x;
+    snapshot.cam_y = cam_y;
+    snapshot.cam_z = cam_z;
+    snapshot.cam_mask = cam_mask;
+    snapshot.xlu_enabled = xlu_enabled;
+    snapshot.xlu_dl = xlu_dl;
+    snapshot.particles_id35 = particles_id35;
+    snapshot.particles_other = particles_other;
+    snapshot.particle_ids0 = particle_ids0;
+    snapshot.particle_ids1 = particle_ids1;
+    snapshot.particle_ids2 = particle_ids2;
+    snapshot.particle_ids3 = particle_ids3;
+    snapshot.id35_red = id35_red;
+    snapshot.id35_green = id35_green;
+    snapshot.id35_blue = id35_blue;
+    snapshot.id35_other_color = id35_other_color;
+    snapshot.id35_env_mismatch = id35_env_mismatch;
     write_slot(slot, framebuffer, &snapshot);
 }
 
@@ -389,6 +464,31 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(powercells);
             SSSV_SCENE_LOAD_FIELD(objects_used);
             SSSV_SCENE_LOAD_FIELD(particles_active);
+            SSSV_SCENE_LOAD_FIELD(fade_state);
+            SSSV_SCENE_LOAD_FIELD(fade_id);
+            SSSV_SCENE_LOAD_FIELD(fade_step);
+            SSSV_SCENE_LOAD_FIELD(fade_timer);
+            SSSV_SCENE_LOAD_FIELD(cam_id);
+            SSSV_SCENE_LOAD_FIELD(cam_mode);
+            SSSV_SCENE_LOAD_FIELD(cam_area);
+            SSSV_SCENE_LOAD_FIELD(cam_cell);
+            SSSV_SCENE_LOAD_FIELD(cam_x);
+            SSSV_SCENE_LOAD_FIELD(cam_y);
+            SSSV_SCENE_LOAD_FIELD(cam_z);
+            SSSV_SCENE_LOAD_FIELD(cam_mask);
+            SSSV_SCENE_LOAD_FIELD(xlu_enabled);
+            SSSV_SCENE_LOAD_FIELD(xlu_dl);
+            SSSV_SCENE_LOAD_FIELD(particles_id35);
+            SSSV_SCENE_LOAD_FIELD(particles_other);
+            SSSV_SCENE_LOAD_FIELD(particle_ids0);
+            SSSV_SCENE_LOAD_FIELD(particle_ids1);
+            SSSV_SCENE_LOAD_FIELD(particle_ids2);
+            SSSV_SCENE_LOAD_FIELD(particle_ids3);
+            SSSV_SCENE_LOAD_FIELD(id35_red);
+            SSSV_SCENE_LOAD_FIELD(id35_green);
+            SSSV_SCENE_LOAD_FIELD(id35_blue);
+            SSSV_SCENE_LOAD_FIELD(id35_other_color);
+            SSSV_SCENE_LOAD_FIELD(id35_env_mismatch);
 #undef SSSV_SCENE_LOAD_FIELD
             /* Full sequential-consistency fence between the payload loads
                and the closing seq load so the closing check observes every
@@ -514,6 +614,9 @@ int sssv_native_scene_should_emit_detail(const SssvSceneSnapshot* snapshot) {
     return 1;
 }
 
+/* Intro marker dedup key: discrete camera/fade/cell/particle/state identity.
+   Volatile fade_timer, camera eye XYZ and ID35 color counters are emitted on
+   the 30-frame heartbeat instead of triggering per-frame lines. */
 static int same_intro_key(const SssvSceneSnapshot* a,
                           const SssvSceneSnapshot* b) {
     if (a->valid != b->valid || a->source != b->source) {
@@ -526,11 +629,27 @@ static int same_intro_key(const SssvSceneSnapshot* a,
            a->animals == b->animals &&
            a->objects_used == b->objects_used &&
            a->particles_active == b->particles_active &&
+           a->particles_id35 == b->particles_id35 &&
+           a->particles_other == b->particles_other &&
+           a->particle_ids0 == b->particle_ids0 &&
+           a->particle_ids1 == b->particle_ids1 &&
+           a->particle_ids2 == b->particle_ids2 &&
+           a->particle_ids3 == b->particle_ids3 &&
            a->player_id == b->player_id &&
            a->player_state == b->player_state &&
            a->player_move == b->player_move &&
            a->player_can_move == b->player_can_move &&
-           a->level_progress == b->level_progress;
+           a->level_progress == b->level_progress &&
+           a->fade_state == b->fade_state &&
+           a->fade_id == b->fade_id &&
+           a->fade_step == b->fade_step &&
+           a->cam_id == b->cam_id &&
+           a->cam_mode == b->cam_mode &&
+           a->cam_area == b->cam_area &&
+           a->cam_cell == b->cam_cell &&
+           a->cam_mask == b->cam_mask &&
+           a->xlu_enabled == b->xlu_enabled &&
+           a->xlu_dl == b->xlu_dl;
 }
 
 int sssv_native_scene_is_gameplay(const SssvSceneSnapshot* s) {
@@ -664,7 +783,11 @@ int sssv_native_scene_format_intro_presented(
         temp, sizeof(temp),
         "SSSV_NATIVE_INTRO_PRESENTED frame=%llu seq=%u level=%u animals=%u "
         "objects=%u particles=%u pid=%d pstate=%u pmove=%u pcan=%u "
-        "progress=%u tick=%u",
+        "progress=%u tick=%u fade=%u fid=%d fstep=%u ftime=%u "
+        "camid=%d cmode=%d carea=%d ccell=%d camx=%d camy=%d camz=%d "
+        "cmask=%u xlu=%u xludl=%u p35=%u poth=%u "
+        "pidm0=%u pidm1=%u pidm2=%u pidm3=%u "
+        "p35r=%u p35g=%u p35b=%u p35o=%u p35envbad=%u",
         (unsigned long long)game_frame, (unsigned)task_seq,
         (unsigned)snapshot->level, (unsigned)snapshot->animals,
         (unsigned)snapshot->objects_used,
@@ -673,7 +796,20 @@ int sssv_native_scene_format_intro_presented(
         (unsigned)snapshot->player_move,
         (unsigned)snapshot->player_can_move,
         (unsigned)snapshot->level_progress,
-        (unsigned)snapshot->gameplay_tick);
+        (unsigned)snapshot->gameplay_tick,
+        (unsigned)snapshot->fade_state, (int)snapshot->fade_id,
+        (unsigned)snapshot->fade_step, (unsigned)snapshot->fade_timer,
+        (int)snapshot->cam_id, (int)snapshot->cam_mode,
+        (int)snapshot->cam_area, (int)snapshot->cam_cell,
+        (int)snapshot->cam_x, (int)snapshot->cam_y, (int)snapshot->cam_z,
+        (unsigned)snapshot->cam_mask, (unsigned)snapshot->xlu_enabled,
+        (unsigned)snapshot->xlu_dl, (unsigned)snapshot->particles_id35,
+        (unsigned)snapshot->particles_other, (unsigned)snapshot->particle_ids0,
+        (unsigned)snapshot->particle_ids1, (unsigned)snapshot->particle_ids2,
+        (unsigned)snapshot->particle_ids3, (unsigned)snapshot->id35_red,
+        (unsigned)snapshot->id35_green, (unsigned)snapshot->id35_blue,
+        (unsigned)snapshot->id35_other_color,
+        (unsigned)snapshot->id35_env_mismatch);
     if (written < 0 || (size_t)written >= sizeof(temp)) {
         return 0;
     }

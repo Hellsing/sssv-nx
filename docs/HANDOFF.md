@@ -18,10 +18,15 @@ instruction**).
 `a83d19eacd81fd97a213575a392e2151e5226c86` with pinned `mkst/sssv`
 `1ed404c386dba09450502b96b631643e343b09e3` clean/untouched and SDK fork
 `Hellsing/libultraship-nx` `8a9928f666ac3870a3ac85aac17803d6c5d91188` clean/unchanged.
-Session 53 was **host/offline only**: no hardware run, no post-save/playable/save-selection/START
-execution, no audio/legacy/aspect change, and **no console restart** (D-79). Named-human N08
-remains **NOT VERIFIED**; prior owner-confirmed Take-Two intro/title visual improvements stay
-recorded and are not reopened; no milestone closure or binary release.
+Initial Session 53 work was host/offline; after the owner clarified that post-save progression
+is always allowed (only prior intro runs were scoped to stop while intro fixes were pending),
+one bounded **non-restarting post-save hardware validation run** was performed on the unchanged
+candidate: `nxlink-20261218-s53-postsave-r1` **PASS** (397,865.96 ms, clean exit, isolated save
+`m04-s53-post-r1`, 13,677/0 frames, 512 `SSSV_NATIVE_STARFIELD_PRESENTED` lines, first_gameplay
+stars 2,578 px / 190 components outside planet vs historical S46 0; agent-observed only).
+**No console restart** (D-79; uptime 354,033 -> 354,460 s continuous). Named-human N08 remains
+**NOT VERIFIED**; prior owner-confirmed Take-Two intro/title visual improvements stay recorded
+and are not reopened; no milestone closure or binary release; audio/legacy/aspect unchanged.
 
 ## Root cause and generic fix (SMASHING START missing stars)
 
@@ -66,7 +71,7 @@ recorded and are not reopened; no milestone closure or binary release.
   and dedicated partial-write stress); parser **8 OK**; `test_starfield_observe_staging.py` **6 OK**;
   `starfield_host_test.c` **35/0**; `test_overlay2_staging.py` overlay2 manifest count 7.
 
-## Candidate and audits (offline only)
+## Candidate, audits and post-save hardware validation
 
 `out/native/build-m04a-s53-final` (build `ssv-nx-20261218-s53-final`, fresh stage
 `out/native/staged/sssv-s53-final`, DIAGNOSTIC=OFF, LINK_GAME/OVERLAY2_LINKED ON, pinned `mkst/sssv`
@@ -78,6 +83,25 @@ recorded and are not reopened; no milestone closure or binary release.
 - NACP `DDAD6FCA4D99500DBBABEA19F7D73C93C71B4BBAA6B2E224B48FD7A767A5ED88` (16,384 B)
 - Artifact audit PASS errors=0 `nro_bytes=13593867 mapped=0x117a000 rela=638 relr=984/32737`;
   link audit PASS bytes=16,331,464; UAM isolation 13/0 trace absent; `nm -u` empty.
+- **Post-save hardware run (owner clarified always allowed; D-79 non-restarting):**
+  `interactive_gameplay.py` / `nxlink-20261218-s53-postsave-r1` with isolated save
+  `m04-s53-post-r1`, canonical `/switch/sssv-game/sssv-nx.nro`, 600 s bound: **PASS**,
+  elapsed 397,865.96 ms, `RESULT: PASS`, `APP_EXIT=clean`, on-card SHA matched
+  `D14B1859...ADCB10C`, inputCleared=true, observerComplete=true, actions start/bank_menu/
+  bank_confirm/stick_probe/inlevel_brief/action_a/soak_move_1/soak_action_1/soak_move_2/exit
+  all confirmed; gameplay 303,676.59 ms / frame advance 9104 / tick advance 8947; save
+  report reads=9 read_fail=4 writes=7 write_fail=0; GFX presented 13,677/0 failed.
+  Marker: **512** `SSSV_NATIVE_STARFIELD_PRESENTED` lines (cap frame5877), anomalies 0,
+  malformed false; all level=1/src=2/dispatch=1/producer=1/cand=1440; emitted 61..399,
+  0 zero-emitted lines; first frame4547 emitted61, frames4550/4551/4552 emit213/216/218
+  (`cammodeid=177`), frame4666 emits217. `first_gameplay` capture (SHA
+  `A926DFE99092E42EA4E051D354FE83EAA7B68700DFBA7C9917A33950C28B8DF9`, 1280x720,
+  38,990 B, trigger frame4547) has **2,578 px / 190 small components outside planet**
+  (max channel 158) vs **0** in historical S46 first_gameplay; comparison/zoom under
+  `out/native/evidence/session53/hardware/`. Agent-observed only; N08 NOT VERIFIED.
+  Restore `recovery-20261218-170708-p1ao`: netloader-ready/home/inputCleared/
+  restartAuthorized=false, uptime 354,033 -> 354,460 s (+427 s continuous, **restarted NO**).
+  `native-snapshot.log` is stale S46-diag copy (SHA `B2E13A1A...1CAFD`), not used.
 
 ## Host verification (final tree)
 
@@ -101,19 +125,22 @@ green, dead contract, boundary tests, RED provenance). All fixed; no critical/hi
 
 ## Not performed / residuals / exact next action
 
-- **NOT PERFORMED:** post-save/playable/save-selection hardware run; post-fix cutscene star/marker
-  hardware confirmation; console restart (D-79); coverage instrumentation; external reference/N64
-  footage comparison (BLOCKED/attachments absent); named-human N08 (NOT VERIFIED); no milestone
-  closure/binary release.
+- **PERFORMED:** bounded non-restarting post-save hardware validation (`nxlink-20261218-s53-postsave-r1`)
+  **PASS** with live marker and first_gameplay visual star evidence (agent-observed); isolated
+  save; no console restart (D-79). **NOT PERFORMED:** console restart (prohibited), coverage
+  instrumentation, external reference/N64 footage comparison (BLOCKED/attachments absent),
+  named-human N08 (NOT VERIFIED); no milestone closure/binary release.
+- **Owner clarification:** post-save progression is always allowed; previous intro-only runs were
+  scoped that way only while intro fixes were pending. This is not a standing restriction.
 - **R65 deferred:** horizontal 2D scissor mismatch (GPU scissor `x[32,1184) y[24,696)`, content
-  remap `184..1048`); no aspect-policy change. **R80 added:** no post-fix hardware confirmation;
-  GPU TEXRECT high-res sampling/inherited `G_TF_BILERP` `FILTER_THREE_POINT` phase unverified (no
-  host rasterization fixture/hardware capture); low-phi `dsdx/dtdy` s16 wrap outside opening sample;
-  `guRandom` changes deterministic RAND consumers across game (pre-fix visual baselines not assumed
-  byte-identical); no scene-specific workarounds.
-- **Exact next action (single, in `docs/PROGRESS.md`):** Owner decision/authorization for a bounded
-  **non-restarting** post-save hardware validation run of `out/native/build-m04a-s53-final`
-  (canonical `/switch/sssv-game/sssv-nx.nro`, isolated SMASHING START save slot) to capture
-  `SSSV_NATIVE_STARFIELD_PRESENTED` via `tools/hil/observe_starfield.py` and visually confirm the
-  cutscene starfield after the generic `guRandom` fix; keep D-79 no-restart, R65 policy deferred,
-  N08 open and no scene-specific workarounds. Evidence: `out/native/evidence/session53/`.
+  remap `184..1048`); no aspect-policy change. **R80 updated:** post-save hardware marker/visual
+  stars observed (agent-observed) but marker cap reached frame5877 (later frames unlogged); GPU
+  TEXRECT high-res sampling/inherited `G_TF_BILERP` `FILTER_THREE_POINT` phase unverified (no
+  host rasterization fixture/frame-synced N64 reference); low-phi `dsdx/dtdy` s16 wrap outside
+  opening sample; `guRandom` changes deterministic RAND consumers across game (pre-fix visual
+  baselines not assumed byte-identical); no scene-specific workarounds.
+- **Exact next action (single, in `docs/PROGRESS.md`):** Owner/named-human review of Session 53
+  post-save hardware validation evidence (`out/native/evidence/session53/hardware/first_gameplay_compare_s53_vs_s46.png`,
+  `first_gameplay_stars_zoom_s53_vs_s46.png`, raw `out/hil/runs/nxlink-20261218-s53-postsave-r1/`)
+  for named-human N08 acceptance, keeping the R65 output-aspect policy decision deferred; do not
+  claim N08 closure/binary release before that review. Evidence: `out/native/evidence/session53/`.

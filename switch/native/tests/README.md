@@ -1472,6 +1472,12 @@ No game-specific identifiers or scene workarounds were added.
 - **Evidence:** `out/native/evidence/session53/` (root cause/call graph, camera
   visibility table, historical capture classification, starfield projection
   model/counts, TEXRECT audit, 13-stage first-divergence matrix, TDD/reviews,
-  host checks, candidate audits). No post-save/playable hardware run, no console
-  restart (D-79), no milestone closure/binary release; named-human N08 remains
-  **NOT VERIFIED**. R65/R80 residuals remain.
+  host checks, candidate audits, hardware post-save run). Owner clarified
+  post-save progression is always allowed; bounded non-restarting
+  `interactive_gameplay.py` run `nxlink-20261218-s53-postsave-r1` **PASS**
+  (397,865.96 ms, 13,677/0 frames, 512 marker lines emitted61..399 with 0 zero
+  lines, `first_gameplay` 2,578 px/190 components outside planet vs historical
+  S46 0; agent-observed only). Restore uptime 354,033->354,460 s (+427 s
+  continuous), **no console restart (D-79)**, no milestone closure/binary
+  release; named-human N08 remains **NOT VERIFIED**. R65 deferred; R80 updated
+  (marker cap frame5877, GPU sampling/filter residual).

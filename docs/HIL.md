@@ -2085,9 +2085,13 @@ Observed results (agent screenshots only; named-human N08 **NOT VERIFIED**):
 
 **Observed result (agent-observed screenshots; named-human N08 NOT VERIFIED).** New `title_screen` capture (`title_screen-153536-913040.jpg`) shows the 3D ship in front of the logo lettering: 1,582 screen pixels (diff>20) inside the decoded 256x128 title-logo alpha mask (mapped 15,182 native opaque pixels to 1280x720) in bbox `(599,270)-(744,344)` changed from baseline Session 50 dark-blue logo extrusion mean RGB `(31.1,4.6,53.4)` to fixed purple ship mean RGB `(127.4,37.5,156.4)` (1,663 px at diff>12); zoom/compare crops in `out/native/evidence/session52/section_D_hardware_validation/`. Regression check vs Session 50 final: `trademark`, `dma_intro_start`, `dma_end` byte-identical; `dma_sheep` 0 px diff>12; `dma_dog_particles` 17 px diff>12; animated DMA/news/logo/title stages differ by capture phase/CRT noise (request timing shifted 0.4-0.8 s), no static regression. Issue B first-divergence matrix and Issue C offline starfield report are under `out/native/evidence/session52/section_B_occlusion/` and `section_C_starfield/`; no production fix was made for Issue C (deferred R65 + original game `y*4` behavior, no scene-specific change). Evidence: `out/native/evidence/session52/`. Residuals in `docs/RISKS.md` R79; R65/R78 remain open; named-human N08 remains NOT VERIFIED.
 
-### 11.27 Session 53 SMASHING START starfield root cause and read-only diagnostics (2026-12-18, no hardware run)
+### 11.27 Session 53 SMASHING START starfield root cause, read-only diagnostics and post-save hardware validation (2026-12-18, no console restart)
 
-**No hardware run and no console restart (D-79).** Session 53 proved the missing
+**No console restart (D-79).** Owner clarified during Session 53 that post-save
+progression is always allowed; previous runs stopped before post-save gameplay
+only because intro fixes were pending, not because of a standing restriction.
+Initial Session 53 work was host/offline; after that clarification one bounded
+non-restarting post-save hardware run was performed (below). Session 53 proved the missing
 SMASHING START cutscene stars were caused by native `gu_compat.c:guRandom()`
 using a 15-bit LCG (`seed=0x12345678`) instead of original libultra `random.o`
 (`xseed=0x0A6B99CD`; `x=((xseed<<2)+2); x*=x+1; x>>=2`, 30-bit return).
@@ -2125,15 +2129,45 @@ inherited `G_TF_BILERP`/`FILTER_THREE_POINT` GPU sampling phase and low-`phi`
 s15.16 slope edges remain unverified rendering risks (no host rasterization
 fixture or hardware capture).
 
-**Host verification and evidence.** Candidate built/audited offline; core 22
+**Post-save hardware validation (owner clarified always allowed; D-79 non-restarting).**
+Preflight `recovery-20261218-170001-8i2g`: ready/netloader-ready/home, canTransfer=true,
+`restartAuthorized=false`, uptime 354,033 s. Run **`nxlink-20261218-s53-postsave-r1`**
+(`interactive_gameplay.py` normal mode, canonical `/switch/sssv-game/sssv-nx.nro`,
+isolated fresh save `m04-s53-post-r1`, timeout 600 s, on-card SHA matched
+`D14B1859...ADCB10C`): **PASS**, elapsed **397,865.96 ms**, nxlink exit 0,
+`RESULT: PASS`, `APP_EXIT=clean`, `inputCleared=true`, `observerComplete=true`,
+`failureClassification=null`, `inputFailure=null`; actions start 89.9 s, bank_menu
+92.0 s, bank_confirm 94.2 s, stick_probe 237.2 s, inlevel_brief 239.3 s, action_a
+241.5 s, soak_move_1 284.5 s, soak_action_1 326.5 s, soak_move_2 369.5 s, exit
+397.9 s all confirmed. Gameplay 303,676.59 ms, frame advance 9104, tick advance
+8947; first progress frame4547 gtick777 pcan=0; last frame13651 gtick9724 pcan=1
+phealth=96; save report `reads=9 read_fail=4 writes=7 write_fail=0 io_failed=0`;
+final GFX 13,677 presented / 0 failed, `fb_cpu=coherent`. Live log marker analysis
+(`tools/hil/observe_starfield.py`): **512** `SSSV_NATIVE_STARFIELD_PRESENTED`
+lines (hard cap reached frame5877), anomalies 0, malformed false; all
+level=1/src=2/dispatch=1/producer=1/cand=1440; emitted 61..399, 0 zero-emitted
+lines; frame4547 emitted61 (`camfull=0xFF3F`, bg0), frames4550/4551/4552 emit
+213/216/218 (`cammodeid=177`), frame4666 planet/ship shot emitted217.
+`first_gameplay` capture (`first_gameplay-170149-201460.jpg`, 1280x720, 38,990 B,
+SHA `A926DFE99092E42EA4E051D354FE83EAA7B68700DFBA7C9917A33950C28B8DF9`, trigger
+frame4547, localVerified true) has **2,578 px / 190 small components outside
+planet** >16 (max channel 158) vs **0** in historical Session46 first_gameplay;
+comparison/zoom under `out/native/evidence/session53/hardware/`. Agent-observed
+only; named-human N08 **NOT VERIFIED**. `native-snapshot.log` is stale S46-diag
+copy (SHA `B2E13A1A...1CAFD`), not used. Non-restarting restore
+`recovery-20261218-170708-p1ao`: netloader-ready/home/inputCleared/restartAuthorized=false,
+uptime 354,460 s (**+427 s continuous; console restarted NO**). Raw run
+`out/hil/runs/nxlink-20261218-s53-postsave-r1/`.
+
+**Host verification and evidence.** Candidate built/audited; core 22
 MSVC C++ suites PASS, builder suites PASS with negatives (starfield 35/0, scene
 observer 174/0, GU 62/0+178/0+29/0, Dan 4734/0 legacy 4734/12, sheep 74/0
 legacy 74/20, overlay2 473/0, etc.), native Python 224 OK, HIL 270 OK, self-check
 37/37, hygiene PASS, SDK consumer 5/5; TDD RED/GREEN logs, 13-stage matrix,
 camera table, projection model/counts and review records under
-`out/native/evidence/session53/`. No post-save/playable/save-selection hardware
-run, no restart (D-79), no milestone closure/binary release; named-human N08
-**NOT VERIFIED**; external reference comparison blocked; coverage NOT PERFORMED.
-R65/R78/older risks preserved; R80 records Session 53 residuals. Owner-confirmed prior
-Take-Two intro/title visual improvements remain recorded and are not reopened; no N08 closure
-is claimed.
+`out/native/evidence/session53/`. No console restart (D-79), no milestone
+closure/binary release; external reference comparison blocked; coverage NOT
+PERFORMED. R65/R78/older risks preserved; R80 updated (post-save marker/visual
+stars observed; cap frame5877; GPU sampling/filter residual); owner-confirmed
+prior Take-Two intro/title visual improvements remain recorded and are not
+reopened; no N08 closure is claimed.

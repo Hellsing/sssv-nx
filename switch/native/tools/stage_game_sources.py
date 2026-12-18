@@ -3832,8 +3832,7 @@ def transform_scene_observe_overlay2(text):
         "gAnimalState.animals[gCurrentAnimalIndex].animal->position.zPos.h);\n"
     )
     dispatch_new = (
-        "        sssv_native_scene_starfield_frame_begin("
-        "(unsigned int)(gCameraVisibilityMask[0] & 0xFFFFu));\n" +
+        "        sssv_native_scene_starfield_frame_begin();\n" +
         dispatch_old +
         "        sssv_native_scene_observe_starfield(\n"
         "            (const void *)gFrameContextPtr->framebuffer,\n"

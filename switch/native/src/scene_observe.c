@@ -66,7 +66,7 @@ static SssvSceneSnapshot empty_snapshot(void) {
     return s;
 }
 
-static SssvSceneSlot* find_or_allocate_slot(const void* framebuffer) {
+static SssvSceneSlot* find_slot(const void* framebuffer) {
     unsigned int i;
     if (framebuffer == NULL) {
         return NULL;
@@ -79,6 +79,18 @@ static SssvSceneSlot* find_or_allocate_slot(const void* framebuffer) {
             framebuffer) {
             return &g_slots[i];
         }
+    }
+    return NULL;
+}
+
+static SssvSceneSlot* find_or_allocate_slot(const void* framebuffer) {
+    unsigned int i;
+    SssvSceneSlot* existing = find_slot(framebuffer);
+    if (existing != NULL) {
+        return existing;
+    }
+    if (framebuffer == NULL) {
+        return NULL;
     }
     for (i = 0; i < SSSV_SCENE_SLOTS; ++i) {
         if (__atomic_load_n(&g_slots[i].seq, __ATOMIC_ACQUIRE) == 0u) {
@@ -433,8 +445,7 @@ void sssv_native_scene_starfield_init(void) {
     g_star_init_calls++;
 }
 
-void sssv_native_scene_starfield_frame_begin(unsigned int mask0_full) {
-    (void)mask0_full;
+void sssv_native_scene_starfield_frame_begin(void) {
     g_star_dispatch_count = 0u;
     g_star_bg_mode = -1;
     g_star_producer_count = 0u;
@@ -508,7 +519,7 @@ void sssv_native_scene_observe_starfield(
     if (framebuffer == NULL) {
         return;
     }
-    slot = find_or_allocate_slot(framebuffer);
+    slot = find_slot(framebuffer);
     if (slot == NULL) {
         return;
     }

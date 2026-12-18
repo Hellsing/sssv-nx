@@ -268,7 +268,7 @@ void sssv_native_scene_observe_overlay2(
    already-allocated slot for the current framebuffer (a missing slot is left
    untouched). */
 void sssv_native_scene_starfield_init(void);
-void sssv_native_scene_starfield_frame_begin(unsigned int mask0_full);
+void sssv_native_scene_starfield_frame_begin(void);
 void sssv_native_scene_starfield_dispatch(int bg_mode);
 void sssv_native_scene_starfield_producer(void);
 void sssv_native_scene_starfield_candidate(void);

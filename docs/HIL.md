@@ -2084,3 +2084,56 @@ Observed results (agent screenshots only; named-human N08 **NOT VERIFIED**):
 **Bounded intro-only hardware run (D-79 non-restarting).** Preflight `recovery-20261218-153404-bb0q` `ok=true netloader-ready canTransfer=true`, FW 22.5.0/Atmosphère 1.12.2/auth 1.6.0, battery 81%, uptime 348,876 s, `restartAuthorized=false`. Run **`nxlink-20261218-s52-intro-r1`** (save `m04-s52-intro-r1`, args `--seconds=110 --stall-seconds=30 --save-id=m04-s52-intro-r1`, canonical `/switch/sssv-game/sssv-nx.nro`, empty input plan, `--profile intro`, timeout 150 s): **PASS**, elapsed 115,405.53 ms, nxlink exit 0, local/on-card SHA match, `deployment_method=nxlink`, `inputPlan=[] inputsApplied=[] inputCleared=true`, isolated save report `mode=isolated id=m04-s52-intro-r1 reads=4 read_fail=4 writes=6 write_fail=0 io_failed=0`, final GFX accepted/translated/executed/presented=5777 dropped=0 rejected=0 failed=0, `observerComplete=true missingStages=[] finalLogIdentityValid=true`, all introChecks true, 20/20 captures, final title frame 4149 seq 4148 `state=3 overlay_state=1 level=0 tcnt=0 pwin=1 pdrawn=1`, anomalies `[]`, malformed false, fresh `native-diag.log` `BUILD=ssv-nx-20261218-s52-final` #0..#65 PASS, `RESULT: PASS`, `APP_EXIT=clean`. Non-restarting restore `recovery-20261218-153610-movk`: `ok=true netloader-ready canTransfer=true screen=home inputCleared=true restartAuthorized=false`, uptime 349,002 s (**+126 s continuous; console restarted NO**).
 
 **Observed result (agent-observed screenshots; named-human N08 NOT VERIFIED).** New `title_screen` capture (`title_screen-153536-913040.jpg`) shows the 3D ship in front of the logo lettering: 1,582 screen pixels (diff>20) inside the decoded 256x128 title-logo alpha mask (mapped 15,182 native opaque pixels to 1280x720) in bbox `(599,270)-(744,344)` changed from baseline Session 50 dark-blue logo extrusion mean RGB `(31.1,4.6,53.4)` to fixed purple ship mean RGB `(127.4,37.5,156.4)` (1,663 px at diff>12); zoom/compare crops in `out/native/evidence/session52/section_D_hardware_validation/`. Regression check vs Session 50 final: `trademark`, `dma_intro_start`, `dma_end` byte-identical; `dma_sheep` 0 px diff>12; `dma_dog_particles` 17 px diff>12; animated DMA/news/logo/title stages differ by capture phase/CRT noise (request timing shifted 0.4-0.8 s), no static regression. Issue B first-divergence matrix and Issue C offline starfield report are under `out/native/evidence/session52/section_B_occlusion/` and `section_C_starfield/`; no production fix was made for Issue C (deferred R65 + original game `y*4` behavior, no scene-specific change). Evidence: `out/native/evidence/session52/`. Residuals in `docs/RISKS.md` R79; R65/R78 remain open; named-human N08 remains NOT VERIFIED.
+
+### 11.27 Session 53 SMASHING START starfield root cause and read-only diagnostics (2026-12-18, no hardware run)
+
+**No hardware run and no console restart (D-79).** Session 53 proved the missing
+SMASHING START cutscene stars were caused by native `gu_compat.c:guRandom()`
+using a 15-bit LCG (`seed=0x12345678`) instead of original libultra `random.o`
+(`xseed=0x0A6B99CD`; `x=((xseed<<2)+2); x*=x+1; x>>=2`, 30-bit return).
+`RAND(65530)` narrowed star X to `[-32760,7]`, so all opening-camera base stars
+failed the `z_cam <= -3.0` gate (`min z_cam +762.4`), yielding 0 of 1440 flag-4
+candidates (exact opening model expects 219 in the initial-seed sample, mean
+209.39 over 300 batches). Fixed generically in `ce4efde` (no scene-specific
+workaround) and host-verified RED 31/15 -> GREEN 35/0.
+
+**Read-only diagnostics added.** New trailing snapshot fields capture full
+`gCameraVisibilityMask[0]`, decoded background mode, camera-area index/mode/table
+mask0, camera modeId, cumulative starfield init calls and per-frame dispatcher/
+producer/candidate/gate/emit counters. A new bounded marker
+`SSSV_NATIVE_STARFIELD_PRESENTED` is emitted only after presentation for overlay2
+levels 1..32 with `star_dispatch != 0`, via change/30-frame heartbeat and hard
+512-line cap; legacy marker formats/fields are unchanged. `tools/hil/observe_starfield.py`
+is a pure read-only parser with bounded integers, level/background/dispatch/
+counter invariants, CRLF support and 512-anomaly cap. **It is standalone and not
+wired into auto-start/post-save execution**; intro-only observer/HIL profiles
+and D-79 recovery rules are unchanged. Staged transforms are insertion-only and
+fail closed on drift/duplication/retransform; `observe_starfield` is lookup-only
+so unknown framebuffers cannot contaminate occupied slots.
+
+**Historical evidence clarified.** All 10 SMASHING START `.cam` configs
+(including sentinel `0xFF3F`) have `bg_mode=((mask0 & 0xC0)>>6)==0`, correcting
+Session 52's mode-3 arithmetic error. Opening script cmd 89 selects camera mode
+177 (`FIXED_64`, target 4000/6368/1056, pitch 14, yaw 64, distance 618.75), cmd
+91 sets fovY 100 (not .dat 65), cmd 90 freezes scroll 10000, cmd 71 sets
+`gLevelProgress=28` (four-copy flag). Historical first frames are planet-only on
+pure black; S44/S45 frozen dots cannot be proven stars from pixels alone; S46
+completed the cutscene. Actual native level scissor maps to GPU
+`x[32,1184) y[24,696)`; R65 horizontal 2D mismatch/content remap
+`184..1048` remains deferred. TEXRECT packet order is `E4+B4(RDPHALF_1)+B3(RDPHALF_2)`;
+inherited `G_TF_BILERP`/`FILTER_THREE_POINT` GPU sampling phase and low-`phi`
+s15.16 slope edges remain unverified rendering risks (no host rasterization
+fixture or hardware capture).
+
+**Host verification and evidence.** Candidate built/audited offline; core 22
+MSVC C++ suites PASS, builder suites PASS with negatives (starfield 35/0, scene
+observer 174/0, GU 62/0+178/0+29/0, Dan 4734/0 legacy 4734/12, sheep 74/0
+legacy 74/20, overlay2 473/0, etc.), native Python 224 OK, HIL 270 OK, self-check
+37/37, hygiene PASS, SDK consumer 5/5; TDD RED/GREEN logs, 13-stage matrix,
+camera table, projection model/counts and review records under
+`out/native/evidence/session53/`. No post-save/playable/save-selection hardware
+run, no restart (D-79), no milestone closure/binary release; named-human N08
+**NOT VERIFIED**; external reference comparison blocked; coverage NOT PERFORMED.
+R65/R78/older risks preserved; R80 records Session 53 residuals. Owner-confirmed prior
+Take-Two intro/title visual improvements remain recorded and are not reopened; no N08 closure
+is claimed.

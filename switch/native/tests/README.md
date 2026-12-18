@@ -1433,3 +1433,45 @@ No game-specific identifiers or scene workarounds were added.
   screenshots only; named-human N08 remains **NOT VERIFIED**. Evidence:
   `out/native/evidence/session52/` (`README.md`, `TDD.md`, `reviews.md`,
   `metrics.json`, sections A-D, host-checks).
+
+## Session 53 SMASHING START starfield parity and read-only diagnostics
+
+- **Production fix:** `switch/native/src/gu_compat.c` `guRandom()` now matches
+  the original libultra `random.o` recurrence (`xseed=0x0A6B99CD`, 30-bit
+  quadratic output) instead of a 15-bit LCG. `guRandom` regression is pinned by
+  `starfield_host_test.c` / `build_starfield_host_test.py` (extracts the pinned
+  generator, draw, projection-cache and real `func_802B4148_6C57F8` producer
+  bodies; links production `gu_compat.c`): RED `RESULT: FAIL checks=31
+  failures=15` -> GREEN `RESULT: PASS checks=35 failures=0` (flag-4 producer
+  path 66 base / 119 four-copy rects). Test helper `--root` is restricted under
+  `out/native/tests` and generated WSL paths are shell-quoted.
+- **Read-only diagnostics:** `sssvnx_scene_observe.h` / `scene_observe.c` add
+  trailing camera/background (`cam_mask_full0`, `cam_bg_mode`, area/camera ids,
+  table mask0) and starfield init/dispatch/producer/candidate/gate/emit counters.
+  `SSSV_NATIVE_STARFIELD_PRESENTED` is bounded to 512 lines, emitted only after
+  presentation for overlay2 levels 1..32 with `star_dispatch != 0` (30-frame
+  heartbeat/change); legacy markers/fields are unchanged. `observe_starfield`
+  uses a lookup-only slot match so unknown framebuffers cannot corrupt an
+  occupied slot; `frame_begin()` has no unused mask parameter. Staging
+  `transform_starfield_observe` and overlay2 dispatcher brackets are
+  insertion-only with fail-closed unique anchors; staged `sssv/starfield.c` is
+  required in prod/diag builds when overlay2 is linked.
+- **Pure parser:** `tools/hil/observe_starfield.py` parses the marker read-only
+  with bounded numeric fields/type ranges, level 1..32, background/dispatch
+  consistency, gate/emit invariants, 512-line clamp, 512-anomaly cap and CRLF
+  handling. It is not wired into auto-start/post-save execution; intro-only HIL
+  safety and D-79 are unchanged.
+- **Tests:** `build_scene_observe_host_test.py` **174/0** (ASan+UBSan, includes
+  occupied-slot eviction and partial-write stress); parser **8 tests OK**
+  (`test_observe_starfield.py`); `test_starfield_observe_staging.py` **6 OK**;
+  `test_overlay2_staging.py` updated overlay2 manifest count to 7;
+  `build_starfield_host_test.py` **35/0**. Full discovery: native Python
+  **224 OK**, HIL **270 OK**, core 22 MSVC C++ suites PASS, all builder suites
+  PASS with negative controls, self-check **37/37**, hygiene PASS, SDK consumer
+  **5/5**.
+- **Evidence:** `out/native/evidence/session53/` (root cause/call graph, camera
+  visibility table, historical capture classification, starfield projection
+  model/counts, TEXRECT audit, 13-stage first-divergence matrix, TDD/reviews,
+  host checks, candidate audits). No post-save/playable hardware run, no console
+  restart (D-79), no milestone closure/binary release; named-human N08 remains
+  **NOT VERIFIED**. R65/R80 residuals remain.

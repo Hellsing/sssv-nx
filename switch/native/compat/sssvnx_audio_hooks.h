@@ -1,0 +1,78 @@
+/*
+ * SSSV-NX native audio runtime public hooks (Session 54).
+ *
+ * Shared by the staged game audio manager (big-endian/N64-idx helpers) and
+ * the native platform glue. Original project code; no ROM-derived data.
+ */
+#pragma once
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- staged game-source helpers (sssvnx_audio_hooks.h) ----------------- */
+
+/* Read the big-endian seqCount from the raw sequence file at a ROM offset. */
+uint32_t sssvnx_audio_seqfile_count(const uint8_t* rom_base);
+/* Native ALSeqFile allocation size for seq_count entries (8 + 16*count). */
+uint32_t sssvnx_audio_seqfile_size(uint32_t seq_count);
+/* Bytes copied by the game's dma_read for the raw sequence table (4 + 8*n). */
+uint32_t sssvnx_audio_seqfile_dma_bytes(uint32_t seq_count);
+
+/* Register the loaded compact sequence buffer bounds for alCSeqNew/parsing. */
+void sssv_audio_register_sequence(const void* buffer, uint32_t bytes);
+
+/* ---- runtime control / diagnostics ------------------------------------- */
+
+typedef struct {
+    uint64_t frames_generated;
+    uint64_t samples_generated;
+    uint64_t nonzero_samples;
+    uint64_t clipped_samples;
+    uint64_t peak_abs;
+    double sum_squares;
+    uint64_t voices_started;
+    uint64_t voices_stolen;
+    uint64_t voices_freed;
+    uint64_t voices_active_peak;
+    uint64_t player_callbacks;
+    uint64_t events_posted;
+    uint64_t event_overflows;
+    uint64_t audio_tasks;
+    uint32_t bank_files;
+    uint32_t banks;
+    uint32_t instruments;
+    uint32_t sounds;
+    uint32_t envelopes;
+    uint32_t keymaps;
+    uint32_t wavetables;
+    uint32_t loops;
+    uint32_t books;
+    uint32_t sequences;
+    uint32_t native_arena_used;
+    uint32_t native_arena_peak;
+    uint32_t heap_used;
+    uint32_t heap_peak;
+    uint32_t failures;
+} SssvAudioRuntimeMetrics;
+
+typedef void* (*SssvAudioOutputResolveFn)(uint32_t token);
+typedef void (*SssvAudioFailureHook)(const char* reason);
+
+void sssv_audio_runtime_reset(void);
+void sssv_audio_runtime_set_rom(const void* base, uint32_t size);
+void sssv_audio_runtime_set_output_resolver(SssvAudioOutputResolveFn resolver);
+void sssv_audio_runtime_set_failure_hook(SssvAudioFailureHook hook);
+int sssv_audio_failed(void);
+const char* sssv_audio_failure_reason(void);
+void sssv_audio_get_runtime_metrics(SssvAudioRuntimeMetrics* out);
+void sssv_audio_report(void);
+
+/* Failure recording API used by the runtime modules and the audio task path. */
+void sssv_audio_fail(const char* reason);
+
+#ifdef __cplusplus
+}
+#endif

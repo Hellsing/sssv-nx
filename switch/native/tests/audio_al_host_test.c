@@ -1,0 +1,689 @@
+/*
+ * Host regression for the SSSV native 2.0I AL runtime.
+ *
+ * Uses deterministic synthetic big-endian bank, sequence and wavetable
+ * fixtures (no ROM data): heap/list/event-queue semantics, bank/seqfile
+ * parsing and malformed bounds, compact sequence parsing, voice allocation,
+ * ADPCM/raw16 synthesis, pan/volume/pitch, looping and output-token resolution.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#include <ultra64.h>
+#include <PR/libaudio.h>
+#include "seqp.h"
+#include "cseq.h"
+#include "sssvnx_audio_hooks.h"
+#include "audio_mixer.h"
+
+#define BE16P(p, v) do { (p)[0] = (uint8_t)(((uint16_t)(v) >> 8) & 0xFF); (p)[1] = (uint8_t)((v) & 0xFF); } while (0)
+#define BE32P(p, v) do { (p)[0] = (uint8_t)(((uint32_t)(v) >> 24) & 0xFF); (p)[1] = (uint8_t)(((uint32_t)(v) >> 16) & 0xFF); (p)[2] = (uint8_t)(((uint32_t)(v) >> 8) & 0xFF); (p)[3] = (uint8_t)((uint32_t)(v) & 0xFF); } while (0)
+
+static int g_checks;
+static int g_failures;
+
+static void expect_int(const char* label, int64_t got, int64_t want) {
+    ++g_checks;
+    if (got != want) {
+        ++g_failures;
+        printf("FAIL %s got=%lld want=%lld\n", label, (long long)got, (long long)want);
+    }
+}
+
+static void expect_true(const char* label, int cond) {
+    ++g_checks;
+    if (!cond) {
+        ++g_failures;
+        printf("FAIL %s\n", label);
+    }
+}
+
+static void expect_near(const char* label, double got, double want, double tol) {
+    ++g_checks;
+    double d = got - want;
+    if (d < 0) d = -d;
+    if (d > tol) {
+        ++g_failures;
+        printf("FAIL %s got=%.3f want=%.3f tol=%.3f\n", label, got, want, tol);
+    }
+}
+
+static int g_failure_hook_calls;
+static char g_failure_reason[128];
+
+static void on_failure(const char* reason) {
+    ++g_failure_hook_calls;
+    if (reason != NULL && reason[0] != '\0') {
+        strncpy(g_failure_reason, reason, sizeof(g_failure_reason) - 1);
+        g_failure_reason[sizeof(g_failure_reason) - 1] = '\0';
+    }
+}
+
+static uint8_t g_rom[0x40000];
+static void* g_out_buf;
+static uint32_t g_out_token = 0x20000123u;
+static int g_resolver_calls;
+
+static void* resolve_token(uint32_t token) {
+    ++g_resolver_calls;
+    if (token == g_out_token) {
+        return g_out_buf;
+    }
+    return NULL;
+}
+
+static void setup_runtime(void) {
+    memset(g_rom, 0, sizeof(g_rom));
+    sssv_audio_runtime_reset();
+    g_failure_hook_calls = 0;
+    memset(g_failure_reason, 0, sizeof(g_failure_reason));
+    sssv_audio_runtime_set_rom(g_rom, sizeof(g_rom));
+    sssv_audio_runtime_set_output_resolver(resolve_token);
+    sssv_audio_runtime_set_failure_hook(on_failure);
+    g_out_buf = NULL;
+    g_resolver_calls = 0;
+}
+
+static void put_be16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+static void put_be32(uint8_t* p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+
+static void test_heap_list_events(void) {
+    setup_runtime();
+    ALHeap hp;
+    uint8_t storage[256];
+    memset(storage, 0xAA, sizeof(storage));
+    /* Deliberately make the base not 16-byte aligned. */
+    alHeapInit(&hp, storage + 3, (s32)(sizeof(storage) - 3));
+    void* a = alHeapDBAlloc(NULL, 0, &hp, 1, 1);
+    void* b = alHeapDBAlloc(NULL, 0, &hp, 3, 10);
+    expect_true("heap a non-null", a != NULL);
+    expect_true("heap b non-null", b != NULL);
+    expect_int("heap a align", (int)((uintptr_t)a & 15u), 0);
+    expect_int("heap b align", (int)((uintptr_t)b & 15u), 0);
+    expect_int("heap a zeroed", ((uint8_t*)a)[0], 0);
+    /* 3*10=30 aligned to 32; a got 16 bytes. */
+    expect_int("heap b delta", (int)((uintptr_t)b - (uintptr_t)a), 16);
+    void* c = alHeapDBAlloc(NULL, 0, &hp, 1, 230);
+    expect_true("heap overflow returns null", c == NULL);
+    expect_true("heap failure recorded", sssv_audio_failed() != 0);
+    expect_true("heap failure hook called", g_failure_hook_calls >= 1);
+    expect_true("heap check sane", alHeapCheck(&hp) >= 0);
+
+    setup_runtime();
+    ALLink head;
+    memset(&head, 0, sizeof(head));
+    ALLink n1, n2, n3;
+    memset(&n1, 0, sizeof(n1));
+    memset(&n2, 0, sizeof(n2));
+    memset(&n3, 0, sizeof(n3));
+    alLink(&n1, &head);
+    alLink(&n2, &n1);
+    alLink(&n3, &head);
+    expect_true("link order", head.next == &n3 && n3.next == &n1 && n1.next == &n2 && n2.next == NULL);
+    expect_true("link prev", n1.prev == &n3 && n2.prev == &n1);
+    alUnlink(&n1);
+    expect_true("unlink middle", n3.next == &n2 && n2.prev == &n3);
+    alUnlink(&n3);
+    expect_true("unlink head", head.next == &n2 && n2.prev == &head);
+
+    /* Event queue: delta ordering, pop, flush-type preserving later delta. */
+    ALEventQueue q;
+    ALEventListItem items[4];
+    memset(items, 0, sizeof(items));
+    alEvtqNew(&q, items, 4);
+    ALEvent e1, e2, e3;
+    memset(&e1, 0, sizeof(e1)); memset(&e2, 0, sizeof(e2)); memset(&e3, 0, sizeof(e3));
+    e1.type = 10; e2.type = 20; e3.type = 10;
+    alEvtqPostEvent(&q, &e1, 100);
+    alEvtqPostEvent(&q, &e2, 50);
+    alEvtqPostEvent(&q, &e3, 25);
+    ALEvent out;
+    expect_int("evtq delta1", alEvtqNextEvent(&q, &out), 25);
+    expect_int("evtq type1", out.type, 10);
+    /* Remaining queue deltas were adjusted: e2 at 50 (25+25), e1 at 100 (50+50). */
+    alEvtqFlushType(&q, 10);
+    expect_int("evtq after flush delta", alEvtqNextEvent(&q, &out), 25);
+    expect_int("evtq after flush type", out.type, 20);
+    expect_int("evtq empty delta", alEvtqNextEvent(&q, &out), 0);
+    expect_int("evtq empty type", out.type, -1);
+
+    expect_near("cents 0", alCents2Ratio(0), 1.0, 0.0001);
+    expect_near("cents +1200", alCents2Ratio(1200), 2.0, 0.01);
+    expect_near("cents -1200", alCents2Ratio(-1200), 0.5, 0.01);
+    expect_near("cents +100", alCents2Ratio(100), 1.05946, 0.005);
+}
+
+/* Build a synthetic bank file (one bank, one instrument, two sounds: ADPCM + raw16). */
+#define TBASE 0x10000u
+#define ADPCM_OFF 0x1000u
+#define ADPCM_LEN 18u
+#define RAW16_OFF 0x2000u
+#define RAW16_LEN 16u
+
+static void build_bank_file(uint8_t* b, size_t cap) {
+    memset(b, 0, cap);
+    /* Raw ALBankFile header: revision 'B1', bankCount=1, bankArray[0]. */
+    put_be16(b + 0, 0x4231);
+    put_be16(b + 2, 1);
+    put_be32(b + 4, 0x10); /* bank */
+    /* ALBank at 0x10 */
+    put_be16(b + 0x10, 1);       /* instCount */
+    b[0x12] = 0;                 /* flags: offsets */
+    b[0x13] = 0;
+    put_be32(b + 0x14, 44100);   /* sampleRate */
+    put_be32(b + 0x18, 0);       /* percussion */
+    put_be32(b + 0x1C, 0x20);    /* instArray[0] */
+    /* ALInstrument at 0x20: 12 bytes tuning, bendRange, soundCount, soundArray[2] */
+    b[0x20] = 127; b[0x21] = 64; b[0x22] = 5; b[0x23] = 0;
+    /* trem/vib fields 0x24..0x2B default 0 */
+    put_be16(b + 0x2C, 200);      /* bendRange */
+    put_be16(b + 0x2E, 2);        /* soundCount */
+    put_be32(b + 0x30, 0x38);     /* sound 0 */
+    put_be32(b + 0x34, 0x48);     /* sound 1 */
+    /* ALSound 0 at 0x38: ADPCM */
+    put_be32(b + 0x38, 0x58);     /* envelope */
+    put_be32(b + 0x3C, 0x78);     /* keymap */
+    put_be32(b + 0x40, 0x88);     /* wavetable */
+    b[0x44] = 64; b[0x45] = 127; b[0x46] = 0; /* pan/vol/flags */
+    /* ALSound 1 at 0x48: raw16 */
+    put_be32(b + 0x48, 0x68);
+    put_be32(b + 0x4C, 0x80);
+    put_be32(b + 0x50, 0xA0);
+    b[0x54] = 32; b[0x55] = 100; b[0x56] = 0;
+    /* Envelope 0 at 0x58 */
+    put_be32(b + 0x58, 0);        /* attackTime */
+    put_be32(b + 0x5C, 100000);   /* decayTime */
+    put_be32(b + 0x60, 20000);    /* releaseTime */
+    b[0x64] = 127; b[0x65] = 100;
+    /* Envelope 1 at 0x68 */
+    put_be32(b + 0x68, 10);
+    put_be32(b + 0x6C, 200000);
+    put_be32(b + 0x70, 5000);
+    b[0x74] = 110; b[0x75] = 90;
+    /* KeyMap 0 at 0x78 */
+    b[0x78] = 0; b[0x79] = 127; b[0x7A] = 0; b[0x7B] = 127; b[0x7C] = 60; b[0x7D] = (uint8_t)-5;
+    /* KeyMap 1 at 0x80 */
+    b[0x80] = 0; b[0x81] = 127; b[0x82] = 0; b[0x83] = 127; b[0x84] = 60; b[0x85] = 3;
+    /* WaveTable 0 at 0x88 */
+    put_be32(b + 0x88, ADPCM_OFF);
+    put_be32(b + 0x8C, ADPCM_LEN);
+    b[0x90] = 0; b[0x91] = 0; /* ADPCM, offsets */
+    put_be32(b + 0x94, 0xC0); /* loop */
+    put_be32(b + 0x98, 0x100);/* book */
+    /* WaveTable 1 at 0xA0 */
+    put_be32(b + 0xA0, RAW16_OFF);
+    put_be32(b + 0xA4, RAW16_LEN);
+    b[0xA8] = 1; b[0xA9] = 0; /* raw16, offsets */
+    put_be32(b + 0xAC, 0x130);/* raw loop */
+    /* ADPCM loop at 0xC0 */
+    put_be32(b + 0xC0, 4);       /* start sample */
+    put_be32(b + 0xC4, 28);      /* end sample */
+    put_be32(b + 0xC8, 0xFFFFFFFFu);
+    for (int i = 0; i < 16; ++i) {
+        put_be16(b + 0xCC + i * 2, (uint16_t)(i + 1));
+    }
+    /* Book at 0x100: order 2, npredictors 1, 16 coeffs zero */
+    put_be32(b + 0x100, 2);
+    put_be32(b + 0x104, 1);
+    for (int i = 0; i < 16; ++i) {
+        put_be16(b + 0x108 + i * 2, 0);
+    }
+    /* Raw loop at 0x130 */
+    put_be32(b + 0x130, 2);
+    put_be32(b + 0x134, 6);
+    put_be32(b + 0x138, 0xFFFFFFFFu);
+    (void)cap;
+}
+
+static void build_sample_data(void) {
+    /* Two ADPCM frames (18 bytes): zero coefficients so output == signed nibbles.
+       Frame 0: residual nibbles 1,2,3,4,5,6,7,-8,-7,-6,-5,-4,-3,-2,-1,0.
+       Frame 1: 0x00 control and residuals 1,1,1,1,1,1,1,1,-1,-1,-1,-1,-1,-1,-1,-1. */
+    uint8_t* f = g_rom + TBASE + ADPCM_OFF;
+    const uint8_t frame0[9] = { 0x80, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0 };
+    const uint8_t frame1[9] = { 0x80, 0x11, 0x11, 0x11, 0x11, 0x88, 0x88, 0x88, 0x88 };
+    memcpy(f, frame0, 9);
+    memcpy(f + 9, frame1, 9);
+    /* Raw16 sample at TBASE+RAW16_OFF: be 1000, -1000, 2000, -2000, ... */
+    const int16_t raw[8] = { 1000, -1000, 2000, -2000, 3000, -3000, 4000, -4000 };
+    for (int i = 0; i < 8; ++i) {
+        put_be16(g_rom + TBASE + RAW16_OFF + i * 2, (uint16_t)raw[i]);
+    }
+}
+
+static void test_bank_parse(void) {
+    setup_runtime();
+    build_sample_data();
+    uint8_t raw[0x200];
+    build_bank_file(raw, sizeof(raw));
+    ALHeap hp;
+    static uint8_t heap_storage[4096];
+    alHeapInit(&hp, heap_storage, sizeof(heap_storage));
+    uint8_t* filebuf = (uint8_t*)alHeapDBAlloc(NULL, 0, &hp, 1, sizeof(raw));
+    expect_true("bank alloc", filebuf != NULL);
+    memcpy(filebuf, raw, sizeof(raw));
+    alBnkfNew((ALBankFile*)filebuf, (u8*)(uintptr_t)TBASE);
+    expect_int("bank parse failed", sssv_audio_failed(), 0);
+    ALBankFile* bf = (ALBankFile*)filebuf;
+    expect_int("bankfile revision", bf->revision, 0x4231);
+    expect_int("bankfile count", bf->bankCount, 1);
+    ALBank* bank = bf->bankArray[0];
+    expect_true("bank pointer", bank != NULL);
+    expect_int("bank instCount", bank->instCount, 1);
+    expect_int("bank rate", bank->sampleRate, 44100);
+    expect_int("bank flags native ptrs", bank->flags, 1);
+    ALInstrument* inst = bank->instArray[0];
+    expect_true("inst pointer", inst != NULL);
+    expect_int("inst volume", inst->volume, 127);
+    expect_int("inst pan", inst->pan, 64);
+    expect_int("inst bendRange", inst->bendRange, 200);
+    expect_int("inst soundCount", inst->soundCount, 2);
+    ALSound* s0 = inst->soundArray[0];
+    ALSound* s1 = inst->soundArray[1];
+    expect_true("sound0 pointer", s0 != NULL);
+    expect_true("sound1 pointer", s1 != NULL);
+    expect_int("env0 attack", s0->envelope->attackTime, 0);
+    expect_int("env0 decay", s0->envelope->decayTime, 100000);
+    expect_int("env0 release", s0->envelope->releaseTime, 20000);
+    expect_int("env0 attackVol", s0->envelope->attackVolume, 127);
+    expect_int("env0 decayVol", s0->envelope->decayVolume, 100);
+    expect_int("km0 keyBase", s0->keyMap->keyBase, 60);
+    expect_int("km0 detune", s0->keyMap->detune, -5);
+    expect_int("s0 samplePan", s0->samplePan, 64);
+    expect_int("s0 sampleVolume", s0->sampleVolume, 127);
+    ALWaveTable* w0 = s0->wavetable;
+    expect_int("w0 type", w0->type, AL_ADPCM_WAVE);
+    expect_int("w0 len", w0->len, (s32)ADPCM_LEN);
+    expect_int("w0 base", (int64_t)(uintptr_t)w0->base, (int64_t)(TBASE + ADPCM_OFF));
+    expect_int("w0 loop start", (int)w0->waveInfo.adpcmWave.loop->start, 4);
+    expect_int("w0 loop end", (int)w0->waveInfo.adpcmWave.loop->end, 28);
+    expect_int("w0 loop count", (int64_t)(int32_t)w0->waveInfo.adpcmWave.loop->count, -1);
+    expect_int("w0 loop state[0]", w0->waveInfo.adpcmWave.loop->state[0], 1);
+    expect_int("w0 loop state[15]", w0->waveInfo.adpcmWave.loop->state[15], 16);
+    expect_int("w0 book order", w0->waveInfo.adpcmWave.book->order, 2);
+    expect_int("w0 book npred", w0->waveInfo.adpcmWave.book->npredictors, 1);
+    expect_int("w0 book coef", w0->waveInfo.adpcmWave.book->book[0], 0);
+    ALWaveTable* w1 = s1->wavetable;
+    expect_int("w1 type", w1->type, AL_RAW16_WAVE);
+    expect_int("w1 base", (int64_t)(uintptr_t)w1->base, (int64_t)(TBASE + RAW16_OFF));
+    expect_int("w1 len", w1->len, (s32)RAW16_LEN);
+    expect_int("w1 loop start", (int)w1->waveInfo.rawWave.loop->start, 2);
+    expect_int("w1 loop end", (int)w1->waveInfo.rawWave.loop->end, 6);
+    SssvAudioRuntimeMetrics m;
+    sssv_audio_get_runtime_metrics(&m);
+    expect_int("metrics bank files", m.bank_files, 1);
+    expect_int("metrics banks", m.banks, 1);
+    expect_int("metrics instruments", m.instruments, 1);
+    expect_int("metrics sounds", m.sounds, 2);
+    expect_true("metrics arena used", m.native_arena_used > 0);
+}
+
+static void test_bank_malformed(void) {
+    /* Bad revision. */
+    setup_runtime();
+    uint8_t raw[0x200];
+    build_bank_file(raw, sizeof(raw));
+    raw[0] = 0x42; raw[1] = 0x32;
+    ALHeap hp; static uint8_t hs[4096]; alHeapInit(&hp, hs, sizeof(hs));
+    uint8_t* fb = (uint8_t*)alHeapDBAlloc(NULL, 0, &hp, 1, sizeof(raw));
+    memcpy(fb, raw, sizeof(raw));
+    alBnkfNew((ALBankFile*)fb, (u8*)(uintptr_t)TBASE);
+    expect_true("bad revision fails", sssv_audio_failed() != 0);
+
+    /* Out-of-bounds sound pointer. */
+    setup_runtime();
+    build_bank_file(raw, sizeof(raw));
+    put_be32(raw + 0x38, 0x00FFFFFFu);
+    alHeapInit(&hp, hs, sizeof(hs));
+    fb = (uint8_t*)alHeapDBAlloc(NULL, 0, &hp, 1, sizeof(raw));
+    memcpy(fb, raw, sizeof(raw));
+    alBnkfNew((ALBankFile*)fb, (u8*)(uintptr_t)TBASE);
+    expect_true("oob offset fails", sssv_audio_failed() != 0);
+
+    /* Unsupported wave type. */
+    setup_runtime();
+    build_bank_file(raw, sizeof(raw));
+    raw[0x90] = 7;
+    alHeapInit(&hp, hs, sizeof(hs));
+    fb = (uint8_t*)alHeapDBAlloc(NULL, 0, &hp, 1, sizeof(raw));
+    memcpy(fb, raw, sizeof(raw));
+    alBnkfNew((ALBankFile*)fb, (u8*)(uintptr_t)TBASE);
+    expect_true("bad wave type fails", sssv_audio_failed() != 0);
+
+    /* Buffer not allocated from the tracked heap must fail closed. */
+    setup_runtime();
+    build_bank_file(raw, sizeof(raw));
+    alBnkfNew((ALBankFile*)raw, (u8*)(uintptr_t)TBASE);
+    expect_true("unknown buffer fails", sssv_audio_failed() != 0);
+}
+
+static void test_seqfile_parse(void) {
+    setup_runtime();
+    /* Raw sequence file at ROM offset 0x200: revision S1, count=2. */
+    const uint32_t off = 0x200;
+    uint8_t* sf = g_rom + off;
+    put_be16(sf + 0, 0x5331);
+    put_be16(sf + 2, 2);
+    put_be32(sf + 4, 0x20);  put_be32(sf + 8, 0x10);
+    put_be32(sf + 12, 0x30); put_be32(sf + 16, 0x08);
+    expect_int("seqfile helper count", (int)sssvnx_audio_seqfile_count((const uint8_t*)(uintptr_t)off), 2);
+    uint32_t native_size = sssvnx_audio_seqfile_size(2);
+    uint32_t dma_size = sssvnx_audio_seqfile_dma_bytes(2);
+    expect_int("seqfile native size", native_size, 8 + 2 * 16);
+    expect_int("seqfile dma size", dma_size, 4 + 2 * 8);
+    ALHeap hp; static uint8_t hs[4096]; alHeapInit(&hp, hs, sizeof(hs));
+    ALSeqFile* f = (ALSeqFile*)alHeapDBAlloc(NULL, 0, &hp, 1, native_size);
+    memcpy(f, sf, dma_size); /* simulate game dma_read */
+    alSeqFileNew(f, (u8*)(uintptr_t)off);
+    expect_int("seqfile new failed", sssv_audio_failed(), 0);
+    expect_int("seqfile revision", f->revision, 0x5331);
+    expect_int("seqfile seqCount", f->seqCount, 2);
+    expect_int("seqfile entry0 len", f->seqArray[0].len, 0x10);
+    expect_int("seqfile entry1 len", f->seqArray[1].len, 0x08);
+    expect_int("seqfile entry0 off", (int64_t)(uintptr_t)f->seqArray[0].offset, (int64_t)(off + 0x20));
+    expect_int("seqfile entry1 off", (int64_t)(uintptr_t)f->seqArray[1].offset, (int64_t)(off + 0x30));
+
+    /* Malformed: count too large for allocation fails closed. */
+    setup_runtime();
+    sf = g_rom + off;
+    put_be16(sf + 2, 900);
+    alHeapInit(&hp, hs, sizeof(hs));
+    f = (ALSeqFile*)alHeapDBAlloc(NULL, 0, &hp, 1, 32);
+    memcpy(f, sf, 20);
+    alSeqFileNew(f, (u8*)(uintptr_t)off);
+    expect_true("seqfile oob count fails", sssv_audio_failed() != 0);
+}
+
+static uint8_t g_seq_storage[512];
+
+static void build_sequence(void) {
+    memset(g_seq_storage, 0, sizeof(g_seq_storage));
+    uint8_t* s = g_seq_storage;
+    /* 16 track offsets then division (big-endian). */
+    put_be32(s + 0, 0x44);   /* track0 */
+    put_be32(s + 4, 0x70);   /* track1 */
+    put_be32(s + 64, 480);   /* division */
+    uint8_t* t0 = s + 0x44;
+    int p = 0;
+    /* loopstart meta: delta 0, ff 2e 00 00 */
+    t0[p++] = 0x00; t0[p++] = 0xFF; t0[p++] = 0x2E; t0[p++] = 0x00; t0[p++] = 0x00;
+    /* tempo meta 500000: delta 0, ff 51 07 a1 20 */
+    t0[p++] = 0x00; t0[p++] = 0xFF; t0[p++] = 0x51; t0[p++] = 0x07; t0[p++] = 0xA1; t0[p++] = 0x20;
+    /* program change 1: delta 0, c0 01 */
+    t0[p++] = 0x00; t0[p++] = 0xC0; t0[p++] = 0x01;
+    /* note on ch0 key60 vel100 duration 128: delta 0, 90 3C 64 81 00 */
+    t0[p++] = 0x00; t0[p++] = 0x90; t0[p++] = 0x3C; t0[p++] = 0x64; t0[p++] = 0x81; t0[p++] = 0x00;
+    /* running-status note on key62 vel90 duration 1: delta 0x10, 3E 5A 01 */
+    t0[p++] = 0x10; t0[p++] = 0x3E; t0[p++] = 0x5A; t0[p++] = 0x01;
+    /* EOT: delta 0, ff 2f 00 */
+    t0[p++] = 0x00; t0[p++] = 0xFF; t0[p++] = 0x2F; t0[p++] = 0x00;
+    /* track1: EOT at delta 200 so it does not interleave with tick-0 events */
+    uint8_t* t1 = s + 0x70;
+    t1[0] = 0x81; t1[1] = 0x48; t1[2] = 0xFF; t1[3] = 0x2F; t1[4] = 0x00;
+    sssv_audio_register_sequence(g_seq_storage, 0x80);
+}
+
+static void test_cseq_parse(void) {
+    setup_runtime();
+    build_sequence();
+    ALCSeq seq;
+    memset(&seq, 0, sizeof(seq));
+    alCSeqNew(&seq, g_seq_storage);
+    expect_int("cseq failed", sssv_audio_failed(), 0);
+    expect_int("cseq division", (int)seq.base->division, 480);
+    expect_int("cseq valid tracks", (int)seq.validTracks, 3);
+    expect_true("cseq qnpt", fabs((double)seq.qnpt - 1.0 / 480.0) < 1e-6);
+
+    ALEvent evt;
+    s32 dt = 0;
+    expect_true("cseq next delta 1 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("cseq first delta", dt, 0);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("cseq evt loopstart", evt.type, AL_CSP_LOOPSTART);
+    expect_true("cseq next delta 2 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("cseq second delta 0", dt, 0);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("cseq evt tempo", evt.type, AL_TEMPO_EVT);
+    expect_int("cseq tempo status", evt.msg.tempo.status, 0xFF);
+    expect_int("cseq tempo type", evt.msg.tempo.type, 0x51);
+    expect_int("cseq tempo b1", evt.msg.tempo.byte1, 0x07);
+    expect_int("cseq tempo b2", evt.msg.tempo.byte2, 0xA1);
+    expect_int("cseq tempo b3", evt.msg.tempo.byte3, 0x20);
+    expect_true("cseq next delta 3 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("cseq evt prog", evt.type, AL_SEQ_MIDI_EVT);
+    expect_int("cseq prog status", evt.msg.midi.status, 0xC0);
+    expect_int("cseq prog byte1", evt.msg.midi.byte1, 1);
+    expect_int("cseq prog byte2", evt.msg.midi.byte2, 0);
+    expect_true("cseq next delta 4 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("cseq evt note", evt.type, AL_SEQ_MIDI_EVT);
+    expect_int("cseq note status", evt.msg.midi.status, 0x90);
+    expect_int("cseq note key", evt.msg.midi.byte1, 60);
+    expect_int("cseq note vel", evt.msg.midi.byte2, 100);
+    expect_int("cseq note dur", (int)evt.msg.midi.duration, 128);
+    expect_true("cseq next delta 5 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("cseq delta ticks", dt, 0x10);
+    /* Running status note-on, then track0 EOT -> AL_TRACK_END (track1 still live). */
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("cseq running status", evt.msg.midi.status, 0x90);
+    expect_int("cseq running key", evt.msg.midi.byte1, 62);
+    expect_true("cseq next delta 6 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("cseq track end", evt.type, AL_TRACK_END);
+    expect_true("cseq next delta 7 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("cseq seq end", evt.type, AL_SEQ_END_EVT);
+    expect_int("cseq no tracks", (int)seq.validTracks, 0);
+
+    /* Malformed: truncated track fails closed without reading out of bounds. */
+    setup_runtime();
+    memset(g_seq_storage, 0, sizeof(g_seq_storage));
+    put_be32(g_seq_storage + 0, 0x44);
+    put_be32(g_seq_storage + 64, 480);
+    g_seq_storage[0x44] = 0x00;
+    g_seq_storage[0x45] = 0x90; /* note-on with missing bytes */
+    sssv_audio_register_sequence(g_seq_storage, 0x47);
+    memset(&seq, 0, sizeof(seq));
+    alCSeqNew(&seq, g_seq_storage);
+    for (int i = 0; i < 4 && seq.validTracks != 0; ++i) {
+        if (!__alCSeqNextDelta(&seq, &dt)) break;
+        alCSeqNextEvent(&seq, &evt);
+    }
+    expect_int("cseq truncated no tracks", (int)seq.validTracks, 0);
+    expect_true("cseq truncated failure recorded", sssv_audio_failed() != 0);
+}
+
+/* Synth helpers */
+static ALGlobals g_globals;
+static ALHeap g_synth_hp;
+static ALPlayer g_idle_player;
+static uint8_t g_synth_heap[16384];
+static ALVoice g_voices[8];
+static ALSynth* g_synth;
+
+static ALMicroTime idle_handler(void* node) {
+    (void)node;
+    return 16000;
+}
+
+static void init_synth(int pvoices) {
+    setup_runtime();
+    build_sample_data();
+    memset(&g_synth_hp, 0, sizeof(g_synth_hp));
+    alHeapInit(&g_synth_hp, g_synth_heap, sizeof(g_synth_heap));
+    ALSynConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.maxVVoices = 24;
+    cfg.maxPVoices = pvoices;
+    cfg.maxUpdates = 180;
+    cfg.outputRate = 32000;
+    cfg.fxType = AL_FX_NONE;
+    cfg.heap = &g_synth_hp;
+    memset(&g_globals, 0, sizeof(g_globals));
+    alInit(&g_globals, &cfg);
+    g_synth = &g_globals.drvr;
+    memset(&g_idle_player, 0, sizeof(g_idle_player));
+    g_idle_player.handler = idle_handler;
+    g_idle_player.clientData = NULL;
+    alSynAddPlayer(g_synth, &g_idle_player);
+    memset(g_voices, 0, sizeof(g_voices));
+}
+
+static int g_last_cmd_opcode = -1;
+
+static int render_frames(s16* out, int frames) {
+    Acmd cmds[4];
+    s32 cmd_len = 0;
+    memset(&out[0], 0xA5, (size_t)frames * 4);
+    g_out_buf = out;
+    Acmd* end = alAudioFrame(cmds, &cmd_len, (s16*)(uintptr_t)g_out_token, frames);
+    (void)end;
+    if (cmd_len > 0 && cmd_len <= 4) {
+        g_last_cmd_opcode = (int)((cmds[0].words.w0 >> 24) & 0xFFu);
+    } else {
+        g_last_cmd_opcode = -1;
+    }
+    return (int)cmd_len;
+}
+
+static void test_synth_raw16_and_controls(void) {
+    init_synth(4);
+    ALWaveTable wt;
+    memset(&wt, 0, sizeof(wt));
+    static ALRawLoop raw_loop;
+    raw_loop.start = 0;
+    raw_loop.end = 8;
+    raw_loop.count = 0xFFFFFFFFu;
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+
+    ALVoiceConfig vc;
+    vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("alloc v0", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoiceParams(g_synth, &g_voices[0], &wt, 1.0f, 0x4000, AL_PAN_CENTER, 0, 0);
+
+    s16 out[64];
+    int cmd_len = render_frames(out, 16);
+    expect_int("audio frame cmdLen", cmd_len, 1);
+    expect_int("audio frame opcode", g_last_cmd_opcode, 0);
+    expect_int("resolver called", g_resolver_calls >= 1, 1);
+    expect_int("out nonzero", out[0] != (s16)0xA5A5, 1);
+    /* First raw sample is 1000. Volume 0x4000 -> squared volume 0x2000;
+       center pan gains: L 0x5A02 (23042? use eqpower) -> check sign and
+       approximate magnitude, left/right balanced. */
+    long lval = out[0];
+    long rval = out[1];
+    if (lval < 0) lval = -lval;
+    if (rval < 0) rval = -rval;
+    expect_true("raw16 pcm magnitude", lval > 100 && lval < 300);
+    expect_true("center pan balanced", (out[0] - out[1] <= 8) && (out[1] - out[0] <= 8));
+    /* pan right: left becomes zero, right remains nonzero */
+    alSynSetPan(g_synth, &g_voices[0], AL_PAN_RIGHT);
+    cmd_len = render_frames(out, 16);
+    expect_true("pan right left ~0", out[0] > -4 && out[0] < 4);
+    expect_true("pan right right nonzero", out[1] > 100 || out[1] < -100);
+    /* pan left */
+    alSynSetPan(g_synth, &g_voices[0], AL_PAN_LEFT);
+    render_frames(out, 16);
+    expect_true("pan left left nonzero", out[0] > 100 || out[0] < -100);
+    expect_true("pan left right ~0", out[1] > -4 && out[1] < 4);
+    /* volume zero */
+    alSynSetVol(g_synth, &g_voices[0], 0, 0);
+    render_frames(out, 16);
+    expect_true("vol zero silent", out[0] > -4 && out[0] < 4 && out[1] > -4 && out[1] < 4);
+
+    /* Pitch 2 advances twice as fast: frame 1 is sample 1 (-1000) at pitch 1
+       and sample 2 (+2000) at pitch 2. */
+    alSynSetPitch(g_synth, &g_voices[0], 1.0f);
+    alSynStartVoiceParams(g_synth, &g_voices[0], &wt, 1.0f, 0x4000, AL_PAN_LEFT, 0, 0);
+    render_frames(out, 2);
+    int p1 = out[2]; /* frame 1 left */
+    alSynStartVoiceParams(g_synth, &g_voices[0], &wt, 2.0f, 0x4000, AL_PAN_LEFT, 0, 0);
+    render_frames(out, 2);
+    int p2 = out[2];
+    expect_true("pitch1 frame1 negative", p1 < -100);
+    expect_true("pitch2 advances two samples", p2 > 100);
+
+    alSynStopVoice(g_synth, &g_voices[0]);
+    alSynFreeVoice(g_synth, &g_voices[0]);
+    render_frames(out, 4);
+    SssvAudioRuntimeMetrics m;
+    sssv_audio_get_runtime_metrics(&m);
+    expect_true("metrics frames generated", m.frames_generated >= 40);
+    expect_true("metrics nonzero samples", m.nonzero_samples > 0);
+    expect_true("metrics peak", m.peak_abs > 0);
+    alClose(&g_globals);
+}
+
+static void test_synth_adpcm_loop_and_stealing(void) {
+    init_synth(2);
+    /* Parse the synthetic bank to get the ADPCM wave table. */
+    uint8_t raw[0x200];
+    build_bank_file(raw, sizeof(raw));
+    static ALHeap bank_hp;
+    static uint8_t bank_heap[4096];
+    alHeapInit(&bank_hp, bank_heap, sizeof(bank_heap));
+    uint8_t* fb = (uint8_t*)alHeapDBAlloc(NULL, 0, &bank_hp, 1, sizeof(raw));
+    memcpy(fb, raw, sizeof(raw));
+    /* Re-init runtime source/heap after init_synth reset? init_synth already
+       reset runtime and built samples; we can parse now into a fresh heap
+       without resetting runtime. */
+    alBnkfNew((ALBankFile*)fb, (u8*)(uintptr_t)TBASE);
+    ALBankFile* bf = (ALBankFile*)fb;
+    ALSound* s0 = bf->bankArray[0]->instArray[0]->soundArray[0];
+    ALWaveTable* w0 = s0->wavetable;
+
+    ALVoiceConfig vc;
+    vc.priority = 10; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("adpcm alloc v0", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoiceParams(g_synth, &g_voices[0], w0, 1.0f, 0x4000, AL_PAN_CENTER, 0, 0);
+    s16 out[1024];
+    render_frames(out, 32);
+    long first_energy = 0;
+    for (int i = 0; i < 64; ++i) first_energy += out[i] < 0 ? -out[i] : out[i];
+    expect_true("adpcm first energy", first_energy > 1000);
+    /* Run well past the 32-sample raw length: loop keeps producing audio. */
+    long later_energy = 0;
+    for (int f = 0; f < 20; ++f) {
+        render_frames(out, 32);
+        for (int i = 0; i < 64; ++i) later_energy += out[i] < 0 ? -out[i] : out[i];
+    }
+    expect_true("adpcm loop keeps sounding", later_energy > 1000);
+    expect_int("adpcm loop no failure", sssv_audio_failed(), 0);
+
+    /* Voice stealing: maxPVoices=2, v0 has priority 10; v1 gets priority 5;
+       v2 with equal priority 5 steals the lowest-priority voice (v1); a
+       lower-priority request 0 cannot steal either remaining voice. */
+    vc.priority = 5;
+    expect_int("alloc v1", alSynAllocVoice(g_synth, &g_voices[1], &vc), 1);
+    vc.priority = 5;
+    expect_int("alloc v2 steals", alSynAllocVoice(g_synth, &g_voices[2], &vc), 1);
+    expect_true("steal cleared old pvoice", g_voices[1].pvoice == NULL);
+    vc.priority = 0;
+    expect_int("lower priority cannot steal", alSynAllocVoice(g_synth, &g_voices[3], &vc), 0);
+    SssvAudioRuntimeMetrics m;
+    sssv_audio_get_runtime_metrics(&m);
+    expect_true("metrics voices stolen", m.voices_stolen >= 1);
+    expect_true("metrics voices active peak", m.voices_active_peak >= 1);
+    alClose(&g_globals);
+}
+
+int main(void) {
+    test_heap_list_events();
+    test_bank_parse();
+    test_bank_malformed();
+    test_seqfile_parse();
+    test_cseq_parse();
+    test_synth_raw16_and_controls();
+    test_synth_adpcm_loop_and_stealing();
+    printf("RESULT: %s checks=%d failures=%d\n",
+           g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

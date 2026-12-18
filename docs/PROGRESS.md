@@ -59,7 +59,8 @@
 - `5e6aebe` `test(observe): pin real starfield producer and fail-closed log/slot contracts` (reviewer RED)
 - `3a413d0` `test(observe): add dedicated partial starfield seqlock stress`
 - `70c88b0` `fix(observe): prevent slot contamination and harden starfield log parser` (GREEN)
-- docs commit (this update: `docs/PROGRESS.md`, `docs/HANDOFF.md`, `docs/RISKS.md` R80, `docs/HIL.md` 11.27, `docs/milestones/M04A-native-source-route.md`, `switch/native/tests/README.md`); pushed to existing `origin/main`.
+- `371de01` `test(observe): skip pre-stress snapshot in partial starfield stress reader` (stabilizes clean suite run; observer repeated 174/0)
+- `d3ffad9` `docs(m04a): record Session 53 SMASHING START guRandom fix and diagnostics` plus follow-up docs commit (this update adds `371de01` and the stress-stabilization note); pushed to existing `origin/main`.
 
 ### Session 52 commits (SDK fork `Hellsing/libultraship-nx` branch `switch`)
 

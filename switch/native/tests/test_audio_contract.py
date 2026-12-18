@@ -1,11 +1,13 @@
 """Host-only N07 audio contract and boundary probe tests (session 43).
 
-The native route keeps the game AL synthesis layer disabled. These tests pin
-that fail-closed boundary and exercise an original, read-only probe that
+The default native route keeps the game AL synthesis layer disabled; session
+54 adds checks for the strictly opt-in SSSVNX_NATIVE_AUDIO candidate. These
+tests pin the disabled boundary and exercise an original, read-only probe that
 records the reuse-first audio inventory: the existing libultraship PCM bridge,
 the missing CPU-side AL executor/RSP aspMain microcode, the MIPS big-endian
-archive and SGI proprietary headers, and the 32000 Hz game / 44100 Hz SDL
-sample-rate mismatch. No game or SDK audio code is executed or enabled.
+archive and SGI proprietary headers, the 32000 Hz game / 44100 Hz SDL
+sample-rate mismatch, and the opt-in native-audio infrastructure. No game or
+SDK audio code is executed by these tests.
 """
 
 from __future__ import annotations
@@ -146,6 +148,103 @@ class AudioContractProbeTest(unittest.TestCase):
             self.assertIn(f'AUDIO_UNEXPECTED("{fatal}")', stubs)
         self.assertNotIn("AUDIO_UNEXPECTED(\"alSeqpStop\")", stubs)
 
+    def _native_audio_inputs(self):
+        def read(rel):
+            return (REPO / rel).read_text(encoding="utf-8")
+        return {
+            "stage_text": read("switch/native/tools/stage_game_sources.py"),
+            "cmake_text": read("switch/native/CMakeLists.txt"),
+            "bridge_text": read("switch/native/src/audio_bridge.cpp"),
+            "ai_text": read("switch/native/src/audio_ai.c"),
+            "extra_text": read("switch/native/src/libultra_native_extra.c"),
+            "compat_text": read("switch/native/src/libultra_compat.c"),
+            "lus_platform": read("switch/native/src/lus_platform.cpp"),
+            "game_glue": read("switch/native/src/game_glue.cpp"),
+            "build_ps1": read("switch/native/tools/build_native.ps1"),
+        }
+
+    def test_native_audio_enabled_infrastructure_detected(self):
+        report = self.probe.analyze_native_audio_enabled(
+            **self._native_audio_inputs())
+        self.assertTrue(report["ok"], report)
+        self.assertTrue(report["opt_in_default_off"])
+        self.assertEqual(report["requested_output_rate_hz"], 32000)
+        self.assertEqual(report["requested_channels"], 2)
+        self.assertEqual(report["requested_format"], "s16-stereo-interleaved")
+
+    def test_native_audio_enabled_negative_controls(self):
+        cases = [
+            ("cmake_option_default_off",
+             "cmake_text",
+             'stays the fallback)" OFF)',
+             'stays the fallback)" ON)'),
+            ("stage_disabled_preserved",
+             "stage_text",
+             "SSSV_NATIVE audio=disabled reason=n07-deferred",
+             "SSSV_NATIVE audio=removed"),
+            ("stage_audiomgr_transform",
+             "stage_text",
+             'patch_staged_text("core/audiomgr.c", '
+             'transform_audio_native_audiomgr)',
+             'patch_staged_text("core/audiomgr.c", None)'),
+            ("cmake_audio_define",
+             "cmake_text",
+             "SSSVNX_NATIVE_AUDIO=1",
+             "SSSVNX_NATIVE_AUDIO_DISABLED=1"),
+            ("cmake_runtime_sources",
+             "cmake_text",
+             "        src/audio_al_core.c\n",
+             "        src/audio_al_core_moved.c\n"),
+            ("cmake_bridge_source",
+             "cmake_text",
+             "    target_sources(sssvnx-native PRIVATE src/audio_bridge.cpp)",
+             "    target_sources(sssvnx-native PRIVATE src/audio_bridge_moved.cpp)"),
+            ("cmake_sdk_ai_rename",
+             "cmake_text",
+             "osAiSetNextBuffer=lus_osAiSetNextBuffer",
+             "osAiSetNextBuffer=lus_removed"),
+            ("cmake_stubs_excluded_when_audio",
+             "cmake_text",
+             "            src/audio_task.c\n        )\n    else()",
+             "            src/audio_task.c\n        )\n    endif()\n    if(FALSE)"),
+            ("bridge_uses_existing_sdk_pcm",
+             "bridge_text",
+             "AudioPlayerPlayFrame",
+             "AudioPlayerRemoved"),
+            ("bridge_queue_gate_and_ai_hooks",
+             "bridge_text",
+             "buffered_before >= 6000",
+             "buffered_before >= 0"),
+            ("lus_32000hz_stereo_settings",
+             "lus_platform",
+             "settings.SampleRate = 32000",
+             "settings.SampleRate = 44100"),
+            ("game_glue_wired",
+             "game_glue",
+             "sssv_audio_failed()",
+             "sssv_audio_checked()"),
+            ("scheduler_audio_routing",
+             "compat_text",
+             "sssv_native_audio_route",
+             "sssv_native_audio_route_removed"),
+            ("extra_osAiSetFrequency_guarded",
+             "extra_text",
+             "#if !defined(SSSVNX_NATIVE_AUDIO)",
+             "#if 1"),
+            ("build_script_flag",
+             "build_ps1",
+             "[switch]$NativeAudio",
+             "[switch]$NoAudioFlag"),
+        ]
+        for check, key, old, new in cases:
+            with self.subTest(check=check):
+                inputs = self._native_audio_inputs()
+                self.assertIn(old, inputs[key])
+                inputs[key] = inputs[key].replace(old, new)
+                report = self.probe.analyze_native_audio_enabled(**inputs)
+                self.assertFalse(report["checks"][check], report)
+                self.assertFalse(report["ok"])
+
     def test_actual_pin_probe_contract(self):
         if not (SSSV_PIN / "src.us" / "core" / "audiomgr.c").is_file():
             self.skipTest("pinned sssv checkout not present")
@@ -165,6 +264,11 @@ class AudioContractProbeTest(unittest.TestCase):
         self.assertTrue(report["pcm"]["bridge_defined"])
         self.assertIn("alAudioFrame", report["stubs"]["fatal"])
         self.assertIn("alCSPNew", report["symbols"]["game_defined"])
+        self.assertTrue(report["native_audio_enabled"]["ok"],
+                        report["native_audio_enabled"])
+        self.assertTrue(report["native_audio_enabled"]["opt_in_default_off"])
+        self.assertEqual(
+            report["native_audio_enabled"]["requested_output_rate_hz"], 32000)
 
 
 if __name__ == "__main__":

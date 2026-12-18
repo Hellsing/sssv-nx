@@ -39,6 +39,7 @@ param(
     [string]$GameStageDir = '',
     [switch]$Diagnostic,
     [switch]$EarlyBootDiagnostic,
+    [switch]$NativeAudio,
     [string]$BuildId = '',
     [string]$RomPath = '',
     [string]$ImagePython = '',
@@ -146,6 +147,9 @@ $configureArgs += "-DSSSVNX_OVERLAY2_DATA_GROUPS=$Overlay2DataGroups"
 if ($Overlay2Linked -and -not $LinkGame) {
     throw "Overlay2Linked requires LinkGame (SSSVNX_NATIVE_OVERLAY2_LINKED needs the game archive)"
 }
+if ($NativeAudio -and -not $LinkGame) {
+    throw "NativeAudio requires LinkGame (native game audio needs the staged game archive)"
+}
 # Cross-builds must isolate the game staging tree before the first configure:
 # stage_game_sources.py removes/recreates its stage, so a fresh build directory
 # alone is not isolation. The SDK is consumed directly from its pinned clean
@@ -153,6 +157,7 @@ if ($Overlay2Linked -and -not $LinkGame) {
 if ($gameStagePath) { $configureArgs += "-DSSSVNX_GAME_STAGE_DIR=$($gameStagePath.Replace('\', '/'))" }
 $configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=$($(if ($EarlyBootDiagnostic) { 'ON' } else { 'OFF' }))"
+$configureArgs += "-DSSSVNX_NATIVE_AUDIO=$($(if ($NativeAudio) { 'ON' } else { 'OFF' }))"
 if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {
     throw "BuildId must match [A-Za-z0-9._-]{1,64} (got '$BuildId')"
 }

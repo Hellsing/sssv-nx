@@ -280,6 +280,13 @@ def replace_once(text, old, new, label):
     return text.replace(old, new, 1)
 
 
+def replace_unique(text, old, new, label):
+    count = text.count(old)
+    ensure(count == 1, "expected exactly one occurrence (%d found): %s"
+           % (count, label))
+    return text.replace(old, new, 1)
+
+
 def replace_once_in_function(text, signature, old, new, label):
     ensure(text.count(signature) == 1, "function signature not unique: " + label)
     start = text.index(signature)
@@ -4567,6 +4574,64 @@ def transform_6dca10_particle_alias(text):
     return text
 
 
+def transform_audio_native_audiomgr(text):
+    """Fail-closed native LP64/big-endian sequence-file adaptations.
+
+    Only applied when --native-audio is selected. The original game logic is
+    preserved; the raw ROM seqfile is decoded into a native ALSeqFile and the
+    loaded compact sequence bytes are registered with their exact length for
+    the bounds-checked CSeq parser.
+    """
+    text = replace_once(
+        text,
+        '#include "sssvnx_address_model.h"\n',
+        '#include "sssvnx_address_model.h"\n#include "sssvnx_audio_hooks.h"\n',
+        "native audio hooks include",
+    )
+    text = replace_unique(
+        text,
+        "    tmp = (D_80286308->seqCount << 3) + 4;",
+        "    tmp = (s32)sssvnx_audio_seqfile_size(sssvnx_audio_seqfile_count(_alSeqFileSegmentRomStart));",
+        "native seqfile allocation size",
+    )
+    text = replace_unique(
+        text,
+        "    maxSeqArrayLen = (D_80286308->seqCount << 3) + 4;",
+        "    maxSeqArrayLen = (s16)sssvnx_audio_seqfile_dma_bytes(sssvnx_audio_seqfile_count(_alSeqFileSegmentRomStart));",
+        "native seqfile dma size",
+    )
+    text = replace_unique(
+        text,
+        "    offset = D_8028630C->seqArray[seqArrayIndex].offset;",
+        "    offset = (s32)(uintptr_t)D_8028630C->seqArray[seqArrayIndex].offset;",
+        "native seqfile offset width",
+    )
+    text = replace_unique(
+        text,
+        "    dma_read(offset, D_80286314[destIndex], length);\n",
+        "    dma_read(offset, D_80286314[destIndex], length);\n"
+        "    sssv_audio_register_sequence(D_80286314[destIndex], (u32)length);\n",
+        "native sequence buffer bounds registration",
+    )
+    return text
+
+
+def audio_initialise_statement(native_audio):
+    """Thread-6 initialise_audio replacement for the selected audio mode."""
+    if native_audio:
+        return (
+            "    initialise_audio((s32 *)&D_80286328);\n"
+            "    osSyncPrintf(\"SSSV_NATIVE audio=enabled engine=native-2.0i\\n\");"
+        )
+    return (
+        "    /* N07 deferred: the AL synthesis half is a MIPS libultra_rom.a.\n"
+        "       Skipping the initialiser keeps gAudioInitialized == 0, so the\n"
+        "       game-facing sound/music/volume calls return early with their\n"
+        "       own state intact. See switch/native/src/al_stubs.c. */\n"
+        "    osSyncPrintf(\"SSSV_NATIVE audio=disabled reason=n07-deferred\\n\");"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sssv", required=True)
@@ -4576,6 +4641,8 @@ def main():
     parser.add_argument("--overlay2-linked", action="store_true")
     parser.add_argument("--diagnostic", action="store_true",
                         help="stage diagnostics-only markers (never used by production)")
+    parser.add_argument("--native-audio", action="store_true",
+                        help="enable original game audio initialisation (native 2.0I runtime)")
     parser.add_argument("--overlay2-groups", default="all",
                         help="comma-separated overlay-2 data batches (default all)")
     args = parser.parse_args()
@@ -5061,6 +5128,8 @@ def main():
             "sound identity log",
         ),
     ])
+    if args.native_audio:
+        patch_staged_text("core/audiomgr.c", transform_audio_native_audiomgr)
 
     # Overlay code is linked into the native image. The original DMA copy puts
     # it in a code buffer that the native link does not use; keep the call and
@@ -5273,10 +5342,11 @@ def main():
         ),
     ])
 
-    # N07 is deferred for the first native run. Not calling initialise_audio
-    # leaves gAudioInitialized == 0; every game-facing audio entry point
-    # guards on it (src.us/core/audiomgr.c), so the game-visible state stays
-    # valid while the AL layer is inert.
+    # Default mode keeps N07 deferred: skipping initialise_audio leaves
+    # gAudioInitialized == 0, so every game-facing audio entry point guards on
+    # it (src.us/core/audiomgr.c) and the AL layer stays inert. With
+    # --native-audio the original call is retained and runs on the clean-room
+    # native 2.0I AL runtime (SSSVNX_NATIVE_AUDIO=ON, opt-in).
     stage_code("core/thread6.c", [
         (
             "#include <ultra64.h>\n",
@@ -5291,11 +5361,7 @@ def main():
         ),
         (
             "    initialise_audio((s32 *)&D_80286328);",
-            "    /* N07 deferred: the AL synthesis half is a MIPS libultra_rom.a.\n"
-            "       Skipping the initialiser keeps gAudioInitialized == 0, so the\n"
-            "       game-facing sound/music/volume calls return early with their\n"
-            "       own state intact. See switch/native/src/al_stubs.c. */\n"
-            "    osSyncPrintf(\"SSSV_NATIVE audio=disabled reason=n07-deferred\\n\");",
+            audio_initialise_statement(args.native_audio),
             "audio initialisation",
         ),
         (
@@ -5689,6 +5755,7 @@ def main():
         ] + overlay2_code_files)),
         "dan_header": "src.us/sssv/dan.h",
         "sheep_header": "src.us/sssv/animals/sheep.h",
+        "native_audio": bool(args.native_audio),
     }
     with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2, sort_keys=True)

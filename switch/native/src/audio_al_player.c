@@ -254,6 +254,9 @@ void __seqpReleaseVoice(ALSeqPlayer* seqp, ALVoice* voice, ALMicroTime deltaTime
                 }
                 alUnlink(node);
                 alLink(node, &seqp->evtq.freeList);
+                if (seqp->evtq.eventCount > 0) {
+                    --seqp->evtq.eventCount;
+                }
             }
             node = next;
         }
@@ -292,6 +295,9 @@ char __voiceNeedsNoteKill(ALSeqPlayer* seqp, ALVoice* voice, ALMicroTime killTim
                 }
                 alUnlink(node);
                 alLink(node, &seqp->evtq.freeList);
+                if (seqp->evtq.eventCount > 0) {
+                    --seqp->evtq.eventCount;
+                }
             } else {
                 needs_kill = 0;
             }
@@ -322,14 +328,13 @@ void __seqpStopOsc(ALSeqPlayer* seqp, ALVoiceState* vs) {
                 next->delta += node->delta;
             }
             alLink((ALLink*)node, &seqp->evtq.freeList);
+            if (seqp->evtq.eventCount > 0) {
+                --seqp->evtq.eventCount;
+            }
             if (evt_type == AL_TREM_OSC_EVT) {
                 vs->flags &= (u8)~0x01u;
             } else {
                 vs->flags &= (u8)~0x02u;
-            }
-            if (vs->flags == 0) {
-                sssv_al_unlock();
-                return;
             }
         }
         node = next;
@@ -519,7 +524,9 @@ static void sndp_handle_event(ALSndPlayer* sndp, ALSndpEvent* event) {
             vc.priority = state->priority;
             vc.unityPitch = 0;
             ALVoice* voice = &state->voice;
-            alSynAllocVoice(sndp->drvr, voice, &vc);
+            if (!alSynAllocVoice(sndp->drvr, voice, &vc)) {
+                return;
+            }
             const s16 vol =
                 (s16)(((s32)snd->envelope->attackVolume * (s32)state->vol) /
                       AL_VOL_FULL);

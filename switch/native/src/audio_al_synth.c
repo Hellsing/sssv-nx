@@ -84,10 +84,13 @@ static void start_gain_ramp(SssvAlPVoice* pv, float target_l, float target_r,
         pv->mul_r = 1.0f;
         return;
     }
-    const double start_l = pv->gain_l > 1.0 ? (double)pv->gain_l : 1.0;
-    const double start_r = pv->gain_r > 1.0 ? (double)pv->gain_r : 1.0;
-    const double end_l = target_l > 1.0f ? (double)target_l : 1.0;
-    const double end_r = target_r > 1.0f ? (double)target_r : 1.0;
+    /* Small positive floor keeps the multiplicative ramp defined while
+       allowing releases toward silence without jumping to full unity. */
+    const double floor_gain = 1e-4;
+    const double start_l = pv->gain_l > floor_gain ? (double)pv->gain_l : floor_gain;
+    const double start_r = pv->gain_r > floor_gain ? (double)pv->gain_r : floor_gain;
+    const double end_l = target_l > floor_gain ? (double)target_l : floor_gain;
+    const double end_r = target_r > floor_gain ? (double)target_r : floor_gain;
     pv->gain_l = (float)start_l;
     pv->gain_r = (float)start_r;
     pv->mul_l = (float)pow(end_l / start_l, 1.0 / (double)samples);
@@ -113,6 +116,19 @@ static void set_pitch_step(SssvAlPVoice* pv, float ratio, int unity) {
 }
 
 static int pv_push_event(SssvAlPVoice* pv, const SssvAlVoiceEvent* ev) {
+    /* Control changes scheduled for the same timestamp supersede earlier ones
+       (the reference AL updates voice state immediately; last call wins). */
+    if (ev->type == SSSV_AL_VEV_SET_VOL || ev->type == SSSV_AL_VEV_SET_PAN ||
+        ev->type == SSSV_AL_VEV_SET_PITCH || ev->type == SSSV_AL_VEV_SET_FXMIX) {
+        for (int i = 0; i < pv->event_count; ++i) {
+            if (pv->events[i].type == ev->type &&
+                pv->events[i].time == ev->time &&
+                pv->events[i].generation == ev->generation) {
+                pv->events[i] = *ev;
+                return 0;
+            }
+        }
+    }
     if (pv->event_count >= SSSV_AL_MAX_VOICE_EVENTS) {
         sssv_audio_fail("voice-event-queue-full");
         return -1;
@@ -226,9 +242,6 @@ static int16_t fetch_adpcm(SssvAlPVoice* pv, uint32_t index) {
     if (pv->loop_tail_active) {
         if (index >= pv->loop_tail_start && index < pv->loop_tail_end) {
             return pv->loop_tail[index - pv->loop_tail_start];
-        }
-        if (index >= pv->loop_tail_end) {
-            pv->loop_tail_active = 0;
         }
     }
     if (index >= pv->total_samples) {
@@ -889,10 +902,16 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
         if (delta < 0) {
             delta = 0;
         }
-        const int32_t samples = time_to_samples_no_round(synth, delta);
-        if (samples <= 0) {
-            sssv_audio_fail("player-zero-delta");
+        if (delta <= 0) {
+            sssv_audio_fail("player-nonpositive-delta");
             break;
+        }
+        /* A positive sub-sample delta (for example a very short game envelope
+           step) advances the callback by one output sample instead of being
+           treated as a fatal zero-progress callback. */
+        int32_t samples = time_to_samples_no_round(synth, delta);
+        if (samples <= 0) {
+            samples = 1;
         }
         const int64_t next = (int64_t)client->samplesLeft + samples;
         client->samplesLeft = next > 0x7fffffffLL ? 0x7fffffff : (s32)next;
@@ -933,7 +952,7 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
                 }
                 --pv->event_count;
                 apply_voice_event(pv, &ev);
-                if (!pv->used || !pv->playing) {
+                if (!pv->used) {
                     break;
                 }
             }

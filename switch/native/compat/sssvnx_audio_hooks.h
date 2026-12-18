@@ -72,6 +72,7 @@ void sssv_audio_report(void);
 
 /* Failure recording API used by the runtime modules and the audio task path. */
 void sssv_audio_fail(const char* reason);
+void sssv_audio_note_task(void);
 
 #ifdef __cplusplus
 }

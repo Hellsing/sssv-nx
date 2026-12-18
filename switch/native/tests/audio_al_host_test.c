@@ -332,6 +332,12 @@ static void test_bank_malformed(void) {
     memcpy(fb, raw, sizeof(raw));
     alBnkfNew((ALBankFile*)fb, (u8*)(uintptr_t)TBASE);
     expect_true("bad revision fails", sssv_audio_failed() != 0);
+    /* Failure must replace raw BE bytes with a safe native empty header. */
+    expect_int("bad revision safe bankCount", ((ALBankFile*)fb)->bankCount, 1);
+    expect_true("bad revision safe bankArray",
+                ((ALBankFile*)fb)->bankArray[0] != NULL &&
+                ((ALBankFile*)fb)->bankArray[0]->instCount == 0 &&
+                ((ALBankFile*)fb)->bankArray[0]->sampleRate == 32000);
 
     /* Out-of-bounds sound pointer. */
     setup_runtime();
@@ -395,6 +401,36 @@ static void test_seqfile_parse(void) {
     memcpy(f, sf, 20);
     alSeqFileNew(f, (u8*)(uintptr_t)off);
     expect_true("seqfile oob count fails", sssv_audio_failed() != 0);
+    expect_int("seqfile bad count safe header", (int)f->seqCount, 0);
+
+    /* Malformed: length above the game's s16 width fails closed with a safe
+       native header instead of registering a negative/truncated length. */
+    setup_runtime();
+    sf = g_rom + off;
+    put_be16(sf + 0, 0x5331);
+    put_be16(sf + 2, 1);
+    put_be32(sf + 4, 0x20);
+    put_be32(sf + 8, 0x8000);
+    alHeapInit(&hp, hs, sizeof(hs));
+    f = (ALSeqFile*)alHeapDBAlloc(NULL, 0, &hp, 1, 8 + 16);
+    memcpy(f, sf, 12);
+    alSeqFileNew(f, (u8*)(uintptr_t)off);
+    expect_true("seqfile large length fails", sssv_audio_failed() != 0);
+    expect_int("seqfile large length safe count", (int)f->seqCount, 0);
+    expect_int("seqfile large length safe len0", (int)f->seqArray[0].len, 0);
+
+    /* Registration bounds reject oversized/out-of-allocation buffers. */
+    setup_runtime();
+    alHeapInit(&hp, hs, sizeof(hs));
+    uint8_t* alloc_buf = (uint8_t*)alHeapDBAlloc(NULL, 0, &hp, 1, 16);
+    sssv_audio_register_sequence(alloc_buf, 32);
+    expect_true("register beyond allocation fails", sssv_audio_failed() != 0);
+    setup_runtime();
+    {
+        static uint8_t regbuf[512];
+        sssv_audio_register_sequence(regbuf, 0x8000);
+    }
+    expect_true("register oversize fails", sssv_audio_failed() != 0);
 }
 
 static uint8_t g_seq_storage[512];
@@ -433,6 +469,9 @@ static void test_cseq_parse(void) {
     memset(&seq, 0, sizeof(seq));
     alCSeqNew(&seq, g_seq_storage);
     expect_int("cseq failed", sssv_audio_failed(), 0);
+    /* Re-running alCSeqNew on the same converted buffer must remain valid. */
+    alCSeqNew(&seq, g_seq_storage);
+    expect_int("cseq idempotent failed", sssv_audio_failed(), 0);
     expect_int("cseq division", (int)seq.base->division, 480);
     expect_int("cseq valid tracks", (int)seq.validTracks, 3);
     expect_true("cseq qnpt", fabs((double)seq.qnpt - 1.0 / 480.0) < 1e-6);
@@ -495,6 +534,65 @@ static void test_cseq_parse(void) {
     }
     expect_int("cseq truncated no tracks", (int)seq.validTracks, 0);
     expect_true("cseq truncated failure recorded", sssv_audio_failed() != 0);
+}
+
+static void test_cseq_positive_delta_multitrack(void) {
+    /* Regression: after an elapsed delta the remaining per-track deltas must
+       stay relative to the current sequence time, not be clamped against the
+       absolute accumulated tick count. */
+    setup_runtime();
+    memset(g_seq_storage, 0, sizeof(g_seq_storage));
+    uint8_t* s = g_seq_storage;
+    put_be32(s + 0, 0x44);   /* track0 */
+    put_be32(s + 4, 0x60);   /* track1 */
+    put_be32(s + 64, 480);   /* division */
+    uint8_t* t0 = s + 0x44;
+    int p = 0;
+    /* t=5 note on ch0 key60 vel100 dur1: delta 5, 90 3C 64 01 */
+    t0[p++] = 0x05; t0[p++] = 0x90; t0[p++] = 0x3C; t0[p++] = 0x64; t0[p++] = 0x01;
+    /* delta 3, note off ch0 key60: 80 3C 00 */
+    t0[p++] = 0x03; t0[p++] = 0x80; t0[p++] = 0x3C; t0[p++] = 0x00;
+    /* delta 0, EOT */
+    t0[p++] = 0x00; t0[p++] = 0xFF; t0[p++] = 0x2F; t0[p++] = 0x00;
+    uint8_t* t1 = s + 0x60;
+    p = 0;
+    /* t=2 note on ch1 key40 vel80 dur1: delta 2, 91 28 50 01 */
+    t1[p++] = 0x02; t1[p++] = 0x91; t1[p++] = 0x28; t1[p++] = 0x50; t1[p++] = 0x01;
+    /* delta 10, EOT */
+    t1[p++] = 0x0A; t1[p++] = 0xFF; t1[p++] = 0x2F; t1[p++] = 0x00;
+    sssv_audio_register_sequence(g_seq_storage, 0x80);
+
+    ALCSeq seq;
+    memset(&seq, 0, sizeof(seq));
+    alCSeqNew(&seq, g_seq_storage);
+    expect_int("multi cseq failed", sssv_audio_failed(), 0);
+    ALEvent evt;
+    s32 dt = 0;
+    expect_true("multi delta0 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("multi delta0", dt, 2);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("multi evt0 type", evt.type, AL_SEQ_MIDI_EVT);
+    expect_int("multi evt0 key", evt.msg.midi.byte1, 40);
+    expect_int("multi last ticks0", (int)seq.lastTicks, 2);
+    expect_true("multi delta1 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("multi delta1", dt, 3);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("multi evt1 key", evt.msg.midi.byte1, 60);
+    expect_int("multi last ticks1", (int)seq.lastTicks, 5);
+    expect_true("multi delta2 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("multi delta2", dt, 3);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("multi evt2 status", evt.msg.midi.status, 0x80);
+    expect_int("multi last ticks2", (int)seq.lastTicks, 8);
+    expect_true("multi delta3 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("multi delta3", dt, 0);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("multi evt3 track end", evt.type, AL_TRACK_END);
+    expect_true("multi delta4 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_int("multi delta4", dt, 4);
+    alCSeqNextEvent(&seq, &evt);
+    expect_int("multi evt4 seq end", evt.type, AL_SEQ_END_EVT);
+    expect_int("multi no tracks", (int)seq.validTracks, 0);
 }
 
 /* Synth helpers */
@@ -675,14 +773,36 @@ static void test_synth_adpcm_loop_and_stealing(void) {
     alClose(&g_globals);
 }
 
+static int g_tiny_delta_calls;
+static ALMicroTime tiny_delta_handler(void* node) {
+    (void)node;
+    ++g_tiny_delta_calls;
+    return 1; /* 1 microsecond: positive but below one 32000 Hz sample. */
+}
+
+static void test_subsample_player_delta(void) {
+    init_synth(1);
+    g_idle_player.handler = tiny_delta_handler;
+    g_tiny_delta_calls = 0;
+    s16 out[32];
+    const int cmd_len = render_frames(out, 16);
+    expect_int("subsample frame cmdLen", cmd_len, 1);
+    expect_int("subsample frame no failure", sssv_audio_failed(), 0);
+    expect_true("subsample callbacks ran", g_tiny_delta_calls > 4);
+    expect_true("subsample callbacks bounded", g_tiny_delta_calls < 2048);
+    alClose(&g_globals);
+}
+
 int main(void) {
     test_heap_list_events();
     test_bank_parse();
     test_bank_malformed();
     test_seqfile_parse();
     test_cseq_parse();
+    test_cseq_positive_delta_multitrack();
     test_synth_raw16_and_controls();
     test_synth_adpcm_loop_and_stealing();
+    test_subsample_player_delta();
     printf("RESULT: %s checks=%d failures=%d\n",
            g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

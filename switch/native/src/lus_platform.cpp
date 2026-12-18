@@ -36,6 +36,9 @@
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 #include "lus_diag_bridge.h"
 #endif
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+#include "audio_bridge.h"
+#endif
 
 extern "C" {
 #include "platform.h"
@@ -141,8 +144,27 @@ extern "C" int sssv_native_lus_init(void) {
         return FailInit();
     }
 
-    if (!Step(SSSV_DIAG_LUS_AUDIO_ENTER, SSSV_DIAG_LUS_AUDIO_RETURN,
-              [raw] { return raw->InitAudio({}); })) {
+    if (!Step(SSSV_DIAG_LUS_AUDIO_ENTER, SSSV_DIAG_LUS_AUDIO_RETURN, [raw] {
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+            /* Match the original 32000 Hz stereo S16 AI output contract so no
+               resampling is needed; the SDK still uses its SDL backend. */
+            Ship::AudioSettings settings;
+            settings.SampleRate = 32000;
+            settings.SampleLength = 1024;
+            settings.DesiredBuffered = 3200;
+            settings.ChannelSetting = audioStereo;
+            const bool ok = raw->InitAudio(settings);
+            if (ok) {
+                sssv_native_audio_bridge_init();
+                std::printf("SSSV_NATIVE_AUDIO_CONFIG requested_rate=32000 "
+                            "sample_length=1024 desired_buffered=3200 channels=2\n");
+                std::fflush(stdout);
+            }
+            return ok;
+#else
+            return raw->InitAudio({});
+#endif
+        })) {
         return FailInit();
     }
 
@@ -177,6 +199,9 @@ extern "C" void sssv_native_lus_shutdown(void) {
     sssv_diag_record(SSSV_DIAG_LUS_SHUTDOWN_ENTER, 0, 0);
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_native_lus_diag_unregister();
+#endif
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+    sssv_native_audio_bridge_shutdown();
 #endif
     if (g_context != nullptr) {
         g_context.reset();

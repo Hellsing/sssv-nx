@@ -65,9 +65,11 @@ s32 osMotorStart(OSPfs* pfs) {
     return 0;
 }
 
+#if !defined(SSSVNX_NATIVE_AUDIO)
 s32 osAiSetFrequency(u32 frequency) {
     return (s32)frequency;
 }
+#endif
 
 /* The host provides osWritebackDCacheAll / osInvalDCache / osInvalICache
    (libultraship os_cache.cpp). Only osSetIntMask is missing. */

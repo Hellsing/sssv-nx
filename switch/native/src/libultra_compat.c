@@ -28,8 +28,12 @@
 #include "overlay_dispatch.h"
 #include "platform.h"
 #include "run_state.h"
+#include "sched_audio_route.h"
 #include "sched_core.h"
 #include "sssvnx_gfx_token.h"
+#ifdef SSSVNX_NATIVE_AUDIO
+#include "audio_task.h"
+#endif
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 #include "native_snapshot.h"
 #endif
@@ -54,6 +58,15 @@ static OSMesgQueue g_schedulerCmdQ;
 static OSMesg g_schedulerCmdMessages[8];
 static OSMesgQueue* g_clientQueues[SSSVNX_MAX_CLIENTS];
 static int g_clientCount = 0;
+#ifdef SSSVNX_NATIVE_AUDIO
+static OSMesgQueue g_audioCmdQ;
+static OSMesg g_audioCmdMessages[8];
+static Thread g_audioWorkerThread;
+static u8 g_audioWake;
+static volatile int g_audioSchedulerStarted = 0;
+static volatile int g_audioSchedulerFatal = 0;
+static void scheduler_audio_worker_thread(void* arg);
+#endif
 static OSScMsg g_retraceMsg;
 static OSMesgQueue* g_eventQueues[OS_NUM_EVENTS];
 static OSMesg g_eventMessages[OS_NUM_EVENTS];
@@ -171,6 +184,22 @@ void osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msgBuf, s32 count) {
 }
 
 s32 osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flag) {
+#ifdef SSSVNX_NATIVE_AUDIO
+    if (mq == &g_schedulerCmdQ && msg != NULL &&
+        g_audioSchedulerStarted) {
+        const int is_wake = (msg == (OSMesg)&g_schedulerWake ||
+                             msg == (OSMesg)&g_audioWake) ? 1 : 0;
+        int task_type = -1;
+        if (!is_wake) {
+            OSScTask* task = (OSScTask*)msg;
+            task_type = (int)task->list.t.type;
+        }
+        if (sssv_native_audio_route(1, is_wake, task_type) ==
+            SSSV_NATIVE_AUDIO_ROUTE_AUDIO) {
+            mq = &g_audioCmdQ;
+        }
+    }
+#endif
     ensure_mq_lock();
     mutexLock(&g_mqMutex);
     while (mq->validCount >= mq->msgCount) {
@@ -385,6 +414,50 @@ void sssv_native_overlay_frame(s8 overlay_id) {
     }
 }
 
+#ifdef SSSVNX_NATIVE_AUDIO
+static void scheduler_audio_worker_thread(void* arg) {
+    (void)arg;
+    printf("SSSV_NATIVE_SCHED audio_worker=enter\n");
+    fflush(stdout);
+    while (!g_schedulerStop) {
+        OSMesg msg = NULL;
+        if (osRecvMesg(&g_audioCmdQ, &msg, OS_MESG_BLOCK) != 0 || msg == NULL) {
+            continue;
+        }
+        if (g_schedulerStop || msg == (OSMesg)&g_audioWake ||
+            msg == (OSMesg)&g_schedulerWake) {
+            break;
+        }
+        OSScTask* task = (OSScTask*)msg;
+        OSMesgQueue* const completion_queue = task->msgQ;
+        OSMesg const completion_message = task->msg;
+        const int status = sssv_native_audio_task_execute(task);
+        if (status == 0) {
+            if (completion_queue == NULL || completion_message == NULL) {
+                if (!g_audioSchedulerFatal) {
+                    g_audioSchedulerFatal = 1;
+                    printf("SSSV_NATIVE_FATAL audio_completion_missing\n");
+                    fflush(stdout);
+                    sssv_run_state_fail("audio-completion-missing");
+                }
+            } else if (osSendMesg(completion_queue, completion_message,
+                                  OS_MESG_NOBLOCK) != 0 &&
+                       !g_audioSchedulerFatal) {
+                g_audioSchedulerFatal = 1;
+                printf("SSSV_NATIVE_FATAL audio_completion_queue_full\n");
+                fflush(stdout);
+                sssv_run_state_fail("audio-completion-queue-full");
+            }
+        } else if (!g_audioSchedulerFatal) {
+            g_audioSchedulerFatal = 1;
+            printf("SSSV_NATIVE_FATAL audio_task_failed status=%d\n", status);
+            fflush(stdout);
+            sssv_run_state_fail("audio-task-failed");
+        }
+    }
+}
+#endif
+
 static void scheduler_worker_thread(void* arg) {
     (void)arg;
     if (!g_workerLoggedEnter) {
@@ -523,6 +596,11 @@ static void scheduler_worker_thread(void* arg) {
 }
 
 int sssv_native_scheduler_failed(void) {
+#ifdef SSSVNX_NATIVE_AUDIO
+    if (g_audioSchedulerFatal) {
+        return 1;
+    }
+#endif
     return g_schedulerFatal;
 }
 
@@ -534,6 +612,10 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
 
     osCreateMesgQueue(&g_schedulerCmdQ, g_schedulerCmdMessages,
                       (s32)(sizeof(g_schedulerCmdMessages) / sizeof(g_schedulerCmdMessages[0])));
+#ifdef SSSVNX_NATIVE_AUDIO
+    osCreateMesgQueue(&g_audioCmdQ, g_audioCmdMessages,
+                      (s32)(sizeof(g_audioCmdMessages) / sizeof(g_audioCmdMessages[0])));
+#endif
     g_retraceMsg.type = OS_SC_RETRACE_MSG;
     g_clientCount = 0;
     g_schedulerStop = 0;
@@ -561,6 +643,20 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
             appletExit();
             return;
         }
+#ifdef SSSVNX_NATIVE_AUDIO
+        rc = threadCreate(&g_audioWorkerThread, scheduler_audio_worker_thread,
+                          NULL, NULL, 0x4000, prio, -2);
+        if (R_FAILED(rc)) {
+            printf("SSSV_NATIVE_FATAL scheduler audio threadCreate rc=0x%x\n",
+                   (unsigned)rc);
+            fflush(stdout);
+            (void)threadClose(&g_retraceThread);
+            (void)threadClose(&g_workerThread);
+            sssv_run_state_fail("scheduler-create");
+            appletExit();
+            return;
+        }
+#endif
         Result start_rc = threadStart(&g_retraceThread);
         if (R_FAILED(start_rc)) {
             printf("SSSV_NATIVE_FATAL scheduler retrace threadStart rc=0x%x\n",
@@ -568,6 +664,9 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
             fflush(stdout);
             (void)threadClose(&g_retraceThread);
             (void)threadClose(&g_workerThread);
+#ifdef SSSVNX_NATIVE_AUDIO
+            (void)threadClose(&g_audioWorkerThread);
+#endif
             sssv_run_state_fail("scheduler-start");
             appletExit();
             return;
@@ -592,10 +691,38 @@ void osCreateScheduler(OSSched* sc, void* stack, OSPri priority, u8 mode, u8 num
                 fflush(stdout);
             }
             (void)threadClose(&g_workerThread);
+#ifdef SSSVNX_NATIVE_AUDIO
+            (void)threadClose(&g_audioWorkerThread);
+#endif
             sssv_run_state_fail("scheduler-start");
             appletExit();
             return;
         }
+#ifdef SSSVNX_NATIVE_AUDIO
+        start_rc = threadStart(&g_audioWorkerThread);
+        if (R_FAILED(start_rc)) {
+            printf("SSSV_NATIVE_FATAL scheduler audio threadStart rc=0x%x\n",
+                   (unsigned)start_rc);
+            fflush(stdout);
+            g_schedulerStop = 1;
+            s32 wait_index = 0;
+            Result wait_rc = svcWaitSynchronization(
+                &wait_index, &g_retraceThread.handle, 1, 500000000ULL);
+            if (R_SUCCEEDED(wait_rc)) {
+                (void)threadClose(&g_retraceThread);
+            }
+            wait_rc = svcWaitSynchronization(
+                &wait_index, &g_workerThread.handle, 1, 500000000ULL);
+            if (R_SUCCEEDED(wait_rc)) {
+                (void)threadClose(&g_workerThread);
+            }
+            (void)threadClose(&g_audioWorkerThread);
+            sssv_run_state_fail("scheduler-start");
+            appletExit();
+            return;
+        }
+        g_audioSchedulerStarted = 1;
+#endif
         g_schedulerStarted = 1;
         printf("SSSV_NATIVE_SCHED threads=started prio=0x%x\n", (unsigned)prio);
         fflush(stdout);
@@ -818,13 +945,24 @@ void sssv_native_scheduler_shutdown(void) {
     /* Wake the worker's blocking osRecvMesg. The sentinel is ignored once the
        stop flag is observed. */
     (void)osSendMesg(&g_schedulerCmdQ, (OSMesg)&g_schedulerWake, OS_MESG_NOBLOCK);
+#ifdef SSSVNX_NATIVE_AUDIO
+    if (g_audioSchedulerStarted) {
+        (void)osSendMesg(&g_audioCmdQ, (OSMesg)&g_audioWake, OS_MESG_NOBLOCK);
+    }
+#endif
     ensure_mq_lock();
     mutexLock(&g_mqMutex);
     condvarWakeAll(&g_mqCond);
     mutexUnlock(&g_mqMutex);
 
+#ifdef SSSVNX_NATIVE_AUDIO
+    Thread* threads[3] = {&g_retraceThread, &g_workerThread, &g_audioWorkerThread};
+    const int thread_count = g_audioSchedulerStarted ? 3 : 2;
+#else
     Thread* threads[2] = {&g_retraceThread, &g_workerThread};
-    for (int i = 0; i < 2; ++i) {
+    const int thread_count = 2;
+#endif
+    for (int i = 0; i < thread_count; ++i) {
         s32 index = 0;
         Result rc = svcWaitSynchronization(&index, &threads[i]->handle, 1,
                                            500000000ULL /* 500 ms */);
@@ -837,6 +975,9 @@ void sssv_native_scheduler_shutdown(void) {
         }
     }
     g_schedulerStarted = 0;
+#ifdef SSSVNX_NATIVE_AUDIO
+    g_audioSchedulerStarted = 0;
+#endif
 }
 
 void sssv_native_threads_shutdown(void) {

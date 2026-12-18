@@ -28,15 +28,30 @@
 #include "sssvnx_level.h"
 #include "sssvnx_rom.h"
 #include "startup_diag.h"
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+#include "sssvnx_audio_hooks.h"
+#include "audio_bridge.h"
+#endif
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 #include "native_snapshot.h"
 #endif
+
+static void sssv_native_fail_token(const char* kind, const char* label,
+                                   const char* reason);
 
 extern "C" {
 /* main_1050.c */
 void func_80125950(int arg0);
 /* staged static-token table, asset symbol table and registry */
 #include "sssvnx_gfx_token.h"
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+static void* sssv_audio_resolve_output(uint32_t token) {
+    return sssvnx_gfx_resolve(token);
+}
+static void sssv_audio_failure_hook(const char* reason) {
+    sssv_native_fail_token("audio", "audio_runtime", reason);
+}
+#endif
 void sssvnx_gfx_token_init(void);
 void sssvnx_register_static_symbols(void);
 void sssvnx_register_asset_symbols(void);
@@ -95,6 +110,12 @@ extern "C" int sssv_native_game_boot(void) {
         return 1;
     }
     sssv_diag_note("ROM_PROBLEM", "ok");
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+    sssv_audio_runtime_reset();
+    sssv_audio_runtime_set_rom(sssv_native_rom_data(), sssv_native_rom_size());
+    sssv_audio_runtime_set_output_resolver(&sssv_audio_resolve_output);
+    sssv_audio_runtime_set_failure_hook(&sssv_audio_failure_hook);
+#endif
     sssv_native_platform_log("SSSV_NATIVE_GAME boot=func_80125950 entrypoint=native",
                             sssv_native_rom_path());
     sssv_diag_record(SSSV_DIAG_GAME_ENTRY_ENTER, 0, 0);
@@ -178,6 +199,15 @@ extern "C" int sssv_native_game_run_frame(void) {
         sssv_run_state_fail("game-scheduler");
         return 1;
     }
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+    if (sssv_audio_failed()) {
+        printf("SSSV_NATIVE_GAME failure reason=audio reason=%s\n",
+               sssv_audio_failure_reason());
+        fflush(stdout);
+        sssv_run_state_fail("game-audio");
+        return 1;
+    }
+#endif
     /* A rejected DMA read performs no destination write; let it stop the run
        instead of letting the game interpret stale/partial segments as data. The
        DMA counter is owned by the PI wrapper, not by rom_loader.c. */
@@ -218,6 +248,10 @@ extern "C" int sssv_native_game_run_frame(void) {
 extern "C" void sssv_native_game_report(void) {
     sssv_eeprom_store_report();
     sssv_native_gfx_report();
+#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
+    sssv_audio_report();
+    sssv_native_audio_bridge_report();
+#endif
     sssvnx_gfx_token_report();
     char reason[192];
     sssv_run_state_reason(reason, sizeof(reason));

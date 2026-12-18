@@ -30,6 +30,16 @@ void sssv_al_lock(void) {
     rmutexLock(&g_al_lock);
 }
 void sssv_al_unlock(void) { rmutexUnlock(&g_al_lock); }
+static RMutex g_failure_lock;
+static int g_failure_lock_ready;
+static void failure_lock(void) {
+    if (!g_failure_lock_ready) {
+        rmutexInit(&g_failure_lock);
+        g_failure_lock_ready = 1;
+    }
+    rmutexLock(&g_failure_lock);
+}
+static void failure_unlock(void) { rmutexUnlock(&g_failure_lock); }
 #else
 #include <pthread.h>
 static pthread_mutex_t g_al_lock;
@@ -46,31 +56,57 @@ void sssv_al_lock(void) {
     pthread_mutex_lock(&g_al_lock);
 }
 void sssv_al_unlock(void) { pthread_mutex_unlock(&g_al_lock); }
+static pthread_mutex_t g_failure_lock = PTHREAD_MUTEX_INITIALIZER;
+static void failure_lock(void) { pthread_mutex_lock(&g_failure_lock); }
+static void failure_unlock(void) { pthread_mutex_unlock(&g_failure_lock); }
 #endif
 
 void sssv_audio_fail(const char* reason) {
     const char* text = reason != NULL && reason[0] != '\0' ? reason : "audio-error";
+    SssvAudioFailureHook hook = NULL;
+    failure_lock();
     if (!g_al.failed) {
         g_al.failed = 1;
         strncpy(g_al.failure_reason, text, sizeof(g_al.failure_reason) - 1);
         g_al.failure_reason[sizeof(g_al.failure_reason) - 1] = '\0';
         printf("SSSV_NATIVE_AUDIO_ERROR reason=%s\n", g_al.failure_reason);
         fflush(stdout);
+        hook = g_al.failure_hook;
     }
     ++g_al.metrics.failures;
-    if (g_al.failure_hook != NULL) {
-        g_al.failure_hook(text);
+    failure_unlock();
+    if (hook != NULL) {
+        hook(g_al.failure_reason);
     }
 }
 
-int sssv_audio_failed(void) { return g_al.failed; }
+int sssv_audio_failed(void) {
+    failure_lock();
+    const int failed = g_al.failed;
+    failure_unlock();
+    return failed;
+}
+
+void sssv_audio_note_task(void) {
+    sssv_al_lock();
+    ++g_al.metrics.audio_tasks;
+    sssv_al_unlock();
+}
 
 const char* sssv_audio_failure_reason(void) {
-    return g_al.failed ? g_al.failure_reason : "none";
+    failure_lock();
+    const char* text = g_al.failed ? g_al.failure_reason : "none";
+    failure_unlock();
+    return text;
 }
 
 void sssv_audio_runtime_reset(void) {
     sssv_al_lock();
+#ifdef __SWITCH__
+    /* Initialize the failure lock on this pre-thread main-thread call. */
+    failure_lock();
+    failure_unlock();
+#endif
     sssv_al_synth_shutdown();
     memset(&g_al, 0, sizeof(g_al));
     alGlobals = NULL;

@@ -78,10 +78,28 @@ uint32_t sssvnx_audio_seqfile_dma_bytes(uint32_t seq_count) {
     return 4u + 8u * seq_count;
 }
 
+static void write_empty_seqfile_header(ALSeqFile* file, uint32_t alloc) {
+    if (file == NULL || alloc < 8u) {
+        return;
+    }
+    file->revision = (s16)0x5331;
+    file->seqCount = 0;
+    memset((uint8_t*)file + 4, 0, 4);
+    if (alloc >= offsetof(ALSeqFile, seqArray) + sizeof(ALSeqData)) {
+        memset(&file->seqArray[0], 0, sizeof(ALSeqData));
+    }
+}
+
 void sssv_audio_register_sequence(const void* buffer, uint32_t bytes) {
     sssv_al_lock();
-    if (buffer == NULL || bytes == 0) {
+    if (buffer == NULL || bytes == 0 || bytes > 0x7FFFu) {
         sssv_audio_fail("sequence-register-invalid");
+        sssv_al_unlock();
+        return;
+    }
+    const uint32_t alloc = sssv_al_lookup_alloc(buffer);
+    if (alloc != 0 && bytes > alloc) {
+        sssv_audio_fail("sequence-register-size");
         sssv_al_unlock();
         return;
     }
@@ -122,6 +140,7 @@ void alSeqFileNew(ALSeqFile* file, u8* base) {
     const uint16_t revision = rd_be16(raw);
     const uint16_t count = rd_be16(raw + 2);
     if (revision != 0x5331 || count == 0 || count > 1024) {
+        write_empty_seqfile_header(file, alloc);
         sssv_audio_fail("seqfile-header");
         sssv_al_unlock();
         return;
@@ -129,6 +148,7 @@ void alSeqFileNew(ALSeqFile* file, u8* base) {
     const uint32_t needed = 8u + (uint32_t)sizeof(ALSeqData) * count;
     const uint32_t dma_bytes = 4u + 8u * count;
     if (needed > alloc || dma_bytes > alloc) {
+        write_empty_seqfile_header(file, alloc);
         sssv_audio_fail("seqfile-buffer-size");
         sssv_al_unlock();
         return;
@@ -139,12 +159,14 @@ void alSeqFileNew(ALSeqFile* file, u8* base) {
     for (int i = (int)count - 1; i >= 0; --i) {
         const uint32_t raw_off = rd_be32(raw + 4 + 8u * (uint32_t)i);
         const uint32_t raw_len = rd_be32(raw + 8 + 8u * (uint32_t)i);
-        if (raw_len == 0 || raw_len > 0x1000000u) {
+        if (raw_len == 0 || raw_len > 0x7FFFu) {
+            write_empty_seqfile_header(file, alloc);
             sssv_audio_fail("seqfile-entry");
             sssv_al_unlock();
             return;
         }
         if ((uint64_t)base_off + raw_off > 0xFFFFFFFFULL) {
+            write_empty_seqfile_header(file, alloc);
             sssv_audio_fail("seqfile-entry-offset");
             sssv_al_unlock();
             return;
@@ -152,6 +174,7 @@ void alSeqFileNew(ALSeqFile* file, u8* base) {
         const uint32_t absolute = base_off + raw_off;
         if (g_al.rom != NULL && g_al.rom_size != 0 &&
             !sssv_al_rom_range_ok(absolute, raw_len)) {
+            write_empty_seqfile_header(file, alloc);
             sssv_audio_fail("seqfile-entry-rom");
             sssv_al_unlock();
             return;
@@ -393,8 +416,13 @@ static ALSound* parse_sound(const uint8_t* raw, uint32_t size, uint32_t off,
     return snd;
 }
 
+static ALInstrument g_empty_instrument;
+
 static ALInstrument* parse_instrument(const uint8_t* raw, uint32_t size,
                                       uint32_t off, uint32_t table_off) {
+    if (off == 0) {
+        return &g_empty_instrument;
+    }
     if (!range_ok(off, 16, size)) {
         sssv_audio_fail("bank-inst-oob");
         return NULL;
@@ -497,6 +525,33 @@ static ALBank* parse_bank(const uint8_t* raw, uint32_t size, uint32_t off,
 /* Empty bank used to keep game field reads safe after a fail-closed parse. */
 static ALBank g_empty_bank;
 
+static void init_empty_bank_types(void) {
+    memset(&g_empty_instrument, 0, sizeof(g_empty_instrument));
+    g_empty_instrument.pan = AL_PAN_CENTER;
+    g_empty_instrument.priority = AL_DEFAULT_PRIORITY;
+    g_empty_instrument.flags = 1;
+    g_empty_instrument.bendRange = 200;
+    g_empty_instrument.soundCount = 0;
+    g_empty_instrument.soundArray[0] = NULL;
+    memset(&g_empty_bank, 0, sizeof(g_empty_bank));
+    g_empty_bank.sampleRate = 32000;
+    g_empty_bank.flags = 1;
+    g_empty_bank.instArray[0] = &g_empty_instrument;
+}
+
+static void write_empty_bank_header(ALBankFile* file, uint32_t alloc) {
+    const uint32_t array_off = (uint32_t)offsetof(ALBankFile, bankArray);
+    if (file == NULL || alloc < array_off + sizeof(ALBank*)) {
+        return;
+    }
+    init_empty_bank_types();
+    file->revision = AL_BANK_VERSION;
+    file->bankCount = 1;
+    memset((uint8_t*)file + 4, 0, 4);
+    ALBank** array = (ALBank**)((uint8_t*)file + array_off);
+    array[0] = &g_empty_bank;
+}
+
 void alBnkfNew(ALBankFile* file, u8* table) {
     sssv_al_lock();
     if (file == NULL) {
@@ -514,16 +569,19 @@ void alBnkfNew(ALBankFile* file, u8* table) {
     const uint16_t revision = rd_be16(raw);
     const s16 bank_count = (s16)rd_be16(raw + 2);
     if (revision != AL_BANK_VERSION || bank_count < 1 || bank_count > 64) {
+        write_empty_bank_header(file, size);
         sssv_audio_fail("bank-version");
         sssv_al_unlock();
         return;
     }
     if (!range_ok(4, 4u * (uint32_t)bank_count, size)) {
+        write_empty_bank_header(file, size);
         sssv_audio_fail("bank-header-size");
         sssv_al_unlock();
         return;
     }
     const uint32_t table_off = (uint32_t)(uintptr_t)table;
+    init_empty_bank_types();
     uint32_t bank_offs[64];
     for (s32 i = 0; i < bank_count; ++i) {
         bank_offs[i] = rd_be32(raw + 4 + 4u * (uint32_t)i);
@@ -539,12 +597,11 @@ void alBnkfNew(ALBankFile* file, u8* table) {
     const uint32_t array_off = (uint32_t)offsetof(ALBankFile, bankArray);
     if (!range_ok(array_off, (uint32_t)bank_count * (uint32_t)sizeof(ALBank*),
                   size)) {
+        write_empty_bank_header(file, size);
         sssv_audio_fail("bank-native-header-size");
         sssv_al_unlock();
         return;
     }
-    memset(&g_empty_bank, 0, sizeof(g_empty_bank));
-    g_empty_bank.sampleRate = 32000;
     file->revision = AL_BANK_VERSION;
     file->bankCount = bank_count;
     memset((uint8_t*)file + 4, 0, 4);

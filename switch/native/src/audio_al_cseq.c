@@ -216,21 +216,25 @@ static int get_track_event(CSeqCtx* ctx, uint32_t track, ALEvent* event) {
                     event->type = seq->validTracks ? AL_TRACK_END : AL_SEQ_END_EVT;
                     return -1;
                 }
-                const uint32_t offset =
-                    ((uint32_t)ctx->base[0] == 0 ? 0u : 0u); /* silence */
-                (void)offset;
                 const uint32_t rel =
                     ((uint32_t)*(const uint8_t*)(p + 0) << 24) |
                     ((uint32_t)*(const uint8_t*)(p + 1) << 16) |
                     ((uint32_t)*(const uint8_t*)(p + 2) << 8) |
                     (uint32_t)*(const uint8_t*)(p + 3);
                 const uintptr_t after = p + 4;
-                if ((uintptr_t)rel > after - begin) {
+                const uintptr_t data_begin = begin + 68u;
+                if ((uintptr_t)rel > after - data_begin) {
                     cseq_fail_track(ctx, track, "cseq-loopend-target");
                     event->type = seq->validTracks ? AL_TRACK_END : AL_SEQ_END_EVT;
                     return -1;
                 }
-                seq->curLoc[track] = (u8*)(after - rel);
+                const uintptr_t target = after - rel;
+                if (target < data_begin || target > end) {
+                    cseq_fail_track(ctx, track, "cseq-loopend-target");
+                    event->type = seq->validTracks ? AL_TRACK_END : AL_SEQ_END_EVT;
+                    return -1;
+                }
+                seq->curLoc[track] = (u8*)target;
             }
             seq->lastStatus[track] = 0;
             event->type = AL_CSP_LOOPEND;
@@ -301,21 +305,29 @@ void alCSeqNew(ALCSeq* seq, u8* ptr) {
     ctx.base = ptr;
     ctx.len = len;
     seq->base = (ALCMidiHdr*)ptr;
-    const uint32_t division =
+    const uint32_t be_division =
         ((uint32_t)ptr[64] << 24) | ((uint32_t)ptr[65] << 16) |
         ((uint32_t)ptr[66] << 8) | (uint32_t)ptr[67];
-    if (division == 0 || division > 0xFFFFu) {
+    uint32_t host_stored = 0;
+    memcpy(&host_stored, ptr + 64, sizeof(host_stored));
+    uint32_t division = 0;
+    if (be_division != 0 && be_division <= 0xFFFFu) {
+        division = be_division;
+        /* Store host-order division so seq->base->division reads correctly. */
+        memcpy(ptr + 64, &division, sizeof(division));
+    } else if (host_stored != 0 && host_stored <= 0xFFFFu) {
+        /* Already converted by an earlier alCSeqNew on the same buffer. */
+        division = host_stored;
+    } else {
         sssv_audio_fail("cseq-division");
         sssv_al_unlock();
         return;
     }
-    /* Store host-order division so seq->base->division reads correctly. */
-    const uint32_t host_division = division;
-    memcpy(ptr + 64, &host_division, sizeof(host_division));
     seq->qnpt = 1.0f / (f32)division;
     seq->validTracks = 0;
+    seq->lastTicks = 0;
     seq->lastDeltaTicks = 0;
-    seq->deltaFlag = 1;
+    seq->deltaFlag = 0; /* retained ABI field; relative deltas need no flag */
     for (uint32_t i = 0; i < 16u; ++i) {
         seq->lastStatus[i] = 0;
         seq->curBUPtr[i] = NULL;
@@ -362,13 +374,6 @@ char __alCSeqNextDelta(ALCSeq* seq, s32* pDeltaTicks) {
         if ((seq->validTracks & (1u << i)) == 0) {
             continue;
         }
-        if (seq->deltaFlag) {
-            if (seq->evtDeltaTicks[i] >= seq->lastTicks) {
-                seq->evtDeltaTicks[i] -= seq->lastTicks;
-            } else {
-                seq->evtDeltaTicks[i] = 0;
-            }
-        }
         if (!found || seq->evtDeltaTicks[i] < first_time) {
             first_time = seq->evtDeltaTicks[i];
             found = 1;
@@ -378,7 +383,6 @@ char __alCSeqNextDelta(ALCSeq* seq, s32* pDeltaTicks) {
         sssv_al_unlock();
         return 0;
     }
-    seq->deltaFlag = 0;
     *pDeltaTicks = (s32)first_time;
     sssv_al_unlock();
     return 1;
@@ -415,13 +419,6 @@ void alCSeqNextEvent(ALCSeq* seq, ALEvent* evt) {
         if ((seq->validTracks & (1u << i)) == 0) {
             continue;
         }
-        if (seq->deltaFlag) {
-            if (seq->evtDeltaTicks[i] >= seq->lastTicks) {
-                seq->evtDeltaTicks[i] -= seq->lastTicks;
-            } else {
-                seq->evtDeltaTicks[i] = 0;
-            }
-        }
         if (!found || seq->evtDeltaTicks[i] < first_time) {
             first_time = seq->evtDeltaTicks[i];
             first_track = i;
@@ -433,6 +430,18 @@ void alCSeqNextEvent(ALCSeq* seq, ALEvent* evt) {
         sssv_al_unlock();
         return;
     }
+    /* Advance sequence time: every pending per-track delta is relative to the
+       current sequence time, so subtract this event's elapsed ticks. */
+    for (uint32_t i = 0; i < 16u; ++i) {
+        if ((seq->validTracks & (1u << i)) == 0) {
+            continue;
+        }
+        if (seq->evtDeltaTicks[i] >= first_time) {
+            seq->evtDeltaTicks[i] -= first_time;
+        } else {
+            seq->evtDeltaTicks[i] = 0;
+        }
+    }
     get_track_event(&ctx, first_track, evt);
     evt->msg.midi.ticks = (s32)first_time;
     seq->lastTicks += first_time;
@@ -441,10 +450,16 @@ void alCSeqNextEvent(ALCSeq* seq, ALEvent* evt) {
         uint32_t next_delta = 0;
         if ((seq->validTracks & (1u << first_track)) != 0 &&
             read_varlen(&ctx, first_track, &next_delta) == 0) {
-            seq->evtDeltaTicks[first_track] += next_delta;
+            /* The delta after this event is relative to the new sequence
+               time, not to the previously stored delta. */
+            seq->evtDeltaTicks[first_track] = next_delta;
+        } else if (seq->validTracks & (1u << first_track)) {
+            cseq_fail_track(&ctx, first_track, "cseq-next-delta");
         }
+    } else if (seq->validTracks & (1u << first_track)) {
+        /* Defensive: a terminal event must retire the track. */
+        seq->validTracks &= ~(1u << first_track);
     }
-    seq->deltaFlag = 1;
     sssv_al_unlock();
 }
 
@@ -476,7 +491,9 @@ void alCSeqSetLoc(ALCSeq* seq, ALCSeqMarker* marker) {
     seq->validTracks = marker->validTracks;
     seq->lastTicks = (u32)marker->lastTicks;
     seq->lastDeltaTicks = marker->lastDeltaTicks;
-    seq->deltaFlag = 1;
+    /* deltaFlag is retained in the public ALCSeq ABI but unused: per-track
+       evtDeltaTicks are relative to lastTicks and updated on every event. */
+    seq->deltaFlag = 0;
     for (int i = 0; i < 16; ++i) {
         seq->curLoc[i] = marker->curLoc[i];
         seq->curBUPtr[i] = marker->curBUPtr[i];

@@ -46,6 +46,13 @@ option(SSSVNX_NATIVE_DIAGNOSTIC
     "Build the separately identified N08 startup-diagnostic artifact" OFF)
 option(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC
     "Diagnostic-only strong __appInit() early boot-stage observer (/switch/sssv-game/native-boot.log)" OFF)
+option(SSSVNX_NATIVE_AUDIO
+    "Enable original game audio through the native 2.0I AL runtime (audio-disabled stays the fallback)" OFF)
+if(SSSVNX_NATIVE_AUDIO AND (NOT SSSVNX_NATIVE_LINK_GAME OR NOT SSSVNX_NATIVE_LUS))
+    message(FATAL_ERROR
+        "SSSVNX_NATIVE_AUDIO=ON requires SSSVNX_NATIVE_LINK_GAME=ON and "
+        "SSSVNX_NATIVE_LUS=ON (game audio manager, task worker and PCM bridge)")
+endif()
 if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC AND NOT SSSVNX_NATIVE_DIAGNOSTIC)
     message(FATAL_ERROR
         "SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON requires SSSVNX_NATIVE_DIAGNOSTIC=ON")
@@ -104,6 +111,9 @@ if(SSSVNX_STAGE_GAME_SOURCES)
     endif()
     if(SSSVNX_NATIVE_DIAGNOSTIC)
         list(APPEND _sssvnx_stage_game_args --diagnostic)
+    endif()
+    if(SSSVNX_NATIVE_AUDIO)
+        list(APPEND _sssvnx_stage_game_args --native-audio)
     endif()
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/stage_game_sources.py"
@@ -718,6 +728,19 @@ add_library(sssvnx_libultra_compat STATIC
     src/eeprom_switch.c
 )
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
+if(SSSVNX_NATIVE_AUDIO)
+    target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_NATIVE_AUDIO=1)
+    target_sources(sssvnx_libultra_compat PRIVATE
+        src/audio_al_core.c
+        src/audio_al_bank.c
+        src/audio_al_cseq.c
+        src/audio_al_player.c
+        src/audio_al_synth.c
+        src/audio_mixer.c
+        src/audio_ai.c
+        src/sched_audio_route.c
+    )
+endif()
 if(SSSVNX_NATIVE_OVERLAY2_LINKED)
     target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_NATIVE_OVERLAY2_LINKED=1)
 endif()
@@ -762,14 +785,24 @@ target_compile_options(sssvnx_libultra_compat PRIVATE
     "SHELL:-idirafter ${SSSVNX_SSSV_SRC}/include"
 )
 target_link_libraries(sssvnx_libultra_compat PUBLIC nx)
+if(SSSVNX_NATIVE_AUDIO)
+    target_link_libraries(sssvnx_libultra_compat PUBLIC m)
+endif()
 
 if(SSSVNX_NATIVE_LINK_GAME)
     # Game-ABI-only stubs (AL boundary) and the OSScTask bridge need the game's
     # SDK headers, so they live in this target.
-    target_sources(sssvnx_libultra_compat PRIVATE
-        src/al_stubs.c
-        src/sssv_native_gfx_task.c
-    )
+    if(SSSVNX_NATIVE_AUDIO)
+        target_sources(sssvnx_libultra_compat PRIVATE
+            src/sssv_native_gfx_task.c
+            src/audio_task.c
+        )
+    else()
+        target_sources(sssvnx_libultra_compat PRIVATE
+            src/al_stubs.c
+            src/sssv_native_gfx_task.c
+        )
+    endif()
     target_include_directories(sssvnx_libultra_compat PRIVATE "${SSSVNX_ROM_STAGE_DIR}")
     target_compile_definitions(sssvnx_libultra_compat PRIVATE SSSVNX_HAVE_ROM_EXPECTED=1)
 endif()
@@ -832,6 +865,10 @@ target_compile_definitions(sssvnx-native PRIVATE
     SSSVNX_SSSV_PIN="${SSSVNX_SSSV_PIN}"
     SSSVNX_LUS_PIN="${SSSVNX_LUS_PIN}"
 )
+if(SSSVNX_NATIVE_AUDIO)
+    target_compile_definitions(sssvnx-native PRIVATE SSSVNX_NATIVE_AUDIO=1)
+    target_sources(sssvnx-native PRIVATE src/audio_bridge.cpp)
+endif()
 if(SSSVNX_NATIVE_DIAGNOSTIC)
     target_compile_definitions(sssvnx-native PRIVATE SSSVNX_NATIVE_DIAGNOSTIC=1)
 endif()
@@ -900,6 +937,12 @@ if(SSSVNX_NATIVE_LUS)
         osEepromRead=lus_osEepromRead
         osEepromWrite=lus_osEepromWrite
     )
+    if(SSSVNX_NATIVE_AUDIO)
+        target_compile_definitions(libultraship PRIVATE
+            osAiGetLength=lus_osAiGetLength
+            osAiSetNextBuffer=lus_osAiSetNextBuffer
+        )
+    endif()
 endif()
 
 if(SSSVNX_NATIVE_LINK_GAME)

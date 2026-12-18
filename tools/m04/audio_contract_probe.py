@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Original host-only N07 audio contract probe for SSSV-NX (session 43).
+"""Original host-only N07 audio contract probe for SSSV-NX (session 43;
+native-audio candidate checks added in session 54).
 
 This read-only tool executes no game, ROM or SDK audio code. It inspects the
 pinned local checkouts and the production boundary to record:
@@ -406,6 +407,188 @@ def analyze_pcm_contract(*, game_text: str, bridge_header: str,
     }
 
 
+def _cmake_audio_guard_blocks(cmake_text: str) -> str:
+    """Return only the bodies of if(SSSVNX_NATIVE_AUDIO) ... endif() blocks.
+
+    Every audio source, define, SDK symbol rename and bridge source must live
+    inside an explicit opt-in guard so the default build remains unchanged.
+    """
+    blocks: list[str] = []
+    current: list[str] | None = None
+    depth = 0
+    for line in cmake_text.splitlines(keepends=True):
+        stripped = line.strip()
+        if current is None:
+            if re.match(r"if\s*\(\s*SSSVNX_NATIVE_AUDIO\s*\)", stripped):
+                current = [line]
+                depth = 1
+            continue
+        current.append(line)
+        if re.match(r"if\s*\(", stripped):
+            depth += 1
+        elif re.match(r"endif\s*\(", stripped):
+            depth -= 1
+            if depth == 0:
+                blocks.append("".join(current))
+                current = None
+    return "\n".join(blocks)
+
+
+NATIVE_AUDIO_RUNTIME_SOURCES = (
+    "src/audio_al_core.c",
+    "src/audio_al_bank.c",
+    "src/audio_al_cseq.c",
+    "src/audio_al_player.c",
+    "src/audio_al_synth.c",
+    "src/audio_mixer.c",
+    "src/audio_ai.c",
+    "src/sched_audio_route.c",
+)
+
+
+def analyze_native_audio_enabled(*, stage_text: str, cmake_text: str,
+                                 bridge_text: str, ai_text: str,
+                                 extra_text: str, compat_text: str,
+                                 lus_platform: str, game_glue: str,
+                                 build_ps1: str) -> dict:
+    """Check the opt-in SSSVNX_NATIVE_AUDIO infrastructure (Session 54).
+
+    This never weakens the default audio-disabled contract: it verifies the
+    enabled candidate is strictly opt-in (CMake option defaults OFF, the
+    audio-disabled staging marker is preserved) and that the original game
+    audio path is wired to the native 2.0I runtime, the 32000 Hz SDK bridge
+    and the scheduler M_AUDTASK worker.
+    """
+    stage_flag = 'parser.add_argument("--native-audio"' in stage_text
+    stage_audiomgr = (
+        "def transform_audio_native_audiomgr" in stage_text and
+        "sssvnx_audio_seqfile_size" in stage_text and
+        "sssvnx_audio_seqfile_dma_bytes" in stage_text and
+        "sssv_audio_register_sequence" in stage_text and
+        'patch_staged_text("core/audiomgr.c", '
+        'transform_audio_native_audiomgr)' in stage_text and
+        "if args.native_audio:" in stage_text)
+    stage_thread6 = (
+        "def audio_initialise_statement" in stage_text and
+        "SSSV_NATIVE audio=enabled engine=native-2.0i" in stage_text and
+        'audio_initialise_statement(args.native_audio)' in stage_text)
+    stage_disabled_preserved = (
+        "SSSV_NATIVE audio=disabled reason=n07-deferred" in stage_text and
+        "gAudioInitialized == 0" in stage_text)
+    stage_manifest = '"native_audio": bool(args.native_audio)' in stage_text
+
+    cmake_option = bool(re.search(
+        r'option\(SSSVNX_NATIVE_AUDIO\s+"[^"]*"\s+OFF\)', cmake_text))
+    audio_blocks = _cmake_audio_guard_blocks(cmake_text)
+    cmake_stage_arg = "--native-audio" in audio_blocks
+    cmake_sources = all(src in audio_blocks
+                        for src in NATIVE_AUDIO_RUNTIME_SOURCES)
+    cmake_task = "src/audio_task.c" in audio_blocks
+    cmake_stubs_branch = bool(re.search(
+        r"if\(SSSVNX_NATIVE_AUDIO\)\s*target_sources\(sssvnx_libultra_compat "
+        r"PRIVATE[^)]*src/sssv_native_gfx_task\.c\s*src/audio_task\.c\s*\)"
+        r"\s*else\(\)\s*target_sources\(sssvnx_libultra_compat PRIVATE"
+        r"[^)]*src/al_stubs\.c", cmake_text, re.S))
+    cmake_bridge_source = "src/audio_bridge.cpp" in audio_blocks
+    cmake_sdk_rename = (
+        re.search(r"\bosAiGetLength=lus_osAiGetLength\b", audio_blocks) is not None and
+        re.search(r"\bosAiSetNextBuffer=lus_osAiSetNextBuffer\b", audio_blocks) is not None)
+    cmake_audio_define = "SSSVNX_NATIVE_AUDIO=1" in audio_blocks
+
+    ai_defines = all(
+        name in ai_text
+        for name in ("osAiSetFrequency", "osAiSetNextBuffer", "osAiGetLength"))
+    extra_guard = (
+        "#if !defined(SSSVNX_NATIVE_AUDIO)" in extra_text and
+        "osAiSetFrequency" in extra_text)
+    bridge_uses_sdk = all(
+        token in bridge_text
+        for token in ("AudioPlayerPlayFrame", "AudioPlayerBuffered",
+                      "AudioPlayerGetDesiredBuffered", "GetNumAudioChannels"))
+    bridge_gate = (
+        "buffered_before >= 6000" in bridge_text and
+        "sssv_audio_ai_bind" in bridge_text and
+        "sssv_audio_ai_reset" in bridge_text and
+        "sssv_audio_fail" in bridge_text)
+    lus_rate = all(
+        token in lus_platform
+        for token in ("settings.SampleRate = 32000",
+                      "settings.SampleLength = 1024",
+                      "settings.DesiredBuffered = 3200",
+                      "audioStereo",
+                      "sssv_native_audio_bridge_init()",
+                      "sssv_native_audio_bridge_shutdown()"))
+    glue_wired = all(
+        token in game_glue
+        for token in ("sssv_audio_runtime_reset()",
+                      "sssv_audio_runtime_set_rom(",
+                      "sssv_audio_runtime_set_output_resolver(",
+                      "sssv_audio_runtime_set_failure_hook(",
+                      "sssv_audio_failed()",
+                      "sssv_audio_report()",
+                      "sssv_native_audio_bridge_report()",
+                      "sssvnx_gfx_resolve(token)"))
+    compat_routing = all(
+        re.search(pattern, compat_text) is not None
+        for pattern in (
+            r"\bsssv_native_audio_route\s*\(",
+            r"\bscheduler_audio_worker_thread\b",
+            r"\bsssv_native_audio_task_execute\s*\(",
+            r"\bg_audioCmdQ\b"))
+    build_flag = (
+        "[switch]$NativeAudio" in build_ps1 and
+        "SSSVNX_NATIVE_AUDIO=" in build_ps1)
+    sample_rate_override = bool(re.search(
+        r"settings\.SampleRate\s*=\s*32000\s*;", lus_platform))
+    stereo_verified = "audioStereo" in lus_platform
+    s16_verified = "const int16_t* pcm" in bridge_text
+
+    checks = {
+        "stage_flag": stage_flag,
+        "stage_audiomgr_transform": stage_audiomgr,
+        "stage_thread6_enabled_marker": stage_thread6,
+        "stage_disabled_preserved": stage_disabled_preserved,
+        "stage_manifest_flag": stage_manifest,
+        "cmake_option_default_off": cmake_option,
+        "cmake_stage_flag": cmake_stage_arg,
+        "cmake_runtime_sources": cmake_sources,
+        "cmake_audio_task": cmake_task,
+        "cmake_stubs_excluded_when_audio": cmake_stubs_branch,
+        "cmake_bridge_source": cmake_bridge_source,
+        "cmake_sdk_ai_rename": cmake_sdk_rename,
+        "cmake_audio_define": cmake_audio_define,
+        "ai_symbols_implemented": ai_defines,
+        "extra_osAiSetFrequency_guarded": extra_guard,
+        "bridge_uses_existing_sdk_pcm": bridge_uses_sdk,
+        "bridge_queue_gate_and_ai_hooks": bridge_gate,
+        "lus_32000hz_stereo_settings": lus_rate,
+        "game_glue_wired": glue_wired,
+        "scheduler_audio_routing": compat_routing,
+        "build_script_flag": build_flag,
+    }
+    return {
+        "ok": all(checks.values()),
+        "checks": checks,
+        "opt_in_default_off": cmake_option and stage_disabled_preserved,
+        "requested_output_rate_hz": 32000 if sample_rate_override else None,
+        "requested_channels": 2 if (sample_rate_override and stereo_verified) else None,
+        "requested_format": ("s16-stereo-interleaved"
+                             if (sample_rate_override and stereo_verified and
+                                 s16_verified) else None),
+        "runtime_sources": list(NATIVE_AUDIO_RUNTIME_SOURCES),
+        "notes": [
+            "SSSVNX_NATIVE_AUDIO=ON is opt-in; the default build keeps the "
+            "audio-disabled staging/AL stub contract.",
+            "Original thread6 initialise_audio and core/audiomgr.c run "
+            "against the clean-room native 2.0I AL runtime.",
+            "SDK SDLAudioPlayer is configured at 32000 Hz stereo S16 through "
+            "InitAudio settings and receives PCM via AudioPlayerPlayFrame.",
+            "GPU/device acceptance and audible human confirmation remain "
+            "separate evidence stages.",
+        ],
+    }
+
+
 def _read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
@@ -501,6 +684,21 @@ def run_probe(repo: Path = REPO_DEFAULT,
         "AudioPlayerPlayFrame" in audio_mgr or
         "AudioPlayerPlayFrame" in csplayer or
         "AudioPlayerPlayFrame" in stage_text)
+    native_audio_enabled = analyze_native_audio_enabled(
+        stage_text=stage_text,
+        cmake_text=_read(repo / "switch" / "native" / "CMakeLists.txt"),
+        bridge_text=_read(repo / "switch" / "native" / "src" /
+                          "audio_bridge.cpp"),
+        ai_text=_read(repo / "switch" / "native" / "src" / "audio_ai.c"),
+        extra_text=_read(repo / "switch" / "native" / "src" /
+                         "libultra_native_extra.c"),
+        compat_text=_read(repo / "switch" / "native" / "src" /
+                          "libultra_compat.c"),
+        lus_platform=_read(repo / "switch" / "native" / "src" /
+                           "lus_platform.cpp"),
+        game_glue=_read(repo / "switch" / "native" / "src" / "game_glue.cpp"),
+        build_ps1=_read(repo / "switch" / "native" / "tools" /
+                        "build_native.ps1"))
 
     map_evidence = None
     if map_path is not None and Path(map_path).is_file():
@@ -537,10 +735,14 @@ def run_probe(repo: Path = REPO_DEFAULT,
         "pcm_submitted_to_bridge": False,
         "audible": "not-tested-no-capture-sysmodule",
         "notes": [
+            "These stage flags describe the default audio-disabled build "
+            "(SSSVNX_NATIVE_AUDIO=OFF).",
             "LUS InitAudio checkpoint only proves SDK audio backend init.",
-            "initialise_audio is skipped (gAudioInitialized stays 0); no AL "
-            "synth frames are generated or submitted.",
-            "Audible output was not captured; SysDVR remains deferred.",
+            "In the default build initialise_audio is skipped "
+            "(gAudioInitialized stays 0); no AL synth frames are generated.",
+            "The opt-in native-audio candidate is described separately under "
+            "native_audio_enabled; device and audible evidence remain "
+            "separate.",
         ],
     }
 
@@ -554,16 +756,18 @@ def run_probe(repo: Path = REPO_DEFAULT,
         "reuse_research": REUSE_RESEARCH,
     }
     blockers = [
-        "SGI proprietary 2.0I headers/AL library (no reusable license)",
+        "Default (audio-disabled) build blockers recorded for N07:",
+        "SGI proprietary 2.0I headers/AL library (no reusable license; "
+        "the native candidate is a clean-room implementation)",
         "MIPS big-endian libultra_rom.a synthesizer/executor has no "
         "licensed native source",
         "ROM-resident aspMain RSP microcode is not authored or licensed "
-        "for reuse",
-        "no CPU-side Acmd executor/mixer exists on the native route",
-        "SDK default output rate 44100 Hz vs game 32000 Hz needs resampling "
-        "or explicit device rate configuration",
-        "SDK osAiSetNextBuffer/osAiGetLength AI buffer timing are TODO stubs",
-        "AudioPlayerPlayFrame bridge is unused/discarded in production link",
+        "for reuse (the native candidate only validates an A_SPNOOP marker)",
+        "SDK default output rate 44100 Hz vs game 32000 Hz needs explicit "
+        "device rate configuration (opt-in candidate sets 32000 Hz)",
+        "SDK osAiSetNextBuffer/osAiGetLength AI buffer timing are TODO stubs "
+        "(the native candidate renames them and provides the AI model)",
+        "AudioPlayerPlayFrame bridge is unused in the default build",
     ]
     checks = {
         "audio_disabled": audio_disabled["ok"],
@@ -573,11 +777,13 @@ def run_probe(repo: Path = REPO_DEFAULT,
         "bridge_unused_by_game": not bridge_referenced_by_game,
         "proprietary_header_recorded": licensing["libaudio_header_proprietary"],
         "sdk_archive_provenance_recorded": licensing["sdk_archive_provenance"],
+        "native_audio_enabled_infrastructure": native_audio_enabled["ok"],
     }
     return {
         "ok": all(checks.values()),
         "checks": checks,
         "audio_disabled": audio_disabled,
+        "native_audio_enabled": native_audio_enabled,
         "symbols": symbols,
         "stubs": {
             "path": str(stubs_path),
@@ -595,9 +801,11 @@ def run_probe(repo: Path = REPO_DEFAULT,
         "bridge_referenced_by_game": bridge_referenced_by_game,
         "blocking_gaps": pcm["blocking_gaps"],
         "blockers": blockers,
-        "decision": "N07 remains disabled; do not call initialise_audio "
-                    "until a licensed/original CPU Acmd executor and PCM "
-                    "rate contract are implemented and host-verified.",
+        "decision": "Default builds keep N07 audio disabled; the opt-in "
+                    "SSSVNX_NATIVE_AUDIO candidate uses the clean-room native "
+                    "2.0I AL runtime, original game audio manager/sequencer "
+                    "and the SDK 32000 Hz PCM bridge. Device acceptance and "
+                    "audible confirmation remain separate evidence stages.",
     }
 
 

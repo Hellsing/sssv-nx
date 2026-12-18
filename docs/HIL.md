@@ -1995,3 +1995,74 @@ unchanged/open; no white clear was forced. Evidence
 `out/native/evidence/session49/hardware/README.md`,
 `hardware-stage-comparison.txt`, `hardware/r1/` and comparison images, raw
 run `out/hil/runs/nxlink-20261218-s49-intro-tmem-r1/`.
+
+### 11.24 Session 50 V02/id20/id35 intro-only hardware validation (2026-12-18)
+
+Session 50 validated the V02 correction (generic balanced MODELVIEW rig stack +
+world-state barriers), the id20 dust TEXEL1 line-stride/import-planner SDK fix,
+and id35 RGB colour/combiner preservation. The final production candidate
+`out/native/build-m04a-s50-final` (build ID `sssv-nx-20261218-s50-final`, fresh
+stage `out/native/staged/sssv-s50-final`, DIAGNOSTIC=OFF, LINK_GAME/OVERLAY2_LINKED
+ON, pinned `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`, SDK fork
+`4a206097f7d34e0fa3835b95f32d5d7f3df4102e`) had NRO SHA-256
+`830729CFA5B380340C08EF87C37728CE7EC97D46E7CCDCEC0A54A9F4919489D5` (13,589,771 B),
+ELF `6F06BEBE1E478421BBEC6DB2EA029BECC48241492A3ABCB77A8C7FA727A621B7` (34,641,176 B),
+map `46165302F28DDC0818148829DA5CC24D269A81FAF1C6BA28062089B5F46BD181` (16,516,469 B),
+NACP `DDAD6FCA...5ED88`; audits PASS (`audit_artifact --profile full-native` errors=0
+`nro_bytes=13589771 mapped=0x1179000 rela=638 relr=984/32737`; `audit_link --phase
+native` bytes=16,325,998; `audit_uam_isolation --expect-trace off` 13/0; `nm -u`
+empty). Three bounded intro-profile runs were made, all non-restarting (D-79),
+canonical `/switch/sssv-game/sssv-nx.nro`, empty input plan, fresh isolated
+`m04-*` saves, `deployment_method=nxlink`, **PASS** 20/20 `observerComplete=true`,
+all `introChecks` true, final title frame 4149 `state=3 overlay_state=1 level=0
+tcnt=0 pwin=1 pdrawn=1`, anomalies `[]`, clean exit. Uptime remained continuous:
+331,848 → 332,008 → 333,413 → 333,549 → 337,943 → 338,071 s; console restarted
+**NO**. Diagnostic r1 `nxlink-20261218-s50-diag-r1` (NRO `AFA886B3...ACC2`, save
+`m04-s50-diag-r1`, elapsed 115,930.89 ms) showed 158 tile-1 missing-TMEM warnings,
+black fog + partial white rectangle, dashed id20 dust; V02 r1
+`nxlink-20261218-s50-v02-r1` (Dan balance only, SDK `f7e98b77`, NRO `EF434B30...5DE2`,
+save `m04-s50-v02-r1`, 120,033.82 ms) showed the white translucent field but 158
+tile-1 warnings, dashed dust and pre-barrier stretched dog world-cells.
+
+Final run: preflight `recovery-20261218-123151-7wxh` (`ok=true state=sphaira-visible
+canTransfer=true`, FW 22.5.0/Atmosphère 1.12.2/1.6.0, battery 100% charging, uptime
+337,943 s, `restartAuthorized=false`); **`nxlink-20261218-s50-final-r1`** (save
+`m04-s50-final-r1`, `--seconds=110 --stall-seconds=30 --save-id=m04-s50-final-r1
+--run-id=nxlink-20261218-s50-final-r1`, elapsed 115,810.61 ms): local/on-card SHA
+matched, `RESULT: PASS`, `APP_EXIT=clean`, `inputPlan=[]`, `inputsApplied=[]`,
+`inputCleared=true`, save report `mode=isolated id=m04-s50-final-r1
+path=/switch/sssv-game/saves/m04-s50-final-r1/default.sav` reads=4 read_fail=4
+writes=6 write_fail=0 io_failed=0, final GFX accepted/translated/executed/presented=5778
+dropped=0 rejected=0 failed=0, final anomalies `[]`, malformed false, guard 0.12 s.
+Non-restarting restore `recovery-20261218-123359-6w7c`: `ok=true
+state=netloader-ready canTransfer=true screen=home inputCleared=true
+restartAuthorized=false` uptime 338,071 s (+128 s continuous). Host-retrieved
+`native-snapshot.log` is stale `sssv-nx-20261217-s46-diag` data (production builds
+do not write it); runtime evidence is `nxlink.stdout.log` (335 intro observer rows,
+37 fields) and fresh `native-diag.log` (`BUILD=sssv-nx-20261218-s50-final`, #0..#65
+PASS).
+
+Observed results (agent screenshots only; named-human N08 **NOT VERIFIED**):
+- V02: white field fractions `dma_sheep`/`dma_sheep_closeup`/`dma_logo`/`dma_end` =
+  0.7293/0.6558/0.7434/0.6546 (black 0.2079/0.2086/0.2079/0.2041) vs diag
+  0.0709/0.0344/0.0/0.0385 (black 0.8803/0.847/0.9711/0.8465); `dma_sheep` shows
+  outer 255 / inner 251 white translucent panel; diag showed black fog + partial
+  white rectangle. World-state barrier corrected `dma_dog` hill/terrain and
+  dog/logo + sheep/logo occlusion crops. No white clear was forced.
+- id20 dust: 0 tile-1 missing-TMEM warnings vs 158 (one unrelated tile-0 fmt0 siz2
+  boot warning remains); `dma_sheep_closeup` low-chroma dust field vertical
+  second-difference mean 18.41 (v02 dashed) → 2.56 (final smooth puffs);
+  representative patches 31.91/66.89 → 2.62/1.31; S48/S49/v02/final dust sheet in
+  `out/native/evidence/session50/particle-textures/`.
+- id35 RGB: observer frame 727 `p35=10 p35rgb=(3,2,4,1) envbad=0`, frame 870
+  `p35=9 p35o=9 envbad=0`, max `p35envbad=0`; final closeup tinted rose/lavender
+  cluster bbox `(848,389)-(862,404)` 32 chromatic px weighted mean RGB
+  `(174,140,157)`; `dma_logo` sparkle cloud (593+132 px, mean `(246,246,217)` /
+  `(246,247,221)`); `dma_logo` byte-identical v02↔final.
+- Regression gallery (trademark, sheep, DMA logo, newsflash, space station,
+  professor, president, heroes, title, PRESS START), timeline/metrics, occlusion
+  and RGB marked/unmarked crops: `out/native/evidence/session50/hardware/final-r1/`,
+  `hardware/README.md`, raw runs `out/hil/runs/nxlink-20261218-s50-*`. Static stages
+  byte-identical; animated stages differ by capture phase; newsflash differs by
+  transient CRT noise phase. External reference webps absent → reference comparison
+  **NOT PERFORMED / BLOCKED**. R77 records residuals; named-human N08 remains open.

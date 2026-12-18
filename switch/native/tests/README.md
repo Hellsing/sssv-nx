@@ -1324,3 +1324,51 @@ audio, framebuffer or game-specific changes; no new dependency or ROM data.
   Named-human N08 NOT VERIFIED; S47-V02 remains open. Detailed evidence:
   `out/native/evidence/session49/` (`TDD.md`, `reviews.md`,
   `research-tmem-zeromask.md`, `hardware/README.md`).
+
+## Session 50 S47-V02 / id20 dust / intro observer regression coverage
+
+```powershell
+python -m unittest discover -s switch\native\tests -p "test_rig_modelview_staging.py" -v
+python -m unittest discover -s switch\native\tests -p "test_scene_observe_staging.py" -v
+python -m unittest discover -s tools\hil -p "test_intro_observer.py" -v
+python switch\native\tests\build_dan_host_test.py
+python switch\native\tests\build_dan_host_test.py --legacy-dan
+python switch\native\tests\build_scene_observe_host_test.py
+python -m unittest discover -s switch\native\tests -p "test_*.py"
+python -m unittest discover -s tools\hil -p "test_*.py"
+python tools\hil\switch_hil.py self-check
+```
+
+- `test_rig_modelview_staging.py` (**4 tests OK**): fail-closed
+  `transform_dan_rig_modelview_balance` for all Dan rig variants (variant 4 keeps
+  its second middle-joint transform), `transform_world_cell_state_barrier` exact
+  anchors before `gXluDL`/opaque/translucent world-cell passes, fresh stage wiring,
+  duplicate/drift rejection. Baseline RED against pre-change code: 4 run, 3
+  failures, 1 skipped (`baseline-red-rig-modelview.txt`).
+- `test_scene_observe_staging.py` (**8 tests OK**): read-only `sssvnx_scene_observe`
+  contract, overlay2 observer transform fail-closed sentinel, publisher exact
+  order, production/diagnostic staging outputs. Baseline RED in temp worktree was
+  skipped for missing pinned sibling (NOT a valid RED; recorded).
+- `build_scene_observe_host_test.py` (**141 checks / 0 failures**, WSL GCC ASan+
+  UBSan): 37-field `SssvSceneSnapshot` roundtrip, extended `same_intro_key`
+  volatile-field behavior, bounded formatter, read-only checks. Baseline compile
+  RED: missing `cam_x`/`fade_timer` (`baseline-red-scene-observe-host.txt`).
+- `build_dan_host_test.py` (staged, **PASS checks=4734 failures=0**, prints
+  `dan source: staged (balanced MODELVIEW transform verified)`): balanced
+  MODELVIEW push/pop replay for variant 0 and variant 4/arg7!=2 non-DMA poses,
+  capacity guard, staged-marker verification. `--legacy-dan` controlled pinned
+  unfixed `dan.c` fails as intended: **FAIL checks=4734 failures=12**
+  (`dan-host-legacy-red.txt`).
+- `tools/hil/test_intro_observer.py` (**13 tests OK**): maps all 37 fields,
+  bounded numeric groups (no unbounded `int()`), rejects old 12-field intro lines
+  as malformed anomalies, computed-snippet and exact publisher argument order,
+  DMA/title/save/input fail-closed gates. Baseline RED on old parser:
+  13 run, 7 failures (`baseline-red-hil-intro.txt`).
+- Full discovery: native Python **218 tests OK**, HIL **262 tests OK**, self-check
+  **37/37**, hygiene `PASS references=0 broken_links=0`; `test_sdk_consumer.py`
+  **5 OK** at SDK pin `4a206097...`.
+- Hardware evidence (final candidate `out/native/build-m04a-s50-final`, run
+  `nxlink-20261218-s50-final-r1` PASS 20/20): new `out/native/evidence/session50/`
+  (`TDD.md`, `reviews.md`, `hardware/README.md`, `hardware/final-r1/` timeline,
+  metrics, gallery, occlusion/RGB crops, `particle-textures/`). SDK-side tests for
+  the paired fix live in the SDK fork (`tests/README.md`, texture import 705/0).

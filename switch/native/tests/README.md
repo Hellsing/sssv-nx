@@ -1526,3 +1526,53 @@ No game-specific identifiers or scene workarounds were added.
   underruns/errors, GFX 9,973/0 presented, title state 3, uptime continuous
   +188 s (no restart). Agent-observed only; named-human audible/N08 NOT
   VERIFIED. Evidence `out/native/evidence/session54/`.
+
+
+## Session 55 original newscaster/SFX root cause and coverage tests
+
+- **AL runtime regression** (`audio_al_host_test.c` via `build_audio_al_host_test.py`,
+  WSL GCC ASan+UBSan): same-timestamp immediate/ramp volume FIFO ordering, immediate->ramp->
+  immediate sequence, repeated same-type burst coalescing + alternating ramp/immediate pairs,
+  nonzero-ramp negative control, SNDP preplay volume semantics, DECAY after stop guard,
+  queued and latched pending-event purge on deallocate/allocate, 8-slot utilization/recycling,
+  repeated/alternating playback, same-timestamp scalar pan/pitch FIFO + SNDP pitch resampling,
+  empty-slot/sentinel/7-tick rejection cases -> **281 checks/0 failures** final
+  (`out/native/evidence/session55/host-checks/cycle14-al.txt`).
+- **Original game integration** (`audio_game_host_test.c` +
+  `build_audio_game_host_test.py`): parses the pinned overlay1 newscaster timeline at build
+  time (55 state-2 `play_sound_effect` events + reward `func_80132F70(86,0x5000)`, final frame
+  2580, reward frame 2534, 37 high-ID events), checks per-ID PCM, empty ID 188 rejection/
+  expiry, `SFX_INVALID=10000` sentinel, 7-tick not-started grace, EE default volume, fade,
+  exact mixed sum `clip(sfx_only + music_only) == combined` with zero steals/clipped sources
+  -> base **10961/0**, news_sfx **9737/0**, news_music **9735/0**, news_combined **9737/0**,
+  `HOST_NEWS_MIX 2,816,000` samples 0 mismatches.
+- **Full SFX bank raw coverage** (`audio_sfx_coverage_host_test.c` +
+  `build_audio_sfx_coverage_host_test.py`): all 299 game IDs through production bank parser
+  and VADPCM/raw16 decode; asserts 262 valid / 37 empty (188-219, 283-287) / 0 decode failures
+  / 0 silent / 0 multi-sound / 46 loops plus per-ID decode success+nz and 13 control IDs;
+  writes `sfx-bank-coverage.json` and local-only `raw/raw_sfx_*.wav` -> **662 checks/0**.
+- **Full mixed production-path coverage** (`audio_sfx_mixed_coverage_host_test.c` +
+  `build_audio_sfx_mixed_coverage_host_test.py`): all 299 IDs through production
+  `alBnkfNew` -> `ALSndPlayer` -> synth -> mixer; asserts 262 valid / 37 empty / 0 alloc,start,
+  cleanup failures / 0 silent / 45 forced + 217 natural stops / 10,560 blocks -> **38 checks/0**.
+- **Staging/contract/probe/discovery:** `test_native_audio_staging.py` pins the six read-only
+  SFX diagnostic anchors, actual `func_80132F70` pitch and `pitch-range` rejection guard,
+  hook-after-`alSndpPlay` order and exact counts; combined audio contract + staging **15 OK**;
+  audio contract probe `ok=true`; native Python discovery **232 OK**.
+- **Diagnostics contract:** `sssvnx_audio_hooks.h` adds SFX/music request/scheduled/allocated/
+  started/stopped/completed/rejected/expired/voice/frame/nonzero/peak/RMS/preclip counters and
+  per-ID request histogram (299 IDs); bounded `SSSV_NATIVE_SFX_REQUEST` (512), `SCHED` (512),
+  `REJECT` (256), `EXPIRE` (256) markers; `SSSV_NATIVE_AUDIO_SOURCES` and
+  `SSSV_NATIVE_AUDIO_SFX_IDS` report lines. `*_preclip` means per-source pre-summation range
+  crossings, not final output clipping; RMS denominator is total generated frames; freed
+  counters exclude stolen voices (`voices_stolen`).
+- **Evidence (local-only under ignored `out/`):**
+  `out/native/evidence/session55/` (`README.md`, `TDD.md`, `reviews.md`,
+  `baseline-investigation.md`, `newscaster-timeline.*`, `full-width-id-alias-trace.md`,
+  `first-divergence-matrix.md`, `voice-lifetime-audit.md`, `final-regression-results.md`,
+  `audio/`, `hardware/`, `host-checks/`); hardware run raw
+  `out/hil/runs/nxlink-20261219-s55-audio-r1/`. Hardware brief: run PASS 123,151.79 ms,
+  isolated save `m04-s55-audio-r1`, 37 high-ID newscaster requests + reward 86 matched
+  timeline, SFX source 1,514,433 nonzero frames peaks 12,373/12,528, music 2,343,136 nonzero
+  frames peaks 9,729/9,848, failures=0/clipped=0, restore netloader-ready uptime +182 s
+  continuous, **no restart (D-79)**; human listening/N08 NOT VERIFIED.

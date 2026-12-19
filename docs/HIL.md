@@ -2243,3 +2243,87 @@ SysDVR capture remained deferred. Raw runs:
 `out/hil/runs/nxlink-20261218-s54-audio-{r1,r2,r3}/`. Evidence:
 `out/native/evidence/session54/hardware/hardware-summary.md`,
 `audio-hardware-extract-r3.txt`, `metrics.json`, `reviews.md`, `TDD.md`.
+
+### 11.29 Session 55 newscaster/SFX parameter-order fix and bounded intro-only hardware validation (2026-12-19, no console restart)
+
+**Root cause and fix (generic; no newscaster workaround).** Owner reported music audible
+but intro newscaster silent on the Session 54 opt-in audio build. Host reproduction and
+source tracing proved `switch/native/src/audio_al_synth.c:pv_push_event()` coalesced
+same-timestamp same-type voice events (last wins): `ALSndPlayer` PLAY emitted immediate
+attack `SET_VOL` (`attackTime=0`) at timestamp T and the same-callback `DECAY_EVT` pushed
+a `decayTime/pitch` ramp at the same T, replacing the immediate set and ramping from
+`floor_gain=1e-4` (0.4-0.92 s for IDs 288-298; IDs 157/158 silent). Commits `6943f7b`,
+`526a5cc`, `3e26450`: append-only FIFO parameter ordering (only provably equivalent
+consecutive same-type same-timestamp scalar updates collapse; immediate-vs-ramp preserved),
+voice-event queue capacity 64, `AL_SNDP_DECAY_EVT` `AL_PLAYING` guard, queued plus latched
+`sndp->nextEvent` purge on allocate/deallocate, bounded read-only SFX/source diagnostics and
+six staged `audiomgr.c` hooks (hook after `alSndpPlay`), actual `func_80132F70` pitch and
+pitch-range rejection logging, `*_preclip` metric rename. Host final (`3e26450`): AL 281/0;
+original game manager base 10961/0, news_sfx 9737/0, news_music 9735/0, news_combined
+9737/0, exact mix 2,816,000 samples 0 mismatches / 0 steals / 0 isolated clipping; raw
+bank coverage 662/0 (262 valid IDs, 37 empty slots 188-219/283-287, 0 decode/silent failures,
+46 loops); mixed coverage 38/0 (262 valid, 0 alloc/start/cleanup failures, 45 forced / 217
+natural stops); staging/contract 15 OK; native Python 232 OK; audio probe ok. Local-only
+before/after WAVs under `out/native/evidence/session55/audio/`: newscaster_sfx_only peak
+1677/RMS 70509 -> 5423/679659; IDs 288-298 peaks 123-2610 -> 5348-8474; control 87 peak
+64 -> 1823; control 143 4216 -> 5397; title music unchanged (4312 / RMS 1153920); aliases
+288-298 vs 32-42 are distinct samples; required owner WAVs `newscaster_combined.wav`,
+`newscaster_sfx_only.wav`, `sfx_288.wav` (+ `before/`, `raw/`); no ROM-derived audio
+committed.
+
+**Artifact:** `out/native/build-m04a-s55-audio/sssv-nx.nro` (build
+`m04a-s55-audio-20261219`, `SSSVNX_NATIVE_AUDIO=ON`, DIAGNOSTIC=OFF,
+LINK_GAME/OVERLAY2_LINKED ON, pinned game `1ed404c`, SDK `8a9928f6`): NRO
+`64C863842EFEC606FAD78C5CE753D59932989FED236B5AA06407D025C06859BF` (13,655,307 B),
+ELF `45356FDF190C048BB4E5F6CB845A4A6F1389AD585868DD056B07409A9CCC953D` (34,916,416 B),
+map `AE89CABBDC2323C0136955A6B4CEC0EF6B8917C6B1940B91733331724D03754C` (16,579,376 B),
+NACP `DDAD6FCA...5ED88`; build audits native link PASS bytes=16,388,013, UAM isolation
+PASS 13/0, public API/UAM checks PASS, trace markers absent.
+
+**Bounded non-restarting intro-only hardware run (D-79).** Preflight
+`recovery-20261218-235517-3jyk`: `ok=true canTransfer=true`, screen `sphaira`, FW
+22.5.0 / Atmosphère 1.12.2 / sys-autopilot 1.6.0, uptime 378,948 s,
+`restartAuthorized=false`. Run **`nxlink-20261219-s55-audio-r1`** via
+`production_run.py --profile intro` (canonical `/switch/sssv-game/sssv-nx.nro`, args
+`--seconds=110 --stall-seconds=30 --save-id=m04-s55-audio-r1`, timeout 150 s, empty
+input): **PASS**, elapsed 123,151.79 ms, nxlink exit 0, local/on-card SHA matched,
+`RESULT: PASS`, `APP_EXIT=clean`, `observerComplete=true` 20/20 stages,
+`finalLogIdentityValid=true`, final title frame 4149 `state=3 overlay_state=1 level=0
+tcnt=0 pwin=1 pdrawn=1`, isolated save `m04-s55-audio-r1` reads=4/read_fail=4/writes=6/
+write_fail=0/io_failed=0, `inputCleared=true`. Markers: `SSSV_NATIVE_AUDIO_CONFIG
+requested_rate=32000 sample_length=1024 desired_buffered=3200 channels=2`;
+`SSSV_NATIVE_AUDIO_INIT engine=native-2.0i rate=32000 pvoices=20 vvoices=24 banks=2
+instruments=318 sounds=381 loops=110 books=381 seqs=30 fx=6`; `SSSV_NATIVE
+audio=enabled engine=native-2.0i`; final report frames=3,519,600 samples=7,039,200
+nonzero=5,811,895 peak=12,528 rms_milli=961,129 clipped=0 voices=1,424 stolen=0
+freed=1,415 failures=0 ai_sub=ai_acc=3,519,072 ai_rej/drop/under/over/err=0 peak_q=2;
+SOURCES REPORT sfx_req=226 sfx_req_invalid=0 sfx_sched=229 sfx_alloc=229 sfx_start=229
+sfx_stop=229 sfx_done=229 sfx_reject=0 sfx_expire=0 sfx_voices=229
+sfx_voices_freed=229 sfx_frames_nz=1,514,433 sfx_peak_l=12,373 sfx_peak_r=12,528
+sfx_preclip=0 music_voices=1,195 music_voices_freed=1,186 music_frames_nz=2,343,136
+music_peak_l=9,729 music_peak_r=9,848 music_preclip=0 last_req_id=86 last_req_vol=20,480
+last_req_pitch_milli=1,000. Exactly 37 newscaster high-ID requests matched the host
+timeline ID counts and order (288:5 289:2 290:3 291:2 292:3 293:2 294:3 295:6 296:4
+297:3 298:4), all vol 21,760 / request pitch 1,200 / pan 0; scheduled effective pitch
+900 milli / vol 17,408; reward 86 at last request logged actual pitch 1,000; ID 87 18
+requests/18 scheduled; no reject/expire/audio/fatal markers. GFX accepted=translated=
+executed=presented=5,774 dropped/rejected/failed=0, sprite_frames=3,093, sprite_draws=
+4,781, 375 intro lines, scene states 0,1,2,3,5,6,9. Non-restarting restore
+`recovery-20261218-235819-mmi0`: netloader-ready/home, `canTransfer=true`,
+`inputCleared=true`, `restartAuthorized=false`, uptime 379,130 s (**+182 s continuous;
+console restarted NO**). A first restore attempt
+(`recovery-20261218-235745-7hx2`) hit transient transport errors and ended
+`screen-unverified` with HOME visible on the post-run screenshot; no restart/input leak;
+both attempts preserved under `out/native/evidence/session55/hardware/`.
+
+**Evidence levels:** hardware markers verify audio backend init, original game request/
+schedule of all 37 newscaster high IDs + reward 86, SFX source 1,514,433 nonzero frames
+(peaks 12,373/12,528), music source 2,343,136 nonzero frames (peaks 9,729/9,848), AI
+3,519,072/3,519,072 accepted, clean exit and isolated save; host evidence verifies root
+cause, before/after PCM, full bank coverage and exact mix sum; **human audible/listening
+confirmation remains NOT VERIFIED** (no speaker/PCM capture; SysDVR deferred). Residuals
+in `docs/RISKS.md` R82; full evidence `out/native/evidence/session55/` (`README.md`,
+`baseline-investigation.md`, `newscaster-timeline.{json,csv,md}`,
+`full-width-id-alias-trace.md`, `first-divergence-matrix.md`, `voice-lifetime-audit.md`,
+`TDD.md`, `reviews.md`, `final-regression-results.md`, `audio/`, `hardware/`,
+`host-checks/`); raw run `out/hil/runs/nxlink-20261219-s55-audio-r1/`.

@@ -82,6 +82,7 @@
 - `526a5cc` `fix(audio): bound same-tick parameter bursts and correct SFX diagnostics` (equivalent-only coalescing, queue capacity 64, actual `func_80132F70` pitch/pitch-range rejection, `*_preclip` rename, zero-steal/clip assertions)
 - `3e26450` `fix(audio): purge latched sndp events and keep staged hook after playback` (latched `nextEvent` purge, hook after `alSndpPlay`, isolated zero-clip oracle premise)
 - docs commit records Session 55 evidence, HIL 11.29, R82, M04A/tests index; pushed to existing `origin/main` (pins unchanged).
+- `8f48f9a` test-only follow-up from final delta review LOW notes (29 alternating ramp/immediate pairs pin queue capacity 64; combined clip gate comment); AL 281/0, game host 4 modes PASS, staging 15 OK; no production/hardware candidate change.
 
 ### Session 54 commits (SSSV `main`)
 

@@ -1576,3 +1576,5 @@ No game-specific identifiers or scene workarounds were added.
   timeline, SFX source 1,514,433 nonzero frames peaks 12,373/12,528, music 2,343,136 nonzero
   frames peaks 9,729/9,848, failures=0/clipped=0, restore netloader-ready uptime +182 s
   continuous, **no restart (D-79)**; human listening/N08 NOT VERIFIED.
+
+**Test-only follow-up `8f48f9a`:** final delta review LOW notes — alternating ramp/immediate test widened to 29 pairs (63 events with START + coalesced scalar events) to pin the 64-entry queue capacity and would fail at the old 32 limit; combined-mode zero-clip assertion documented as intentional extra output-quality gate. Cycle15 rerun: AL 281/0, game host 4 modes PASS + exact mix 0 mismatches, staging 15 OK.

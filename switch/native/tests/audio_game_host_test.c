@@ -686,6 +686,9 @@ int main(int argc, char** argv) {
         run_newscaster_scenario(audio_dir, wav_name, with_sfx, with_music, &res);
         expect_int("news runtime clear", res.failures, 0);
         expect_int("news no voice steals", (int64_t)res.voices_stolen, 0);
+        /* Isolation zero-clip premise for the exact-sum oracle; for the
+           combined mode this is an intentional extra output-quality gate
+           (the oracle itself still applies clamp(sfx + music)). */
         expect_int("news isolated mix no output clip", (int64_t)res.clipped, 0);
         if (with_sfx) {
             expect_int("news all events produced", res.events, 55);

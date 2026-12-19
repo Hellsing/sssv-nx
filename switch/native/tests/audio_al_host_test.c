@@ -909,8 +909,9 @@ static void test_synth_many_zero_delta_events(void) {
         alSynSetFXMix(g_synth, &g_voices[0], 0);
     }
     /* Alternating ramp/immediate volume pairs must remain distinct FIFO
-       events; 8 pairs (16 events) fit the 32-entry queue. */
-    for (int i = 0; i < 8; ++i) {
+       events; 29 pairs plus START and the four coalesced scalar events stay
+       within the 64-entry queue (63 events) and exceed the old 32 limit. */
+    for (int i = 0; i < 29; ++i) {
         alSynSetVol(g_synth, &g_voices[0], 0, 500000);
         alSynSetVol(g_synth, &g_voices[0], 0x4000, 0);
     }

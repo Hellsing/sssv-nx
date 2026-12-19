@@ -67,6 +67,7 @@ int sssv_al_rom_range_ok(uint32_t offset, uint32_t bytes);
 /* Runtime reset hooks implemented by the bank/synth modules. */
 void sssv_al_bank_reset(void);
 void sssv_al_synth_reset(void);
+void sssv_al_synth_reset_output_gains(void);
 void sssv_al_synth_shutdown(void);
 
 /* Synth-side voice events (scheduled at absolute output-sample timestamps). */
@@ -153,6 +154,9 @@ typedef struct {
     int progress_since_report;
     int in_callback;
     int64_t param_sample_time;
+    float gain_master;
+    float gain_music;
+    float gain_sfx;
 } SssvAlSynthState;
 
 extern SssvAlSynthState g_al_synth;

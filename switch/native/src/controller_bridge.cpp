@@ -9,6 +9,10 @@
 #include <libultraship/libultraship.h>
 #include <ship/Context.h>
 #include <libultraship/controller/controldeck/ControlDeck.h>
+#include <ship/controller/physicaldevice/GlobalSDLDeviceSettings.h>
+#include <SDL2/SDL.h>
+
+#include "sssv_gui.h"
 
 namespace {
 
@@ -38,6 +42,51 @@ uint8_t ConnectedMask(const std::shared_ptr<LUS::ControlDeck>& deck) {
     for (uint8_t port = 0; port < 4; ++port) {
         if (deck->GetControllerByPort(port) != nullptr) {
             mask |= static_cast<uint8_t>(1u << port);
+        }
+    }
+    return mask;
+}
+
+
+int8_t ApplyStickDeadzone(int8_t value, int threshold_percent) {
+    int mag = value < 0 ? -(int)value : (int)value;
+    int threshold = (threshold_percent * 127 + 50) / 100;
+    if (threshold < 0) threshold = 0;
+    if (threshold > 127) threshold = 127;
+    if (mag <= threshold) {
+        return 0;
+    }
+    const int span = 127 - threshold;
+    if (span <= 0) {
+        return value;
+    }
+    int scaled = ((mag - threshold) * 127 + span / 2) / span;
+    if (scaled > 127) scaled = 127;
+    return static_cast<int8_t>(value < 0 ? -scaled : scaled);
+}
+
+uint32_t RawMenuButtons() {
+    Ship::Context* context = Ship::Context::GetRawInstance();
+    if (context == nullptr || context->GetControlDeck() == nullptr) {
+        return 0;
+    }
+    auto manager = context->GetControlDeck()->GetConnectedPhysicalDeviceManager();
+    if (manager == nullptr) {
+        return 0;
+    }
+    uint32_t mask = 0;
+    for (uint8_t port = 0; port < 4; ++port) {
+        for (const auto& entry : manager->GetConnectedSDLGamepadsForPort(port)) {
+            SDL_GameController* pad = entry.second;
+            if (pad == nullptr) {
+                continue;
+            }
+            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) {
+                mask |= 1u;
+            }
+            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK)) {
+                mask |= 2u;
+            }
         }
     }
     return mask;
@@ -135,11 +184,51 @@ extern "C" void sssv_native_input_pump(void) {
         return;
     }
 
+    /* Drain SDL once before reading the physical R3/L3 menu buttons and let
+       the ControlDeck mapping layer populate the pad snapshot. */
+    SDL_PumpEvents();
+    const uint32_t raw_menu = RawMenuButtons();
+    const bool r3 = (raw_menu & 1u) != 0;
+    const bool l3 = (raw_menu & 2u) != 0;
+    static bool s_prev_r3 = false;
+    if (r3 && !s_prev_r3) {
+        sssv_gui_request_toggle();
+    }
+    s_prev_r3 = r3;
+
     std::memset(g_lusPads, 0, sizeof(g_lusPads));
-    /* SDL_PumpEvents is called inside WriteToOSContPad. This is the only SDL
-       input drain; it runs on the renderer owner thread. The array is static
-       because ControlDeck remembers the pointer it is given. */
+    /* SDL_PumpEvents is also called inside WriteToOSContPad; it runs on the
+       renderer owner thread. The array is static because ControlDeck remembers
+       the pointer it is given. */
     deck->WriteToPad(g_lusPads);
+    constexpr uint16_t kN64CUp = 0x0008u;
+    if (!sssv_gui_game_input_allowed()) {
+        for (size_t i = 0; i < 4; ++i) {
+            g_lusPads[i].button = 0;
+            g_lusPads[i].stick_x = 0;
+            g_lusPads[i].stick_y = 0;
+        }
+    } else {
+        /* R3 is reserved for the menu toggle; C-Up (normally mapped to R3 by
+           the LUS Switch defaults) is provided on L3 instead. */
+        int deadzone = 25;
+        auto settings = deck->GetGlobalSDLDeviceSettings();
+        if (settings != nullptr) {
+            deadzone = settings->GetStickAxisThresholdPercentage();
+            if (deadzone < 0) deadzone = 0;
+            if (deadzone > 50) deadzone = 50;
+        }
+        for (size_t i = 0; i < 4; ++i) {
+            if (r3) {
+                g_lusPads[i].button = static_cast<uint16_t>(g_lusPads[i].button & ~kN64CUp);
+            }
+            if (l3) {
+                g_lusPads[i].button = static_cast<uint16_t>(g_lusPads[i].button | kN64CUp);
+            }
+            g_lusPads[i].stick_x = ApplyStickDeadzone(g_lusPads[i].stick_x, deadzone);
+            g_lusPads[i].stick_y = ApplyStickDeadzone(g_lusPads[i].stick_y, deadzone);
+        }
+    }
     Publish(g_lusPads, connected);
 }
 

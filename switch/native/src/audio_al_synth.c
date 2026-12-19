@@ -17,6 +17,20 @@
 
 SssvAlSynthState g_al_synth;
 
+/* Configured output gains live outside the AL runtime state so the game's own
+   alInit() reinitializing the synth cannot wipe persisted menu settings.
+   sssv_audio_runtime_reset() explicitly resets them to unity; game_glue then
+   applies the persisted GUI settings before game code calls alInit(). */
+static float g_output_gain_master = 1.0f;
+static float g_output_gain_music = 1.0f;
+static float g_output_gain_sfx = 1.0f;
+
+static void push_output_gains_locked(void) {
+    g_al_synth.gain_master = g_output_gain_master;
+    g_al_synth.gain_music = g_output_gain_music;
+    g_al_synth.gain_sfx = g_output_gain_sfx;
+}
+
 static int32_t time_to_samples_no_round(const ALSynth* synth, ALMicroTime micros) {
     if (micros <= 0) {
         return 0;
@@ -35,6 +49,29 @@ static int32_t time_to_samples(const ALSynth* synth, ALMicroTime micros) {
 
 void sssv_al_synth_reset(void) {
     memset(&g_al_synth, 0, sizeof(g_al_synth));
+    push_output_gains_locked();
+}
+
+void sssv_al_synth_reset_output_gains(void) {
+    g_output_gain_master = 1.0f;
+    g_output_gain_music = 1.0f;
+    g_output_gain_sfx = 1.0f;
+    push_output_gains_locked();
+}
+
+void sssv_audio_set_output_gains(float master, float music, float sfx) {
+    if (!(master >= 0.0f)) master = 0.0f;
+    if (!(music >= 0.0f)) music = 0.0f;
+    if (!(sfx >= 0.0f)) sfx = 0.0f;
+    if (master > 2.0f) master = 2.0f;
+    if (music > 2.0f) music = 2.0f;
+    if (sfx > 2.0f) sfx = 2.0f;
+    sssv_al_lock();
+    g_output_gain_master = master;
+    g_output_gain_music = music;
+    g_output_gain_sfx = sfx;
+    push_output_gains_locked();
+    sssv_al_unlock();
 }
 
 void sssv_al_synth_shutdown(void) {
@@ -962,6 +999,10 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
     synth->paramSamples &= ~0xf;
 
     /* 2. Render outLen stereo frames directly into the AV output buffer. */
+    const float g_master = g_al_synth.gain_master > 0.0f ? g_al_synth.gain_master : 0.0f;
+    const float g_sfx = g_master * (g_al_synth.gain_sfx > 0.0f ? g_al_synth.gain_sfx : 0.0f);
+    const float g_music = g_master * (g_al_synth.gain_music > 0.0f ? g_al_synth.gain_music : 0.0f);
+    const int unity_gains = (g_sfx == 1.0f && g_music == 1.0f);
     const int64_t base = synth->curSamples;
     for (int32_t i = 0; i < outLen; ++i) {
         const int64_t t = base + i;
@@ -1022,8 +1063,17 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
                 mus_r += dr;
             }
         }
-        const int64_t mix_l = sfx_l + mus_l;
-        const int64_t mix_r = sfx_r + mus_r;
+        int64_t mix_l;
+        int64_t mix_r;
+        if (unity_gains) {
+            mix_l = sfx_l + mus_l;
+            mix_r = sfx_r + mus_r;
+        } else {
+            const double sl = (double)sfx_l * (double)g_sfx + (double)mus_l * (double)g_music;
+            const double sr = (double)sfx_r * (double)g_sfx + (double)mus_r * (double)g_music;
+            mix_l = (int64_t)(sl >= 0.0 ? sl + 0.5 : sl - 0.5);
+            mix_r = (int64_t)(sr >= 0.0 ? sr + 0.5 : sr - 0.5);
+        }
         /* Diagnostic-only per-source taps before final summation/clipping. */
         if (sfx_l != 0 || sfx_r != 0) ++g_al.metrics.sfx_frames_nonzero;
         if (sfx_l != 0) ++g_al.metrics.sfx_l_nonzero;

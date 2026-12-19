@@ -23,6 +23,12 @@
 #include "run_verdict.h"
 #include "sssvnx_eeprom.h"
 #include "sssvnx_rom.h"
+#if defined(SSSVNX_WITH_LIBULTRASHIP)
+#include "sssv_gui.h"
+#endif
+#if defined(SSSVNX_WITH_LIBULTRASHIP) && defined(SSSVNX_WITH_RUNTIME_ASSETS)
+#include "sssv_startup.h"
+#endif
 #include "startup_diag.h"
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 #include "native_snapshot.h"
@@ -145,25 +151,34 @@ int main(int argc, char** argv) {
         sssv_run_state_fail("invalid-args");
     }
 
+    if (argc > 0 && argv != NULL && argv[0] != NULL) {
+        sssv_native_rom_set_argv0(argv[0]);
+    }
     SssvNativeBootOptions options;
     memset(&options, 0, sizeof(options));
     options.route = "native-source";
     options.build_id = SSSVNX_BUILD_ID;
     options.sssv_pin = SSSVNX_SSSV_PIN;
     options.lus_pin = SSSVNX_LUS_PIN;
-    options.rom_path = launch.rom_path != NULL ? launch.rom_path : SSSVNX_ROM_DEFAULT_PATH;
+    options.rom_path = SSSVNX_ROM_DEFAULT_PATH;
     options.asset_dir = launch.asset_dir != NULL ? launch.asset_dir : SSSVNX_GAME_ASSET_DIR;
     options.seconds = bounded ? launch.seconds : 0;
     const int allow_platform_only = launch_valid ? launch.platform_checkpoint : 0;
     const int stall_seconds = bounded ? launch.stall_seconds : 0;
     sssv_diag_note("RUN_ID", run_id[0] != '\0' ? run_id : "unset");
 
-    const int rom_path_rc = sssv_native_rom_set_path(options.rom_path);
-    if (rom_path_rc == 0) {
-        options.rom_path = sssv_native_rom_path();
+    int rom_path_rc = 0;
+    /* An explicit --rom override is exact and never falls back to discovery.
+       Without --rom the loader discovers the ROM automatically at boot. */
+    if (launch_valid && launch.rom_path != NULL) {
+        rom_path_rc = sssv_native_rom_set_path(launch.rom_path);
+        if (rom_path_rc != 0) {
+            sssv_run_state_fail("rom-path-invalid");
+        }
     } else {
-        sssv_run_state_fail("rom-path-invalid");
+        sssv_native_rom_clear_path_override();
     }
+    options.rom_path = sssv_native_rom_path();
     sssv_diag_note("ROM_PATH", options.rom_path);
     sssv_diag_record(SSSV_DIAG_ROM_PATH_SET, (int64_t)rom_path_rc, 0);
     sssv_diag_record(SSSV_DIAG_GFX_JOB_INIT_ENTER, 0, 0);
@@ -275,7 +290,33 @@ int main(int argc, char** argv) {
     facts.bounded = bounded;
     facts.end_reason = SSSV_RUN_END_NONE;
 
-    if (!sssv_run_state_failed() && has_game) {
+#if defined(SSSVNX_WITH_LIBULTRASHIP)
+    int gui_ready = 0;
+    if (launch_valid && !sssv_run_state_failed()) {
+        if (sssv_gui_init() != 0) {
+            sssv_run_state_fail("gui-init");
+        } else {
+            gui_ready = 1;
+        }
+    }
+#if defined(SSSVNX_WITH_RUNTIME_ASSETS)
+    int startup_rc = 0;
+    (void)gui_ready;
+    if (gui_ready && has_game && !sssv_run_state_failed()) {
+        startup_rc = sssv_native_startup_prepare(bounded, SSSVNX_GAME_ARCHIVE_PATH);
+        if (startup_rc < 0) {
+            facts.boot_ok = 0;
+            if (!sssv_run_state_failed()) {
+                sssv_run_state_fail("startup-prepare");
+            }
+        } else if (startup_rc == 1) {
+            facts.pre_boot_exit = 1;
+        }
+    }
+#endif
+#endif
+
+    if (!sssv_run_state_failed() && has_game && !facts.pre_boot_exit) {
         sssv_diag_record(SSSV_DIAG_GAME_BOOT_ENTER, 0, 0);
         const int boot_rc = sssv_native_game_boot();
         sssv_diag_record(SSSV_DIAG_GAME_BOOT_RETURN, boot_rc, 0);
@@ -296,10 +337,11 @@ int main(int argc, char** argv) {
     auto last_report = start;
     uint64_t last_game_frames = 0;
     int run_frame_failure = 0;
-    SssvRunEndReason end_reason = SSSV_RUN_END_NONE;
+    SssvRunEndReason end_reason =
+        facts.pre_boot_exit ? SSSV_RUN_END_USER_REQUEST : SSSV_RUN_END_NONE;
 
     if (launch_valid && facts.boot_ok && has_game && !sssv_run_state_failed() &&
-        sssv_native_game_run_frame != NULL) {
+        !facts.pre_boot_exit && sssv_native_game_run_frame != NULL) {
         bool first_frame_entered = false;
         bool first_frame_returned = false;
         while (true) {
@@ -434,16 +476,17 @@ int main(int argc, char** argv) {
     facts.failure_reason = reason;
     UpdateDiagFacts(facts);
 
-    if (launch_valid && has_game && sssv_native_game_report != NULL) {
+    if (launch_valid && has_game && !facts.pre_boot_exit &&
+        sssv_native_game_report != NULL) {
         sssv_native_game_report();
     }
     if (launch_valid && run_frame_failure == 0 && facts.boot_ok && has_game &&
-        facts.frames_run == 0) {
+        !facts.pre_boot_exit && facts.frames_run == 0) {
         sssv_run_state_fail("no-run-frame");
         facts.failure_active = 1;
         sssv_run_state_reason(reason, sizeof(reason));
     } else if (launch_valid && run_frame_failure == 0 && facts.boot_ok && has_game &&
-               facts.game_frames == 0) {
+               !facts.pre_boot_exit && facts.game_frames == 0) {
         sssv_run_state_fail("no-game-frame");
         facts.failure_active = 1;
         sssv_run_state_reason(reason, sizeof(reason));

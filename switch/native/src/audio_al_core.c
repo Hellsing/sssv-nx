@@ -220,6 +220,7 @@ void sssv_audio_runtime_reset(void) {
     memset(&g_al, 0, sizeof(g_al));
     alGlobals = NULL;
     sssv_al_bank_reset();
+    sssv_al_synth_reset_output_gains();
     sssv_al_synth_reset();
     sssv_al_unlock();
 }

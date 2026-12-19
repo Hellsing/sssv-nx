@@ -120,6 +120,10 @@ int sssv_audio_failed(void);
 const char* sssv_audio_failure_reason(void);
 void sssv_audio_get_runtime_metrics(SssvAudioRuntimeMetrics* out);
 void sssv_audio_report(void);
+/* User volume settings (0..1 each; unity = original mix).  Applied to the
+   final stereo mix without changing AL voice/envelope timing. */
+void sssv_audio_set_output_gains(float master, float music, float sfx);
+
 
 /* Failure recording API used by the runtime modules and the audio task path. */
 void sssv_audio_fail(const char* reason);

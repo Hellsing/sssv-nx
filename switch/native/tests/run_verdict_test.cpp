@@ -342,6 +342,23 @@ int main() {
     sssv_run_state_mark_diag_failure();
     Check(sssv_run_state_diag_first() == 0, "later diagnostic failure is not marked first");
 
+    // Session 56: a startup-screen user exit before game boot passes only in
+    // normal mode; bounded runs fail closed if startup ends early.
+    facts = NormalFacts();
+    facts.frames_run = 0;
+    facts.game_frames = 0;
+    facts.pre_boot_exit = 1;
+    facts.end_reason = SSSV_RUN_END_USER_REQUEST;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_PASS,
+          "normal pre-boot user exit passes");
+    Check(std::strcmp(reason, "user-exit") == 0, "pre-boot exit reason is user-exit");
+    facts.bounded = 1;
+    facts.end_reason = SSSV_RUN_END_BOUNDED_DEADLINE;
+    facts.pre_boot_exit = 1;
+    Check(sssv_run_verdict(&facts, reason, sizeof(reason)) == SSSV_RUN_FAIL,
+          "bounded pre-boot exit fails closed");
+    Check(std::strcmp(reason, "run-ended-early") == 0, "bounded pre-boot reason");
+
     std::printf("RESULT: %s checks=%d failures=%d\n", g_failures == 0 ? "PASS" : "FAIL",
                 g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

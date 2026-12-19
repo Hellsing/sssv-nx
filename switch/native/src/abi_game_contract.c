@@ -131,6 +131,43 @@ SSSVNX_ABI_ASSERT(offsetof(RigAnimation, boneTrack) == 8,
 SSSVNX_ABI_ASSERT(offsetof(RigAnimation, boneTrack) + 10 * sizeof(BoneTrack) == 0xA8,
                   "ten native BoneTrack entries require 0xA8 bytes");
 
+/* Runtime-extracted data layouts (sssvnx_assets.c decoders). ObjectData is
+   rebuilt field-by-field because N64 pointers are 4 bytes and vary in offset;
+   the host LP64 layout below is the contract enforced at compile time. */
+SSSVNX_ABI_ASSERT(sizeof(ObjectData) == 0xB8, "ObjectData host size");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, displayList1) == 0x08, "ObjectData.dl1");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, displayList2) == 0x10, "ObjectData.dl2");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, displayList3) == 0x18, "ObjectData.dl3");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk10) == 0x20, "ObjectData.unk10");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk14) == 0x24, "ObjectData.unk14");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, orientationMode) == 0x25, "ObjectData.orientationMode");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk16) == 0x26, "ObjectData.unk16");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, collision) == 0x28, "ObjectData.collision");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, collisionIdx) == 0x30, "ObjectData.collisionIdx");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, pad1E) == 0x32, "ObjectData.pad1E");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk20) == 0x34, "ObjectData.unk20");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk70) == 0x84, "ObjectData.unk70");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk80) == 0x94, "ObjectData.unk80");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, behaviourFlags) == 0x96, "ObjectData.behaviourFlags");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk83) == 0x97, "ObjectData.unk83");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, updateCallback) == 0x98, "ObjectData.updateCallback");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk88) == 0xA0, "ObjectData.unk88");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk8E) == 0xA6, "ObjectData.unk8E");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk94) == 0xAC, "ObjectData.unk94");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, pad95) == 0xAD, "ObjectData.pad95");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, shadow) == 0xAE, "ObjectData.shadow");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, shadowAlpha) == 0xB1, "ObjectData.shadowAlpha");
+SSSVNX_ABI_ASSERT(offsetof(ObjectData, unk9A) == 0xB2, "ObjectData.unk9A");
+SSSVNX_ABI_ASSERT(sizeof(DemoInput) == 6, "DemoInput size");
+SSSVNX_ABI_ASSERT(sizeof(struct098) == 8 && offsetof(struct098, id) == 4, "struct098 layout");
+SSSVNX_ABI_ASSERT(sizeof(struct099) == 24, "struct099 size");
+SSSVNX_ABI_ASSERT(offsetof(struct099, unk0) == 0 && offsetof(struct099, unk4) == 4 &&
+                  offsetof(struct099, unk6) == 6 && offsetof(struct099, pad7) == 7 &&
+                  offsetof(struct099, unkB) == 11 && offsetof(struct099, unkE) == 14 &&
+                  offsetof(struct099, unk10) == 16 && offsetof(struct099, unk12) == 18,
+                  "struct099 field offsets");
+SSSVNX_ABI_ASSERT(sizeof(struct107) == 14, "struct107 size");
+
 /* Serialized level-data boundary (svle wire layout vs native LevelConfig).
    Only the 0xA0-byte .dat prefix is wire data; runtime fields after it keep
    their native layout. */

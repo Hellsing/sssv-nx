@@ -60,6 +60,12 @@ SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t 
         }
         return fail(reason, capacity, "game-not-linked");
     }
+    if (facts->pre_boot_exit) {
+        if (!facts->bounded && facts->end_reason == SSSV_RUN_END_USER_REQUEST) {
+            return pass(reason, capacity, "user-exit");
+        }
+        return fail(reason, capacity, "run-ended-early");
+    }
     if (facts->frames_run == 0) {
         return fail(reason, capacity, "no-run-frame");
     }

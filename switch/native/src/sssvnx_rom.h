@@ -1,9 +1,10 @@
-/* Verified US 1.0 ROM backing (M04A N04). Horizon-only. */
+/* Verified US 1.0 ROM backing and automatic discovery (Horizon glue). */
 #pragma once
 
 #include <stdint.h>
 
 #include "sssvnx_paths.h"
+#include "sssvnx_rom_core.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,24 +13,39 @@ extern "C" {
 typedef uint8_t sssvnx_u8;
 typedef uint32_t sssvnx_u32;
 
-/* Single authoritative default shared by the entrypoint and the ROM loader.
-   It matches tools/hil/upload_game_data.py REMOTE (/switch/sssv-game/rom.z64). */
-#define SSSVNX_ROM_PATH_MAX 256
+/* Single authoritative default shared by the entrypoint and the ROM loader. */
+#ifndef SSSVNX_ROM_PATH_MAX
+#define SSSVNX_ROM_PATH_MAX 512
+#endif
 #define SSSVNX_ROM_DEFAULT_PATH SSSVNX_GAME_ROM_PATH
 
-/* Store the exact ROM path. Returns 0 when accepted; returns -1 for NULL,
+/* Store an explicit --rom path. Returns 0 when accepted; returns -1 for NULL,
    empty or overlong input and leaves the previous path unchanged. Never
-   silently truncates. */
+   silently truncates. Setting an explicit path disables automatic discovery
+   until cleared. */
 int sssv_native_rom_set_path(const char* path);
+/* Clear an explicit override and return to automatic discovery. */
+void sssv_native_rom_clear_path_override(void);
+int sssv_native_rom_has_path_override(void);
 const char* sssv_native_rom_path(void);
 
-/* Load and verify. Returns 0 on success; failures are sticky and logged. */
+/* Supply argv[0] so its directory can be scanned as a launch directory when
+   reliably available (non-root path). */
+void sssv_native_rom_set_argv0(const char* argv0);
+
+/* Load/verify (explicit path when set, otherwise discovery). Idempotent on
+   success; a failed attempt leaves the state retryable and does not poison
+   the runtime run-state failure record. */
 int sssv_native_rom_load(void);
+/* Retry after a failed startup attempt. */
+int sssv_native_rom_retry(void);
 
 const sssvnx_u8* sssv_native_rom_data(void);
 sssvnx_u32 sssv_native_rom_size(void);
 sssvnx_u32 sssv_native_rom_failures(void);
 const char* sssv_native_rom_problem(void);
+const SssvnxRomInfo* sssv_native_rom_info(void);
+const SssvnxRomSelection* sssv_native_rom_selection(void);
 
 /* Bounded read. Returns -1 (and counts a failure) for a null buffer or a range
    outside [0, rom_size). Never copies a partial buffer. */

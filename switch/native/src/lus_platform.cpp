@@ -39,6 +39,7 @@
 #if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
 #include "audio_bridge.h"
 #endif
+#include "sssv_gui.h"
 
 extern "C" {
 #include "platform.h"
@@ -197,6 +198,7 @@ extern "C" int sssv_native_lus_running(void) {
 
 extern "C" void sssv_native_lus_shutdown(void) {
     sssv_diag_record(SSSV_DIAG_LUS_SHUTDOWN_ENTER, 0, 0);
+    sssv_gui_shutdown();
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_native_lus_diag_unregister();
 #endif

@@ -43,6 +43,7 @@ typedef struct {
     int diag_failed;      /* durable startup diagnostic write/open failed */
     int diag_first;       /* diagnostic failure occurred before any runtime failure */
     const char* diag_reason;
+    int pre_boot_exit;    /* user exited a startup screen before game boot */
 } SssvRunFacts;
 
 SssvRunVerdict sssv_run_verdict(const SssvRunFacts* facts, char* reason, size_t capacity);

@@ -26,12 +26,88 @@ LUS::FakeLusState g_fake;
 std::shared_ptr<LUS::ControlDeck> g_deck;
 Ship::Context g_context;
 int g_exit_combo_held = 0;
+int g_toggle_calls = 0;
+int g_game_input_allowed = 1;
 
 }  // namespace
 
 extern "C" int sssv_native_platform_exit_combo_held(void) {
     return g_exit_combo_held;
 }
+
+extern "C" void SDL_PumpEvents(void) {
+    ++g_fake.sdl_pump_calls;
+}
+
+extern "C" uint8_t SDL_GameControllerGetButton(SDL_GameController* gamecontroller, int button) {
+    if (gamecontroller == nullptr) {
+        return 0;
+    }
+    if (button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+        return static_cast<uint8_t>(g_fake.raw_right_stick != 0);
+    }
+    if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
+        return static_cast<uint8_t>(g_fake.raw_left_stick != 0);
+    }
+    return 0;
+}
+
+extern "C" int sssv_gui_request_toggle(void) {
+    ++g_toggle_calls;
+    return 0;
+}
+
+extern "C" int sssv_gui_game_input_allowed(void) {
+    return g_game_input_allowed;
+}
+
+extern "C" int sssv_gui_gameplay_active(void) {
+    return g_game_input_allowed;
+}
+
+extern "C" int sssv_gui_menu_visible(void) {
+    return 0;
+}
+
+extern "C" void sssv_gui_show_progress(const char*, uint32_t, uint32_t, const char*) {}
+extern "C" void sssv_gui_show_no_rom(const char*) {}
+extern "C" void sssv_gui_show_error(const char*) {}
+extern "C" void sssv_gui_begin_gameplay(void) {}
+extern "C" int sssv_gui_startup_action(void) { return 0; }
+extern "C" void sssv_gui_clear_startup_action(void) {}
+extern "C" void sssv_gui_set_game_data(const char*, const char*, const char*, const char*, uint32_t, uint32_t, uint64_t, int, int, int) {}
+extern "C" int sssv_gui_init(void) { return 0; }
+extern "C" void sssv_gui_shutdown(void) {}
+extern "C" int sssv_gui_tick(void) { return 0; }
+extern "C" void sssv_gui_apply_audio_settings(void) {}
+extern "C" int sssv_gui_take_rebuild_request(int) { return 0; }
+
+namespace LUS {
+
+std::unordered_map<int32_t, SDL_GameController*>
+FakePhysicalDeviceManager::GetConnectedSDLGamepadsForPort(uint8_t port) {
+    std::unordered_map<int32_t, SDL_GameController*> result;
+    if (port == 0 && (FakeLus().connected_mask & 1u) != 0) {
+        result[0] = reinterpret_cast<SDL_GameController*>(1);
+    }
+    return result;
+}
+
+std::shared_ptr<FakePhysicalDeviceManager> ControlDeck::GetConnectedPhysicalDeviceManager() {
+    return std::make_shared<FakePhysicalDeviceManager>();
+}
+
+std::shared_ptr<Ship::GlobalSDLDeviceSettings> ControlDeck::GetGlobalSDLDeviceSettings() {
+    return std::make_shared<Ship::GlobalSDLDeviceSettings>();
+}
+
+}  // namespace LUS
+
+namespace Ship {
+int32_t GlobalSDLDeviceSettings::GetStickAxisThresholdPercentage() {
+    return LUS::FakeLus().stick_threshold;
+}
+}  // namespace Ship
 
 namespace LUS {
 
@@ -183,6 +259,99 @@ int main() {
     sssv_native_input_snapshot(pads, &connected);
     Check(pads[0].button == 0x1000,
           "exit combo suppression never clears N64 Start (Plus remains Start)");
+
+    /* Session 56: physical R3 edge toggles the menu, is reserved from the
+       game C-Up bit while held, and C-Up is supplied on physical L3. Gameplay
+       input is zeroed whenever the GUI/menu disallows game input. */
+    g_exit_combo_held = 0;
+    g_game_input_allowed = 1;
+    g_fake.pad_button = 0x1000;
+    g_fake.pad_stick_x = 0;
+    g_fake.raw_right_stick = 0;
+    g_fake.raw_left_stick = 0;
+    sssv_native_input_pump();
+    const int toggles_before = g_toggle_calls;
+    Check(g_fake.sdl_pump_calls >= 1, "input_pump drains SDL events");
+    g_fake.raw_right_stick = 1;
+    g_fake.pad_button = static_cast<uint16_t>(0x1000u | 0x0008u);
+    sssv_native_input_pump();
+    Check(g_toggle_calls == toggles_before + 1, "R3 rising edge requests menu toggle");
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].button == 0x1000,
+          "R3 held strips N64 C-Up while keeping Start");
+    Check(pads[3].button == 0x1000, "R3 C-Up strip covers all ports");
+    sssv_native_input_pump();
+    Check(g_toggle_calls == toggles_before + 1,
+          "held R3 does not retrigger the menu toggle");
+    g_fake.raw_left_stick = 1;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].button == 0x1008,
+          "L3 provides N64 C-Up even while R3 is held");
+    g_fake.raw_right_stick = 0;
+    g_fake.raw_left_stick = 0;
+    g_fake.pad_button = 0;
+    sssv_native_input_pump();
+    g_fake.raw_left_stick = 1;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].button == 0x0008, "L3 alone publishes N64 C-Up");
+    g_fake.raw_left_stick = 0;
+    g_fake.raw_right_stick = 1;
+    sssv_native_input_pump();
+    Check(g_toggle_calls == toggles_before + 2,
+          "second R3 press after release toggles again");
+    g_fake.raw_right_stick = 0;
+    sssv_native_input_pump();
+    g_game_input_allowed = 0;
+    g_fake.pad_button = 0xFFFF;
+    g_fake.pad_stick_x = 12;
+    g_fake.pad_stick_y = -12;
+    g_fake.raw_left_stick = 1;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].button == 0 && pads[0].stick_x == 0 && pads[0].stick_y == 0,
+          "menu/startup blocking zeroes game buttons and sticks");
+    Check(pads[3].button == 0, "menu blocking zeroes all ports");
+    g_game_input_allowed = 1;
+    g_fake.raw_left_stick = 0;
+    g_fake.pad_stick_x = 0;
+    g_fake.pad_stick_y = 0;
+
+    /* Analog stick deadzone: the CVar/global setting percentage is applied
+       in the bridge (not only to SDL button mappings). threshold=0 keeps raw
+       values; 25% zeros values below 32/127 and rescales the rest. */
+    g_fake.stick_threshold = 0;
+    g_fake.pad_stick_x = 7;
+    g_fake.pad_stick_y = -5;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].stick_x == 7 && pads[0].stick_y == -5,
+          "deadzone 0 preserves raw stick values");
+    g_fake.stick_threshold = 25;
+    g_fake.pad_stick_x = 7;
+    g_fake.pad_stick_y = -127;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].stick_x == 0, "deadzone 25 zeroes small X axis");
+    Check(pads[0].stick_y == -127, "deadzone 25 preserves full Y deflection");
+    g_fake.pad_stick_x = 100;
+    g_fake.pad_stick_y = 0;
+    sssv_native_input_pump();
+    std::memset(pads, 0, sizeof(pads));
+    sssv_native_input_snapshot(pads, &connected);
+    Check(pads[0].stick_x == 91, "deadzone 25 rescales X above threshold");
+    Check(pads[3].stick_x == 91, "deadzone 25 applies scaled value on port 4");
+    g_fake.stick_threshold = 0;
+    g_fake.pad_stick_x = 0;
+    g_fake.pad_stick_y = 0;
+    sssv_native_input_pump();
 
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

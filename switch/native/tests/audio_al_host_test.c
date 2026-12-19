@@ -18,6 +18,9 @@
 #include "cseq.h"
 #include "sssvnx_audio_hooks.h"
 #include "audio_mixer.h"
+#include "audio_al_internal.h"
+
+void sssv_al_synth_mark_sfx_voice(ALVoice* voice);
 
 #define BE16P(p, v) do { (p)[0] = (uint8_t)(((uint16_t)(v) >> 8) & 0xFF); (p)[1] = (uint8_t)((v) & 0xFF); } while (0)
 #define BE32P(p, v) do { (p)[0] = (uint8_t)(((uint32_t)(v) >> 24) & 0xFF); (p)[1] = (uint8_t)(((uint32_t)(v) >> 16) & 0xFF); (p)[2] = (uint8_t)(((uint32_t)(v) >> 8) & 0xFF); (p)[3] = (uint8_t)((uint32_t)(v) & 0xFF); } while (0)
@@ -608,27 +611,32 @@ static ALMicroTime idle_handler(void* node) {
     return 16000;
 }
 
-static void init_synth(int pvoices) {
-    setup_runtime();
-    build_sample_data();
+static ALSynConfig g_last_cfg;
+
+static void synth_al_init_only(int pvoices) {
     memset(&g_synth_hp, 0, sizeof(g_synth_hp));
     alHeapInit(&g_synth_hp, g_synth_heap, sizeof(g_synth_heap));
-    ALSynConfig cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.maxVVoices = 24;
-    cfg.maxPVoices = pvoices;
-    cfg.maxUpdates = 180;
-    cfg.outputRate = 32000;
-    cfg.fxType = AL_FX_NONE;
-    cfg.heap = &g_synth_hp;
+    memset(&g_last_cfg, 0, sizeof(g_last_cfg));
+    g_last_cfg.maxVVoices = 24;
+    g_last_cfg.maxPVoices = pvoices;
+    g_last_cfg.maxUpdates = 180;
+    g_last_cfg.outputRate = 32000;
+    g_last_cfg.fxType = AL_FX_NONE;
+    g_last_cfg.heap = &g_synth_hp;
     memset(&g_globals, 0, sizeof(g_globals));
-    alInit(&g_globals, &cfg);
+    alInit(&g_globals, &g_last_cfg);
     g_synth = &g_globals.drvr;
     memset(&g_idle_player, 0, sizeof(g_idle_player));
     g_idle_player.handler = idle_handler;
     g_idle_player.clientData = NULL;
     alSynAddPlayer(g_synth, &g_idle_player);
     memset(g_voices, 0, sizeof(g_voices));
+}
+
+static void init_synth(int pvoices) {
+    setup_runtime();
+    build_sample_data();
+    synth_al_init_only(pvoices);
 }
 
 static int g_last_cmd_opcode = -1;
@@ -771,6 +779,69 @@ static void test_synth_adpcm_loop_and_stealing(void) {
     expect_true("metrics voices stolen", m.voices_stolen >= 1);
     expect_true("metrics voices active peak", m.voices_active_peak >= 1);
     alClose(&g_globals);
+}
+
+
+/* Volume settings: master scales the final mix; music/SFX buses are
+   independent; zero gain silences without changing voice timing. */
+static int render_gain_case(float master, float music, float sfx, int mark_sfx) {
+    static ALRawLoop raw_loop;
+    static ALWaveTable wt;
+    raw_loop.start = 0; raw_loop.end = 8; raw_loop.count = 0xFFFFFFFFu;
+    memset(&wt, 0, sizeof(wt));
+    wt.base = (u8*)(uintptr_t)(TBASE + RAW16_OFF);
+    wt.len = RAW16_LEN;
+    wt.type = AL_RAW16_WAVE;
+    wt.flags = 1;
+    wt.waveInfo.rawWave.loop = &raw_loop;
+    memset(g_voices, 0, sizeof(g_voices));
+    ALVoiceConfig vc;
+    vc.priority = 5; vc.fxBus = 0; vc.unityPitch = 0;
+    expect_int("gain voice alloc", alSynAllocVoice(g_synth, &g_voices[0], &vc), 1);
+    alSynStartVoiceParams(g_synth, &g_voices[0], &wt, 1.0f, 0x4000, AL_PAN_CENTER, 0, 0);
+    if (mark_sfx) sssv_al_synth_mark_sfx_voice(&g_voices[0]);
+    sssv_audio_set_output_gains(master, music, sfx);
+    s16 out[64];
+    render_frames(out, 16);
+    const int v = out[0];
+    alSynStopVoice(g_synth, &g_voices[0]);
+    alSynFreeVoice(g_synth, &g_voices[0]);
+    return v;
+}
+
+static void test_output_gains(void) {
+    init_synth(4);
+    const int base = render_gain_case(1.0f, 1.0f, 1.0f, 0);
+    expect_true("gain unity baseline audible", base > 100 && base < 300);
+    const int half = render_gain_case(0.5f, 1.0f, 1.0f, 0);
+    expect_true("gain master half scales", abs(half * 2 - base) <= 2);
+    expect_int("gain master zero silences", render_gain_case(0.0f, 1.0f, 1.0f, 0), 0);
+    expect_int("gain music zero silences music voice",
+               render_gain_case(1.0f, 0.0f, 1.0f, 0), 0);
+    expect_true("gain sfx voice ignores music zero",
+                render_gain_case(1.0f, 0.0f, 1.0f, 1) == base);
+    expect_int("gain sfx zero silences sfx voice",
+               render_gain_case(1.0f, 1.0f, 0.0f, 1), 0);
+    expect_true("gain sfx zero keeps music voice",
+                render_gain_case(1.0f, 1.0f, 0.0f, 0) == base);
+    expect_true("gain music zero keeps sfx voice (repeat)",
+                render_gain_case(1.0f, 0.0f, 1.0f, 1) == base);
+    expect_int("gain sfx zero keeps sfx timing state", sssv_audio_failed(), 0);
+    sssv_audio_set_output_gains(1.0f, 1.0f, 1.0f);
+    expect_int("gain runtime clear", sssv_audio_failed(), 0);
+    alClose(&g_globals);
+    /* Runtime reset explicitly restores unity gains; alInit preserves the
+       configured gains across game-driven AL reinitialization. */
+    sssv_audio_set_output_gains(0.5f, 0.25f, 0.75f);
+    synth_al_init_only(4);
+    expect_true("gain master survives alInit", g_al_synth.gain_master == 0.5f);
+    expect_true("gain music survives alInit", g_al_synth.gain_music == 0.25f);
+    expect_true("gain sfx survives alInit", g_al_synth.gain_sfx == 0.75f);
+    alClose(&g_globals);
+    sssv_audio_runtime_reset();
+    expect_true("gain runtime reset unity master", g_al_synth.gain_master == 1.0f);
+    expect_true("gain runtime reset unity music", g_al_synth.gain_music == 1.0f);
+    expect_true("gain runtime reset unity sfx", g_al_synth.gain_sfx == 1.0f);
 }
 
 static int g_tiny_delta_calls;
@@ -1454,6 +1525,7 @@ int main(void) {
     test_synth_adpcm_loop_and_stealing();
     test_subsample_player_delta();
     test_synth_same_time_volume_order();
+    test_output_gains();
     test_synth_volume_sequence_fifo();
     test_synth_many_zero_delta_events();
     test_synth_volume_ramp_still_ramps();

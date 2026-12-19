@@ -5,8 +5,9 @@ The production path (ADR 0004) compiles original game C from the pinned `mkst/ss
 ARM64 Horizon OS and hosts it on the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultraship-nx`). The earlier Recompile artifact
 is retained as a frozen legacy target and regression oracle.
 
-**For current state, start with [PROGRESS.md](PROGRESS.md); for the last session, read
-[HANDOFF.md](HANDOFF.md).** This index is a map, not a second status report.
+**For current state, start with [PROGRESS.md](PROGRESS.md).** The former special session-handoff
+workflow is permanently retired; `docs/HANDOFF.md` is retained only as archived historical
+evidence. This index is a map, not a second status report.
 
 ---
 
@@ -15,7 +16,6 @@ is retained as a frozen legacy target and regression oracle.
 | File | Purpose |
 |---|---|
 | **[PROGRESS.md](PROGRESS.md)** | **Authoritative pointer.** Current milestone, last task, exactly one next action and blockers |
-| [HANDOFF.md](HANDOFF.md) | Session resume brief — what the last session did and left unfinished |
 | [milestones/index.md](milestones/index.md) | Milestone state table for M00–M11 |
 | [PROJECT.md](PROJECT.md) | Goal, scope, non-goals, hard constraints and architecture |
 | [HIL.md](HIL.md) | Console harness, safety model, canonical `/switch/sssv-game/` contract and migration runbook |
@@ -49,6 +49,7 @@ exceptions.
 
 | Record | Contents |
 |---|---|
+| [HANDOFF.md](HANDOFF.md) | **RETIRED / ARCHIVAL ONLY (2026-12-19).** Former session resume brief; no longer maintained or part of the workflow |
 | [adr/0001-target-architecture.md](adr/0001-target-architecture.md), [adr/0002-plume-interface-strategy.md](adr/0002-plume-interface-strategy.md), [adr/0003a-rt64-vulkan-route.md](adr/0003a-rt64-vulkan-route.md), [adr/0003b-nvk-driver-production.md](adr/0003b-nvk-driver-production.md), [adr/0004-native-source-port.md](adr/0004-native-source-port.md) | Architecture decisions (legacy RT64 route and the accepted native source route) |
 | [MASTER_PLAN.md](MASTER_PLAN.md), [RISKS.md](RISKS.md) | M00–M11 roadmap and risk register |
 | [milestones/M00-bootstrap.md](milestones/M00-bootstrap.md), [M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md), [M02-desktop-baseline.md](milestones/M02-desktop-baseline.md), [M03-arm64-stub.md](milestones/M03-arm64-stub.md), [M04-runtime-bringup.md](milestones/M04-runtime-bringup.md) | Earlier milestone records |

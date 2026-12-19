@@ -18,7 +18,7 @@ Second purpose: discharge M00's deferred formal blind resume test (below).
 
 ## Blind resume test — performed at opening, result `PASS`
 
-Run before opening any document other than `AGENTS.md`, `docs/PROGRESS.md`, `docs/HANDOFF.md`.
+Run before opening any document other than `AGENTS.md`, `docs/PROGRESS.md` (at the time this historical test also allowed `docs/HANDOFF.md`; the special handoff workflow was retired 2026-12-19 and that file is archival only).
 
 | Question | Reconstructed from the three files | Matches repo |
 |---|---|---|

@@ -7,8 +7,9 @@ Operational contract for any agent session working in this repository.
 **sssv-nx** — a native Nintendo Switch port of *Space Station Silicon Valley* (N64, US 1.0). Since ADR 0004 the production path compiles the original game C from the pinned `mkst/sssv` checkout for ARM64 Horizon OS and hosts it on the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultraship-nx`, consumed at an exact clean commit); the earlier Recompile artifact is retained as a frozen legacy target and regression oracle. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
 **Current milestone, state, last task and the single next action live in
-[`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md).** Do not duplicate
-or infer state from this file. In short: M02 `DONE`, M03 `DONE` (owner accepted 2026-12-12), M04
+[`docs/PROGRESS.md`](docs/PROGRESS.md).** Do not duplicate or infer state from this file. The former
+special session-handoff workflow is permanently retired: do not read, generate or update
+`docs/HANDOFF.md` as an active workflow step; it is preserved only as archived history. In short: M02 `DONE`, M03 `DONE` (owner accepted 2026-12-12), M04
 `ACTIVE` for the frozen legacy Recompile oracle, M04A `ACTIVE` for the native source route
 (production path per ADR 0004 / D-73), HIL `OPERATIONAL` with D-79 restart prohibition. The
 devkitPro toolchain is installed at `C:\devkitPro`; the US 1.0 ROM is verified locally at
@@ -22,10 +23,13 @@ the frozen legacy `switch/` target or its RT64 patch set.
 ## Read order when starting a session
 
 1. `docs/PROGRESS.md` — current milestone, current task, next action. **Start here.**
-2. `docs/HANDOFF.md` — what the last session did and what it left unfinished.
-3. `docs/milestones/index.md` — the state table.
-4. The current milestone file in `docs/milestones/`.
-5. Only then load deeper docs (`MASTER_PLAN.md`, `RISKS.md`, ADRs) as the task requires.
+2. `docs/milestones/index.md` — the state table.
+3. The current milestone file in `docs/milestones/`.
+4. Only then load deeper docs (`MASTER_PLAN.md`, `RISKS.md`, ADRs) as the task requires.
+
+There is no dedicated session-handoff document or handoff template. Finish work with an ordinary
+development summary; do not create a next-session prompt or resume brief. See the retirement notice
+in `docs/HANDOFF.md` (archival only).
 
 Do not read the whole `docs/` tree by default. It is written to be loaded on demand.
 

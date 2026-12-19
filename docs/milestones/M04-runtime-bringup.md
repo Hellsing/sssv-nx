@@ -190,7 +190,7 @@ overlay load. The new M04-T01 blocker is the **post-input guest freeze** in
 
 ### T03 - Closure
 
-**Scope.** Update `PROGRESS.md`, `HANDOFF.md`, this file, `milestones/index.md`,
+**Scope.** Update `PROGRESS.md`, this file, `milestones/index.md`,
 risks and evidence references; freeze the exact artifact identity; present the
 M04 acceptance record to the owner. No new master plan and no parallel progress
 document.

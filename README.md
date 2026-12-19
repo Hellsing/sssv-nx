@@ -171,8 +171,7 @@ this README.
 ## Documentation
 
 - [`docs/README.md`](docs/README.md) — documentation index (active vs historical records)
-- [`docs/PROGRESS.md`](docs/PROGRESS.md) — authoritative current state and next action
-- [`docs/HANDOFF.md`](docs/HANDOFF.md) — session resume brief
+- [`docs/PROGRESS.md`](docs/PROGRESS.md) - authoritative current state and next action
 - [`docs/PROJECT.md`](docs/PROJECT.md) — scope, non-goals, constraints
 - [`docs/HIL.md`](docs/HIL.md) — console harness, safety policy and migration runbook
 - [`docs/licensing/position.md`](docs/licensing/position.md) — licensing position and distribution scope

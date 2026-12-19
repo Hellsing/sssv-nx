@@ -26,7 +26,7 @@ Second purpose: **fail the renderer question cheaply.** The highest-risk item in
 | `docs/PROJECT.md` | Scope, non-goals, constraints, project DoD |
 | `docs/MASTER_PLAN.md` | M00–M11 roadmap, dependency graph, gates |
 | `docs/PROGRESS.md` | Single mutable pointer |
-| `docs/HANDOFF.md` | Session resume brief |
+| `docs/HANDOFF.md` | Session resume brief — **RETIRED 2026-12-19, archival only** |
 | `docs/RISKS.md` | R1–R16 register |
 | `docs/milestones/index.md` | State table + transition rules |
 

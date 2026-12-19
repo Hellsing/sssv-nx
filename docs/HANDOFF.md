@@ -1,4 +1,11 @@
-# HANDOFF - session resume brief
+# HANDOFF - session resume brief (RETIRED / ARCHIVAL ONLY)
+
+> **RETIRED 2026-12-19.** The owner permanently withdrew the special session-handoff workflow:
+> this document is no longer read at session startup, is no longer generated or updated, and is
+> not an active state source. The historical Session 55 brief below is preserved as archived
+> evidence only. Authoritative current state and the single next action live in
+> [`PROGRESS.md`](PROGRESS.md); session startup follows [`AGENTS.md`](../AGENTS.md). Do not create a
+> replacement handoff file, template or next-session prompt.
 
 Overwritten each handoff. Not a log. Authoritative state and next action: `docs/PROGRESS.md`.
 

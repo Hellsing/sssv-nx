@@ -2527,8 +2527,8 @@ timeout 170/160 s; raw runs under `out/hil/runs/`):
 
 | Run ID | Mode / input | Elapsed ms | Uptime after restore s | Result |
 |---|---|---:|---:|---|
-| `nxlink-20261220-release-preview-r1` | bounded 115 s; R3 at 95 s, then 5 D-pad Down taps (AUDIO -> GRAPHICS -> CONTROLS -> INTERFACE -> GAMEDATA -> ABOUT) | 122,152.86 | 6,258 | **PASS**; on-card SHA matched; ROM discovery verified canonical `rom.z64` US 1.0; archive source=archive entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149 (`pwin=1 pdrawn=1 tcnt=0`); R3 opened menu (`SSSV_NATIVE_GUI_STATE visible=1 screen=menu cat=AUDIO ...`) and navigation reached `cat=ABOUT`; audio frames=3,529,584 failures=0 clipped=0 peak=12,528, SFX requests=227 scheduled=229 (newscaster IDs 288-298 + reward 86 observed), SFX nonzero frames=1,506,881, music voices=1,199 nonzero frames=2,438,676 peaks=9,729/9,848, AI accepted=3,529,056 rejects/drop/under/over/err=0; isolated save `m04-release-preview-r1` reads=4/writes=6/write_fail=0/io_failed=0; `RESULT: PASS`/`APP_EXIT=clean` |
-| `nxlink-20261220-release-preview-r2` | bounded 110 s; relaunch, no input | 116,353.46 | 6,391 | **PASS**; on-card SHA matched; relaunch from existing archive source=archive entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149; audio frames=3,333,568 failures=0 clipped=0, SFX requests=227 scheduled=229 nonzero frames=1,507,498, music voices=1,165 nonzero frames=2,345,028 peaks=9,729/9,848, AI accepted=3,333,040 rejects/drop/under/over/err=0; isolated save `m04-release-preview-r2` reads=4/writes=6/write_fail=0; `RESULT: PASS`/`APP_EXIT=clean` |
+| `nxlink-20261220-release-preview-r1` | bounded 115 s; R3 at 95 s, then 5 D-pad Down taps (AUDIO -> GRAPHICS -> CONTROLS -> INTERFACE -> GAMEDATA -> ABOUT) | 122,152.86 | 6,258 | **PASS**; on-card SHA matched; ROM discovery verified canonical `rom.z64` US 1.0; archive source=archive entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149 (`pwin=1 pdrawn=1 tcnt=0`); R3 opened menu (`SSSV_NATIVE_GUI_STATE visible=1 screen=menu cat=AUDIO ...`) and navigation reached `cat=ABOUT`; audio final report frames=3,679,728 failures=0 clipped=0 peak=12,528, SFX requests=227 scheduled=229 (newscaster IDs 288-298 + reward 86 observed), SFX nonzero frames=1,506,881, music voices=1,199 nonzero frames=2,438,676 peaks=9,729/9,848, AI accepted=3,679,184 rejects/drop/under/over/err=0; isolated save `m04-release-preview-r1` reads=4/writes=6/write_fail=0/io_failed=0; `RESULT: PASS`/`APP_EXIT=clean` |
+| `nxlink-20261220-release-preview-r2` | bounded 110 s; relaunch, no input | 116,353.46 | 6,391 | **PASS**; on-card SHA matched; relaunch from existing archive source=archive entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149; audio final report frames=3,520,048 failures=0 clipped=0, SFX requests=227 scheduled=229 nonzero frames=1,507,498, music voices=1,165 nonzero frames=2,345,028 peaks=9,729/9,848, AI accepted=3,519,520 rejects/drop/under/over/err=0; isolated save `m04-release-preview-r2` reads=4/writes=6/write_fail=0; `RESULT: PASS`/`APP_EXIT=clean` |
 
 Both runs recorded `deployment_method=nxlink`, `inputCleared=true`, no
 post-exit HOME screenshot (netloader hazard; NOT PERFORMED), `restore` state
@@ -2542,3 +2542,56 @@ not re-run (the owner audible confirmation in §11.32 applies to the Session 59
 NRO); release publication is blocked by unresolved compiled-game/SGI-header
 rights per `docs/licensing/position.md` §10.
 
+The `r1`/`r2` artifact above was superseded by the notice-completeness
+correction (full newlib `COPYING.NEWLIB`), rebuild and re-verification in
+§11.34; `r1`/`r2` remain historical evidence for the pre-correction NRO only.
+
+### 11.34 Session 60 final notice-complete preview candidate validation (2026-12-20, no console restart)
+
+**No console restart (D-79).** Final local candidate rebuilt after source commit
+`b5c6a11107b492a83fc7eedde112358d2e0a1e4e` from the same reviewed snapshot and
+unchanged pins (`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`, SDK fork
+`43bca98634e93f7f4ef7eddec4be12f70d74f0a2`). Artifact:
+`out/native/release-0.1.0-preview.1/sssv-nx.nro`, build ID
+`sssv-nx-0.1.0-preview.1`, NACP title/author/version
+`sssv-nx`/`Hellsing`/`0.1.0-preview.1`, NRO **13,069,579 B**, SHA-256
+`C2824780C878DE78F02CD7CD13379A262C205E9874C8F69A452265692E061185`
+(ELF 35,054,584 B `D3F882A4DDE77F9F99FF2ACFEE4858D5C4F6DE3F1332DDB018203C78DF717245`;
+map 16,316,436 B `5C2FA6E6F63A6E396D148F14D401CF73D7B9942F351817529FC0C2F9AC455646`).
+The embedded notices now include the full newlib `COPYING.NEWLIB`
+(`THIRD_PARTY_NOTICES.txt` 169,665 B, SHA-256
+`7E94612B59C0C1E1EB16DA17E0D08EE29D4A2700677F8BA03F0279786311850B`,
+byte-match verified in the NRO; header sync 169,897 B). Build audits PASS:
+link `bytes=16,128,405`, UAM isolation 13/0, payload `28/29/192/0/0`,
+`AUDIO_PROVENANCE: PASS issues=0`; `audit_artifact.py --profile full-native
+--expect-build-id sssv-nx-0.1.0-preview.1 --expect-nacp-version
+0.1.0-preview.1` PASS `errors=0 mapped=0x1372000 rela=645 relr_entries=1188
+relr_targets=39864`; `nm -u` empty; NRO free of owner/user-profile paths and `C:/devkitPro`
+strings (four upstream `/home/davem/...` assert strings remain from prebuilt
+newlib/SDL2).
+
+Non-restarting readiness `recovery-20261220-204233-2zu1` returned
+`sphaira-visible`, `canTransfer=true`, FW 22.5.0 / Atmosphère 1.12.2 /
+sys-autopilot 1.6.0, auth enforced, uptime 7,570 s,
+`restartAuthorized=false`. Two bounded non-restarting NXLink runs on the final
+artifact (canonical `/switch/sssv-game/sssv-nx.nro`, fresh isolated save IDs,
+timeout 170/160 s; raw runs under `out/hil/runs/`):
+
+| Run ID | Mode / input | Elapsed ms | Uptime after restore s | Result |
+|---|---|---:|---:|---|
+| `nxlink-20261220-release-preview-r3` | bounded 115 s; R3 at 95 s, then 5 D-pad Down taps (AUDIO -> GRAPHICS -> CONTROLS -> INTERFACE -> GAMEDATA -> ABOUT) | 125,097.98 | 7,706 | **PASS**; on-card SHA matched the final NRO; archive `source=archive` entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149 (`pwin=1 pdrawn=1 tcnt=0`); R3 opened menu (`cat=AUDIO ...`) and navigation reached `cat=ABOUT`; audio final report `frames=3,679,728 failures=0 clipped=0 peak=12,528`, `ai_sub=3,679,184 ai_acc=3,679,184`, AI rejects/drops/underruns/overruns/errors=0; SFX requests=227 scheduled=230 started=230 stopped=229 done=229, nonzero frames=1,508,680, peaks=12,373/12,528, preclip=0; music voices=1,198, nonzero frames=2,438,668, peaks=9,729/9,848, preclip=0; newscaster IDs 288-298 and reward 86 observed; isolated save `m04-release-preview-r3` reads=4/read_fail=4/writes=6/write_fail=0/io_failed=0; input plan applied 6/6; `RESULT: PASS`/`APP_EXIT=clean` |
+| `nxlink-20261220-release-preview-r4` | bounded 110 s; relaunch, no input | 117,297.85 | 7,836 | **PASS**; on-card SHA matched the final NRO; relaunch from existing archive `source=archive` entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149; audio final report `frames=3,520,064 failures=0 clipped=0 peak=13,368`, `ai_sub=3,519,536 ai_acc=3,519,536`, AI rejects/drops/underruns/overruns/errors=0; SFX requests=227 scheduled=229 started/stopped/done=229, nonzero frames=1,507,156, peaks=13,202/13,368, preclip=0; music voices=1,165, nonzero frames=2,345,044, peaks=9,729/9,848, preclip=0; isolated save `m04-release-preview-r4` reads=4/read_fail=4/writes=6/write_fail=0/io_failed=0; `RESULT: PASS`/`APP_EXIT=clean` |
+
+Both runs recorded `deployment_method=nxlink`, `inputCleared=true`, no
+post-exit HOME screenshot (netloader hazard; NOT PERFORMED), `restore` state
+`netloader-ready`/`home`, `restartAuthorized=false`; console uptime ran
+continuously 7,570 -> 7,706 -> 7,836 -> 7,850 s (and from 6,129 s across the
+earlier runs; **console restarted NO**, D-79). Final `switch_clear_input`
+succeeded and status read uptime 7,850 s. Scope was startup/intro/newscaster/
+title, archive reuse, audio metric paths, one R3 menu open with category
+navigation to ABOUT, clean bounded exit and relaunch only; no save slot
+selection, save load or world entry was performed. Named-human viewing/listening
+for this final artifact was not re-run (the owner audible confirmation in
+§11.32 applies to the Session 59 NRO); release publication remains blocked by
+unresolved compiled-game/SGI-header rights per `docs/licensing/position.md`
+§10.

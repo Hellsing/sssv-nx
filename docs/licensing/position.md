@@ -265,14 +265,16 @@ game source, no ROM-derived data, no binaries.
 ## 10. Native preview v0.1.0-preview.1 distribution assessment (2026-12-20)
 
 This section records the evidence-based distribution assessment for the first
-native preview release preparation. It was performed from the reviewed main
-snapshot `abf38a467f29b42db1d9a048d8e3941cd707966e` (including the owner
-screenshots and the Session 59 clean-room audio replacement). The recorded
-source commit for the final local NRO is
-`e0e30580ebecc710a53e0b35b9b0bf61d3707ec2`; the release-preparation source/docs
-commits are `4483486`, `65426d1`, `2ca9175` and `e0e3058`. External pins stayed
-unchanged and clean: `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3`
-and `Hellsing/libultraship-nx` (`switch`)
+native preview release preparation. It started from the reviewed main snapshot
+`abf38a467f29b42db1d9a048d8e3941cd707966e` (including the owner screenshots and
+the Session 59 clean-room audio replacement). The recorded source commit for
+the final local NRO is
+`b5c6a11107b492a83fc7eedde112358d2e0a1e4e` (the notice-completeness correction;
+earlier release-preparation commits were `4483486`, `65426d1`, `2ca9175`,
+`e0e3058`, and the initial release-evidence docs commit was `f982071`; the
+final documentation commit follows). External pins stayed unchanged and clean:
+`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` and
+`Hellsing/libultraship-nx` (`switch`)
 `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`.
 
 ### 10.1 What the final NRO contains
@@ -283,33 +285,46 @@ and `Hellsing/libultraship-nx` (`switch`)
   `SSSVNX_NATIVE_RELEASE_VERSION=0.1.0-preview.1`,
   `SSSVNX_NATIVE_BUILD_ID=sssv-nx-0.1.0-preview.1`), final stage
   `out/native/staged/release-0.1.0-preview.1`.
-- Artifact identity: `sssv-nx.nro` **12,991,755 B**, SHA-256
-  `B6DB06457EB4DBE5CC7359895E6E2251FC6D58F38BF67A11CDB69505740CCBF8`;
-  matching ELF 34,976,760 B `14153D51F02492CA71B2F4B8DA3636CB7DF95716847943F57256AEF162C8956F`;
-  map 16,316,388 B `CF9FF1FE9D4840D67DB67F161FB1A6DB4B8647746D6C5D32D78C65851D2FFFA7`;
-  NACP 16,384 B `519112AC34D09BF517E836EDB50E8B2856083D203DF4B459D1D18585A093B370`
+- Artifact identity: `sssv-nx.nro` **13,069,579 B**, SHA-256
+  `C2824780C878DE78F02CD7CD13379A262C205E9874C8F69A452265692E061185`;
+  matching ELF 35,054,584 B
+  `D3F882A4DDE77F9F99FF2ACFEE4858D5C4F6DE3F1332DDB018203C78DF717245`;
+  map 16,316,436 B
+  `5C2FA6E6F63A6E396D148F14D401CF73D7B9942F351817529FC0C2F9AC455646`;
+  NACP 16,384 B
+  `519112AC34D09BF517E836EDB50E8B2856083D203DF4B459D1D18585A093B370`
   with title `sssv-nx`, author `Hellsing`, display version `0.1.0-preview.1`;
-  embedded 256x256 3-component JPEG icon 15,571 B.
+  embedded 256x256 3-component JPEG icon 15,571 B (unchanged
+  `assets/logo/sssv-nx-icon.jpg`).
 - **Compiled game code:** the link map contains **170 `libsssvnx_game.a`
-  members** (the 144 game code translation units plus the 1 audio manager, 2
-  address-model units, and generated runtime/data support). These are compiled
-  from the pinned `mkst/sssv` game source. The build's runtime payload audit
-  passed with 28 skeleton sources, 29 generated objects, 192 ROM-payload
-  anchors and **0 hits** in NRO/ELF/object data sections; no ROM image, extracted
-  asset payload or local asset archive is embedded. The NRO still contains
-  compiled game logic, generated asset metadata descriptors/recipes (3,479
-  descriptors / 1,758,742 B capacity) and game literal data from the
+  members**: 144 non-`sssvnx_` staged game-source objects (including
+  `audiomgr.c`, `main_*.c`, `rnc.c` and other pinned `src.us` code objects)
+  plus 26 generated `sssvnx_*` runtime/data support objects (pose, independent,
+  particle, Dan, standalone, terminal, runtime and glyph data). These are
+  compiled from the pinned `mkst/sssv` game source. The build's runtime payload
+  audit passed with 28 skeleton sources, 29 generated objects, 192 ROM-payload
+  anchors and **0 hits** in NRO/ELF/object data sections; no ROM image,
+  extracted asset payload or local asset archive is embedded. The NRO still
+  contains compiled game logic, generated asset metadata descriptors/recipes
+  (3,479 descriptors / 1,758,742 B capacity) and game literal data from the
   decompilation.
 - **Platform/host code:** original `sssv-nx` project source; pinned
   `Hellsing/libultraship-nx` (MIT) and its linked libraries (ImGui, stb_image,
   libzip, nlohmann/json, tinyxml2, spdlog/fmt, prism, ThreadPool templates,
   uam, deko3d, SDL2, zlib, Mesa EGL/GLAPI, libdrm_nouveau, glad, libnx, newlib,
-  GCC runtime). The full notices and license texts are now recorded in
-  [`THIRD_PARTY_NOTICES.txt`](../../THIRD_PARTY_NOTICES.txt) (90,608 B,
-  SHA-256 `827B9F0805B7502F4470644E20B9B2DB80978E138E7E630E74D9D0385A9763D0`),
-  embedded in the NRO and exposed in `R3 -> About` (paginated), including the
-  complete pinned libultraship-nx MIT notice and
-  [`LICENSES/libultraship-nx-MIT.txt`](../../LICENSES/libultraship-nx-MIT.txt).
+  GCC runtime). The full notice set is recorded in
+  [`THIRD_PARTY_NOTICES.txt`](../../THIRD_PARTY_NOTICES.txt) (169,665 B,
+  SHA-256 `7E94612B59C0C1E1EB16DA17E0D08EE29D4A2700677F8BA03F0279786311850B`),
+  embedded byte-for-byte in the NRO and exposed in `R3 -> About` (paginated),
+  including the complete pinned libultraship-nx MIT notice
+  ([`LICENSES/libultraship-nx-MIT.txt`](../../LICENSES/libultraship-nx-MIT.txt)),
+  the full `COPYING.NEWLIB` text from the newlib-4.6.0.20260123 source release
+  (78,388 B, SHA-256
+  `F3AFE48E4BC6ED8466A42E9DACB6BE1D8F9CBF5AAC15CB8E474A5CCDE8B40EF6`,
+  mirrored at
+  [`LICENSES/newlib-COPYING.NEWLIB.txt`](../../LICENSES/newlib-COPYING.NEWLIB.txt))
+  and all other shipped-dependency license texts. The generated embedded header
+  is in sync (169,897 B; `gen_embedded_notices.py --check`).
 - **Audio:** the audio-enabled route compiles the pinned game
   `src.us/core/audiomgr.c`, project `audio_al_*`/`audio_mixer.c`/`audio_ai.c`,
   and the Session 59 clean-room MIT `audio_al_csplayer.c` /
@@ -318,15 +333,27 @@ and `Hellsing/libultraship-nx` (`switch`)
   absent from every phase (`AUDIO_PROVENANCE: PASS issues=0`, link/map/ELF/NRO
   clean-room marker present, no legacy proprietary symbols).
 - **Evidence of absences:** `audit_link --phase native` PASS
-  (`bytes=16,128,358`), `audit_uam_isolation` PASS (13/0), `audit_artifact
-  --profile full-native` PASS `errors=0 mapped=0x135f000 rela=645
-  relr_entries=1188 relr_targets=39864` with `--expect-nacp-version
-  0.1.0-preview.1`, and `nm -u` empty. The link map/ELF/NRO contain no
-  `N64ModernRuntime`, `librecomp`, `ultramodern`, `libultra_rom.a`, RT64,
-  plume, NVK/Vulkan, GLideN64, `SSSV_Recomp`, `RecompFrontend`,
-  `SSSVRecompSyms` or legacy `csplayer` symbol paths. Local build/user paths
-  were removed by GCC `-ffile-prefix-map` normalization; the NRO/ELF contain no
-  `C:/Users/`, `C:\\Users\\`, `laris`, `OneDrive` or `Dokumente` strings.
+  (`bytes=16,128,405`), `audit_uam_isolation` PASS (13/0), payload audit PASS
+  (`28/29/192/0/0`), `audit_artifact --profile full-native` PASS `errors=0
+  mapped=0x1372000 rela=645 relr_entries=1188 relr_targets=39864` with
+  `--expect-nacp-version 0.1.0-preview.1`, and `nm -u` empty. No linked archive
+  members, objects or symbol attributions from `N64ModernRuntime`, `librecomp`,
+  `ultramodern`, `libultra_rom.a`, RT64, plume, the legacy NVK renderer,
+  GLideN64, `SSSV_Recomp`, `RecompFrontend`, `SSSVRecompSyms` or the legacy
+  proprietary `csplayer` source are present. Those legacy names occur in the
+  NRO/ELF only as prose inside the embedded notice text (and SDL2 contributes
+  unrelated Vulkan stub strings/symbols, not the legacy NVK renderer).
+- **Path cleanliness:** only the NRO is distribution-clean. GCC
+  `-ffile-prefix-map` normalization removed local user-profile/build paths; the
+  NRO and ELF contain no `C:/Users/`, `C:\\Users\\`, `laris`, `OneDrive`,
+  `Dokumente` or `/Users/` strings, and the NRO contains no `C:/devkitPro`
+  string (four upstream `/home/davem/...` assert strings from prebuilt
+  newlib/SDL2 remain in the NRO; they are toolchain build paths, not an
+  owner/user path). The local ELF retains 20 `C:/devkitPro` toolchain paths and
+  SDL2 `SDL_Vulkan` symbols/strings; the local linker map retains 425 absolute
+  host user paths (`laris`/`OneDrive`/`Dokumente`) and toolchain paths. ELF,
+  map and build logs are local evidence only and are excluded from the release
+  package.
 
 ### 10.2 Historical `SSSV_Recomp` permission question — inapplicable
 
@@ -334,11 +361,13 @@ The §5–§6 permission request concerns the separate legacy Recompile target:
 `Cellenseres/SSSV_Recomp` (no license), `RecompFrontend`, `SSSVRecompSyms`,
 `N64ModernRuntime`/librecomp/ultramodern (GPL-3.0), the recompiled
 `RecompiledFuncs/`/`patches.bin` outputs and the RT64/plume/NVK legacy renderer.
-The native artifact above contains and links none of those components (verified
-by the link/artifact audits and map/ELF/NRO inspection). Those legacy
-permission/reply requirements are therefore **inapplicable to this native
-NRO**, and no legacy code, recompiled output or binary was published. This
-does not waive or resolve the native game/header rights below.
+The native link map and artifact audits confirm that no archive members,
+objects or symbol attribution from those legacy components are linked into
+this native NRO; their names in the embedded notice prose do not constitute
+linked code. Those legacy permission/reply requirements are therefore
+**inapplicable to this native NRO**, and no legacy code, recompiled output or
+binary was published. This does not waive or resolve the native game/header
+rights below.
 
 ### 10.3 Materially unresolved rights — publication blocked
 
@@ -346,20 +375,29 @@ does not waive or resolve the native game/header rights below.
    covers the decompilation project's contribution. It does not grant rights in
    the original game, which was developed by DMA Design and published by
    Take-Two Interactive and remains copyrighted by its rights holders. The
-   NRO embeds 170 compiled game archive members derived from that game source.
-   No license or permission from the original game rights holders for binary
-   redistribution is on file. The project's own position (above) also states
-   that "the game itself remains copyrighted; CC0 covers the decompilation
-   project's contribution" and that no complete NRO legal clearance is claimed.
-   CC0 on the decompilation contributions and MIT on the Session 59 replacement
-   audio player therefore do **not** settle rights in the whole binary.
-2. **Remaining pinned SGI 2.0I header boundary.** Game translation units (the
-   144 compiled code TUs; 145 `src.us` code files include `<ultra64.h>`) and
-   native compatibility/generated units (`switch/native/src/audio_task.c`,
-   `libultra_compat.c`, `libultra_native_extra.c`, `sssv_native_gfx_task.c`,
-   `gu_compat.c`, generated `sssvnx_runtime_data.c`) include headers under
-   pinned `include/2.0I` (`ultra64.h`, `PR/os.h`, `PR/sched.h`, `PR/gbi.h`,
-   `PR/libaudio.h`, `PR/gu.h`, etc.). These headers carry explicit
+   NRO embeds 170 `libsssvnx_game.a` archive members (144 staged game-source
+   objects plus 26 generated support/data objects) derived from that game
+   source. No license or permission from the original game rights holders for
+   binary redistribution is on file. The project's own position (above) also
+   states that "the game itself remains copyrighted; CC0 covers the
+   decompilation project's contribution" and that no complete NRO legal
+   clearance is claimed. CC0 on the decompilation contributions and MIT on the
+   Session 59 replacement audio player therefore do **not** settle rights in the
+   whole binary.
+2. **Remaining pinned SGI 2.0I header boundary.** Among the pinned `src.us`
+   non-data `.c` files, 148 exist and 146 include `<ultra64.h>` (only
+   `core/rnc.c` and the excluded pinned `libultra/audio/csplayer.c` do not);
+   among the 144 linked non-`sssvnx_` game objects, 143 include it (`rnc.c` is
+   the exception). Native source files that directly include pinned 2.0I
+   headers are `abi_game_contract.c`, `audio_task.c`, `controller_compat.c`,
+   `eeprom_switch.c`, `gu_compat.c`, `libultra_compat.c`,
+   `libultra_native_extra.c` and `sssv_native_gfx_task.c`; all except the
+   unpulled `abi_game_contract.c` object appear in the final link map, and
+   generated staged `sssvnx_*` runtime/data units (for example
+   `sssvnx_runtime_data.c`, `sssvnx_dan_data.c` and the pose/independent/
+   particle units) also include `<ultra64.h>` or project headers that include
+   it. The headers under pinned `include/2.0I` (`ultra64.h`, `PR/os.h`,
+   `PR/sched.h`, `PR/gbi.h`, `PR/libaudio.h`, `PR/gu.h`, etc.) carry explicit
    proprietary notices, e.g. `ultra64.h` says the material contains
    "unpublished proprietary information of Silicon Graphics, Inc." and "may
    not be disclosed to third parties or copied or duplicated in any form ...
@@ -381,11 +419,13 @@ does not waive or resolve the native game/header rights below.
    component but did not clear this header boundary. No SGI permission or
    clean-room replacement of this remaining boundary is on file.
 3. **Additional notice evidence.** The previously missing pinned libultraship
-   MIT notice and other shipped-dependency notices have been supplied (see
-   §10.1 and `THIRD_PARTY_NOTICES.txt`), including in the NRO's About screen.
-   `THIRD_PARTY_NOTICES.md` historical notices and `LICENSES/` remain in the
-   repository. These notice fixes do not cure the rights issues in items 1–2.
-   No blanket license is assigned to project material or the original game.
+   MIT notice and the complete newlib `COPYING.NEWLIB` text (plus all other
+   shipped-dependency license texts) have been supplied in
+   `THIRD_PARTY_NOTICES.txt`, `LICENSES/` and the NRO's About screen (see
+   §10.1). `THIRD_PARTY_NOTICES.md` historical notices and `LICENSES/` remain in
+   the repository. These notice fixes do not cure the rights issues in items
+   1–2. No blanket license is assigned to project material or the original
+   game.
 
 ### 10.4 Decision and required owner/permission decisions
 
@@ -399,11 +439,19 @@ was **prepared and verified locally but not published**:
   download claims; the release-ready player README and release notes are kept
   local under `out/release-meta/`;
 - the local staged package is `out/release-v0.1.0-preview.1/` containing
-  `sssv-nx.nro`, `sssv-nx-0.1.0-preview.1.zip` (5,919,766 B, SHA-256
-  `BFE2618B930BF596402811480B20BEE8A6E4EE80D93C8E72D5FCB33BC8917F96`,
-  containing `switch/sssv-game/sssv-nx.nro`),
-  `THIRD_PARTY_NOTICES.txt` and `SHA256SUMS`; the notes file is outside the
-  asset directory at `out/release-meta/release-notes.md`.
+  `sssv-nx.nro` (13,069,579 B), `sssv-nx-0.1.0-preview.1.zip` (5,928,828 B,
+  SHA-256
+  `398B646A91FA66FBF3AD6A93DBA8B90B188B941DBDE763D55E59510C82E8E7B7`,
+  containing `switch/sssv-game/sssv-nx.nro` byte-identical to the standalone
+  NRO), `THIRD_PARTY_NOTICES.txt` (169,665 B) and `SHA256SUMS`; the notes file
+  is outside the asset directory at `out/release-meta/release-notes.md`.
+- final host checks passed (native Python 274 OK, HIL offline 290 OK,
+  self-check 38/38, hygiene PASS, notices sync OK, GUI functional 131/0 x2 and
+  layout 4070/0 x2) and final-artifact hardware validation passed in
+  `docs/HIL.md` §11.34 (`r3`/`r4`; on-card SHA matched, title state 3, R3 menu
+  through ABOUT in `r3`, clean exit/relaunch, audio failures=0/clipped=0,
+  no console restart). The earlier `r1`/`r2` runs in §11.33 used the
+  pre-notice-fix NRO and are retained as historical evidence only.
 
 **Missing decisions (not invented, no one contacted):**
 

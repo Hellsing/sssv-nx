@@ -11,6 +11,12 @@ This repository publishes **original project material**, **five source patches**
 isolated MIT-licensed Vulkan test harness**. It contains no third-party game source tree. Nothing
 is copied from `SSSV_Recomp`, and no binary is published.
 
+> **Update 2026-12-20:** this document is the historical notice record. The owner-confirmed public
+> `sssv-nx` v1.0.0 native release (including its NRO/ZIP assets) is authorized in
+> [`docs/licensing/position.md`](docs/licensing/position.md) §11 and ships the current
+> [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt); see §5 below. The "no binary is published"
+> sentence above described the repository when this historical record was created (2026-12-10).
+
 License texts are in [`LICENSES/`](LICENSES/).
 
 ---
@@ -190,7 +196,7 @@ MPL-2.0 is GPL-3.0-compatible through its secondary-license provision (§3.3). T
 pre-positioned at [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt). **No MPL-2.0 code is in this
 repository today.**
 
-**Native-audio provenance note (Session 57 audit; Session 59 clean-room replacement).** Session 57 recorded that the then-current audio candidate compiled the SGI-derived unit `src.us/libultra/audio/csplayer.c`. Session 59 removes it from all build and host-test paths and replaces it with independently authored MIT-licensed project source (SPDX-License-Identifier: MIT): `switch/native/src/audio_al_csplayer.c`, `audio_al_seq_common.c`, `audio_al_music_bridge.c` and the narrow ABI header `switch/native/compat/sssvnx_al_audio.h`. The replacement implementation context did not use proprietary source; behavior was derived from the public 2.0I API/ABI and black-box host/hardware traces (no disassembly). A separate provenance audit subagent disclosed an incidental broad-search match of a few out-of-tree lines, which were not used for the implementation; no SGI source, comments, tables or algorithms were copied into this repository. The pinned `csplayer.c` remains physically only in the out-of-tree pinned checkout at `1ed404c`; it is not a compilation input. CMake glob/source/staging guards and the POST_BUILD provenance audit (`switch/native/tools/audit_audio_provenance.py`) fail closed on reintroduction via globs, staging, stale objects/dependencies, archives, link map or ELF/NRO, and check audio sources/objects for proprietary notices or embedded ROM header data. The old proprietary symbols (`__CSPHandleMIDIMsg`, `__CSPHandleNextSeqEvent`, `__CSPVoiceHandler`, `__CSPRepostEvent`, `__CSPPostNextSeqEvent`, `__setUsptFromTempo`, `func_801352E8`, `func_80135518`) are absent from the new audio-enabled ELF; the fallback remains `al_stubs.c` with fatal `alCSPNew`. **Remaining open scope (not cleared):** the game translation units still include pinned out-of-tree SDK headers (`include/2.0I`, e.g. `ultra64.h`, `PR/os.h`, `PR/sched.h`), `switch/native/src/audio_task.c` still includes `<ultra64.h>`/`<PR/sched.h>` for the OScTask M_AUDTASK ABI check, host game tests compile the staged original `audiomgr.c` against pinned public headers and the SFX tests include pinned game `src.us/core/pitch.h`. No complete NRO legal clearance is claimed; the §4/§5 distribution gates and no-binaries/no-release policy remain binding, and named-human audio/visual review is still pending.
+**Native-audio provenance note (Session 57 audit; Session 59 clean-room replacement).** Session 57 recorded that the then-current audio candidate compiled the SGI-derived unit `src.us/libultra/audio/csplayer.c`. Session 59 removes it from all build and host-test paths and replaces it with independently authored MIT-licensed project source (SPDX-License-Identifier: MIT): `switch/native/src/audio_al_csplayer.c`, `audio_al_seq_common.c`, `audio_al_music_bridge.c` and the narrow ABI header `switch/native/compat/sssvnx_al_audio.h`. The replacement implementation context did not use proprietary source; behavior was derived from the public 2.0I API/ABI and black-box host/hardware traces (no disassembly). A separate provenance audit subagent disclosed an incidental broad-search match of a few out-of-tree lines, which were not used for the implementation; no SGI source, comments, tables or algorithms were copied into this repository. The pinned `csplayer.c` remains physically only in the out-of-tree pinned checkout at `1ed404c`; it is not a compilation input. CMake glob/source/staging guards and the POST_BUILD provenance audit (`switch/native/tools/audit_audio_provenance.py`) fail closed on reintroduction via globs, staging, stale objects/dependencies, archives, link map or ELF/NRO, and check audio sources/objects for proprietary notices or embedded ROM header data. The old proprietary symbols (`__CSPHandleMIDIMsg`, `__CSPHandleNextSeqEvent`, `__CSPVoiceHandler`, `__CSPRepostEvent`, `__CSPPostNextSeqEvent`, `__setUsptFromTempo`, `func_801352E8`, `func_80135518`) are absent from the new audio-enabled ELF; the fallback remains `al_stubs.c` with fatal `alCSPNew`. **Remaining open scope (not cleared):** the game translation units still include pinned out-of-tree SDK headers (`include/2.0I`, e.g. `ultra64.h`, `PR/os.h`, `PR/sched.h`), `switch/native/src/audio_task.c` still includes `<ultra64.h>`/`<PR/sched.h>` for the OScTask M_AUDTASK ABI check, host game tests compile the staged original `audiomgr.c` against pinned public headers and the SFX tests include pinned game `src.us/core/pitch.h`. No complete NRO legal clearance is claimed; the §4/§5 distribution gates and no-binaries/no-release policy remain binding, and named-human audio/visual review is still pending. **Historical Session 59 note (superseded for the public v1.0.0 native release on 2026-12-20 by owner-confirmed clearance in `docs/licensing/position.md` §11; retained as record).**
 
 ### 2.1 Open licence question — resolve before vendoring uam
 
@@ -246,16 +252,23 @@ rewriting the historical records above.
   ImGui/stb/nlohmann_json/spdlog/fmt/prism/ThreadPool MIT, uam zlib+Mesa MIT+
   MPL-2.0 modifications, newlib and GCC Runtime Library Exception texts are
   recorded there with the actual shipped dependency pins.
-- **Rights remain unresolved and are not waived by these notices.** The native
-  NRO contains compiled game code from `mkst/sssv` (CC0 covers the
-  decompilation project's contribution; the original game remains copyrighted)
-  and code compiled against pinned out-of-tree SGI 2.0I headers, including
-  `switch/native/src/audio_task.c`. The historical `SSSV_Recomp` permission
-  question applies to the separate legacy Recompile target, not to this native
-  artifact (no `SSSV_Recomp`, `RecompFrontend`, `SSSVRecompSyms`,
-  `N64ModernRuntime`, RT64, plume, NVK/Vulkan, GLideN64 or MIPS
-  `libultra_rom.a` is linked). See
-  [`docs/licensing/position.md`](docs/licensing/position.md) for the
-  distribution assessment.
-- No blanket license is assigned to project material, and no binary release or
-  public download is published.
+- **Owner-confirmed clearance for the public v1.0.0 release (2026-12-20).** The
+  project owner confirmed that both recorded issues for the native release —
+  redistribution of the compiled game code and the remaining pinned SGI 2.0I
+  header boundary — are cleared for this native release, and authorized the
+  public `sssv-nx` v1.0.0 distribution from `Hellsing/sssv-nx`. This is an
+  owner-confirmed clearance record, not a license grant or legal advice; scope
+  limits (no ROM, extracted assets, SDK sources, personal files or legacy
+  target) remain. The historical record above and the unpublished preview
+  candidate are preserved. The native NRO contains compiled game code from
+  `mkst/sssv` (CC0 covers the decompilation project's contribution; the
+  original game remains copyrighted) and code compiled against pinned
+  out-of-tree SGI 2.0I headers, including `switch/native/src/audio_task.c`. The
+  historical `SSSV_Recomp` permission question applies to the separate legacy
+  Recompile target, not to this native artifact (no `SSSV_Recomp`,
+  `RecompFrontend`, `SSSVRecompSyms`, `N64ModernRuntime`, RT64, plume,
+  NVK/Vulkan, GLideN64 or MIPS `libultra_rom.a` is linked). See
+  [`docs/licensing/position.md`](docs/licensing/position.md) §11.
+- No blanket license is assigned to project material; `THIRD_PARTY_NOTICES.txt`
+  ships with the v1.0.0 release and its complete license texts are embedded in
+  the NRO.

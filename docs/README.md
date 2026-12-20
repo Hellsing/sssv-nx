@@ -21,8 +21,8 @@ evidence. This index is a map, not a second status report.
 | [HIL.md](HIL.md) | Console harness, safety model, canonical `/switch/sssv-game/` contract and migration runbook |
 | [BUILDING.md](BUILDING.md) | Current developer build, private asset preparation, verification and release-metadata instructions |
 | [deps.lock.md](deps.lock.md) | Pinned commits, patch identities and §6 re-verification recipe |
-| [licensing/position.md](licensing/position.md) | Licensing findings, distribution policy and native release assessment |
-| [../README.md](../README.md) | Source-only project overview, credits and legal scope |
+| [licensing/position.md](licensing/position.md) | Licensing findings, distribution policy, native release assessment and v1.0.0 owner-confirmed clearance (§11) |
+| [../README.md](../README.md) | Player overview, v1.0.0 downloads, setup, controls, credits and legal links |
 | [../THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) | Current native NRO third-party notices and rights status (embedded in the binary) |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Historical third-party material and modification notices (plus native addendum) |
 

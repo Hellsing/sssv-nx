@@ -1,77 +1,113 @@
-<p align="center">
-  <img src="assets/logo/sssv-nx-logo.png" alt="sssv-nx" width="460">
-</p>
+<div align="center">
 
-# Space Station Silicon Valley for Nintendo Switch
+<img src="assets/logo/sssv-nx-icon.jpg" alt="sssv-nx" width="112" height="112">
+
+# Space Station Silicon Valley
+
+A native Nintendo Switch port of the Nintendo 64 original.
 
 [![Listed on PlayPorted](https://playported.com/badge.svg)](https://playported.com/ports/4133-space-station-silicon-valley/)
 
-**sssv-nx** is a native Nintendo Switch port of the Nintendo 64 game
-*Space Station Silicon Valley*. It is **source-only** at this stage: no public
-binary or NRO release is available. Builds are produced from your own verified
-US 1.0 ROM and the pinned out-of-tree sources described in
-[docs/BUILDING.md](docs/BUILDING.md).
+</div>
 
-> **Source-only status.** A native, audio-enabled development build exists
-> locally and passes the repository's build and hardware harnesses, but
-> public binary distribution is not cleared. The compiled game code is
-> derived from the original copyrighted game, and game translation units plus
-> native compatibility/generated units (including
-> `switch/native/src/audio_task.c`, `controller_compat.c` and
-> `eeprom_switch.c`) still compile against the pinned proprietary-notice 2.0I
-> SDK headers. Those rights are unresolved; see
-> [docs/licensing/position.md](docs/licensing/position.md) and
-> [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). No tag, binary asset or
-> GitHub release has been published from this tree.
+## Download v1.0.0
 
-## What is in this repository
+| Package | Installation |
+| --- | --- |
+| [**Switch ZIP**](https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/sssv-nx-1.0.0.zip) | **Recommended.** Extract `sssv-nx-1.0.0.zip` to the **root of your microSD card**. It includes the NRO in the correct folder. |
+| [**NRO only**](https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/sssv-nx.nro) | Create `/switch/sssv-game/` and copy `sssv-nx.nro` into it. |
 
-- **Native source route:** original game C from the pinned
-  [`mkst/sssv`](https://github.com/mkst/sssv) decompilation checkout compiled
-  for ARM64 Horizon OS and hosted on the pinned
-  [`Hellsing/libultraship-nx`](https://github.com/Hellsing/libultraship-nx) SDK
-  fork (descended from `MintCarasique/libultraship-nx`). It is not an
-  emulator, not a Linux/Android port and not a recompilation rewrite. No game
-  source, ROM data or ROM-derived generated data is committed to this
-  repository.
-- **First-launch ROM verification and game data preparation:** the built NRO
-  discovers the player's own US 1.0 ROM (`.z64`, `.v64` or `.n64`, any
-  filename), verifies it in memory and builds a reusable local
-  `cache/sssv-assets.o2r` archive on the Switch; no PC extractor is needed.
-- **Audio and in-game menu:** an audio-enabled configuration uses the
-  clean-room native audio player and bridge (music, sound effects and
-  newscaster speech) and an `R3` menu for audio, graphics, controls,
-  interface, game data, about/notices and settings. The owner confirmed
-  audible audio on the Session 59 development build; a full playthrough and
-  extended sessions remain unverified.
-- **Third-party notices:** the full notice set for shipped dependencies,
-  including the pinned libultraship-nx MIT notice and the complete newlib
-  `COPYING.NEWLIB` text, is in
-  [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and is also embedded in
-  the NRO's About screen. Historical notices remain in
-  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
+[Release notes](https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0) · [Checksums](https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/SHA256SUMS) · [All releases](https://github.com/Hellsing/sssv-nx/releases)
 
-## Build from source
+## Setup
 
-The complete developer instructions — toolchain and pinned out-of-tree
-checkouts, private build ROM requirements, private asset preparation, the
-audio-enabled build command, release-version/NACP options, host audits and
-tests — are in [docs/BUILDING.md](docs/BUILDING.md). Hardware deployment and
-the non-restarting HIL workflow are in [docs/HIL.md](docs/HIL.md). Current
-verified state and the single next action are tracked in
-[docs/PROGRESS.md](docs/PROGRESS.md).
+You need a Switch that runs homebrew in **application mode** and your own unmodified **US 1.0** ROM (8 MiB). The Switch prepares the game data for you. No PC extractor is needed.
 
-## Project and credits
+1. Copy your **uncompressed ROM** into the same folder as the NRO. Any filename works. The port detects `.z64`, `.v64` and `.n64` formats automatically.
+2. Open your homebrew launcher in **application mode**. With the default Atmosphère setup, hold <kbd>R</kbd> while starting an installed game until the Homebrew Menu appears.
+3. Launch **sssv-nx** and wait for setup to finish. Press <kbd>+</kbd> at the title screen.
 
-**Hellsing** maintains this unofficial port. It builds on the
-[mkst/sssv decompilation](https://github.com/mkst/sssv) and
-[libultraship-nx](https://github.com/Hellsing/libultraship-nx), forked from
-[MintCarasique/libultraship-nx](https://github.com/MintCarasique/libultraship-nx).
+A fresh install needs just two files. The ROM name below is an example.
 
-*Space Station Silicon Valley* was developed by DMA Design and published by
-Take-Two Interactive. This project is independent of Nintendo and the game's
-rights holders. No license is granted for the original game or for the
-project's own material; see
-[docs/licensing/position.md](docs/licensing/position.md).
+```text
+/switch/sssv-game/sssv-nx.nro
+/switch/sssv-game/Space Station Silicon Valley (USA).z64
+```
+
+**Keep the ROM on the card.** The game verifies it on every launch and reuses a local cache.
+
+<details>
+<summary>Check your ROM against the supported US 1.0 dump</summary>
+
+The expected size is **8,388,608 bytes**. The SHA-256 below applies to the big-endian `.z64` image.
+
+```text
+B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473
+```
+
+A raw `.v64` or `.n64` file has a different hash. The port normalizes byte order in memory and leaves the original file untouched.
+
+</details>
+
+## In-game settings
+
+Click the **right stick** <kbd>R3</kbd> to open or close the menu. Use the D-pad or left stick to navigate, <kbd>A</kbd> to select, left/right to adjust a value and <kbd>B</kbd> to go back.
+
+<p align="center">
+  <a href="assets/screenshots/sssv-nx-menu-audio.jpg"><img src="assets/screenshots/sssv-nx-menu-audio.jpg" width="390" alt="Audio settings on Switch showing master, music and sound effects volume"></a>
+  <a href="assets/screenshots/sssv-nx-menu-graphics.jpg"><img src="assets/screenshots/sssv-nx-menu-graphics.jpg" width="390" alt="Graphics settings on Switch showing the frame counter and internal resolutions"></a>
+</p>
+
+- **Audio** has separate master, music and sound effects levels. The **Sound effects** slider also controls speech, including the newscaster.
+- **Graphics** lets you show the FPS counter and change the internal resolution. **Native / automatic** is the recommended starting point.
+- **Controls** and **Interface** let you adjust stick deadzone, menu scale and opacity. Changes are saved automatically.
+
+## Controls
+
+| Nintendo Switch | In game |
+| --- | --- |
+| Left stick | Move |
+| A / B | N64 A / B |
+| X / Y | C-Right / C-Left |
+| R | C-Down |
+| Left stick click (L3) | C-Up |
+| L / ZL / ZR | N64 L / Z / R |
+| + | Start |
+| Right stick click (R3) | Open or close settings |
+| Hold − and ZR together | Exit the game |
+
+## Saves and updates
+
+Close the game and back up `/switch/sssv-game/`. To update, **replace only `sssv-nx.nro`**. Keep the ROM and your existing files in place.
+
+| File in the game folder | Contents |
+| --- | --- |
+| `default.sav` | Game progress on a normal launch |
+| `sssv-native.json` | Settings |
+| `cache/sssv-assets.o2r` | Local game data built from your ROM |
+
+## Troubleshooting
+
+<details>
+<summary>My ROM is missing or rejected</summary>
+
+Check that the uncompressed US 1.0 ROM sits directly beside the NRO. If you used the ZIP, check for an extra `switch/switch/` folder. Choose **Rescan** after correcting the files.
+
+</details>
+
+<details>
+<summary>The game cannot prepare its data</summary>
+
+Check free space and write access on the microSD card, then choose **Retry**. If the game starts, you can also open **R3 → Game Data → Rebuild archive on next startup**, confirm and relaunch. Rebuilding the cache leaves saves intact.
+
+</details>
+
+[Report a bug](https://github.com/Hellsing/sssv-nx/issues/new) with the version and build ID from **R3 → About**, the level or scene and steps to reproduce it. Please keep ROMs, extracted assets, saves and personal information private.
+
+## Credits
+
+[Hellsing](https://github.com/Hellsing) maintains **sssv-nx**, built on the [mkst/sssv decompilation](https://github.com/mkst/sssv) and [libultraship-nx](https://github.com/Hellsing/libultraship-nx), a fork of [MintCarasique/libultraship-nx](https://github.com/MintCarasique/libultraship-nx).
+
+*Space Station Silicon Valley* was developed by DMA Design and published by Take-Two Interactive. This unofficial port includes no ROM or extracted game assets and is independent of Nintendo and the game's rights holders.
 
 [Build from source](docs/BUILDING.md) · [Third-party notices](THIRD_PARTY_NOTICES.txt) · [Licensing](docs/licensing/position.md)

@@ -11,7 +11,8 @@ Hardware deployment, console safety (D-79: never restart the console without a
 fresh explicit owner instruction), the canonical `/switch/sssv-game/` layout and
 HIL automation are documented in [`HIL.md`](HIL.md). Installation/player
 instructions and credits are in the top-level [`README.md`](../README.md).
-Current distribution/rights status is recorded in
+Distribution/rights status, including the 2026-12-20 owner-confirmed
+clearance for the public v1.0.0 native release (§11), is recorded in
 [`licensing/position.md`](licensing/position.md) and
 [`THIRD_PARTY_NOTICES.txt`](../THIRD_PARTY_NOTICES.txt).
 
@@ -104,17 +105,17 @@ pwsh switch/native/tools/build_native.ps1 -Fresh `
   -GameStageDir out/native/staged/sssv-sssv-nx
 ```
 
-The audio-enabled preview/release configuration adds `-NativeAudio`. The
+The audio-enabled v1.0.0 release configuration adds `-NativeAudio`. The
 narrow release-version option selects the NACP display version and the About
 screen version while keeping the separate build ID; it is valid only for a
 normal linked game build (not diagnostic/early-boot diagnostic builds):
 
 ```powershell
 pwsh switch/native/tools/build_native.ps1 -Fresh `
-  -BuildDir out/native/release-0.1.0-preview.1 `
-  -GameStageDir out/native/staged/release-0.1.0-preview.1 `
-  -BuildId sssv-nx-0.1.0-preview.1 `
-  -ReleaseVersion 0.1.0-preview.1 `
+  -BuildDir out/native/release-1.0.0 `
+  -GameStageDir out/native/staged/release-1.0.0 `
+  -BuildId sssv-nx-1.0.0 `
+  -ReleaseVersion 1.0.0 `
   -LinkGame -Overlay2Linked -NativeAudio
 ```
 
@@ -151,11 +152,11 @@ Run the full native audit with the exact build ID, NRO, ELF and map (add
 
 ```powershell
 python switch/native/tools/audit_artifact.py --profile full-native `
-  --expect-build-id sssv-nx-0.1.0-preview.1 `
-  --expect-nacp-version 0.1.0-preview.1 `
-  --nro out/native/release-0.1.0-preview.1/sssv-nx.nro `
-  --elf out/native/release-0.1.0-preview.1/native/sssvnx-native.elf `
-  --map out/native/release-0.1.0-preview.1/sssvnx-native.map
+  --expect-build-id sssv-nx-1.0.0 `
+  --expect-nacp-version 1.0.0 `
+  --nro out/native/release-1.0.0/sssv-nx.nro `
+  --elf out/native/release-1.0.0/native/sssvnx-native.elf `
+  --map out/native/release-1.0.0/sssvnx-native.map
 ```
 
 Check undefined symbols with the matching devkitA64 binutils (`nm -u` must be
@@ -163,7 +164,7 @@ empty):
 
 ```powershell
 & C:\devkitPro\devkitA64\bin\aarch64-none-elf-nm.exe -u `
-  out/native/release-0.1.0-preview.1/native/sssvnx-native.elf
+  out/native/release-1.0.0/native/sssvnx-native.elf
 ```
 
 The build's automatic POST_BUILD audits are:
@@ -250,8 +251,11 @@ established non-restarting workflow and isolated save IDs for tests.
   `LICENSES/newlib-COPYING.NEWLIB.txt` is the verbatim `COPYING.NEWLIB` from
   the newlib-4.6.0.20260123 source release (also reproduced in
   `THIRD_PARTY_NOTICES.txt` and the embedded notices).
-- Release staging (when authorized) produces `sssv-nx.nro`,
-  `sssv-nx-0.1.0-preview.1.zip` (containing
+- The public v1.0.0 release is published at
+  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0> under the
+  owner-confirmed clearance recorded in
+  [`licensing/position.md`](licensing/position.md) §11. Release staging
+  produces `sssv-nx.nro`, `sssv-nx-1.0.0.zip` (containing only
   `switch/sssv-game/sssv-nx.nro` so extraction to the microSD card root places
   the NRO in the canonical folder), `THIRD_PARTY_NOTICES.txt` and
   `SHA256SUMS`; never include ELF/map files, logs, saves, ROMs, generated

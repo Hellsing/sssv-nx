@@ -7,49 +7,56 @@ static const char kSssvThirdPartyNotices[] = R"SSSVNOTICES(sssv-nx - Third-Party
 Companion notice for the sssv-nx native Nintendo Switch build.
 This text is also embedded in sssv-nx.nro and available from R3 -> About.
 
-This file is an engineering compliance record, not legal advice. It does not
-grant a license to the original game or to sssv-nx project material, and no
-blanket license is assigned to the project.
+This file is an engineering compliance record, not legal advice. It records
+third-party notices and the owner-confirmed distribution clearance for the
+sssv-nx v1.0.0 native release; it does not grant a license to the original
+game or to sssv-nx project material, and no blanket license is assigned to
+the project.
 
 RIGHTS STATUS (READ FIRST)
 --------------------------
-The compiled NRO contains game code compiled from the pinned mkst/sssv
-decompilation (commit 1ed404c386dba09450502b96b631643e343b09e3). CC0-1.0
-on that repository covers the decompilation project's contribution, not the
-original game: Space Station Silicon Valley was developed by DMA Design and
-published by Take-Two Interactive, and rights in the original game remain
-with its rights holders. No license or permission from those rights holders
-for binary redistribution of the compiled game code is on file.
+Provenance. The compiled NRO contains game code compiled from the pinned
+mkst/sssv decompilation (commit 1ed404c386dba09450502b96b631643e343b09e3).
+CC0-1.0 on that repository covers the decompilation project's contribution,
+not the original game: Space Station Silicon Valley was developed by DMA
+Design and published by Take-Two Interactive, and rights in the original game
+remain with its rights holders.
 
 Game translation units and several native compatibility/generated units
 (including audio_task.c, controller_compat.c, eeprom_switch.c, gu_compat.c,
 libultra_compat.c, libultra_native_extra.c, sssv_native_gfx_task.c and the
-generated sssvnx_* units) are also compiled against the pinned out-of-tree
+generated sssvnx_* units) are compiled against the pinned out-of-tree
 Silicon Graphics 2.0I SDK headers (include/2.0I: ultra64.h, PR/os.h,
-PR/sched.h, PR/gbi.h, PR/libaudio.h and related headers). Those headers
-carry notices stating that they contain unpublished proprietary information
-of Silicon Graphics, Inc. and may not be disclosed, copied or duplicated in
-whole or in part without prior written permission. switch/native/src/
+PR/sched.h, PR/gbi.h, PR/libaudio.h and related headers), which carry
+proprietary notices from Silicon Graphics, Inc. switch/native/src/
 audio_task.c directly includes <ultra64.h> and <PR/sched.h> for the
 OSScTask/Acmd ABI check. The SGI 2.0I headers are not committed to this
 repository, but compiled macro expansions, ABI layouts and code derived
-from those declarations are present in the NRO. No SGI permission is on
-file.
+from those declarations are present in the NRO.
+
+Owner-confirmed clearance (2026-12-20). The project owner confirmed that both
+issues recorded for the native release - redistribution of the compiled game
+code and the remaining SGI 2.0I header boundary - are cleared for this native
+release, and authorized the public sssv-nx v1.0.0 distribution from
+Hellsing/sssv-nx, including its release tag and binary assets. This is an
+owner-confirmed clearance record, not a license grant or legal advice. The
+original ROM, extracted game assets, SDK sources, personal files and the
+legacy Recompile target remain outside this authorization and are not
+distributed. No license is granted to the original game or to the sssv-nx
+project material, and no blanket license is assigned to the project.
 
 The historical SSSV_Recomp permission request (docs/licensing/position.md
-sections 5-6) concerns the separate legacy Recompile target and its
+sections 5-6) concerned the separate legacy Recompile target and its
 SSSV_Recomp / RecompFrontend / SSSVRecompSyms / N64ModernRuntime inputs.
 No linked objects, archive members or symbol attributions from those
 components, or from RT64, plume, NVK/Vulkan, GLideN64 or the MIPS
 libultra_rom.a, are present in this native NRO. Their names appear only as
-prose in this notice text. The legacy permission question is therefore
-inapplicable to this artifact, but that does not clear the compiled game
-code or the remaining 2.0I header boundary above.
+prose in this notice text; that legacy request is inapplicable to this
+artifact.
 
 The audio-enabled build removes the proprietary pinned SGI audio-player
-source from all build and test paths and uses the independently authored MIT project source
-listed below. That replacement alone does not settle rights in the whole
-binary. Distribution review remains required before publishing a binary.
+source from all build and test paths and uses the independently authored MIT
+project source listed below.
 
 The repository keeps the historical record in THIRD_PARTY_NOTICES.md and
 LICENSES/; this file supplies the current binary notice set.

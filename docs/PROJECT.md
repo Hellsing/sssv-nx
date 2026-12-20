@@ -29,7 +29,7 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
 | A new recompilation framework or rewrite of the game | Production route compiles the original game C; legacy recompile output is frozen |
 | Anything requiring a proprietary SDK | Constraint from the brief |
 | Mod support (`.rtz`, sljit JIT) | Requires runtime codegen; unsupported on Horizon |
-| Distribution of any kind | Public source only (D-14); binary distribution needs the permission in `licensing/position.md` §5 |
+| Distribution outside the scoped v1.0.0 release | Public source under D-14; the only authorized binary distribution is the owner-confirmed v1.0.0 GitHub release (`licensing/position.md` §11, 2026-12-20). ROMs, extracted assets, SDK sources, personal files and the legacy target remain excluded |
 
 ## Hard constraints
 
@@ -40,8 +40,11 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
    legacy route). Do not attempt to retune it.
 4. **RDRAM is 8 MB** (`librecomp/src/recomp.cpp:523`, `osMemSize = 8*1024*1024`).
 5. **No model overrides.** DeepSeek stays the model.
-6. **No binary/artifact publication** until the license question is resolved; pushing source
-   commits to existing remotes is pre-authorized by owner standing instruction (2026-12-17).
+6. **Scoped binary/artifact publication only.** The owner-confirmed clearance of 2026-12-20
+   authorizes the public `sssv-nx` v1.0.0 GitHub release from `Hellsing/sssv-nx` (NRO, SD-ready
+   ZIP, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `licensing/position.md` §11). No other release,
+   binary or ROM-derived artifact may be published; pushing source commits to existing remotes
+   is pre-authorized by owner standing instruction (2026-12-17).
 7. **D-79:** never restart the console without a fresh explicit owner instruction. Automatic
    readiness/recovery/restoration paths fail closed.
 8. **One canonical game NRO path:** `/switch/sssv-game/sssv-nx.nro`, overwritten by every test and
@@ -55,7 +58,8 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
 - Suspend/resume, dock/undock, controller reconnect all clean.
 - Performance documented with real frame-time data, not impressions.
 - Every milestone gate has human-executed hardware evidence attached.
-- License cleared before any artifact leaves the machine.
+- Owner-confirmed clearance and complete third-party notices on file before any artifact leaves
+  the machine; no legal clearance beyond the scoped v1.0.0 decision is claimed.
 
 ## Architecture summary
 

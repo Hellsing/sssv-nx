@@ -106,6 +106,64 @@ class ReleaseMetadataTest(unittest.TestCase):
         self.assertIn("Copyright (c) 2022 kenix3 kenixwhisperwind@gmail.com",
                       self.notices)
 
+    def test_public_v100_readme_and_owner_clearance_contract(self):
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        self.assertIn("# Space Station Silicon Valley", readme)
+        self.assertIn(
+            "[![Listed on PlayPorted](https://playported.com/badge.svg)]"
+            "(https://playported.com/ports/4133-space-station-silicon-valley/)",
+            readme)
+        for target in (
+            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/"
+            "sssv-nx-1.0.0.zip",
+            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/"
+            "sssv-nx.nro",
+            "https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0",
+            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/"
+            "SHA256SUMS",
+            "https://github.com/Hellsing/sssv-nx/releases",
+        ):
+            self.assertIn(target, readme)
+        for rel in (
+            "assets/logo/sssv-nx-icon.jpg",
+            "assets/screenshots/sssv-nx-menu-audio.jpg",
+            "assets/screenshots/sssv-nx-menu-graphics.jpg",
+            "docs/BUILDING.md",
+            "THIRD_PARTY_NOTICES.txt",
+            "docs/licensing/position.md",
+        ):
+            self.assertTrue((REPO / rel).is_file(), rel)
+            self.assertIn(rel, readme)
+        self.assertNotIn("source-only", readme.lower())
+        self.assertNotIn("v0.1.0-preview.1", readme)
+        self.assertIn("Owner-confirmed clearance (2026-12-20).", self.notices)
+        self.assertIn(
+            "owner-confirmed clearance record, not a license grant or legal "
+            "advice", self.notices)
+        for stale in (
+            "No SGI permission is on",
+            "Distribution review remains required",
+            "No license or permission from those rights holders",
+        ):
+            self.assertNotIn(stale, self.notices)
+        position = (REPO / "docs" / "licensing" / "position.md").read_text(
+            encoding="utf-8")
+        self.assertIn(
+            "## 11. Owner-confirmed clearance for the public v1.0.0 release "
+            "(2026-12-20)", position)
+        building = (REPO / "docs" / "BUILDING.md").read_text(encoding="utf-8")
+        for value in (
+            "out/native/release-1.0.0",
+            "out/native/staged/release-1.0.0",
+            "sssv-nx-1.0.0",
+            "-ReleaseVersion 1.0.0",
+            "sssv-nx-1.0.0.zip",
+        ):
+            self.assertIn(value, building)
+        agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("scoped v1.0.0 binary release", agents)
+        self.assertNotIn("Public source, no shipping", agents)
+
     def test_audio_time_boundary_helper_contract(self):
         csplayer = (SRC / "audio_al_csplayer.c").read_text(encoding="utf-8")
         internal = (SRC / "audio_al_internal.h").read_text(encoding="utf-8")

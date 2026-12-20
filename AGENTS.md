@@ -15,7 +15,10 @@ special session-handoff workflow is permanently retired: do not read, generate o
 devkitPro toolchain is installed at `C:\devkitPro`; the US 1.0 ROM is verified locally at
 `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored —
 never commit it. No game code is committed in this tree; the native route compiles the pinned
-out-of-tree decomp checkout at build time. Read `docs/m03/t06/persistence.md` and
+out-of-tree decomp checkout at build time. The public `sssv-nx` v1.0.0 native release
+was authorized by owner-confirmed clearance recorded in `docs/licensing/position.md` §11
+(2026-12-20); that scoped release does not include ROMs, extracted assets, SDK sources,
+personal files or the legacy target. Read `docs/m03/t06/persistence.md` and
 `docs/m03/t06/final-report.md` §22 before touching legacy saving; read
 `docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before touching
 the frozen legacy `switch/` target or its RT64 patch set.
@@ -38,7 +41,7 @@ Do not read the whole `docs/` tree by default. It is written to be loaded on dem
 | Rule | Reason |
 |---|---|
 | **Never commit ROM data or ROM-derived files.** `*.z64`, `RecompiledFuncs/`, `RecompiledPatches/`, `patches.bin`, `patches.elf`, the out-of-tree `mkst/sssv` checkout, generated data segments and extracted assets | `docs/licensing/position.md` §3. Gitignored — do not override |
-| **Public source, no shipping** — `Hellsing/sssv-nx` is public by owner decision D-14. Allowed: original docs, tooling, the Switch stub, patches against GPL-3.0 runtime code. Forbidden: binaries/`.nro` releases, ROM or ROM-derived files, `SSSV_Recomp` code, GLideN64 | `docs/licensing/position.md` §4. Binary distribution still needs the §5 permission |
+| **Public repository, scoped v1.0.0 binary release** - `Hellsing/sssv-nx` is public by owner decision D-14. The only authorized binary distribution is the owner-confirmed v1.0.0 GitHub release (`sssv-nx.nro`, `sssv-nx-1.0.0.zip`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `docs/licensing/position.md` §11, 2026-12-20). Forbidden in Git and outside that release: ROM or ROM-derived files, binaries/ELF/map/logs/archives, SDK sources, personal files, `SSSV_Recomp` code, GLideN64, the legacy target and the unpublished preview candidate | `docs/licensing/position.md` §4, §11 |
 | **No GLideN64 in any artifact** | GPL-2.0-only, incompatible with the GPL-3.0 runtime |
 | **No model or provider overrides** in any configuration | Project constraint |
 | **Do not modify global user config** (`~/.config/opencode`, `~/.claude`, ECC) | Out of scope for this repo |
@@ -236,7 +239,8 @@ Ask before:
   standing instruction, 2026-12-17)
 - deleting or rewriting files outside `docs/`
 - accepting an ADR or closing a milestone
-- sending anything off-machine (email, issue, upload)
+- sending anything off-machine (email, issue, upload), except the explicitly owner-authorized
+  `sssv-nx` v1.0.0 release assets on `Hellsing/sssv-nx`
 
 ## Definition of done for a task
 

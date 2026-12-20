@@ -2,6 +2,7 @@
 
 - **Status:** M0-3 record. **Blocking gate for M8.**
 - **Date:** 2026-12-10
+- **Update 2026-12-20:** §11 records the owner-confirmed clearance for the public `sssv-nx` v1.0.0 native release. Sections 1–10 are preserved as the historical record for the earlier gates and the unpublished Session 60 preview candidate.
 
 This document records the license facts as found, the resulting distribution policy, and the permission request that must be filed before any public artifact exists.
 
@@ -67,7 +68,9 @@ Regardless of how the source licensing question resolves:
 
 ---
 
-## 4. Distribution position (effective immediately)
+## 4. Distribution position (effective immediately; historical pre-v1.0.0 policy)
+
+> Historical policy from 2026-12-10. For the owner-confirmed public v1.0.0 native release, see §11.
 
 | Activity | Status |
 |---|---|
@@ -160,7 +163,10 @@ erode: do not commit files from `..\SSSV-upstream` other than as GPL-3.0 runtime
 
 ---
 
-## 5. Permission request — draft
+## 5. Permission request — draft (historical, legacy Recompile target)
+
+> This draft concerned the separate legacy Recompile target and was not sent; it is
+> inapplicable to the native v1.0.0 artifact (§10.2) and the owner-confirmed clearance (§11).
 
 Send to the `Cellenseres` maintainer of `SSSV_Recomp`. Keep it short, specific, and easy to answer. Do not bundle it with other asks.
 
@@ -263,6 +269,10 @@ game source, no ROM-derived data, no binaries.
 ---
 
 ## 10. Native preview v0.1.0-preview.1 distribution assessment (2026-12-20)
+
+> Historical Session 60 assessment. The material rights items below were resolved by the
+> owner-confirmed clearance for the public v1.0.0 native release in §11; the unpublished
+> `v0.1.0-preview.1` candidate remains unpublished.
 
 This section records the evidence-based distribution assessment for the first
 native preview release preparation. It started from the reviewed main snapshot
@@ -467,3 +477,37 @@ was **prepared and verified locally but not published**:
    resolutions. Until then the tag, GitHub release, upload and public download
    links stay withheld. This is an engineering compliance record, not legal
    advice.
+
+---
+
+## 11. Owner-confirmed clearance for the public v1.0.0 release (2026-12-20)
+
+On 2026-12-20 the project owner recorded a scoped decision for the public
+`sssv-nx` v1.0.0 native release. The owner confirmed that both issues raised
+in Session 60 are cleared for this native release:
+
+1. redistribution of the compiled game code (the pinned `mkst/sssv` game
+   source and generated support/data objects linked into the native NRO); and
+2. the remaining pinned SGI 2.0I header boundary described in §10.3 item 2.
+
+The owner authorized the public v1.0.0 distribution from `Hellsing/sssv-nx`:
+the necessary repository and documentation edits, commits, pushes to the
+existing origin, the annotated `v1.0.0` tag, and the release with four assets
+(`sssv-nx.nro`, `sssv-nx-1.0.0.zip`, `THIRD_PARTY_NOTICES.txt`,
+`SHA256SUMS`). This supersedes the earlier source-only and preview-only
+instructions for this release. The decision is recorded as owner-confirmed
+clearance; it is not a license grant, not legal advice, and no approving
+entity or endorsement is named.
+
+Scope limits preserved: the original ROM, extracted game assets, SDK sources,
+personal files and the legacy Recompile target remain outside this
+authorization and are not published. The prior `v0.1.0-preview.1` candidate
+is not published. All third-party notices and license texts in
+`THIRD_PARTY_NOTICES.txt` (embedded in the NRO) and `LICENSES/` remain in
+force and ship with the release. The repository continues to exclude ROM
+data, extracted assets, binaries, ELF/map/logs and build trees from Git. The
+historical record in §§1–10 is preserved; §§4–5 and §10 document the earlier
+gates and the unpublished Session 60 candidate.
+
+Release verification and artifact identities are recorded in
+[`docs/PROGRESS.md`](../PROGRESS.md) and [`docs/RISKS.md`](../RISKS.md) (R88).

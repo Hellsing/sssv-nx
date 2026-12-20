@@ -27,7 +27,9 @@ RUNTIME_SOURCES = [
     "audio_al_core.c",
     "audio_al_bank.c",
     "audio_al_cseq.c",
+    "audio_al_seq_common.c",
     "audio_al_player.c",
+    "audio_al_csplayer.c",
     "audio_al_synth.c",
     "audio_mixer.c",
     "audio_ai.c",
@@ -43,6 +45,8 @@ def wsl_path(path: Path) -> str:
 
 def main() -> int:
     required = [SRC / name for name in RUNTIME_SOURCES] + [
+        COMPAT / "sssvnx_al_audio.h",
+        COMPAT / "PR" / "ultratypes.h",
         COMPAT / "sssvnx_audio_hooks.h",
         TESTS / "audio_sfx_mixed_coverage_host_test.c",
     ]
@@ -55,11 +59,11 @@ def main() -> int:
     includes = [
         COMPAT,
         SRC,
-        PIN / "src.us" / "libultra" / "audio",
         PIN / "src.us" / "core",
     ]
     cmd_parts = [
-        "gcc", "-std=c17", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+        "gcc", "-std=c17", "-O1", "-g", "-fno-strict-aliasing",
+        "-Wall", "-Wextra", "-Werror",
         "-pthread", "-fsanitize=address,undefined",
         "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer",
         "-D_LANGUAGE_C", "-D_FINALROM", "-DF3DEX_GBI", "-DSSSV",
@@ -67,8 +71,6 @@ def main() -> int:
     ]
     for inc in includes:
         cmd_parts += ["-I", wsl_path(inc)]
-    cmd_parts += ["-idirafter", wsl_path(PIN / "include" / "2.0I")]
-    cmd_parts += ["-idirafter", wsl_path(PIN / "include")]
     for name in RUNTIME_SOURCES:
         cmd_parts.append(wsl_path(SRC / name))
     cmd_parts.append(wsl_path(TESTS / "audio_sfx_mixed_coverage_host_test.c"))

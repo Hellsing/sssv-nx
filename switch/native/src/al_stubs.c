@@ -7,7 +7,7 @@
  * the pin. Instead the game keeps `gAudioInitialized == 0`, and every
  * game-facing audio entry point returns early (verified against
  * src.us/core/audiomgr.c). The symbols below exist only so the pinned
- * `audiomgr.c` / `csplayer.c` objects link.
+ * `audiomgr.c` object links while the native player is not built.
  *
  * Two categories, deliberately different:
  *   * runtime no-ops: the guarded game code does call these with NULL state
@@ -16,21 +16,23 @@
  *   * initialisation / synthesis internals: nothing on this route may execute
  *     them. A call is a visible fatal error, not a silent no-op.
  *
- * The signatures are the game SDK's, taken from include/2.0I/PR/libaudio.h and
- * from the call sites in csplayer.c for the library-internal `__` functions.
+ * The signatures are the public 2.0I AL interface (project compat header).
  */
 
 #include <switch.h>
 
 #include <stdio.h>
 
-#include <ultra64.h>
-#include "seqp.h"
-#include "cseq.h"
+#include "sssvnx_al_audio.h"
 
 static u32 s_audio_noops;
 static ALGlobals s_audio_globals_storage;
 ALGlobals* alGlobals = &s_audio_globals_storage;
+
+/* Game-visible music phase storage normally owned by audio_al_music_bridge.c.
+   The audio-disabled fallback keeps the same ABI types and never advances. */
+s16 gMusicBeatPhase = 0;
+s16 gPreviousMusicBeatPhase = 0;
 
 u32 sssv_native_audio_noop_count(void) {
     return s_audio_noops;
@@ -119,37 +121,6 @@ Acmd* alAudioFrame(Acmd* cmdList, s32* cmdLen, s16* outBuf, s32 outLen) {
     return NULL;
 }
 
-void __initChanState(ALSeqPlayer* seqp) { (void)seqp; AUDIO_UNEXPECTED("__initChanState"); }
-void __setInstChanState(ALSeqPlayer* seqp, ALInstrument* inst, s32 chan) {
-    (void)seqp; (void)inst; (void)chan; AUDIO_UNEXPECTED("__setInstChanState");
-}
-ALVoiceState* __mapVoice(ALSeqPlayer* seqp, u8 key, u8 vel, u8 chan) {
-    (void)seqp; (void)key; (void)vel; (void)chan; AUDIO_UNEXPECTED("__mapVoice");
-    return NULL;
-}
-ALVoiceState* __lookupVoice(ALSeqPlayer* seqp, u8 key, u8 chan) {
-    (void)seqp; (void)key; (void)chan; AUDIO_UNEXPECTED("__lookupVoice");
-    return NULL;
-}
-ALSound* __lookupSoundQuick(ALSeqPlayer* seqp, u8 key, u8 vel, u8 chan) {
-    (void)seqp; (void)key; (void)vel; (void)chan; AUDIO_UNEXPECTED("__lookupSoundQuick");
-    return NULL;
-}
-ALMicroTime __vsDelta(ALVoiceState* vs, ALMicroTime t) {
-    (void)vs; (void)t; AUDIO_UNEXPECTED("__vsDelta"); return 0;
-}
-s16 __vsVol(ALVoiceState* vs, ALSeqPlayer* seqp) { (void)vs; (void)seqp; AUDIO_UNEXPECTED("__vsVol"); return 0; }
-ALPan __vsPan(ALVoiceState* vs, ALSeqPlayer* seqp) { (void)vs; (void)seqp; AUDIO_UNEXPECTED("__vsPan"); return 0; }
-void __seqpStopOsc(ALSeqPlayer* seqp, ALVoiceState* vs) { (void)seqp; (void)vs; AUDIO_UNEXPECTED("__seqpStopOsc"); }
-void __unmapVoice(ALSeqPlayer* seqp, ALVoice* voice) { (void)seqp; (void)voice; AUDIO_UNEXPECTED("__unmapVoice"); }
-void __seqpReleaseVoice(ALSeqPlayer* seqp, ALVoice* voice, ALMicroTime delta) {
-    (void)seqp; (void)voice; (void)delta; AUDIO_UNEXPECTED("__seqpReleaseVoice");
-}
-char __voiceNeedsNoteKill(ALSeqPlayer* seqp, ALVoice* voice, ALMicroTime killTime) {
-    (void)seqp; (void)voice; (void)killTime; AUDIO_UNEXPECTED("__voiceNeedsNoteKill");
-    return 0;
-}
-void __initFromBank(ALSeqPlayer* seqp, ALBank* b) { (void)seqp; (void)b; AUDIO_UNEXPECTED("__initFromBank"); }
-char __alCSeqNextDelta(ALCSeq* seq, s32* deltaTicks) {
-    (void)seq; (void)deltaTicks; AUDIO_UNEXPECTED("__alCSeqNextDelta"); return 0;
+void alCSPNew(ALCSPlayer* seqp, ALSeqpConfig* config) {
+    (void)seqp; (void)config; AUDIO_UNEXPECTED("alCSPNew");
 }

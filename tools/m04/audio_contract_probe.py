@@ -42,6 +42,7 @@ REQUIRED_SYNTH_FATAL_STUBS = (
     "alSeqFileNew",
     "alCSeqNew",
     "alAudioFrame",
+    "alCSPNew",
 )
 AUDIO_MEMBER_RE = re.compile(
     r"^(?:syn(?!cputchars).*|seq.*|cseq.*|csp.*|sndp.*|bnkf\.o|"
@@ -152,6 +153,43 @@ def strip_c_comments(text: str) -> str:
     return "".join(out)
 
 
+def _strip_cmake_comments(text: str) -> str:
+    """Remove CMake # line comments while respecting quoted strings."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        out: list[str] = []
+        in_quote = False
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if ch == "\\" and in_quote and i + 1 < len(line):
+                out.append(ch)
+                out.append(line[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_quote = not in_quote
+                out.append(ch)
+                i += 1
+                continue
+            if ch == "#" and not in_quote:
+                break
+            out.append(ch)
+            i += 1
+        lines.append("".join(out))
+    return "\n".join(lines)
+
+
+def _has_forbidden_csplayer_name(text: str) -> bool:
+    import re as _re
+    for token in _re.findall(r"(?i)[A-Za-z0-9_.-]*csplayer[A-Za-z0-9_.-]*",
+                             text):
+        tok = token.strip(".-").lower()
+        if tok and tok != "audio_al_csplayer.c":
+            return True
+    return False
+
+
 def extract_audio_symbols(text: str) -> list[str]:
     """Return sorted al[A-Z] names called or declared in uncommented C."""
     clean = strip_c_comments(text)
@@ -243,6 +281,7 @@ def analyze_symbol_boundary(game_sources: dict[str, str],
     missing = sorted(live_calls - provided)
     return {
         "ok": not missing,
+        "sources": sorted(game_sources),
         "calls": sorted(all_calls),
         "live_calls": sorted(live_calls),
         "game_defined": sorted(game_defined),
@@ -438,7 +477,10 @@ NATIVE_AUDIO_RUNTIME_SOURCES = (
     "src/audio_al_core.c",
     "src/audio_al_bank.c",
     "src/audio_al_cseq.c",
+    "src/audio_al_seq_common.c",
     "src/audio_al_player.c",
+    "src/audio_al_csplayer.c",
+    "src/audio_al_music_bridge.c",
     "src/audio_al_synth.c",
     "src/audio_mixer.c",
     "src/audio_ai.c",
@@ -477,9 +519,10 @@ def analyze_native_audio_enabled(*, stage_text: str, cmake_text: str,
         "gAudioInitialized == 0" in stage_text)
     stage_manifest = '"native_audio": bool(args.native_audio)' in stage_text
 
+    cmake_clean = _strip_cmake_comments(cmake_text)
     cmake_option = bool(re.search(
-        r'option\(SSSVNX_NATIVE_AUDIO\s+"[^"]*"\s+OFF\)', cmake_text))
-    audio_blocks = _cmake_audio_guard_blocks(cmake_text)
+        r'option\(SSSVNX_NATIVE_AUDIO\s+"[^"]*"\s+OFF\)', cmake_clean))
+    audio_blocks = _cmake_audio_guard_blocks(cmake_clean)
     cmake_stage_arg = "--native-audio" in audio_blocks
     cmake_sources = all(src in audio_blocks
                         for src in NATIVE_AUDIO_RUNTIME_SOURCES)
@@ -494,6 +537,20 @@ def analyze_native_audio_enabled(*, stage_text: str, cmake_text: str,
         re.search(r"\bosAiGetLength=lus_osAiGetLength\b", audio_blocks) is not None and
         re.search(r"\bosAiSetNextBuffer=lus_osAiSetNextBuffer\b", audio_blocks) is not None)
     cmake_audio_define = "SSSVNX_NATIVE_AUDIO=1" in audio_blocks
+    audio_set_match = re.search(
+        r"set\(SSSVNX_SSSV_AUDIO_SOURCES\b(.*?)\)", cmake_clean, re.S)
+    audio_target = ""
+    for _m in re.finditer(
+            r"target_sources\s*\(\s*sssvnx_libultra_compat\s+PRIVATE\s+"
+            r"([^)]*)\)", cmake_clean, re.S):
+        if "src/audio_al_core.c" in _m.group(1):
+            audio_target = _m.group(1)
+            break
+    cmake_proprietary_absent = (
+        audio_set_match is not None and
+        not _has_forbidden_csplayer_name(audio_set_match.group(1)) and
+        audio_target != "" and
+        not _has_forbidden_csplayer_name(audio_target))
 
     ai_defines = all(
         name in ai_text
@@ -557,6 +614,7 @@ def analyze_native_audio_enabled(*, stage_text: str, cmake_text: str,
         "cmake_bridge_source": cmake_bridge_source,
         "cmake_sdk_ai_rename": cmake_sdk_rename,
         "cmake_audio_define": cmake_audio_define,
+        "cmake_proprietary_absent": cmake_proprietary_absent,
         "ai_symbols_implemented": ai_defines,
         "extra_osAiSetFrequency_guarded": extra_guard,
         "bridge_uses_existing_sdk_pcm": bridge_uses_sdk,
@@ -615,8 +673,8 @@ def run_probe(repo: Path = REPO_DEFAULT,
     fatal_missing = sorted(set(REQUIRED_SYNTH_FATAL_STUBS) - set(fatal))
 
     audio_mgr = _read(sssv_pin / "src.us" / "core" / "audiomgr.c")
-    csplayer = _read(sssv_pin / "src.us" / "libultra" / "audio" /
-                     "csplayer.c")
+    # The pinned proprietary csplayer.c is never read or inspected here; the
+    # clean-room player lives in switch/native/src/audio_al_csplayer.c.
     thread6 = _read(sssv_pin / "src.us" / "core" / "thread6.c")
     stage_gate = (
         "initialise_audio((s32 *)&D_80286328);" in stage_text and
@@ -660,8 +718,7 @@ def run_probe(repo: Path = REPO_DEFAULT,
     ) if (sssv_pin / "src.us" / "libultra" / "audio").is_dir() else []
 
     symbols = analyze_symbol_boundary(
-        {"core/audiomgr.c": audio_mgr,
-         "libultra/audio/csplayer.c": csplayer}, stubs_text)
+        {"core/audiomgr.c": audio_mgr}, stubs_text)
 
     bridge_header = _read(lus_pin / "include" / "libultraship" / "bridge" /
                           "audiobridge.h")
@@ -682,7 +739,6 @@ def run_probe(repo: Path = REPO_DEFAULT,
         audio_cpp=audio_cpp)
     bridge_referenced_by_game = (
         "AudioPlayerPlayFrame" in audio_mgr or
-        "AudioPlayerPlayFrame" in csplayer or
         "AudioPlayerPlayFrame" in stage_text)
     native_audio_enabled = analyze_native_audio_enabled(
         stage_text=stage_text,

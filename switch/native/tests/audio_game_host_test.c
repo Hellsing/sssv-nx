@@ -2,7 +2,8 @@
  * Host integration regression for the original SSSV audio manager and compact
  * sequence player running on the native 2.0I AL runtime.
  *
- * Compiles the real staged audiomgr.c and pinned csplayer.c with host doubles
+ * Compiles the real staged audiomgr.c and the project-owned native ALCSPlayer
+ * with host doubles
  * for the OS/DMA layer and synthetic AI hooks. Reads the owner-provided ROM
  * only when passed on the command line (never committed); reports only counts
  * and PCM statistics and optionally writes local-only WAV evidence.
@@ -147,7 +148,10 @@ extern s16 get_used_sound_count(void);
 extern s16 gCurrentMusicTrack;
 extern s16 frameSize;
 extern s16 minFrameSize;
-extern s16 gMusicChannel1NoteOn;
+extern u8 gMusicChannel1NoteOn;
+extern u8 gMusicChannels3PlusNoteOn;
+extern s16 gMusicBeatPhase;
+extern s16 gPreviousMusicBeatPhase;
 extern f32 gMusicSpeakerVolumeScale;
 extern s16 gMusicVolumeScale;
 extern s16 D_801546E0;
@@ -613,6 +617,7 @@ int main(int argc, char** argv) {
     const char* audio_dir = argc > 2 ? argv[2] : NULL;
 
     sssv_audio_runtime_reset();
+    sssv_al_music_bridge_install();
     sssv_audio_runtime_set_rom(g_rom, g_rom_size);
     sssv_audio_runtime_set_output_resolver(resolve_token);
     sssv_audio_ai_reset();

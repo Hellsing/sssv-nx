@@ -201,13 +201,23 @@ static ALEnvelope* parse_envelope(const uint8_t* raw, uint32_t size, uint32_t of
         sssv_audio_fail("bank-envelope-oob");
         return NULL;
     }
+    const uint32_t attack_raw = rd_be32(raw + off + 0);
+    const uint32_t decay_raw = rd_be32(raw + off + 4);
+    const uint32_t release_raw = rd_be32(raw + off + 8);
+    const uint32_t env_cap = 0x0FFFFFFFu;
+    if (attack_raw > env_cap || release_raw > env_cap ||
+        (decay_raw != 0xFFFFFFFFu && decay_raw > env_cap)) {
+        sssv_audio_fail("bank-envelope-range");
+        return NULL;
+    }
     ALEnvelope* env = (ALEnvelope*)sssv_al_arena_alloc(sizeof(ALEnvelope), 8);
     if (env == NULL) {
         return NULL;
     }
-    env->attackTime = (ALMicroTime)rd_be32(raw + off + 0);
-    env->decayTime = (ALMicroTime)rd_be32(raw + off + 4);
-    env->releaseTime = (ALMicroTime)rd_be32(raw + off + 8);
+    env->attackTime = (ALMicroTime)attack_raw;
+    env->decayTime = (decay_raw == 0xFFFFFFFFu)
+        ? (ALMicroTime)-1 : (ALMicroTime)decay_raw;
+    env->releaseTime = (ALMicroTime)release_raw;
     env->attackVolume = raw[off + 12];
     env->decayVolume = raw[off + 13];
     ++g_al.metrics.envelopes;

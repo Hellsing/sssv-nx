@@ -217,6 +217,7 @@ void sssv_audio_runtime_reset(void) {
     failure_unlock();
 #endif
     sssv_al_synth_shutdown();
+    sssv_al_csp_reset();
     memset(&g_al, 0, sizeof(g_al));
     alGlobals = NULL;
     sssv_al_bank_reset();
@@ -445,6 +446,9 @@ void alEvtqPostEvent(ALEventQueue* evtq, ALEvent* evt, ALMicroTime delta) {
         sssv_al_unlock();
         return;
     }
+    if (delta < 0) {
+        delta = 0;
+    }
     ALEventListItem* item = (ALEventListItem*)evtq->freeList.next;
     if (item == NULL) {
         ++g_al.metrics.event_overflows;
@@ -454,22 +458,33 @@ void alEvtqPostEvent(ALEventQueue* evtq, ALEvent* evt, ALMicroTime delta) {
     }
     alUnlink((ALLink*)item);
     memcpy(&item->evt, evt, sizeof(item->evt));
-    int post_at_end = (delta == AL_EVTQ_END) ? 1 : 0;
-    ALLink* node = &evtq->allocList;
-    for (; node != NULL; node = node->next) {
-        if (node->next == NULL) {
-            item->delta = post_at_end ? 0 : delta;
-            alLink((ALLink*)item, node);
-            break;
+    if (delta == AL_EVTQ_END) {
+        /* Append directly at the tail (delta 0 relative to the last event);
+           do not walk/subtract existing deltas where large values could
+           overflow or insert the end marker early. */
+        item->delta = 0;
+        ALLink* tail = &evtq->allocList;
+        while (tail->next != NULL) {
+            tail = tail->next;
         }
-        ALEventListItem* next = (ALEventListItem*)node->next;
-        if (delta < next->delta) {
-            item->delta = delta;
-            next->delta -= delta;
-            alLink((ALLink*)item, node);
-            break;
+        alLink((ALLink*)item, tail);
+    } else {
+        ALLink* node = &evtq->allocList;
+        for (; node != NULL; node = node->next) {
+            if (node->next == NULL) {
+                item->delta = delta;
+                alLink((ALLink*)item, node);
+                break;
+            }
+            ALEventListItem* next = (ALEventListItem*)node->next;
+            if (delta < next->delta) {
+                item->delta = delta;
+                next->delta -= delta;
+                alLink((ALLink*)item, node);
+                break;
+            }
+            delta -= next->delta;
         }
-        delta -= next->delta;
     }
     ++evtq->eventCount;
     ++g_al.metrics.events_posted;
@@ -529,7 +544,9 @@ void alEvtqFlushType(ALEventQueue* evtq, s16 type) {
         ALEventListItem* item = (ALEventListItem*)node;
         if (item->evt.type == type) {
             if (next != NULL) {
-                ((ALEventListItem*)next)->delta += item->delta;
+                ((ALEventListItem*)next)->delta =
+                    sssv_al_time_add(((ALEventListItem*)next)->delta,
+                                     item->delta);
             }
             alUnlink(node);
             alLink(node, &evtq->freeList);

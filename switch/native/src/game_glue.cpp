@@ -119,6 +119,7 @@ extern "C" int sssv_native_game_boot(void) {
     sssv_diag_note("ROM_PROBLEM", "ok");
 #if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
     sssv_audio_runtime_reset();
+    sssv_al_music_bridge_install();
     sssv_gui_apply_audio_settings();
     sssv_audio_runtime_set_rom(sssv_native_rom_data(), sssv_native_rom_size());
     sssv_audio_runtime_set_output_resolver(&sssv_audio_resolve_output);

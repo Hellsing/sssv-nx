@@ -361,6 +361,11 @@ endif()
 # sssv/animals/sheep.c stores the morphed gfxanim target coordinates
 # big-endian (Session 48 S47-V04) and requires its sibling sheep.h.
 if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
+    if(EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/libultra/audio/csplayer.c")
+        message(FATAL_ERROR
+            "proprietary staged source present: "
+            "${SSSVNX_GAME_STAGE_DIR}/src.us/libultra/audio/csplayer.c")
+    endif()
     foreach(_sssvnx_rel IN ITEMS
             main_C770.c main_10DC0.c overlay2_78E970.c overlay1_6384F0.c
             overlay1_63C310.c overlay1_63C660.c overlay2_7A0DA0.c sssv/ui_main_menu.c
@@ -462,10 +467,17 @@ file(GLOB_RECURSE SSSVNX_SSSV_ALL_SOURCES CONFIGURE_DEPENDS
 # units, not translation units themselves. The glob matches them because of the
 # .c suffix; compiling one directly produces thousands of syntax errors.
 list(FILTER SSSVNX_SSSV_ALL_SOURCES EXCLUDE REGEX "/src\\.us/data/inc/")
+# The proprietary SGI csplayer.c is never a compilation input. Exclude the
+# entire pinned src.us/libultra/audio source directory before classification
+# and staging so recursive discovery cannot reintroduce it.
+list(FILTER SSSVNX_SSSV_ALL_SOURCES EXCLUDE REGEX "/src\\.us/libultra/audio/")
+if(SSSVNX_STAGE_GAME_SOURCES)
+    list(FILTER SSSVNX_SSSV_ALL_SOURCES EXCLUDE REGEX
+        "${SSSVNX_GAME_STAGE_DIR}/src\\.us/libultra/audio/")
+endif()
 
 set(SSSVNX_SSSV_AUDIO_SOURCES
     "${SSSVNX_SSSV_SRC}/src.us/core/audiomgr.c"
-    "${SSSVNX_SSSV_SRC}/src.us/libultra/audio/csplayer.c"
 )
 set(SSSVNX_SSSV_ADDRESS_MODEL_SOURCES
     "${SSSVNX_SSSV_SRC}/src.us/overlay1_6384F0.c"
@@ -506,7 +518,8 @@ list(LENGTH SSSVNX_SSSV_ALL_SOURCES SSSVNX_SSSV_CODE_COUNT)
 list(LENGTH SSSVNX_SSSV_DATA_SOURCES SSSVNX_SSSV_DATA_COUNT)
 message(STATUS "SSSV native: ${SSSVNX_SSSV_CODE_COUNT} game code files, "
                "${SSSVNX_SSSV_DATA_COUNT} generated data files (deferred to N04), "
-               "2 audio files (deferred), 2 address-model files (probe)")
+               "1 audio source (audiomgr.c; native player in switch/native), "
+               "2 address-model files (probe)")
 
 set(SSSVNX_NATIVE_COMPAT_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/compat")
 
@@ -534,7 +547,6 @@ set(SSSVNX_GAME_INCLUDES
     "${SSSVNX_SSSV_SRC}/include/2.0I/PR"
     "${SSSVNX_SSSV_SRC}/src.us"
     "${SSSVNX_SSSV_SRC}/src.us/core"
-    "${SSSVNX_SSSV_SRC}/src.us/libultra/audio"
 )
 
 # The decomp targets IDO 5.3; GCC 16 promotes several historical type mismatches
@@ -781,7 +793,10 @@ if(SSSVNX_NATIVE_AUDIO)
         src/audio_al_core.c
         src/audio_al_bank.c
         src/audio_al_cseq.c
+        src/audio_al_seq_common.c
         src/audio_al_player.c
+        src/audio_al_csplayer.c
+        src/audio_al_music_bridge.c
         src/audio_al_synth.c
         src/audio_mixer.c
         src/audio_ai.c
@@ -806,7 +821,6 @@ set_target_properties(sssvnx_libultra_compat PROPERTIES
 target_include_directories(sssvnx_libultra_compat PRIVATE
     src
     "${SSSVNX_NATIVE_COMPAT_INCLUDE}"
-    "${SSSVNX_SSSV_SRC}/src.us/libultra/audio"
     "${DEVKITPRO}/libnx/include"
     "${DEVKITPRO}/portlibs/switch/include"
 )
@@ -1121,4 +1135,30 @@ if(SSSVNX_NATIVE_LINK_GAME AND SSSVNX_STAGE_GAME_SOURCES)
         VERBATIM
     )
 endif()
+
+# Audio provenance audit: fail the build if the clean-room ALCSPlayer is
+# replaced or the proprietary pinned csplayer.c reappears via sources, CMake
+# globs, staging, stale objects/archives, link map or ELF/NRO output.
+set(_sssvnx_audio_provenance_args
+    --repo "${CMAKE_CURRENT_LIST_DIR}/../.."
+    --sssv "${SSSVNX_SSSV_SRC}"
+    --build-dir "${CMAKE_BINARY_DIR}"
+    --elf "$<TARGET_FILE:sssvnx-native>"
+    --map "${CMAKE_BINARY_DIR}/sssvnx-native.map"
+    --nro "${CMAKE_BINARY_DIR}/sssv-nx.nro"
+)
+if(SSSVNX_STAGE_GAME_SOURCES)
+    list(APPEND _sssvnx_audio_provenance_args
+        --stage "${SSSVNX_GAME_STAGE_DIR}")
+endif()
+if(SSSVNX_NATIVE_AUDIO)
+    list(APPEND _sssvnx_audio_provenance_args --expect-native-player)
+endif()
+add_custom_command(TARGET sssvnx-native POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E env "PYTHONIOENCODING=utf-8"
+            "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/audit_audio_provenance.py"
+            ${_sssvnx_audio_provenance_args}
+    COMMENT "Auditing native audio provenance and clean-room boundaries"
+    VERBATIM
+)
 

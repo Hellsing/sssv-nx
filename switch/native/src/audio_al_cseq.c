@@ -7,6 +7,7 @@
  * buffer; malformed input fails closed.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "audio_al_internal.h"
@@ -15,6 +16,7 @@ typedef struct {
     ALCSeq* seq;
     const uint8_t* base;
     uint32_t len;
+    int silent_fail;
 } CSeqCtx;
 
 static uint32_t cseq_buffer_size(const uint8_t* base) {
@@ -27,7 +29,9 @@ static uint32_t cseq_buffer_size(const uint8_t* base) {
 }
 
 static void cseq_fail_track(CSeqCtx* ctx, uint32_t track, const char* reason) {
-    sssv_audio_fail(reason);
+    if (!ctx->silent_fail) {
+        sssv_audio_fail(reason);
+    }
     if (track < 16u) {
         ctx->seq->validTracks &= ~(1u << track);
     }
@@ -36,7 +40,9 @@ static void cseq_fail_track(CSeqCtx* ctx, uint32_t track, const char* reason) {
 static int track_byte(CSeqCtx* ctx, uint32_t track, uint8_t* out) {
     ALCSeq* seq = ctx->seq;
     if (track >= 16u) {
-        sssv_audio_fail("cseq-track-index");
+        if (!ctx->silent_fail) {
+            sssv_audio_fail("cseq-track-index");
+        }
         return -1;
     }
     const uintptr_t begin = (uintptr_t)ctx->base;
@@ -286,24 +292,26 @@ static int get_track_event(CSeqCtx* ctx, uint32_t track, ALEvent* event) {
     return 0;
 }
 
-void alCSeqNew(ALCSeq* seq, u8* ptr) {
-    sssv_al_lock();
+static int cseq_init_locked(ALCSeq* seq, u8* ptr, uint32_t len,
+                            int silent_fail) {
     if (seq == NULL || ptr == NULL) {
-        sssv_audio_fail("cseq-null");
-        sssv_al_unlock();
-        return;
+        if (!silent_fail) {
+            sssv_audio_fail("cseq-null");
+        }
+        return -1;
     }
     memset(seq, 0, sizeof(*seq));
-    const uint32_t len = cseq_buffer_size(ptr);
     if (len < 68u) {
-        sssv_audio_fail("cseq-buffer-unknown");
-        sssv_al_unlock();
-        return;
+        if (!silent_fail) {
+            sssv_audio_fail("cseq-buffer-unknown");
+        }
+        return -1;
     }
     CSeqCtx ctx;
     ctx.seq = seq;
     ctx.base = ptr;
     ctx.len = len;
+    ctx.silent_fail = silent_fail;
     seq->base = (ALCMidiHdr*)ptr;
     const uint32_t be_division =
         ((uint32_t)ptr[64] << 24) | ((uint32_t)ptr[65] << 16) |
@@ -319,9 +327,10 @@ void alCSeqNew(ALCSeq* seq, u8* ptr) {
         /* Already converted by an earlier alCSeqNew on the same buffer. */
         division = host_stored;
     } else {
-        sssv_audio_fail("cseq-division");
-        sssv_al_unlock();
-        return;
+        if (!silent_fail) {
+            sssv_audio_fail("cseq-division");
+        }
+        return -1;
     }
     seq->qnpt = 1.0f / (f32)division;
     seq->validTracks = 0;
@@ -355,17 +364,23 @@ void alCSeqNew(ALCSeq* seq, u8* ptr) {
         }
         seq->evtDeltaTicks[i] = delta;
     }
+    return 0;
+}
+
+void alCSeqNew(ALCSeq* seq, u8* ptr) {
+    sssv_al_lock();
+    if (seq == NULL || ptr == NULL) {
+        sssv_audio_fail("cseq-null");
+        sssv_al_unlock();
+        return;
+    }
+    const uint32_t len = cseq_buffer_size(ptr);
+    (void)cseq_init_locked(seq, ptr, len, 0);
     sssv_al_unlock();
 }
 
-char __alCSeqNextDelta(ALCSeq* seq, s32* pDeltaTicks) {
-    sssv_al_lock();
-    if (seq == NULL || pDeltaTicks == NULL) {
-        sssv_al_unlock();
-        return 0;
-    }
-    if (seq->validTracks == 0) {
-        sssv_al_unlock();
+static char cseq_next_delta_locked(ALCSeq* seq, s32* pDeltaTicks) {
+    if (seq == NULL || pDeltaTicks == NULL || seq->validTracks == 0) {
         return 0;
     }
     uint32_t first_time = 0xFFFFFFFFu;
@@ -380,38 +395,40 @@ char __alCSeqNextDelta(ALCSeq* seq, s32* pDeltaTicks) {
         }
     }
     if (!found) {
-        sssv_al_unlock();
         return 0;
     }
     *pDeltaTicks = (s32)first_time;
-    sssv_al_unlock();
     return 1;
 }
 
-void alCSeqNextEvent(ALCSeq* seq, ALEvent* evt) {
+char sssv_al_cseq_next_delta(ALCSeq* seq, s32* pDeltaTicks) {
     sssv_al_lock();
+    const char ok = cseq_next_delta_locked(seq, pDeltaTicks);
+    sssv_al_unlock();
+    return ok;
+}
+
+static void cseq_next_event_locked(ALCSeq* seq, ALEvent* evt, uint32_t len,
+                                   int silent_fail) {
     if (seq == NULL || evt == NULL) {
-        sssv_al_unlock();
         return;
     }
     memset(evt, 0, sizeof(*evt));
     if (seq->validTracks == 0) {
         evt->type = AL_SEQ_END_EVT;
-        sssv_al_unlock();
         return;
     }
-    const uint32_t len = cseq_buffer_size((const uint8_t*)seq->base);
     if (len < 68u) {
         sssv_audio_fail("cseq-buffer-unknown");
         evt->type = AL_SEQ_END_EVT;
         seq->validTracks = 0;
-        sssv_al_unlock();
         return;
     }
     CSeqCtx ctx;
     ctx.seq = seq;
     ctx.base = (const uint8_t*)seq->base;
     ctx.len = len;
+    ctx.silent_fail = silent_fail;
     uint32_t first_time = 0xFFFFFFFFu;
     uint32_t first_track = 0;
     int found = 0;
@@ -427,7 +444,6 @@ void alCSeqNextEvent(ALCSeq* seq, ALEvent* evt) {
     }
     if (!found) {
         evt->type = AL_SEQ_END_EVT;
-        sssv_al_unlock();
         return;
     }
     /* Advance sequence time: every pending per-track delta is relative to the
@@ -460,6 +476,142 @@ void alCSeqNextEvent(ALCSeq* seq, ALEvent* evt) {
         /* Defensive: a terminal event must retire the track. */
         seq->validTracks &= ~(1u << first_track);
     }
+}
+
+void alCSeqNextEvent(ALCSeq* seq, ALEvent* evt) {
+    sssv_al_lock();
+    if (seq == NULL || evt == NULL) {
+        sssv_al_unlock();
+        return;
+    }
+    const uint32_t len = cseq_buffer_size((const uint8_t*)seq->base);
+    cseq_next_event_locked(seq, evt, len, 0);
+    sssv_al_unlock();
+}
+
+s32 alCSeqGetTicks(ALCSeq* seq) {
+    if (seq == NULL) {
+        return 0;
+    }
+    sssv_al_lock();
+    const s32 ticks = (s32)seq->lastTicks;
+    sssv_al_unlock();
+    return ticks;
+}
+
+f32 alCSeqTicksToSec(ALCSeq* seq, s32 ticks, u32 tempo) {
+    if (seq == NULL || ticks <= 0 || tempo == 0 || !(seq->qnpt > 0.0f)) {
+        return 0.0f;
+    }
+    const double seconds =
+        (double)ticks * (double)seq->qnpt * (double)tempo / 1000000.0;
+    if (seconds > 3.402823466e38) {
+        return 3.402823466e38f;
+    }
+    return (f32)seconds;
+}
+
+u32 alCSeqSecToTicks(ALCSeq* seq, f32 sec, u32 tempo) {
+    if (seq == NULL || !(sec > 0.0f) || tempo == 0 || !(seq->qnpt > 0.0f)) {
+        return 0;
+    }
+    const double denom = (double)tempo * (double)seq->qnpt;
+    if (!(denom > 0.0)) {
+        return 0;
+    }
+    const double value = (double)sec * 1000000.0 / denom;
+    if (value >= 4294967295.0) {
+        return 0xFFFFFFFFu;
+    }
+    if (value <= 0.0) {
+        return 0;
+    }
+    return (u32)(value + 0.5);
+}
+
+void alCSeqNewMarker(ALCSeq* seq, ALCSeqMarker* m, u32 ticks) {
+    sssv_al_lock();
+    if (seq == NULL || m == NULL) {
+        sssv_al_unlock();
+        return;
+    }
+    memset(m, 0, sizeof(*m));
+    const uint8_t* base = (const uint8_t*)seq->base;
+    const uint32_t len = base != NULL ? cseq_buffer_size(base) : 0;
+    if (base == NULL || len < 68u) {
+        sssv_al_unlock();
+        return;
+    }
+    /* Work on a private copy so marker construction never disturbs the live
+       sequence's loop counters or running state. */
+    uint8_t* copy = (uint8_t*)malloc(len);
+    if (copy == NULL) {
+        sssv_audio_fail("cseq-marker-alloc");
+        sssv_al_unlock();
+        return;
+    }
+    memcpy(copy, base, len);
+    ALCSeq view;
+    memset(&view, 0, sizeof(view));
+    if (cseq_init_locked(&view, copy, len, 1) != 0) {
+        free(copy);
+        sssv_al_unlock();
+        return;
+    }
+    uint64_t elapsed = 0;
+    const uint64_t target = (uint64_t)(uint32_t)ticks;
+    uint32_t guard = 0;
+    int ok = 1;
+    for (;;) {
+        s32 dt = 0;
+        if (!cseq_next_delta_locked(&view, &dt)) {
+            break;
+        }
+        const uint64_t step = dt < 0 ? 0ULL : (uint64_t)(uint32_t)dt;
+        if (elapsed + step >= target) {
+            break;
+        }
+        ALEvent evt;
+        cseq_next_event_locked(&view, &evt, len, 1);
+        const uint64_t before = elapsed;
+        elapsed += step;
+        if (++guard > 262144u) {
+            ok = 0;
+            break;
+        }
+        if (elapsed == before && view.validTracks == 0) {
+            break;
+        }
+    }
+    if (ok) {
+        const uint64_t remaining64 = target > elapsed ? target - elapsed : 0;
+        const uint32_t remaining = remaining64 > 0xFFFFFFFFULL
+            ? 0xFFFFFFFFu : (uint32_t)remaining64;
+        m->validTracks = view.validTracks;
+        const uint64_t total = (uint64_t)view.lastTicks + remaining64;
+        m->lastTicks = (s32)(total > 0x7FFFFFFFULL ? 0x7FFFFFFF : total);
+        m->lastDeltaTicks = (u32)remaining;
+        for (int i = 0; i < 16; ++i) {
+            m->curLoc[i] = NULL;
+            m->curBUPtr[i] = NULL;
+            if (view.curLoc[i] != NULL && view.curLoc[i] >= copy &&
+                view.curLoc[i] <= copy + len) {
+                m->curLoc[i] = (u8*)base + (view.curLoc[i] - copy);
+            }
+            if (view.curBUPtr[i] != NULL && view.curBUPtr[i] >= copy &&
+                view.curBUPtr[i] <= copy + len) {
+                m->curBUPtr[i] = (u8*)base + (view.curBUPtr[i] - copy);
+            }
+            m->curBULen[i] = view.curBULen[i];
+            m->lastStatus[i] = view.lastStatus[i];
+            m->evtDeltaTicks[i] = view.evtDeltaTicks[i];
+            if ((m->validTracks & (1u << i)) != 0 &&
+                m->evtDeltaTicks[i] >= remaining) {
+                m->evtDeltaTicks[i] -= remaining;
+            }
+        }
+    }
+    free(copy);
     sssv_al_unlock();
 }
 

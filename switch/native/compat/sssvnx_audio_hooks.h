@@ -113,6 +113,8 @@ typedef void* (*SssvAudioOutputResolveFn)(uint32_t token);
 typedef void (*SssvAudioFailureHook)(const char* reason);
 
 void sssv_audio_runtime_reset(void);
+/* Install the game-side audiomgr music bridge for the native ALCSPlayer. */
+void sssv_al_music_bridge_install(void);
 void sssv_audio_runtime_set_rom(const void* base, uint32_t size);
 void sssv_audio_runtime_set_output_resolver(SssvAudioOutputResolveFn resolver);
 void sssv_audio_runtime_set_failure_hook(SssvAudioFailureHook hook);

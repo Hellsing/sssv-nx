@@ -55,7 +55,7 @@ class AudioContractProbeTest(unittest.TestCase):
                 "void f(void) { alSeqpStop(NULL); alAudioFrame(a, b, c, d); "
                 "alHeapAlloc(hp, 1, 4); }\n"
             ),
-            "libultra/audio/csplayer.c": (
+            "native/audio_al_csplayer.c": (
                 "void alCSPNew(ALCSPlayer *p, ALSeqpConfig *c) {}\n"
             ),
         }
@@ -65,6 +65,8 @@ class AudioContractProbeTest(unittest.TestCase):
         self.assertTrue(report["ok"] is False)
         self.assertIn("alAudioFrame", report["missing"])
         self.assertIn("alCSPNew", report["game_defined"])
+        self.assertEqual(report["sources"],
+                         ["core/audiomgr.c", "native/audio_al_csplayer.c"])
         # alHeapAlloc is a libaudio macro expanding to alHeapDBAlloc.
         self.assertNotIn("alHeapAlloc", report["missing"])
         ok_report = self.probe.analyze_symbol_boundary(
@@ -171,6 +173,15 @@ class AudioContractProbeTest(unittest.TestCase):
         self.assertEqual(report["requested_output_rate_hz"], 32000)
         self.assertEqual(report["requested_channels"], 2)
         self.assertEqual(report["requested_format"], "s16-stereo-interleaved")
+        # A harmless comment mentioning the forbidden filename must not trip
+        # the source-list gate (comments are stripped before scanning).
+        inputs = self._native_audio_inputs()
+        inputs["cmake_text"] = inputs["cmake_text"].replace(
+            "        src/audio_al_core.c\n",
+            "        # note: proprietary csplayer.c is excluded\n"
+            "        src/audio_al_core.c\n")
+        comment_report = self.probe.analyze_native_audio_enabled(**inputs)
+        self.assertTrue(comment_report["ok"], comment_report)
 
     def test_native_audio_enabled_negative_controls(self):
         cases = [
@@ -191,6 +202,16 @@ class AudioContractProbeTest(unittest.TestCase):
              "cmake_text",
              "SSSVNX_NATIVE_AUDIO=1",
              "SSSVNX_NATIVE_AUDIO_DISABLED=1"),
+            ("cmake_proprietary_absent",
+             "cmake_text",
+             "        src/audio_al_csplayer.c\n",
+             "        src/audio_al_csplayer.c\n"
+             "        ${SSSVNX_SSSV_SRC}/src.us/libultra/audio/csplayer.c\n"),
+            ("cmake_proprietary_absent",
+             "cmake_text",
+             '    "${SSSVNX_SSSV_SRC}/src.us/core/audiomgr.c"\n)',
+             '    "${SSSVNX_SSSV_SRC}/src.us/core/audiomgr.c"\n'
+             '    "${SSSVNX_SSSV_SRC}/src.us/libultra/audio/csplayer.c"\n)'),
             ("cmake_runtime_sources",
              "cmake_text",
              "        src/audio_al_core.c\n",
@@ -263,7 +284,8 @@ class AudioContractProbeTest(unittest.TestCase):
         self.assertTrue(report["pcm"]["bridge_declared"])
         self.assertTrue(report["pcm"]["bridge_defined"])
         self.assertIn("alAudioFrame", report["stubs"]["fatal"])
-        self.assertIn("alCSPNew", report["symbols"]["game_defined"])
+        self.assertIn("alCSPNew", report["stubs"]["fatal"])
+        self.assertEqual(report["symbols"]["sources"], ["core/audiomgr.c"])
         self.assertTrue(report["native_audio_enabled"]["ok"],
                         report["native_audio_enabled"])
         self.assertTrue(report["native_audio_enabled"]["opt_in_default_off"])

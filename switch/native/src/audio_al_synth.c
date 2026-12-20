@@ -1,11 +1,11 @@
 /*
  * Native 2.0I AL synthesizer driver for SSSV-NX (original project code).
  *
- * Candidate C architecture: alAudioFrame runs the original ALPlayer callbacks
- * (pinned csplayer.c + the 2.0I sound player), then performs the equivalent
- * CPU voice decoding/resampling/envelope/pan/mix into the 32000 Hz signed
- * stereo 16-bit output buffer directly instead of emitting a full Acmd/RSP
- * program. A one-command A_SPNOOP list preserves the game's M_AUDTASK /
+ * Candidate C architecture: alAudioFrame runs the ALPlayer callbacks
+ * (independent compressed-sequence player + the 2.0I sound player), then
+ * performs the equivalent CPU voice decoding/resampling/envelope/pan/mix into
+ * the 32000 Hz signed stereo 16-bit output buffer directly instead of emitting
+ * a full Acmd/RSP program. A one-command A_SPNOOP list preserves the game's M_AUDTASK /
  * completion / double-buffer contract; the audio task path validates it.
  */
 #include <stdio.h>

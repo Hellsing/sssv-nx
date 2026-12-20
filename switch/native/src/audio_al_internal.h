@@ -4,10 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#include <ultra64.h>
-#include <PR/libaudio.h>
-#include "seqp.h"
-#include "cseq.h"
+#include "sssvnx_al_audio.h"
 #include "sssvnx_audio_hooks.h"
 #include "audio_mixer.h"
 
@@ -64,11 +61,12 @@ uint32_t sssv_al_lookup_alloc(const void* ptr);
 const uint8_t* sssv_al_rom_slice(uint32_t offset, uint32_t bytes);
 int sssv_al_rom_range_ok(uint32_t offset, uint32_t bytes);
 
-/* Runtime reset hooks implemented by the bank/synth modules. */
+/* Runtime reset hooks implemented by the bank/synth/player modules. */
 void sssv_al_bank_reset(void);
 void sssv_al_synth_reset(void);
 void sssv_al_synth_reset_output_gains(void);
 void sssv_al_synth_shutdown(void);
+void sssv_al_csp_reset(void);
 
 /* Synth-side voice events (scheduled at absolute output-sample timestamps). */
 enum {
@@ -164,6 +162,56 @@ extern SssvAlSynthState g_al_synth;
 int sssv_al_synth_initialised(void);
 void sssv_audio_progress_report(void);
 void sssv_al_synth_mark_sfx_voice(ALVoice* voice);
+
+/* Saturating microsecond time helpers (curTime clamps at INT32_MAX after long
+   sessions; never let signed addition overflow). */
+static inline ALMicroTime sssv_al_time_add(ALMicroTime a, ALMicroTime b) {
+    if (b <= 0) {
+        return a < 0 ? 0 : a;
+    }
+    if (a < 0) {
+        return b;
+    }
+    if (a > (ALMicroTime)0x7FFFFFFF - b) {
+        return (ALMicroTime)0x7FFFFFFF;
+    }
+    return a + b;
+}
+
+/* ---- project-owned sequence helper layer --------------------------------- */
+
+void sssv_al_seq_reset_channel(ALSeqPlayer* seqp, s32 chan);
+void sssv_al_seq_init_channels(ALSeqPlayer* seqp);
+void sssv_al_seq_set_instrument_channel(ALSeqPlayer* seqp, ALInstrument* inst,
+                                        s32 chan);
+void sssv_al_seq_init_from_bank(ALSeqPlayer* seqp, ALBank* bank);
+ALVoiceState* sssv_al_seq_map_voice(ALSeqPlayer* seqp, u8 key, u8 vel,
+                                    u8 channel);
+void sssv_al_seq_unmap_voice(ALSeqPlayer* seqp, ALVoice* voice);
+ALVoiceState* sssv_al_seq_lookup_voice(ALSeqPlayer* seqp, u8 key, u8 channel);
+ALSound* sssv_al_seq_lookup_sound_quick(ALSeqPlayer* seqp, u8 key, u8 vel,
+                                        u8 chan);
+s16 sssv_al_seq_voice_volume(ALVoiceState* vs, ALSeqPlayer* seqp);
+ALMicroTime sssv_al_seq_voice_delta(ALVoiceState* vs, ALMicroTime t);
+ALPan sssv_al_seq_voice_pan(ALVoiceState* vs, ALSeqPlayer* seqp);
+void sssv_al_seq_release_voice(ALSeqPlayer* seqp, ALVoice* voice,
+                               ALMicroTime deltaTime);
+char sssv_al_seq_voice_needs_note_kill(ALSeqPlayer* seqp, ALVoice* voice,
+                                       ALMicroTime killTime);
+void sssv_al_seq_stop_osc(ALSeqPlayer* seqp, ALVoiceState* vs);
+
+char sssv_al_cseq_next_delta(ALCSeq* seq, s32* pDeltaTicks);
+
+/* ---- compact sequence player host hooks ---------------------------------- */
+
+typedef struct {
+    uint32_t (*tempo_scale_q12)(void* ctx);
+    void (*service)(void* ctx, ALCSPlayer* seqp, uint32_t elapsed_us);
+    void (*note_on)(void* ctx, uint8_t channel, uint8_t key, uint8_t velocity);
+} SssvAlCspHostOps;
+
+void sssv_al_csp_set_host_ops(const SssvAlCspHostOps* ops, void* ctx);
+void sssv_al_csp_default_host_ops(SssvAlCspHostOps* ops);
 
 #ifdef __cplusplus
 }

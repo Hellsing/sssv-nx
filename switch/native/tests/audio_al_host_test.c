@@ -12,10 +12,7 @@
 #include <string.h>
 #include <math.h>
 
-#include <ultra64.h>
-#include <PR/libaudio.h>
-#include "seqp.h"
-#include "cseq.h"
+#include "sssvnx_al_audio.h"
 #include "sssvnx_audio_hooks.h"
 #include "audio_mixer.h"
 #include "audio_al_internal.h"
@@ -481,11 +478,11 @@ static void test_cseq_parse(void) {
 
     ALEvent evt;
     s32 dt = 0;
-    expect_true("cseq next delta 1 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("cseq next delta 1 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("cseq first delta", dt, 0);
     alCSeqNextEvent(&seq, &evt);
     expect_int("cseq evt loopstart", evt.type, AL_CSP_LOOPSTART);
-    expect_true("cseq next delta 2 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("cseq next delta 2 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("cseq second delta 0", dt, 0);
     alCSeqNextEvent(&seq, &evt);
     expect_int("cseq evt tempo", evt.type, AL_TEMPO_EVT);
@@ -494,29 +491,29 @@ static void test_cseq_parse(void) {
     expect_int("cseq tempo b1", evt.msg.tempo.byte1, 0x07);
     expect_int("cseq tempo b2", evt.msg.tempo.byte2, 0xA1);
     expect_int("cseq tempo b3", evt.msg.tempo.byte3, 0x20);
-    expect_true("cseq next delta 3 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("cseq next delta 3 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     alCSeqNextEvent(&seq, &evt);
     expect_int("cseq evt prog", evt.type, AL_SEQ_MIDI_EVT);
     expect_int("cseq prog status", evt.msg.midi.status, 0xC0);
     expect_int("cseq prog byte1", evt.msg.midi.byte1, 1);
     expect_int("cseq prog byte2", evt.msg.midi.byte2, 0);
-    expect_true("cseq next delta 4 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("cseq next delta 4 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     alCSeqNextEvent(&seq, &evt);
     expect_int("cseq evt note", evt.type, AL_SEQ_MIDI_EVT);
     expect_int("cseq note status", evt.msg.midi.status, 0x90);
     expect_int("cseq note key", evt.msg.midi.byte1, 60);
     expect_int("cseq note vel", evt.msg.midi.byte2, 100);
     expect_int("cseq note dur", (int)evt.msg.midi.duration, 128);
-    expect_true("cseq next delta 5 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("cseq next delta 5 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("cseq delta ticks", dt, 0x10);
     /* Running status note-on, then track0 EOT -> AL_TRACK_END (track1 still live). */
     alCSeqNextEvent(&seq, &evt);
     expect_int("cseq running status", evt.msg.midi.status, 0x90);
     expect_int("cseq running key", evt.msg.midi.byte1, 62);
-    expect_true("cseq next delta 6 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("cseq next delta 6 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     alCSeqNextEvent(&seq, &evt);
     expect_int("cseq track end", evt.type, AL_TRACK_END);
-    expect_true("cseq next delta 7 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("cseq next delta 7 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     alCSeqNextEvent(&seq, &evt);
     expect_int("cseq seq end", evt.type, AL_SEQ_END_EVT);
     expect_int("cseq no tracks", (int)seq.validTracks, 0);
@@ -532,7 +529,7 @@ static void test_cseq_parse(void) {
     memset(&seq, 0, sizeof(seq));
     alCSeqNew(&seq, g_seq_storage);
     for (int i = 0; i < 4 && seq.validTracks != 0; ++i) {
-        if (!__alCSeqNextDelta(&seq, &dt)) break;
+        if (!sssv_al_cseq_next_delta(&seq, &dt)) break;
         alCSeqNextEvent(&seq, &evt);
     }
     expect_int("cseq truncated no tracks", (int)seq.validTracks, 0);
@@ -571,27 +568,27 @@ static void test_cseq_positive_delta_multitrack(void) {
     expect_int("multi cseq failed", sssv_audio_failed(), 0);
     ALEvent evt;
     s32 dt = 0;
-    expect_true("multi delta0 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("multi delta0 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("multi delta0", dt, 2);
     alCSeqNextEvent(&seq, &evt);
     expect_int("multi evt0 type", evt.type, AL_SEQ_MIDI_EVT);
     expect_int("multi evt0 key", evt.msg.midi.byte1, 40);
     expect_int("multi last ticks0", (int)seq.lastTicks, 2);
-    expect_true("multi delta1 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("multi delta1 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("multi delta1", dt, 3);
     alCSeqNextEvent(&seq, &evt);
     expect_int("multi evt1 key", evt.msg.midi.byte1, 60);
     expect_int("multi last ticks1", (int)seq.lastTicks, 5);
-    expect_true("multi delta2 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("multi delta2 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("multi delta2", dt, 3);
     alCSeqNextEvent(&seq, &evt);
     expect_int("multi evt2 status", evt.msg.midi.status, 0x80);
     expect_int("multi last ticks2", (int)seq.lastTicks, 8);
-    expect_true("multi delta3 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("multi delta3 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("multi delta3", dt, 0);
     alCSeqNextEvent(&seq, &evt);
     expect_int("multi evt3 track end", evt.type, AL_TRACK_END);
-    expect_true("multi delta4 ok", __alCSeqNextDelta(&seq, &dt) != 0);
+    expect_true("multi delta4 ok", sssv_al_cseq_next_delta(&seq, &dt) != 0);
     expect_int("multi delta4", dt, 4);
     alCSeqNextEvent(&seq, &evt);
     expect_int("multi evt4 seq end", evt.type, AL_SEQ_END_EVT);

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build and run the SSSV native AL runtime host regression (WSL GCC ASan/UBSan).
 
-Compiles the original audio runtime sources against the pinned out-of-tree
-2.0I headers (fixed-width PR/ultratypes.h from compat/) and synthetic fixtures.
-No ROM data is used.
+Compiles the original audio runtime sources against the project-owned narrow
+AL ABI header (compat/sssvnx_al_audio.h) and synthetic fixtures. No ROM data,
+no pinned SDK audio headers and no proprietary audio source are used.
 """
 from __future__ import annotations
 
@@ -16,14 +16,15 @@ REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 TESTS = REPO / "switch" / "native" / "tests"
-PIN = REPO.parent / "sssv-native" / "sssv"
 ROOT = REPO / "out" / "native" / "tests" / "audio_al_host"
 
 AUDIO_SOURCES = [
     "audio_al_core.c",
     "audio_al_bank.c",
     "audio_al_cseq.c",
+    "audio_al_seq_common.c",
     "audio_al_player.c",
+    "audio_al_csplayer.c",
     "audio_al_synth.c",
     "audio_mixer.c",
     "audio_ai.c",
@@ -39,6 +40,8 @@ def wsl_path(path: Path) -> str:
 
 def main() -> int:
     required = [SRC / name for name in AUDIO_SOURCES] + [
+        COMPAT / "sssvnx_al_audio.h",
+        COMPAT / "PR" / "ultratypes.h",
         COMPAT / "sssvnx_audio_hooks.h",
         SRC / "audio_mixer.h",
         TESTS / "audio_al_host_test.c",
@@ -52,10 +55,10 @@ def main() -> int:
     includes = [
         COMPAT,
         SRC,
-        PIN / "src.us" / "libultra" / "audio",
     ]
     cmd_parts = [
-        "gcc", "-std=c17", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+        "gcc", "-std=c17", "-O1", "-g", "-fno-strict-aliasing",
+        "-Wall", "-Wextra", "-Werror",
         "-pthread", "-fsanitize=address,undefined",
         "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer",
         "-D_LANGUAGE_C", "-D_FINALROM", "-DF3DEX_GBI", "-DSSSV",
@@ -63,8 +66,6 @@ def main() -> int:
     ]
     for inc in includes:
         cmd_parts += ["-I", wsl_path(inc)]
-    cmd_parts += ["-idirafter", wsl_path(PIN / "include" / "2.0I")]
-    cmd_parts += ["-idirafter", wsl_path(PIN / "include")]
     for name in AUDIO_SOURCES:
         cmd_parts.append(wsl_path(SRC / name))
     cmd_parts.append(wsl_path(TESTS / "audio_al_host_test.c"))

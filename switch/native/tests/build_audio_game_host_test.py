@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Build and run the original audiomgr+csplayer integration host regression.
+"""Build and run the original audiomgr+native ALCSPlayer integration host regression.
 
 Stages the pinned game tree with --native-audio, compiles the staged
-audiomgr.c and pinned csplayer.c against the native AL runtime with host OS/DMA
-doubles, and drives original game events (title music, individual SFX,
-newscaster subtitle timeline with/without music) through the 32000 Hz AI/sink
-path. Reads the local owner-provided ROM only if present; no ROM bytes are
-committed or printed. Local WAV evidence is written under
+audiomgr.c and the project-owned native ALCSPlayer (audio_al_csplayer.c) +
+music bridge against the native AL runtime with host OS/DMA doubles, and
+drives original game events (title music, individual SFX, newscaster subtitle
+timeline with/without music) through the 32000 Hz AI/sink path. No proprietary
+csplayer.c is compiled. Reads the local owner-provided ROM only if present;
+no ROM bytes are committed or printed. Local WAV evidence is written under
 out/native/evidence/session55/audio/ when the ROM is available.
 """
 from __future__ import annotations
@@ -48,7 +49,10 @@ RUNTIME_SOURCES = [
     "audio_al_core.c",
     "audio_al_bank.c",
     "audio_al_cseq.c",
+    "audio_al_seq_common.c",
     "audio_al_player.c",
+    "audio_al_csplayer.c",
+    "audio_al_music_bridge.c",
     "audio_al_synth.c",
     "audio_mixer.c",
     "audio_ai.c",
@@ -182,6 +186,8 @@ def write_events_header(path: Path, events: list[tuple[int, int, int, float]],
 
 def main() -> int:
     required = [SRC / name for name in RUNTIME_SOURCES] + [
+        COMPAT / "sssvnx_al_audio.h",
+        COMPAT / "PR" / "ultratypes.h",
         COMPAT / "sssvnx_audio_hooks.h",
         TESTS / "audio_game_host_test.c",
     ]
@@ -226,7 +232,6 @@ def main() -> int:
         return proc.returncode
 
     audiomgr = stage / "src.us" / "core" / "audiomgr.c"
-    csplayer = PIN / "src.us" / "libultra" / "audio" / "csplayer.c"
     exe = ROOT / "audio_game_host_test"
 
     common_flags = [
@@ -242,7 +247,6 @@ def main() -> int:
         "-I", wsl_path(stage / "include"),
         "-I", wsl_path(PIN / "src.us"),
         "-I", wsl_path(PIN / "src.us" / "core"),
-        "-I", wsl_path(PIN / "src.us" / "libultra" / "audio"),
         "-I", wsl_path(ROOT),
         "-idirafter", wsl_path(stage / "include" / "2.0I" / "PR"),
         "-idirafter", wsl_path(stage / "include" / "2.0I"),
@@ -265,7 +269,7 @@ def main() -> int:
              "-DSSSV_AL_DEBUG"]
             + includes + ["-c", wsl_path(SRC / name), "-o", wsl_path(obj)]))
     game_objects = []
-    for src, label in ((audiomgr, "audiomgr"), (csplayer, "csplayer")):
+    for src, label in ((audiomgr, "audiomgr"),):
         obj = ROOT / (label + ".o")
         game_objects.append(obj)
         cmd.append("gcc " + " ".join(

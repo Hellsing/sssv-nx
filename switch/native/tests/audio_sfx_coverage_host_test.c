@@ -12,9 +12,7 @@
 #include <string.h>
 #include <math.h>
 
-#include <ultra64.h>
-#include <PR/libaudio.h>
-
+#include "sssvnx_al_audio.h"
 #include "sssvnx_audio_hooks.h"
 #include "audio_mixer.h"
 #include "audio_al_internal.h"

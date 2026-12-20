@@ -2501,3 +2501,44 @@ full named-human N07/N08 visual/audio acceptance and Session 58 named-human
 acceptance remain not claimed beyond it. Raw run:
 `out/hil/runs/nxlink-20261220-s59-audio-verify/`.
 
+### 11.33 Session 60 preview release candidate bounded validation (2026-12-20, no console restart)
+
+**No console restart (D-79).** Starting reviewed snapshot
+`abf38a467f29b42db1d9a048d8e3941cd707966e`; release source commit
+`e0e30580ebecc710a53e0b35b9b0bf61d3707ec2`; pins clean/unchanged (`mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3`, SDK fork
+`43bca98634e93f7f4ef7eddec4be12f70d74f0a2`). Final local release candidate:
+`out/native/release-0.1.0-preview.1/sssv-nx.nro` build ID
+`sssv-nx-0.1.0-preview.1`, NACP title/author/version
+`sssv-nx`/`Hellsing`/`0.1.0-preview.1`, NRO SHA-256
+`B6DB06457EB4DBE5CC7359895E6E2251FC6D58F38BF67A11CDB69505740CCBF8`
+(12,991,755 B; full ELF `14153D51...C8956F`, map `CF9FF1FE...2FFFA7`).
+`audit_artifact.py --profile full-native --expect-build-id
+sssv-nx-0.1.0-preview.1 --expect-nacp-version 0.1.0-preview.1` PASS
+(errors=0), build link/UAM/payload/audio-provenance audits PASS, `nm -u`
+empty; no local user-profile/build paths in NRO/ELF.
+
+Non-restarting readiness `recovery-20261220-201832-w8h3` returned
+`sphaira-visible`, `canTransfer=true`, FW 22.5.0 / Atmosphère 1.12.2 /
+sys-autopilot 1.6.0, auth enforced, uptime 6,129 s,
+`restartAuthorized=false`. Two bounded non-restarting NXLink runs on the final
+artifact (canonical `/switch/sssv-game/sssv-nx.nro`, fresh isolated save IDs,
+timeout 170/160 s; raw runs under `out/hil/runs/`):
+
+| Run ID | Mode / input | Elapsed ms | Uptime after restore s | Result |
+|---|---|---:|---:|---|
+| `nxlink-20261220-release-preview-r1` | bounded 115 s; R3 at 95 s, then 5 D-pad Down taps (AUDIO -> GRAPHICS -> CONTROLS -> INTERFACE -> GAMEDATA -> ABOUT) | 122,152.86 | 6,258 | **PASS**; on-card SHA matched; ROM discovery verified canonical `rom.z64` US 1.0; archive source=archive entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149 (`pwin=1 pdrawn=1 tcnt=0`); R3 opened menu (`SSSV_NATIVE_GUI_STATE visible=1 screen=menu cat=AUDIO ...`) and navigation reached `cat=ABOUT`; audio frames=3,529,584 failures=0 clipped=0 peak=12,528, SFX requests=227 scheduled=229 (newscaster IDs 288-298 + reward 86 observed), SFX nonzero frames=1,506,881, music voices=1,199 nonzero frames=2,438,676 peaks=9,729/9,848, AI accepted=3,529,056 rejects/drop/under/over/err=0; isolated save `m04-release-preview-r1` reads=4/writes=6/write_fail=0/io_failed=0; `RESULT: PASS`/`APP_EXIT=clean` |
+| `nxlink-20261220-release-preview-r2` | bounded 110 s; relaunch, no input | 116,353.46 | 6,391 | **PASS**; on-card SHA matched; relaunch from existing archive source=archive entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149; audio frames=3,333,568 failures=0 clipped=0, SFX requests=227 scheduled=229 nonzero frames=1,507,498, music voices=1,165 nonzero frames=2,345,028 peaks=9,729/9,848, AI accepted=3,333,040 rejects/drop/under/over/err=0; isolated save `m04-release-preview-r2` reads=4/writes=6/write_fail=0; `RESULT: PASS`/`APP_EXIT=clean` |
+
+Both runs recorded `deployment_method=nxlink`, `inputCleared=true`, no
+post-exit HOME screenshot (netloader hazard; NOT PERFORMED), `restore` state
+`netloader-ready`/`home`, `restartAuthorized=false`; console uptime ran
+continuously 6,129 -> 6,258 -> 6,391 s (**console restarted NO**, D-79).
+Final `switch_clear_input` succeeded. Scope was startup/intro/newscaster/title,
+audio metric paths, one R3 menu open with category navigation to ABOUT, clean
+bounded exit and relaunch only; no save slot selection, save load or world
+entry was performed. Named-human viewing/listening for this release build was
+not re-run (the owner audible confirmation in §11.32 applies to the Session 59
+NRO); release publication is blocked by unresolved compiled-game/SGI-header
+rights per `docs/licensing/position.md` §10.
+

@@ -1,17 +1,22 @@
-# Runtime Assets, O2R Archive and Controller Config Menu (Session 56)
+# Runtime Assets, O2R Archive, Controller Config Menu and Session 57 Hardening
 
-**Session date:** 2026-12-19 (offline local development only; physical Switch
-unavailable this session). **Starting HEAD:** `2afb95e262b1abdf9775d9937ca2e273e703af34`
-(`main`). **Pins unchanged and clean:** `mkst/sssv`
-`1ed404c386dba09450502b96b631643e343b09e3`; SDK fork
-`Hellsing/libultraship-nx` `8a9928f666ac3870a3ac85aac17803d6c5d91188`.
+**Session dates:** Session 56 (2026-12-19) and Session 57 (2026-12-20,
+offline local development plus one bounded non-restarting hardware run recorded
+in §9). **Starting HEAD:** Session 56
+`2afb95e262b1abdf9775d9937ca2e273e703af34`; Session 57
+`96006990febb837979989444104d37cdcf8d15ad` (`main`). **Pins:** `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3` unchanged; SDK fork
+`Hellsing/libultraship-nx` advanced in Session 57 from
+`8a9928f666ac3870a3ac85aac17803d6c5d91188` to
+`43bca98634e93f7f4ef7eddec4be12f70d74f0a2`.
 **Session 56 also retires the special session-handoff workflow** (see
 `AGENTS.md`, `docs/HANDOFF.md` archival notice and `docs/README.md`).
 
-Nothing in this document is a hardware result. Every behavior below is
-host/build/audit verified; **on-device runtime validation, R3 menu interaction,
-no-ROM screen interaction, first-run extraction timing, audio listening and
-human N08/N07 acceptance are NOT PERFORMED** in Session 56 and remain open.
+Sections 1-8 record the Session 56 baseline (kept as history; statements
+superseded by Session 57 are corrected in place where they would mislead and
+the complete Session 57 changes and verification are in §9). Hardware results,
+if any, are only those explicitly recorded in §9; everything else is
+host/build/audit verified and human N08/N07 acceptance remains open.
 
 ## 1. Automatic ROM discovery and verification
 
@@ -110,9 +115,12 @@ ZIP-STORE writer/reader/validator. The generated archive is a standard ZIP
 (CRC-32, central directory, EOCD) with entries `assets/<symbol>`,
 `manifest.bin` and `manifest.json`, readable by libzip/O2R tooling and Python
 `zipfile` (3481 entries: 3479 assets + two manifests). Versioned manifest
-(`SSSVNXA1`, version 1) records ROM SHA-256, asset count, total bytes, and
-per-entry name/kind/flags/size/CRC/ROM offset; `manifest.json` exposes
-`{"format":"sssvnx-o2r","version":1,...}`. Entries store only portable extracted
+(`SSSVNXA1`; Session 56 used version 1, Session 57 bumps the binary format to
+version 2 with an SDK-compatible strict JSON schema: `name` string
+`SSSV-NX Runtime Assets`, `version` string `1.0`, numeric `format_version=2`,
+`code_version`, `rom_sha256`, `asset_count`, `total_bytes`) records ROM
+SHA-256, asset count, total bytes, and per-entry
+name/kind/flags/size/CRC/ROM offset. Entries store only portable extracted
 slices of the verified ROM (never host pointers or ObjectData/RigAnimation ABI
 layouts).
 
@@ -131,33 +139,56 @@ SHA-256 and malformed JSON. Additional Session 56 hardening:
   rejected with `archive-rom-mismatch` and rebuilt by the store.
 * A validated archive whose decode fails is closed and falls through to a
   transactional rebuild from the verified ROM instead of bricking startup.
-* Archive path `sdmc:/switch/sssv-game/sssv-assets.o2r`. Startup order: if not
-  rebuilding, open+validate existing archive (restore validated `.bak` when
-  missing) else build `.tmp` from verified ROM -> strict-validate -> promote
-  with `.bak` backup/restore-on-failure -> remove `.bak` -> reopen/validate and
-  decode every asset into BSS before any game thread starts. A failed rebuild
-  leaves the prior archive untouched and removes the temp file. A
-  menu-requested rebuild (`sssv.gameData.rebuildNextStartup=1`) is consumed on
-  the next startup, rebuilds from the verified ROM and **never touches save
-  files**.
+* **Session 57 archive location and ownership:** the canonical archive is
+  `sdmc:/switch/sssv-game/cache/sssv-assets.o2r` (application-owned cache
+  directory). The Session 56 path `sdmc:/switch/sssv-game/sssv-assets.o2r` is
+  only a migration source: if present and strictly valid it is renamed into
+  the cache; if invalid/foreign it is left untouched. Temp files are unique
+  exclusive siblings `*.tmp.N`, backups `*.bak.N`; an unknown file at the
+  archive path or a file occupying the cache directory causes a fail-closed
+  conflict and is never overwritten, truncated, deleted or renamed. External
+  crash-recovery only restores a strictly validated backup; unknown/invalid
+  backups are left untouched. Ownership is established only by strict
+  validation or the strong `assets/<first-asset>` owned-ZIP prefix for a
+  corrupt own archive. Every archive open is read-only (`ZIP_RDONLY |
+  ZIP_CHECKCONS`); SDK bulk archive writes use one `WriteFiles` transaction.
+  Startup order: if not rebuilding, open+validate existing archive (restore
+  validated `.bak` when missing; else migrate valid legacy archive) else build
+  unique `.tmp.N` from verified ROM -> strict-validate -> move existing owned
+  archive to unique `.bak.N` -> promote -> reopen/validate -> decode every
+  asset into BSS -> only then remove backup; any failure restores the prior
+  archive. Host fault injection (`SSSVNX_ARCHIVE_TEST_HOOK=1`) covers write,
+  backup/promote/recover rename and post-promotion decode failures. A failed
+  rebuild leaves the prior archive untouched. After validation/decode, the
+  validated archive is mounted through the SDK ResourceManager read-only
+  (`sssv_native_lus_mount_archive`); the SDK no longer scans `.`/`./mods` for
+  arbitrary archives at startup. A menu-requested rebuild
+  (`sssv.gameData.rebuildNextStartup=1`) is consumed on the next startup,
+  rebuilds from the verified ROM and **never touches save files**.
 
 Host regression (`build_runtime_assets_host_test.py` +
-`runtime_assets_host_test.c`, WSL GCC ASan+UBSan):
-`RESULT: PASS checks=55 failures=0 digest=F9FCB66B96D876BA` (golden digest
+`runtime_assets_host_test.c`, WSL GCC ASan+UBSan; Session 57 final):
+`RESULT: PASS checks=115 failures=0 digest=F9FCB66B96D876BA` (golden digest
 pinned; regenerated deterministic outputs compared byte-for-byte with the
-staged files) plus `ZIP_COMPAT: PASS entries=3481 format=sssvnx-o2r version=1`
-(stdlib `zipfile.testzip()` clean). It covers full decoder vs reference,
-archive round trip, wrong-ROM rejection, **tampered-ZIP-valid archive
-rejection + rebuild**, corrupted/truncated archive rejection, first/second
-boot, explicit rebuild, corrupt-store rebuild, `.bak` recovery, failed rebuild
-preserving prior archive, and ObjectData bindings.
+staged files) plus `ZIP_COMPAT: PASS entries=3481 format=sssvnx-o2r version=2`
+(stdlib `zipfile.testzip()` clean). Session 56 baseline was 55/0 version 1; Session 57 final is 115/0 version 2;
+Session 57 adds cache-path/foreign-file/directory-conflict/legacy-migration
+and fault-injection/ownership cases (see §9). It covers full decoder vs
+reference, archive round trip, wrong-ROM rejection, **tampered-ZIP-valid
+archive rejection + rebuild**, corrupted/truncated archive rejection,
+first/second boot, explicit rebuild, corrupt-store rebuild, `.bak` recovery,
+failed rebuild preserving prior archive, ObjectData bindings, and the Session
+57 safety cases.
 
 ## 4. Startup UI and config menu
 
 Implemented in `switch/native/src/sssv_gui.{h,cpp}` and
 `sssv_startup.{h,cpp}` using the existing libultraship ImGui/deko3d/
-ControlDeck/Config/CVar stack (SDK fork unmodified; builds without libultraship
-or without the game target are compile-guarded).
+ControlDeck/Config/CVar stack (builds without libultraship or without the game
+target are compile-guarded). Session 57 moves the menu to explicit controller
+navigation (`ImGuiWindowFlags_NoNav`, app-owned focus index/outline) and adds
+SDK fork support for non-saving deadzone updates and application-owned
+`SDL_PumpEvents()`; see §9.
 
 **Startup flow:** `native_main` calls `sssv_gui_init()` after LUS init and
 `sssv_native_startup_prepare(bounded, archive_path)` before
@@ -184,26 +215,37 @@ or without the game target are compile-guarded).
   `Gui::ToggleVisibility()` (Escape/GamepadBack shortcuts), so the menu cannot
   open before gameplay or persist open across launches. Only startup screens
   and the physical R3 handler call `ForceVisible`.
-* Physical R3 is read directly from connected SDL gamepads in the single
-  main-thread input pump (`controller_bridge.cpp`): rising edge only (held
-  presses toggle once; rapid presses toggle each edge; reconnect/release reset
-  edge state; ignored during startup screens and confirmation modals).
-  `gControlNav` is forced to 1; ControlDeck gamepad navigation enables and
-  game input is blocked; the bridge additionally zeroes published buttons and
-  sticks on all ports whenever `sssv_gui_game_input_allowed()` is false.
+* Physical R3 is read directly from connected SDL gamepads per port in the
+  single main-thread input pump (`controller_bridge.cpp`, which owns the one
+  `SDL_PumpEvents()` call; the SDK's internal pump is disabled with
+  `ControlDeck::SetPumpEventsOnWrite(false)`): rising edge only (held presses
+  toggle once; rapid presses toggle each edge; reconnect/device change resets
+  edge/latch/held state). R3 closes the menu and safely cancels a pending
+  confirmation (never accepts it); ignored during startup screens. Input
+  ownership: after any button/axis is used for the menu or transitions across
+  the menu boundary, the corresponding game input stays suppressed until
+  released/neutral, so a held button cannot leak into gameplay and popped-up
+  menu input cannot activate a new control. The bridge additionally zeroes
+  published buttons and sticks on all ports whenever
+  `sssv_gui_game_input_allowed()` is false.
 * **R3/C-Up conflict resolution:** LUS Switch defaults map N64 C-Up to SDL
   `RIGHTSTICK`. R3 is reserved for the menu toggle; the input pump strips N64
   C-Up while physical R3 is held and synthesizes N64 C-Up from physical **L3
   (left stick click)** during gameplay. Plus/Start, Minus+ZR exit with N64 R
   suppression, sticks, A/B/X/Y and shoulders/triggers are unchanged. This is
   documented in CONTROLS.
-* **Stick deadzone:** `sssv.controls.deadzone` is written to
-  `GlobalSDLDeviceSettings` and **also applied directly in the input pump**
-  (zero below the percentage threshold and rescale remaining travel to full
-  range, clamped 0-50%), because the pinned SDK's analog axis-to-axis mappings
-  do not consult that threshold. Controller host test `44/0` covers threshold
-  0 passthrough, threshold 25 zeroing small X, full deflection preservation,
-  and rescaled X on all ports.
+* **Stick deadzone:** `sssv.controls.deadzone` (default 20%, range 0-50%) is
+  the single authoritative value passed to both SDK `ControllerStick` objects
+  through `SetDeadzone(percent, false)`; the SDK circular deadzone in
+  `ControllerStick::Process` is the only analog post-processing (the bridge no
+  longer applies a second deadzone, and the SDL axis-to-button threshold is
+  independent). Live menu edits update the controller in memory/cvar state and
+  use deferred `SaveConsoleVariablesNextFrame()` rather than per-frame
+  `Config::Save()`/SDK writes. The actual SDK `ControllerStick.cpp` host test
+  (`build_controller_stick_sdk_host_test.py`) is **53/0**, including zero
+  length, NaN/zero-deadzone, 100% clamp, rescale and non-saving setter cases;
+  the menu deadzone path is additionally covered by the actual ImGui harness
+  (`gui_imguihost_test`, **62/0**).
 * Categories/controls (all functional):
   * **AUDIO** — master/music/SFX volume 0-100%, mute all, restore audio
     defaults (confirmed). Gains are applied to the final native AL mix with an
@@ -216,10 +258,13 @@ or without the game target are compile-guarded).
   * **GRAPHICS** — Show FPS counter (HUD overlay using ImGui framerate), and
     internal render resolution mode (native/auto, N64 320x240, 240p widescreen,
     480p widescreen) mirrored to existing `gLowResMode`; verified wired to
-    `Fast3dGui::CalculateGameViewport()`/`DrawGame()` in pinned SDK
-    `8a9928f6` (modes 2/3 change internal dimensions).
-  * **CONTROLS** — stick deadzone 0-50%, mapping/navigation help, restore
-    control defaults (deadzone 25%, confirmed).
+    `Fast3dGui::CalculateGameViewport()`/`DrawGame()` in the pinned SDK
+    (re-verified at `43bca986`; modes 2/3 change internal dimensions).
+  * **CONTROLS** - stick deadzone 0-50% (default 20%), mapping/navigation help,
+    restore control defaults (deadzone 20%, confirmed). Explicit navigation:
+    D-Pad/Left Stick move focus, Left/Right adjust sliders/choices, A
+    activates/toggles, B returns to sidebar/closes dialogs/cancels, R3 closes
+    the menu safely; dialogs default focus to Cancel.
   * **INTERFACE** — menu scale 75-150% (window size + window font scale),
     panel opacity 50-100%, diagnostics footer toggle.
   * **GAME DATA** — ROM path/revision/byte order/SHA-256; archive path,
@@ -232,10 +277,12 @@ or without the game target are compile-guarded).
   libultraship Config/CVar. `sssv.settings.version=1`; first-run/migration/
   clamping writes once at startup; invalid/out-of-range values are repaired and
   saved once. Discrete changes request deferred
-  `SaveConsoleVariablesNextFrame()`; sliders mark dirty while dragged and save
-  on `IsItemDeactivatedAfterEdit()` (checked independently of current-frame
-  value changes) or when the menu closes/shuts down with unsaved changes, so
-  there are no per-frame SD writes. Shutdown directly saves only if dirty.
+  `SaveConsoleVariablesNextFrame()`; sliders mark dirty while held/adjusted
+  (`any_adjust_key_down()`) and save once the adjust keys/item are released or
+  when the menu closes/shuts down with unsaved changes, so there are no
+  per-frame SD writes. Shutdown directly saves only if dirty. Session 57 adds
+  fail-closed full-JSON-object config path validation, alternate safe config
+  filenames, and SDK safe unique temp/backup save (see §9).
 
 ## 5. Audit of embedded payloads
 
@@ -370,10 +417,197 @@ findings and fixes:
   cache from verified ROM), not a cryptographic signature of the ROM itself;
   the ROM identity remains the pinned SHA-256.
 * Speech has no independent bus (mixed through SFX); menu-only/GUI-only tick
-  paths and gamepad focus/cancel rely on the pinned ImGui/deko3d frame path
-  and standard nav; startup progress abort stops further GUI ticks but cannot
-  interrupt the in-progress archive build/apply call until it returns.
+  paths use the pinned ImGui/deko3d frame path with Session 57 explicit
+  controller navigation (no ImGui gamepad nav dependence); startup progress
+  abort stops further GUI ticks but cannot interrupt the in-progress archive
+  build/apply call until it returns.
 * Legal distribution: public source/no binaries policy unchanged; no ROM or
   ROM-derived bytes committed; generated archive/bins stay under ignored
   `out/` and the console's SD card only. No milestone closure; M04A remains
   `ACTIVE`; Session 55 hardware baseline remains the last on-device evidence.
+
+## 9. Session 57 - user-file safety, SDK ownership/deadzone, explicit menu
+navigation, O2R v2/SDK integration (2026-12-20)
+
+Starting HEAD `96006990febb837979989444104d37cdcf8d15ad`; `mkst/sssv`
+`1ed404c386dba09450502b96b631643e343b09e3` clean/unchanged; SDK fork advanced
+`8a9928f6` -> `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (four commits
+`76f3b3de`, `60c86992`, `51816d64`, `43bca986`; normal fast-forward to
+`origin/switch`, clean). Evidence `out/native/evidence/session57/`.
+
+### 9.1 User-file protection (P0)
+
+* **Portable filesystem safety helpers:** new `switch/native/src/sssvnx_fs.{h,c}`
+  provides FAT-style normalized, case-folded path comparison (`sdmc:`, relative
+  CWD including `sdmc:/` and drive-letter CWD, dot segments clamped at root,
+  overflow rejected instead of truncated), safe probe/ensure-dir (device/drive
+  root prefix never created as an ordinary component, file occupying a
+  directory fails closed), unique `.tmp.N`/`.bak.N` sibling selection that never
+  reuses/removes existing files, owned-prefix checks, strict complete
+  JSON-object validation, and 8 MiB N64 ROM image detection.
+* **Archive ownership/transactions:** canonical archive moved to
+  `sdmc:/switch/sssv-game/cache/sssv-assets.o2r`; Session 56 path
+  `sdmc:/switch/sssv-game/sssv-assets.o2r` is only a strict-validated
+  migration source (unknown/invalid legacy files untouched). Unique exclusive
+  temp (`open_new_exclusive`), strict validation, unique backup, promotion,
+  reopen/validate/decode; backup removed only after full decode; every failure
+  restores the prior archive. A foreign primary path or file occupying the
+  cache dir fails closed (`archive-path-conflict`/`archive-dir-conflict`)
+  untouched; ownership re-checked at promotion time (mid-build foreign file
+  injection test). External `.bak` recovery restores only strictly validated
+  backups; invalid backups untouched. Corrupt own archive is recognized only by
+  exact owned ZIP local-header prefix (version 20, flags 0/UTF-8, STORE,
+  `assets/<first-asset>`) documented as a trust heuristic. Host fault injection
+  (`SSSVNX_ARCHIVE_TEST_HOOK=1`) covers write/backup/promote/recover-rename/
+  post-promotion-apply failures.
+* **Archive format v2 + SDK compatibility:** binary manifest version 2 and
+  strict JSON manifest (`name: "SSSV-NX Runtime Assets"`, `version: "1.0"`,
+  `format: "sssvnx-o2r"`, `format_version: 2`, `code_version: 1`, ROM SHA-256,
+  counts/bytes, printable-ASCII strings only with exact name/version match).
+  Actual pinned SDK reader test compiles real `O2rArchive.cpp`/`Archive.cpp`
+  (libzip) -> **11/0** (3481 entries, name/version parsed, missing read-only
+  open creates nothing, bulk `WriteFiles` readback). SDK `O2rArchive` opens
+  read-only with `ZIP_RDONLY|ZIP_CHECKCONS`; ResourceManager initialization is
+  deferred (`allowEmptyPaths=true`, no `.`/`./mods` scan) and the validated
+  archive is mounted only after startup validation+decode via
+  `sssv_native_lus_mount_archive` with exact manifest name/version/CodeVersion
+  and non-empty entry check (rollback removes archive on mismatch).
+* **EEPROM/save protection:** explicit verified-ROM path equality plus
+  probe-error fail-closed, non-regular/>512-byte-file/N64-ROM-shape refusal on
+  read/write/prepare; short own saves still zero-extend to 512 bytes;
+  isolated-save semantics unchanged (`eeprom_store_test` **99/0** MSVC and WSL
+  ASan/UBSan clean; 600-byte foreign file preserved).
+* **Diagnostic logs:** `platform_diag_store` ownership pre-check requires the
+  exact header prefix (`SSSV-DIAG v1\n`, `SSSV-BOOT-DIAG v1\n`,
+  `SSSV-SNAP v1\n`) before truncate/delete on all three logs, via new libnx
+  `read_prefix` callback; foreign/oversized/short files preserved byte-for-byte;
+  missing `read_prefix` fails closed (`platform_diag_store_test` **80/0**,
+  `boot_store_integration_test` **36/0**, `native_snapshot_switch_test`
+  **99/0** WSL ASan/UBSan including foreign/owned snapshot log cases).
+* **Config safety:** app selects a safe config filename only after strict
+  complete JSON-object validation (alternate names `sssv-native.alt*.json`,
+  fail closed when none safe; no conflicting-path fallback). SDK `Config`
+  uses unique temp/backup siblings, preserves invalid/unreadable configs under
+  unique `.invalid.*` (JSON-shaped) or leaves non-JSON-shaped foreign
+  files/backups untouched, refuses invalid regular targets and non-regular
+  paths, and recovers valid backups (`tests/run_config_save_host_test.py`
+  **30/0**). SDK spdlog file sink/rotation only proceeds for absent/empty or
+  owned-format log files and rotation siblings; otherwise it skips the file
+  sink preserving unknown files.
+* **ImGui ini/log:** `sssv_gui_init` clears `IniFilename`/`LogFilename`;
+  NoSavedSettings windows.
+
+### 9.2 Deadzone and controller/menu input ownership
+
+* **SDK deadzone:** `ControllerStick::Process` now clears outputs, guards
+  zero/NaN/zero-deadzone and clamps to 100%; `SetDeadzone(percent, bool
+  saveToConfig=true)` supports non-saving runtime updates. GUI
+  `sssv.controls.deadzone` (default 20%, range 0-50%) updates all four ports'
+  `ControllerStick` objects via `SetDeadzone(dz,false)`; the bridge no longer
+  applies a second analog deadzone and no longer writes
+  `GlobalSDLDeviceSettings`; SDL axis-to-button threshold stays independent.
+  Settings version bumped to 2: v1 default 25% migrates once to SDK default
+  20%, explicit non-default values preserved. Actual pinned
+  `ControllerStick.cpp` host test **53/0** (ASan/UBSan; diagonal sign source
+  corrected to `uy`).
+* **Single pump/latches:** `controller_bridge` owns the single
+  `SDL_PumpEvents()` call (`ControlDeck::SetPumpEventsOnWrite(false)`),
+  reads physical R3/L3 per port with deterministic sorted device signature,
+  resets edge/latch/ownership on device-set change, blocks game input via SDK
+  blocker plus zeroed pads when menu/modal/startup active, latches held buttons
+  and non-neutral sticks across transitions until release/neutral, and strips
+  N64 C-Up while R3 is held/L3 synthesizes C-Up per port. `controller_bridge_test`
+  **162/0** (MSVC).
+* **Explicit menu navigation:** config menu windows use
+  `ImGuiWindowFlags_NoNav` with app-owned focus index/outline/scroll; D-Pad or
+  Left Stick navigates, Left/Right adjusts sliders/choices, A
+  activates/toggles, B goes back/cancels/closes from sidebar, dialogs default
+  focus to Cancel. R3 opens menu; when visible R3 closes it predictably and
+  safely cancels a pending confirmation without accepting; `sssv_gui_game_input_allowed()`
+  also blocks input while a confirmation modal is open. Actual ImGui harness
+  **74/0** exercises navigation, modal Cancel/Confirm/R3-cancel, held-key
+  deferred save and dirty shutdown single save, SDK deadzone updates,
+  startup progress/no-ROM/error screens, and one input pump per tick. Persistence
+  tracks pending deferred saves and flushes pending/dirty state on shutdown;
+  ImGui ini/log writes disabled.
+
+### 9.3 Provenance
+
+SGI proprietary `csplayer.c` analysis is recorded in
+`docs/licensing/position.md` §9 and `THIRD_PARTY_NOTICES.md` §2: the
+audio-enabled ELF includes only-build csplayer functions (`alCSPNew`,
+`__CSPHandleMIDIMsg`, `__CSPHandleNextSeqEvent`, `__CSPVoiceHandler`,
+`__CSPRepostEvent`, `__CSPPostNextSeqEvent`, `__setUsptFromTempo`,
+`func_801352E8`, object text 6104/bss 12); the audio-disabled fallback ELF
+contains none of them. No permissively licensed 2.0I ALCSPlayer drop-in was
+found; audio-enabled candidates are local-only/not distributable until
+clean-room replacement or written SGI permission. Icon/logo assets are
+original deterministic project artwork (`tools/brand/make_logo.py`,
+`test_brand_assets.py` 3 OK; NACP hash `DDAD6FCA...5ED88`).
+
+### 9.4 Verification, candidates and hardware
+
+* Host final: native Python **255 OK**; ROM discovery **42/0**; runtime
+  assets/archive/store **115/0** digest `F9FCB66B96D876BA` + ZIP compat 3481
+  v2; filesystem safety **59/0**; controller stick SDK **53/0**; controller
+  bridge **162/0**; GUI ImGui host **74/0**; GUI contract **8 OK**; O2R SDK
+  reader/writer **11/0**; EEPROM **99/0** (MSVC + WSL ASan/UBSan);
+  platform diag store **80/0**; boot store **36/0**; native snapshot switch
+  **99/0** (WSL ASan/UBSan); audio AL **305/0**, mixer **85/0**, AI
+  **36064/0**, scheduler route **18/0**, game host base **10961/0**,
+  news_sfx **9737/0**, news_music **9735/0**, news_combined **9737/0**, exact
+  mixed 2,816,000 samples 0 mismatches; SDK config **30/0**; SDK tools **27 OK
+  (2 optional skips)**; `test_sdk_consumer.py` **5 OK**; HIL offline **270 OK**;
+  self-check **37/37**; hygiene PASS; `nm -u` 0.
+* Candidates: audio `out/native/build-m04a-s57-audio` (`m04a-s57-audio`)
+  NRO `9670B5A46AADFD26F465308AB3C603C2402FF72519BB62F27FC636AB9E1F74D0`
+  (12,877,067 B), ELF `71B09E2D502CDFFC347DE454146C32F0B48278DEC131B8D46D5E56A93FBF3FF1`
+  (34,573,056 B; text 12,149,251/data 682,728/bss 7,351,816), map
+  `D7919C30FD49802353AC917AB58B54388FE0C2FE5E802CCC6850ECDA89BEA592`
+  (16,293,367 B), NACP `DDAD6FCA...5ED88`; full-native PASS errors=0
+  `nro_bytes=12877067 mapped=0x1343000 rela=645 relr_entries=1188
+  relr_targets=39863`, link PASS bytes=16,105,582, UAM 13/0, payload PASS
+  (28/29/192/0/0, manual legacy positive control 8), `nm -u` 0. Fallback
+  `out/native/build-m04a-s56-base` rebuilt in place (`m04a-s57-fallback`)
+  NRO `9B2ACAC58ED2B368086BE554051AF181C493AA395205E76984AADF8E0749BA17`
+  (12,807,435 B), ELF `F6E00876CB821D92611F2514653F2F382B10B4BD884D789AD430CC15B4A93B38`
+  (34,299,728 B; text 12,084,811/data 682,560/bss 6,546,472), map
+  `6722CC55ECF37596D6AD1E7DCC41E193159FC6AEEB089706390ECB8332918AF1`
+  (16,231,528 B); full-native PASS errors=0 `nro_bytes=12807435
+  mapped=0x126d000 rela=638 relr_entries=1186 relr_targets=39849`, link PASS
+  bytes=16,044,575, UAM 13/0, payload PASS, `nm -u` 0. Platform variant
+  (`m04a-s57-platform`, LUS ON/LINK_GAME OFF) NRO
+  `73867D712C456BF4BFF121980C2E31DC362E464D2E7F844B7E2FE46EE63D1BCC`
+  (11,177,227 B) link PASS bytes=14,384,398, UAM 13/0; no-LUS variant
+  (`m04a-s57-nolus`) NRO `8A828FF900FF90ACB9A3BDBE169336F477F0D6339C52FB1D149E812D46AEE2DD`
+  (298,251 B) link PASS bytes=1,057,817.
+* **Bounded non-restarting hardware run (D-79):** final audio NRO
+  `9670B5A4...9E1F74D0` at canonical `/switch/sssv-game/sssv-nx.nro`,
+  run `nxlink-20261220-s57-audio-r1` (`--seconds=110 --stall-seconds=30
+  --save-id=m04-s57-audio-r1 --run-id=...`; input plan 2/2 R3 `RSTICK` taps at
+  45 s/50 s): **PASS**, elapsed 122,783.15 ms, nxlink exit 0, on-card SHA
+  matched, `RESULT: PASS`, `APP_EXIT=clean`, inputCleared=true. First-run
+  archive created and mounted at `sdmc:/switch/sssv-game/cache/sssv-assets.o2r`
+  (`source=rebuilt`, version 2, entries 3479, bytes 1,748,139, SDK mount
+  entries 3481 name `SSSV-NX Runtime Assets` version `1.0`,
+  `migrated_legacy=0`, no backup recovery); ROM discovered
+  `sdmc:/switch/sssv-game/rom.z64`; isolated save `m04-s57-audio-r1` reads=4/
+  writes=6/write_fail=0/io_failed=0; GFX presented 5,775/0 failed; audio
+  frames 3,519,792, failures=0, clipped=0, SFX/music nonzero frames present,
+  bridge accepted 3,519,264/3,519,264; playback/restoration evidence: readiness
+  `netloader-ready` uptime 506,376 s -> restored `netloader-ready`/home uptime
+  506,500 s (**+124 s continuous; console restarted NO**). Raw run
+  `out/hil/runs/nxlink-20261220-s57-audio-r1/`. Detailed visual menu screens,
+  audio listening, named-human N08/N07 acceptance remain NOT VERIFIED.
+* Independent ECC reviews (security, cpp, code, python) found and all fixes
+  were verified: `sdmc:` directory creation, vacuous tests (modal block,
+  shutdown save), eeprom ASan stack overflow, broken snapshot fake/read-prefix,
+  CWD path normalization, config strict JSON/foreign preservation, SDK log
+  ownership, `ControllerStick` diagonal sign, eeprom >512-byte protection,
+  manifest string hardening, deterministic controller signature, settings v2
+  migration and pending-save shutdown flush, archive promotion re-check and
+  existing-temp test. Documented residuals in R84 (including small <=512-byte
+  save-path ambiguity, strict diag-log zero-byte fail-closed, latent SDK
+  O2rArchive WriteFiles in-place rewrite, csplayer local-only provenance).
+  This technical work is not legal clearance; no binaries/releases, no
+  milestone closure.

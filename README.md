@@ -15,26 +15,32 @@ ROM-derived files are committed to this repository; the build stages the pinned 
 
 > **Status:** source-only work in progress. **M04A** (native source route) is active; **M03** is
 > done; the earlier Recompile artifact is retained only as a frozen legacy target and regression
-> oracle. Session 42 hardware runs reached and documented the title screen / PRESS START and the
-> START -> BANK SELECT transition on the native route; Session 43 extends the validated route
-> through BANK SELECT and Smashing Start loading with isolated disposable saves, but the level-1
-> intro stalled before control release. Session 44 fixed the identified SDK combiner and
-> TMEM/mipmap rendering defects and the observer timeout at host level, advanced the SDK fork
-> pin, and built fresh audited candidates; the bounded diagnostic hardware run completed FAIL /
-> PARTIAL with the frame-8268 stall and black world-cell rendering unchanged, so the rendering fix
-> remains unverified and bounded diagnostics come next. Formal named-human N08 acceptance remains
-> pending. Audio remains disabled; there are no binary releases. See
-> [`docs/PROGRESS.md`](docs/PROGRESS.md) for the authoritative state and next action.
+> oracle. Sessions 42-55 brought the native route through title/PRESS START, BANK SELECT, Smashing
+> Start intro, rendering fixes and opt-in original game audio (latest named-human visual/audio N08
+> acceptance still pending). Session 56 added first-launch US 1.0 ROM discovery, payload-free
+> runtime asset extraction into a compiled-out-of-tree O2R-compatible archive, and the R3
+> controller config menu. Session 57 hardened user-file safety (cache archive path
+> `sdmc:/switch/sssv-game/cache/sssv-assets.o2r`, strict ownership/preservation, EEPROM/log/config
+> protection), moved the menu to explicit controller navigation with single-pump input ownership,
+> made the SDK `ControllerStick` the only analog deadzone, added O2R v2 SDK-compatible manifest and
+> post-validation ResourceManager mount, and validated the audio-enabled candidate on hardware in
+> a bounded non-restarting run (`nxlink-20261220-s57-audio-r1`, PASS, D-79). Audio remains opt-in
+> (`SSSVNX_NATIVE_AUDIO=ON`); the audio-disabled fallback builds by default; there are no binary
+> releases. See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the authoritative state and next action.
 
 ## How it works
 
 - **Game:** original game C compiled for AArch64 Horizon from pinned `mkst/sssv` (`1ed404c`).
 - **Host/runtime:** pinned `Hellsing/libultraship-nx` SDK fork (`switch` branch) with
   Fast3D/deko3d presentation and the project's compat layer, scheduler, input, diagnostic logging
-  and scene observation. The current fork pin is published on `Hellsing/libultraship-nx` (`switch`); see
-  [`docs/deps.lock.md`](docs/deps.lock.md) §10.3a.
-- **Assets:** generated at build time from the user's own verified US 1.0 ROM; nothing
-  ROM-derived is tracked.
+  and scene observation. The current fork pin is `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`,
+  published on `Hellsing/libultraship-nx` (`switch`); see
+  [`docs/deps.lock.md`](docs/deps.lock.md) §10.3b.
+- **Assets:** extracted at first launch from the user's own verified US 1.0 ROM into the local
+  cache archive; nothing ROM-derived is tracked or embedded in the NRO.
+- **Audio:** opt-in original 2.0I audio runtime (`-NativeAudio` build flag); default build is
+  audio-disabled. The opt-in audio candidate is local-only and not distributable (see
+  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) §2 native-audio provenance).
 - **Legacy:** the frozen Recompile target (`switch/game/`, `switch/experiments/`, `tools/m03/`,
   `tools/m02/`) and its ADR records are kept for evidence and the regression oracle. They are not
   the production path.
@@ -103,6 +109,7 @@ deployment overwrites the same file:
 | Game NRO (canonical, overwritten per deployment) | `/switch/sssv-game/sssv-nx.nro` |
 | Verified US 1.0 ROM | `/switch/sssv-game/rom.z64` |
 | Durable logs | `/switch/sssv-game/native-diag.log`, `native-boot.log`, `native-snapshot.log` |
+| Runtime archive cache (app-owned) | `/switch/sssv-game/cache/sssv-assets.o2r` (Session 56 path `/switch/sssv-game/sssv-assets.o2r` is a strict-validated migration source only) |
 | Native save (cwd-relative `./default.sav`) | `/switch/sssv-game/default.sav` |
 | Legacy/isolation save folder | `/switch/sssv-game/saves/` (`sssv.n64.us.1.0.bin` is owner data) |
 | HIL probe fixtures (non-game) | `/switch/sssvnx-*` |

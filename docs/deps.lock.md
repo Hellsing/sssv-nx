@@ -354,7 +354,7 @@ checkouts are **out-of-tree** and never committed.
 |---|---|
 | Game source | `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (`master`), CC0-1.0 (`LICENSE.md`) |
 | Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
-| Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `8a9928f666ac3870a3ac85aac17803d6c5d91188` (branch `switch`, Session 52, 2026-12-18), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
+| Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (branch `switch`, Session 57, 2026-12-20), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
 | Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
 | Display-list/framebuffer reference | `paulodiasred/BM64Switch` `41ae3937a72963cc666fb9661bf82d9d7efe88a6`; no root licence at the pin - reference only |
 | Behaviour reference (optional improvements only) | `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort` `7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; no root licence at the pin; it is a fork of `SSSV_Recomp` (recompilation), **not** a source port |
@@ -429,23 +429,22 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
 - SDK repository: `https://github.com/Hellsing/libultraship-nx` (branch `switch`).
 - Upstream base: `MintCarasique/libultraship-nx` `switch` at
   `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`.
-- SSSV-NX pinned libultraship-nx library commit: `8a9928f666ac3870a3ac85aac17803d6c5d91188`
-  (Session 52, 2026-12-18; supersedes Session 50's
+- SSSV-NX pinned libultraship-nx library commit: `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`
+  (Session 57, 2026-12-20; supersedes Session 52's
+  `8a9928f666ac3870a3ac85aac17803d6c5d91188`, Session 50's
   `4a206097f7d34e0fa3835b95f32d5d7f3df4102e`, Session 49's
   `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3`, Session 47's
   `fabbab44c59175cb0a6aa9c754c2fdacd960dee7`, Session 45's
   `9e3f42d407e8b87376260bbbe08443dd7e9a7807`, and earlier pins retained in
-  the history below; includes five Session 52 commits `1e0c83f7`..`8a9928f6`
-  adding per-graphics-task N64 RDP default state reset, N64 viewport-Z
-  mapping with division-free clip-Z conversion, and shared rect/triangle
-  vertex clip-Z selection; published by normal fast-forward
-  `4a206097..8a9928f6` to existing `origin/switch`; SDK host suites,
-  fresh-clone verification and standalone Switch library/minimal-consumer
-  build verified; evidence `out/native/evidence/session52/`).
+  the history below; adds four Session 57 commits
+  `76f3b3de`, `60c86992`, `51816d64`, `43bca986` for safe SDK ownership,
+  deadzone/config/archive/log semantics and controller sign fixes; published
+  by normal fast-forward `8a9928f6..43bca986` to existing `origin/switch`;
+  evidence `out/native/evidence/session57/`).
   Session 40 fresh clone at `ebc73baf` had verified SDK tools 21 OK and
   render semantics 370/0
   (`out/native/evidence/session40/fresh-clone*.txt`).
-- Fork commit series (oldest to newest, 55 commits, published to `origin/switch`; items 1-27 are retained below, 28-29 are the Session 45 diagnostics commits `e055a68b`/`9e3f42d4`, 30-33 are the Session 47 texture-cache coherence commits `ba546bc8`, `18f49237`, `58657074`, `fabbab44` documented in the Session 47 note, 34-41 are the Session 49 zero-mask TMEM/cache-geometry commits documented in the Session 49 note, 42-50 are the Session 50 line-stride/import-dimension/cache-key/CI-scale/raw-palette commits documented in the Session 50 note, and 51-55 are the Session 52 task-default/viewport-Z/clip-Z commits documented in the Session 52 note):
+- Fork commit series (oldest to newest, 59 commits, published to `origin/switch`; items 1-27 are retained below, 28-29 are the Session 45 diagnostics commits `e055a68b`/`9e3f42d4`, 30-33 are the Session 47 texture-cache coherence commits `ba546bc8`, `18f49237`, `58657074`, `fabbab44` documented in the Session 47 note, 34-41 are the Session 49 zero-mask TMEM/cache-geometry commits documented in the Session 49 note, 42-50 are the Session 50 line-stride/import-dimension/cache-key/CI-scale/raw-palette commits documented in the Session 50 note, 51-55 are the Session 52 task-default/viewport-Z/clip-Z commits documented in the Session 52 note, and 56-59 are the Session 57 controller/config/archive/log commits documented in the Session 57 note):
   1. `386cb9e3ffd5629d00ff1766181300d622c9d31f` UAM private symbol/COMDAT isolation.
   2. `1b737a56c3fe57d870672e80449690d60585dee3` OpenGL template LF normalization.
   3. `95273da2fbc06430cc5bacb535db545bc9d0cd1c` Fast3D prim-depth/alpha corrections.
@@ -495,6 +494,10 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   53. `9eb8535cf76b98cbd16d4b7ee7f67ea3617cdb6c` test(fast3d): harden task-default and viewport-depth contracts.
   54. `b5cc38e8a5760de94687833f7f20acc250168d99` test(fast3d): require finite clip Z for tiny w.
   55. `8a9928f666ac3870a3ac85aac17803d6c5d91188` fix(fast3d): avoid clip-Z division and share vertex depth selection.
+  56. `76f3b3de3098b52dba735864df75801bd9c18ed0` fix(controller,config,archive): safe SDK ownership and deadzone semantics.
+  57. `60c86992095ae42002398f4a0e99b8f3c5dc8cbf` fix(context): include spdlog null sink header.
+  58. `51816d64e3b2058e4e49ad6040bc8d0d511a6e09` fix(config,context,archive): refuse invalid config replacement and unknown log files.
+  59. `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` fix(controller,config,context): correct diagonal sign source and empty-log/quarantine recovery.
 - SSSV-NX consumes the fork directly from a clean checkout verified by
   `switch/native/pins.cmake`; the pin check rejects staged/unstaged changes
   and untracked non-ignored files, no patch application or source-tree staging
@@ -815,3 +818,34 @@ Build/audit: `AUDIT phase=native result=PASS`, `nm -u` = 0, NRO
 The pinned checkout remains tracked-clean; every generated byte stays under
 `out/` (gitignored). Host proofs: 44/44 translator, 26/26 scheduler, 11/11 ROM
 identity. No external dependency was added.
+
+### 10.3b Session 57 SDK fork pin (2026-12-20)
+
+The libultraship-nx library fork pin advanced
+`8a9928f666ac3870a3ac85aac17803d6c5d91188` ->
+`43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (branch `switch`, four commits):
+
+1. `76f3b3de3098b52dba735864df75801bd9c18ed0` `fix(controller,config,archive): safe SDK ownership and deadzone semantics` - `ControllerStick` zero/NaN/zero-deadzone guard, 100% clamp and `SetDeadzone(percent, bool saveToConfig=true)`;
+   `ControlDeck::SetPumpEventsOnWrite(false)` lets the application own the single
+   `SDL_PumpEvents()` call; `Config.cpp` unique temp/backup atomic save, backup
+   validation/recovery, non-regular refusal; read-only `ZIP_CHECKCONS` O2rArchive
+   opens and bulk `WriteFiles`; deferred/empty ResourceManager initialization and
+   always-runnable worker pool; safe logging sink setup.
+2. `60c86992095ae42002398f4a0e99b8f3c5dc8cbf` `fix(context): include spdlog null sink header`.
+3. `51816d64e3b2058e4e49ad6040bc8d0d511a6e09` `fix(config,context,archive): refuse invalid config replacement and unknown log files` - Config save refuses invalid regular targets and reload preserves non-JSON-shaped primaries/backups; Context requires owned log/rotation format; O2rArchive discards failed-close handles.
+4. `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` `fix(controller,config,context): correct diagonal sign source and empty-log/quarantine recovery` - ControllerStick diagonal uses `uy` magnitude; zero-byte logs safely reusable; JSON-shaped unreadable config primaries quarantined under unique `.invalid.*` preserving bytes.
+
+Published by normal fast-forward `8a9928f6..43bca986` to existing
+`origin/switch`; no new remote, no force-push, no history rewrite. Provenance
+and licence unchanged: fork descends from `MintCarasique/libultraship-nx`
+`switch` at `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` and keeps the upstream
+MIT `LICENSE`; no new dependency, vendored code or game-specific identifier.
+Fork total is 59 commits. Verification: SDK `tests/run_config_save_host_test.py`
+**30/0** (real `Config.cpp` + host stubs: unique temp/backup siblings never
+clobber user files, crash/failed-read recovery, invalid backup untouched,
+non-regular refusal, invalid target refusal, non-JSON primary/backups untouched,
+JSON-shaped quarantine recovery, unrelated settings preserved); SDK
+`tests/tools` **27 OK (2 optional skips)**; SSSV-NX `test_sdk_consumer.py`
+**5 OK** (pin clean, direct consumption, no patches/staging); O2R SDK reader
+**11/0**; ControllerStick host **53/0**; GUI, controller, archive and config
+host proofs listed in `switch/native/tests/README.md` Session 57 note.

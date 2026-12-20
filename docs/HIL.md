@@ -2327,3 +2327,40 @@ in `docs/RISKS.md` R82; full evidence `out/native/evidence/session55/` (`README.
 `full-width-id-alias-trace.md`, `first-divergence-matrix.md`, `voice-lifetime-audit.md`,
 `TDD.md`, `reviews.md`, `final-regression-results.md`, `audio/`, `hardware/`,
 `host-checks/`); raw run `out/hil/runs/nxlink-20261219-s55-audio-r1/`.
+
+### 11.30 Session 57 user-file safety/O2R v2/deadzone/menu hardening bounded hardware validation (2026-12-20, no console restart)
+
+Final audio-enabled candidate `out/native/build-m04a-s57-audio/sssv-nx.nro`
+(`m04a-s57-audio`, SDK pin `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`, NRO
+`9670B5A46AADFD26F465308AB3C603C2402FF72519BB62F27FC636AB9E1F74D0`,
+12,877,067 B). Preflight via the one-call `switch_nxlink_run(ensure=true)`
+non-restarting readiness flow: `netloader-ready`, `canTransfer=true`,
+`restartAuthorized=false`, firmware 22.5.0 / Atmosphère 1.12.2 / sysmodule
+1.6.0, auth enforced, uptime 506,376 s. Run
+**`nxlink-20261220-s57-audio-r1`** (canonical `/switch/sssv-game/sssv-nx.nro`,
+args `--seconds=110 --stall-seconds=30 --save-id=m04-s57-audio-r1
+--run-id=nxlink-20261220-s57-audio-r1`, log
+`/switch/sssv-game/native-diag.log`, timeout 150 s, input plan two `RSTICK`
+taps at 45 s/50 s): **PASS**, elapsed 122,783.15 ms, nxlink exit 0, local and
+on-card SHA-256 matched, `RESULT: PASS`, `APP_EXIT=clean`, input plan 2/2
+applied, `inputCleared=true`. Live log: ROM discovery selected
+`sdmc:/switch/sssv-game/rom.z64` (US 1.0 SHA-256 verified); startup created
+the new app-owned archive at `sdmc:/switch/sssv-game/cache/sssv-assets.o2r`
+(`SSSV_NATIVE_ASSETS_READY source=rebuilt recovered_backup=0
+migrated_legacy=0 entries=3479 version=2 bytes=1748139`), then mounted it
+through the SDK ResourceManager (`SSSV_NATIVE_ASSETS_MOUNTED path=... name=SSSV-NX Runtime Assets version=1.0 entries=3481`);
+isolated save `m04-s57-audio-r1` (`reads=4 read_fail=4 writes=6 write_fail=0
+io_failed=0`); GFX accepted/translated/executed/presented 5,775/5,775 with 0
+failed; audio frames 3,519,792, failures=0, clipped=0, SFX nonzero frames
+1,514,589 / music 2,343,832, AI/bridge accepted 3,519,264/3,519,264 with 0
+rejects/underruns; both R3 taps applied without crash and bounded run exited
+cleanly. Non-restarting restoration returned `netloader-ready`/home with
+`inputCleared=true`, `restartAuthorized=false`, uptime **506,500 s** (+124 s
+continuous; **console restarted NO**, D-79). Post-exit HOME screenshot
+`6C7D5256...4B256`; raw run `out/hil/runs/nxlink-20261220-s57-audio-r1/`.
+Evidence scope: agent-observed hardware verifies first-run archive
+creation/mount, ROM discovery, bounded gameplay/audio/save path, R3 input
+injection no-crash and clean exit. On-screen menu navigation/dialog/settings
+persistence across relaunch, no-ROM screen interaction, audio listening and
+named-human N08/N07 acceptance remain **NOT VERIFIED** (host/static-contract
+or pending). Residuals in R84.

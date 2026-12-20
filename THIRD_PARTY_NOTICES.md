@@ -181,12 +181,30 @@ components is in the tree today; the pins come from [`docs/deps.lock.md`](docs/d
 | `deko3d` | devkitPro `0.5.0-1` | zlib | Copyright (C) 2018-2020 fincs | No — devkitPro package |
 | `libnx` | `4.12.0-1` | **ISC** | Copyright 2017-2018 libnx Authors | No — devkitPro package |
 | `uam` | `sa2-nx` `56ecc20d` | zlib (own files, fincs) + MIT (`mesa-imported/`) + **MPL-2.0** (SwitchWakerHD patches) | `uam/LICENSE` reproduces **both** the zlib and the Mesa-MIT texts; `uam/PATCHES.md:1-9` restates the split. **The MPL-2.0 text is the only one absent** from the uam tree | No — **vendoring deferred behind the T05 renderer gate** |
-| SDL2 (`switch-sdl2`) | `2.28.5` | zlib | Sam Lantinga and contributors | No — **not installed** |
-| Mesa (`switch-mesa`) | `20.1.0` | MIT | Mesa contributors | No — **not installed** |
+| SDL2 (`switch-sdl2`) | `2.28.5-4` | zlib | Sam Lantinga and contributors | No — devkitPro portlib package |
+| Mesa (`switch-mesa`) | `20.1.0-5` | MIT | Mesa contributors | No — devkitPro portlib package |
+| `mkst/sssv` game source | `1ed404c386dba09450502b96b631643e343b09e3` | **CC0-1.0** for the decompilation project's contribution (`LICENSE.md`); the original game remains copyrighted | The game's original authors/rights holders | No — out-of-tree pinned checkout, staged locally at build time |
+| `mkst/sssv` `src.us/libultra/audio/csplayer.c` | `1ed404c386dba09450502b96b631643e343b09e3` (path in pinned checkout) | **SGI proprietary** — header: "Copyright 1995, Silicon Graphics, Inc. All Rights Reserved. This is UNPUBLISHED PROPRIETARY SOURCE CODE of Silicon Graphics, Inc.; the contents of this file may not be disclosed to third parties, copied or duplicated in any form, in whole or in part, without the prior written permission of Silicon Graphics, Inc." | Silicon Graphics, Inc. | No — out-of-tree checkout only; compiled only when the opt-in `SSSVNX_NATIVE_AUDIO=ON` build is selected. Not redistributable; local-only build pending a clean-room replacement or SGI permission |
 
 MPL-2.0 is GPL-3.0-compatible through its secondary-license provision (§3.3). The text is
 pre-positioned at [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt). **No MPL-2.0 code is in this
 repository today.**
+
+**Native-audio provenance note (Session 57).** The clean-room AL runtime
+(`switch/native/src/audio_al_*.c`), the original project voice/mixer code and the
+original game's `src.us/core/audiomgr.c` are separate from the single SGI-derived
+compilation unit `src.us/libultra/audio/csplayer.c` pulled from the pinned
+`mkst/sssv` checkout when `SSSVNX_NATIVE_AUDIO=ON`. An analysis of the
+audio-enabled ELF confirms the csplayer functions (`alCSPNew`,
+`__CSPVoiceHandler`, `__CSPHandleMIDIMsg`, `__CSPHandleNextSeqEvent`,
+`__CSPRepostEvent`, `__setUsptFromTempo`, `func_801352E8`, `func_80135518`) are
+present only in the audio-enabled candidate; the audio-disabled fallback ELF
+contains none of them. Because the file carries an express SGI proprietary
+notice, the audio-enabled candidate is **local-only and not distributable**;
+before any binary distribution the compressed-sequence-player functionality must
+be replaced by an independently written clean-room implementation or covered by
+written SGI permission. No SGI source file is present in this repository, and
+the existing no-binaries/no-release policy remains binding.
 
 ### 2.1 Open licence question — resolve before vendoring uam
 

@@ -231,17 +231,45 @@ changes as follows; the ROM prohibition in §3 and the distribution position in
 |---|---|---|
 | `mkst/sssv` `1ed404c` | **CC0-1.0** (`LICENSE.md`) | Game source compiled locally for ARM64. The checkout stays **out-of-tree** and pinned; no game source is committed. The game itself remains copyrighted; CC0 covers the decompilation project's contribution |
 | `MintCarasique/libultraship-nx` `90af8e5` | **MIT** | Switch host (Context, Fast3D/deko3d, ControlDeck, audio, config, ImGui). GPL-compatible and distributable with its notice |
-| `Hellsing/libultraship-nx` (`switch` fork; upstream base `90af8e5`) | **MIT** (inherited) | Active Switch SDK host fork consumed at the exact pin in `switch/native/pins.cmake`. Same MIT notice; fork commits published on `origin/switch` at `ebc73baf` |
+| `Hellsing/libultraship-nx` (`switch` fork; upstream base `90af8e5`) | **MIT** (inherited) | Active Switch SDK host fork consumed at the exact pin in `switch/native/pins.cmake`. Same MIT notice; fork commits published on `origin/switch` (Session 57 pin `43bca986`) |
 | `Shipwright-NX` `ac8b23a` | no root licence file found | **Reference only.** No code is copied; the staged-init pattern is re-implemented against the libultraship API |
 | `BM64Switch` `41ae393` | no root licence at pin | **Reference only** (display-list/framebuffer behaviour) |
 | `SSSV-PCPort` `7a4a7d0` | no root licence; fork of `SSSV_Recomp` | **Behaviour reference only**, and only for optional improvements after vanilla gameplay is stable |
 | `mkst/sssv` `lib/libultra_rom.a` | MIPS binary from the SDK | **Not linked** on ARM64. Not distributed |
+| `mkst/sssv` `src.us/libultra/audio/csplayer.c` | **SGI proprietary** 1995 notice ("may not be disclosed to third parties, copied or duplicated in any form ... without prior written permission") | Compiled as one source file only by the opt-in `SSSVNX_NATIVE_AUDIO=ON` build from the out-of-tree pinned checkout; **not present in this repository and not distributable**. Audio-enabled candidates are local-only until this unit is replaced clean-room or licensed in writing |
+| `assets/logo/sssv-nx-{logo.svg,logo.png,icon.jpg}` | Original project artwork generated deterministically by `tools/brand/make_logo.py` | No Nintendo marks, game sprites or extracted artwork; part of the project's own material |
 
 The GPL-3.0 obligations of §4.2 no longer attach to the production executable
 (no GPL runtime is linked there). The legacy Recompile target still links the
 GPL-3.0 `N64ModernRuntime`; its notices remain in place for as long as it can
 be built. `LICENSES/` and `THIRD_PARTY_NOTICES.md` must gain the libultraship
 MIT notice before any binary is distributed.
+
+**Native audio source provenance (Session 57 audit).** The opt-in
+`SSSVNX_NATIVE_AUDIO=ON` build compiles the original game's
+`src.us/core/audiomgr.c` (game source, out-of-tree) together with project
+clean-room `audio_al_*.c` code and exactly one SGI-derived unit:
+`src.us/libultra/audio/csplayer.c` from the pinned `mkst/sssv` checkout. Its
+header retains the 1995 Silicon Graphics proprietary notice (unpublished
+proprietary source; no disclosure/copying without prior written permission;
+DFARS restricted-rights legend). A symbol/size inspection of the audio-enabled
+candidate ELF shows its functions (`alCSPNew`, `__CSPHandleMIDIMsg`,
+`__CSPHandleNextSeqEvent`, `__CSPVoiceHandler`, `__CSPRepostEvent`,
+`__CSPPostNextSeqEvent`, `__setUsptFromTempo`, `func_801352E8`,
+`func_80135518`; object `text=6104`, `bss=12`) are present only in the
+audio-enabled build; the audio-disabled fallback ELF contains none of them.
+Independently licensed drop-in alternatives for the 2.0I ALCSPlayer were
+searched for and not found: the available N64 audio implementations are either
+GPL-2.0 (incompatible with the current distribution position), SGI proprietary
+source/headers, or a different API (for example libdragon's audio library is
+not 2.0I ALCSPlayer-compatible). The project's own clean-room AL runtime
+already covers the synth/player/SFX side; replacing this compressed-sequence
+player clean-room (or obtaining written SGI permission) is a prerequisite for
+any binary distribution of an audio-enabled build. The audio-disabled fallback
+does not include the file. Separately, the 256x256 home-menu icon and logo are
+original deterministic project artwork (`tools/brand/make_logo.py`; no
+Nintendo marks, game sprites or extracted artwork), verified by
+`test_brand_assets.py`.
 
 **ROM-derived data.** The 637 generated data segments, extracted textures and
 any `.inc.c` output remain local and gitignored. The decomp checkout's own

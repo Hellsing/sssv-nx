@@ -2479,3 +2479,25 @@ review (N07/N08) and Session 58 named-human acceptance remain **NOT VERIFIED**;
 audio playback is agent-observed metric/PCM-path evidence only, no SysDVR
 capture, no human listening; legal clearance of remaining game/SDK header
 boundary is not claimed. Residuals in R86.
+
+**Interactive owner audio verification (2026-12-20, after final fallback run).**
+The user reported that the build currently on the Switch (the fallback NRO
+`924DECF4...D0BDBA5`) had no audio. The final audio NRO
+(`10A9230809670544EC1641D7474E527052466B1B670617D4CD8F46BCBEEB8DA4`) was
+deployed again to canonical `/switch/sssv-game/sssv-nx.nro` via non-restarting
+NXLink and launched as `nxlink-20261220-s59-audio-verify` (`--seconds=240
+--stall-seconds=30 --save-id=m04-s59-audio-verify --run-id=...`). The user
+interacted with the console, confirmed **"Yes, this version has audio now"**,
+and closed the NRO themselves. Log evidence: on-card SHA matched
+`10A92308...EB8DA4`, `RUN_ID` seen, startup/intro/title/gameplay markers
+present, log ends `exiting ...` without `RESULT`/`APP_EXIT` because of the
+manual close, so this interactive run is **not** counted as a formal harness
+PASS (bounded `nxlink-20261220-s59-audio-r2` on the same NRO remains the
+formal PASS). The console was restored non-restartingly to
+netloader-ready/Sphaira with `inputCleared=true`, `restartAuthorized=false`,
+uptime continuous 532,024 -> 532,288 s; **console restarted NO** (D-79).
+This is recorded as owner/user audible confirmation for the final audio NRO;
+full named-human N07/N08 visual/audio acceptance and Session 58 named-human
+acceptance remain not claimed beyond it. Raw run:
+`out/hil/runs/nxlink-20261220-s59-audio-verify/`.
+

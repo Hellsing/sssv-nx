@@ -65,7 +65,8 @@ class GuiContractTest(unittest.TestCase):
 
     def test_explicit_controller_navigation_and_input_ownership(self):
         for needle in (
-            "static void handle_menu_navigation()",
+            "static void handle_sidebar_navigation()",
+            "static void handle_content_navigation()",
             "ImGuiWindowFlags_NoNav",
             "ImGuiKey_GamepadDpadUp",
             "ImGuiKey_GamepadLStickUp",
@@ -73,7 +74,9 @@ class GuiContractTest(unittest.TestCase):
             "ImGuiKey_GamepadFaceRight",
             "ImGuiKey_Escape",
             "void draw_focus_outline()",
-            "ImGui::SetScrollHereY(0.5f)",
+            "ImGui::SetScrollHereY(0.0f)",
+            "ImGui::SetScrollHereY(1.0f)",
+            "ImGui::SetScrollY(",
             "g_ui.modal_focus_confirm = 0; /* safe default: Cancel */",
             "perform_confirm_action();",
         ):
@@ -213,6 +216,135 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("manifest.Name != SSSVNX_ARCHIVE_MANIFEST_NAME", self.lus)
         self.assertIn("manifest.Version != SSSVNX_ARCHIVE_MANIFEST_VERSION", self.lus)
         self.assertIn("manifest.CodeVersion != 1u", self.lus)
+
+    def test_responsive_layout_uses_imgui_metrics_and_wrapping(self):
+        for needle in (
+            "GetContentRegionAvail()",
+            "GetFrameHeight()",
+            "GetTextLineHeightWithSpacing()",
+            "CalcTextSize(",
+            "SetNextItemWidth(",
+            "PushTextWrapPos(",
+            "SetNextWindowSizeConstraints(",
+            "wrap_text_for_width(",
+            "draw_text_wrapped(",
+            "ImGuiStyleVar_WindowPadding",
+            "ImGuiStyleVar_FramePadding",
+            "ImGuiStyleVar_ScrollbarSize",
+            "SetWindowFontScale(frame_scale)",
+            "menu_content_avail_x()",
+            "ImGuiWindowFlags_NoScrollbar",
+            "ensure_last_item_visible()",
+            "ImGui::IsWindowAppearing()",
+            "ImGui::SetNavCursorVisible(true);",
+        ):
+            self.assertIn(needle, self.gui)
+        # No legacy fixed-pixel menu/modal widths remain.
+        for legacy in ("ImVec2(260.0f", "ImVec2(320.0f", "ImVec2(420.0f",
+                       "ImVec2(240.0f", "ImVec2(200.0f", "ImVec2(1075.0f",
+                       "footer = cvar_int(kCvarShowDiag, 0) ? 64.0f : 28.0f"):
+            self.assertNotIn(legacy, self.gui)
+        # Modal layout uses the fixed content width and wraps the body.
+        popup = self.gui[self.gui.index("static void draw_confirm_popup()"):]
+        popup = popup[:popup.index("static bool content_focused(")]
+        self.assertIn("PushTextWrapPos(", popup)
+        self.assertIn("SetNextWindowSizeConstraints(", popup)
+        self.assertIn("ImGuiWindowFlags_NoScrollbar", popup)
+        self.assertIn("Cancel##sssv_cancel", popup)
+        self.assertIn("##sssv_confirm_yes", popup)
+        self.assertLess(popup.index("Cancel##sssv_cancel"),
+                        popup.index("##sssv_confirm_yes"))
+        self.assertIn("if (vertical)", popup)
+        self.assertIn("if (left) g_ui.modal_focus_confirm = 0;", popup)
+        self.assertIn("if (right) g_ui.modal_focus_confirm = 1;", popup)
+        self.assertIn("if (up) g_ui.modal_focus_confirm = 0;", popup)
+        self.assertIn("if (down) g_ui.modal_focus_confirm = 1;", popup)
+        # Startup choice screens share the immediate visible default focus.
+        start_choice = self.gui[self.gui.index("static void draw_startup_choice("):]
+        start_choice = start_choice[:start_choice.index("static void perform_confirm_action(")]
+        self.assertIn("ImGui::SetKeyboardFocusHere();", start_choice)
+        self.assertIn("ImGui::SetNavCursorVisible(true);", start_choice)
+        self.assertIn("g_ui.startup_focus_pending", start_choice)
+        self.assertIn("draw_text_wrapped(", start_choice)
+        # ABOUT has a controller-scrollable read-only focus mode.
+        self.assertIn("constexpr int kCategoryCount = 7;", self.gui)
+        self.assertIn("{ 5, 5, 2, 3, 1, 1, 1 }", self.gui)
+        self.assertIn("ABOUT (read-only; content focus scrolls)", self.gui)
+        self.assertIn("Read-only panel: D-Pad Up/Down scrolls", self.gui)
+        self.assertIn("g_ui.content_scroll_reset", self.gui)
+        self.assertIn("ImGui::SetScrollY(0.0f);", self.gui)
+
+    def test_game_data_reports_distinct_archive_facts(self):
+        for label in ("Archive format version:", "SDK manifest:",
+                      "Asset descriptors:", "Total archive entries:",
+                      "Archive file size:", "Extracted payload size:",
+                      "Verified SHA-256:"):
+            self.assertIn(label, self.gui)
+        self.assertIn("SSSVNX_ARCHIVE_MANIFEST_NAME", self.gui)
+        self.assertIn("SSSVNX_ARCHIVE_MANIFEST_VERSION", self.gui)
+        self.assertIn("SSSVNX_ARCHIVE_MAGIC", self.gui)
+        self.assertIn("uint32_t archive_entry_count", self.gui)
+        self.assertIn("uint64_t archive_file_size", self.gui)
+        self.assertIn("uint64_t payload_bytes", self.gui)
+        self.assertIn("archive_entry_count", self.gui_h)
+        self.assertIn("archive_file_size", self.gui_h)
+        self.assertIn("payload_bytes", self.gui_h)
+        startup_call = self.startup[self.startup.index("sssv_gui_set_game_data("):]
+        startup_call = startup_call[:startup_call.index(");")]
+        for field in ("result.info.asset_count", "result.info.entry_count",
+                      "result.info.file_size", "result.info.total_bytes"):
+            self.assertIn(field, startup_call)
+        archive_h = (SRC / "sssvnx_archive.h").read_text(encoding="utf-8")
+        self.assertIn("uint32_t entry_count;", archive_h)
+        archive_c = (SRC / "sssvnx_archive.c").read_text(encoding="utf-8")
+        self.assertIn("ar->info.entry_count = total_entries;", archive_c)
+
+    def test_gui_markers_match_hil_observer_contract_and_are_reset(self):
+        import re
+        state_fmt = re.search(
+            r'"SSSV_NATIVE_GUI_STATE visible=%d screen=%s cat=%s region=%s "\s*'
+            r'"item=%d modal=%s modal_focus=%s modal_vertical=%d scale=%d "\s*'
+            r'"diag=%d action=%d scroll=%d"', self.gui)
+        self.assertIsNotNone(state_fmt)
+        settings_fmt = re.search(
+            r'"SSSV_NATIVE_GUI_SETTINGS version=%d master=%d music=%d sfx=%d "\s*'
+            r'"muted=%d fps=%d mode=%d deadzone=%d scale=%d opacity=%d "\s*'
+            r'"diag=%d rebuild=%d\\n"', self.gui)
+        self.assertIsNotNone(settings_fmt)
+        confirm_fmt = re.search(
+            r'"SSSV_NATIVE_GUI_CONFIRM name=%s result=%s focus=%s\\n"', self.gui)
+        self.assertIsNotNone(confirm_fmt)
+        # Single bounded confirm emitter shared by accept/cancel/R3 close.
+        self.assertEqual(self.gui.count("emit_gui_confirm("), 4)
+        self.assertNotIn("accepted_markers", self.gui)
+        self.assertNotIn("cancelled_markers", self.gui)
+        self.assertIn("if (g_ui.confirm_markers >= 64) return;", self.gui)
+        self.assertIn("if (g_ui.settings_markers >= 128) return;", self.gui)
+        self.assertIn("if (g_ui.state_markers >= 256) return;", self.gui)
+        self.assertIn("g_ui.confirm_markers = 0;", self.gui)
+        self.assertIn("g_ui.settings_markers = 0;", self.gui)
+        self.assertIn("g_ui.state_markers = 0;", self.gui)
+        self.assertIn("g_ui.last_state[0] = '\\0';", self.gui)
+        self.assertIn("constexpr int kCategoryAbout = 5;", self.gui)
+        self.assertNotIn("g_ui.category == 5", self.gui)
+        wrap = self.gui[self.gui.index("void draw_text_wrapped("):]
+        wrap = wrap[:wrap.index("void draw_section_heading(")]
+        self.assertIn("if (needed < 0)", wrap)
+
+    def test_startup_user_facing_problem_explanations(self):
+        for needle in (
+            "describe_startup_problem(",
+            "No US 1.0 ROM was found",
+            "does not match the supported US 1.0 revision",
+            "no valid N64 ROM header",
+            "not the expected 8 MiB US 1.0 image",
+            "Check free",
+            "conflicts with the cache path",
+            "asset archive is invalid or damaged",
+            "ROM and save files are never modified",
+            "Details: %s",
+        ):
+            self.assertIn(needle, self.gui)
 
     def test_audio_gain_hook_has_unity_fast_path_and_clamps(self):
         synth = (SRC / "audio_al_synth.c").read_text(encoding="utf-8")

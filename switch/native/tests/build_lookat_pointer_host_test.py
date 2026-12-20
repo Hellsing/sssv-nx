@@ -42,7 +42,7 @@ def _read_lus_pin() -> str:
 
 
 LUS_PIN = _read_lus_pin()
-EXPECTED_CHECKS = 45
+EXPECTED_CHECKS = 48
 EXPECTED_LEGACY_FAILURES = 15
 VCVARS = os.environ.get(
     "SSSVNX_VCVARS",

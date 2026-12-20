@@ -44,6 +44,7 @@ extern "C" {
 typedef struct {
     uint32_t version;
     uint32_t asset_count;
+    uint32_t entry_count; /* assets + manifest.bin + manifest.json */
     uint64_t total_bytes;
     uint64_t file_size;
     char rom_sha256[65];

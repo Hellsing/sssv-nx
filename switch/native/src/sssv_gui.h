@@ -32,12 +32,17 @@ void sssv_gui_begin_gameplay(void);
 int sssv_gui_startup_action(void);
 void sssv_gui_clear_startup_action(void);
 
-/* Snapshot shown in GAME DATA / ABOUT and diagnostics. */
+/* Snapshot shown in GAME DATA / ABOUT and diagnostics.  The archive facts are
+   distinct: asset_count is the descriptor count, archive_entry_count is the
+   total ZIP entry count (assets + manifest.bin + manifest.json), payload_bytes
+   is the total extracted payload size and archive_file_size is the actual
+   archive file size on disk. */
 void sssv_gui_set_game_data(const char* rom_path, const char* rom_sha256,
                             const char* rom_order, const char* archive_path,
                             uint32_t archive_version, uint32_t asset_count,
-                            uint64_t archive_bytes, int archive_valid,
-                            int rebuilt, int recovered_backup);
+                            uint32_t archive_entry_count,
+                            uint64_t archive_file_size, uint64_t payload_bytes,
+                            int archive_valid, int rebuilt, int recovered_backup);
 
 /* Called by controller input pump on a physical R3 rising edge. Returns the
    new menu visibility (0 hidden, 1 visible). Ignored during startup screens or

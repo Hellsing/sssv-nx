@@ -223,7 +223,8 @@ extern "C" int sssv_native_startup_prepare(int bounded, const char* archive_path
         sssv_gui_set_game_data(sssv_native_rom_path(), info->sha256_hex,
                                sssvnx_rom_order_name(info->order), archive_path,
                                result.info.version, result.info.asset_count,
-                               result.info.file_size, 1, result.rebuilt,
+                               result.info.entry_count, result.info.file_size,
+                               result.info.total_bytes, 1, result.rebuilt,
                                result.recovered_backup);
         sssv_gui_begin_gameplay();
         return 0;

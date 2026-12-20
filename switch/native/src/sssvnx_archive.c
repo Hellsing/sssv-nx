@@ -1127,6 +1127,7 @@ int sssvnx_archive_open_validate(const char* path,
     }
     ar->info.version = SSSVNX_ARCHIVE_VERSION;
     ar->info.asset_count = asset_count;
+    ar->info.entry_count = total_entries;
     ar->info.total_bytes = rd_le64(mbin->data + 16);
     ar->info.file_size = n;
     memcpy(ar->info.rom_sha256, mbin->data + 24, 64);

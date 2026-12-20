@@ -33,6 +33,7 @@ void sssvnx_gfx_token_init(void);
 uint32_t sssvnx_gfx_token_from_ptr(const void* ptr);
 uint32_t sssvnx_gfx_token_from_ptr_exact(const void* ptr);
 void* sssvnx_gfx_resolve(uint32_t token);
+void sssvnx_gfx_register_static(uint32_t vram, const void* host, size_t size);
 int sssvnx_gfx_is_big_endian(const void* target);
 }
 
@@ -381,10 +382,29 @@ int main() {
               reinterpret_cast<const void*>(static_cast<uintptr_t>(token_a0))) ==
               token_a0,
           "an existing dynamic token is passed through unchanged");
-    Check(sssvnx_test_tokenize_ptr(
-              reinterpret_cast<const void*>(static_cast<uintptr_t>(0x80400000u))) ==
-              0x80400000u,
-          "an original absolute N64 KSEG token is passed through unchanged");
+    {
+        alignas(16) uint8_t staticBlock[0x100];
+        sssvnx_gfx_register_static(0x80400000u, staticBlock,
+                                   sizeof(staticBlock));
+        Check(sssvnx_test_tokenize_ptr(
+                  reinterpret_cast<const void*>(
+                      static_cast<uintptr_t>(0x80400010u))) ==
+                  0x80400010u,
+              "a registered absolute N64 KSEG token is passed through unchanged");
+        Check(sssvnx_gfx_resolve(0x80400010u) == staticBlock + 0x10,
+              "registered static KSEG token resolves to its host range");
+    }
+    {
+        /* Regression: a host pointer below 4 GiB with the high bit set must
+           be interned dynamically, not mistaken for an N64 KSEG address. */
+        const void* high = reinterpret_cast<const void*>(
+            static_cast<uintptr_t>(0xCE37A9B0u));
+        const uint32_t high_token = sssvnx_gfx_token_from_ptr(high);
+        Check(high_token >= 0x20000000u && high_token < 0x30000000u,
+              "a high-bit low host pointer is interned as a dynamic token");
+        Check(sssvnx_gfx_resolve(high_token) == high,
+              "a high-bit low host pointer token round-trips exactly");
+    }
     {
         const void* low = reinterpret_cast<const void*>(
             static_cast<uintptr_t>(0x1ABCDE00u));

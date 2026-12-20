@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cfloat>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -31,6 +32,7 @@
 #include "platform.h"
 #include "sssvnx_paths.h"
 #include "sssvnx_audio_hooks.h"
+#include "sssvnx_archive.h"
 
 #ifndef SSSVNX_BUILD_ID
 #define SSSVNX_BUILD_ID "m04a-native-bringup"
@@ -80,13 +82,15 @@ const char* const kCategories[] = {
 constexpr int kCategoryCount = 7;
 
 struct GameDataView {
-    char rom_path[256] = "";
+    char rom_path[512] = "";
     char rom_sha[96] = "";
     char rom_order[24] = "";
-    char archive_path[256] = "";
+    char archive_path[512] = "";
     uint32_t archive_version = 0;
     uint32_t asset_count = 0;
-    uint64_t archive_bytes = 0;
+    uint32_t archive_entry_count = 0;
+    uint64_t archive_file_size = 0;
+    uint64_t payload_bytes = 0;
     int archive_valid = 0;
     int rebuilt = 0;
     int recovered_backup = 0;
@@ -107,19 +111,33 @@ struct UiState {
     int focus_region = 0; /* 0 sidebar, 1 content */
     int content_index[kCategoryCount] = {};
     int modal_focus_confirm = 0; /* 0 Cancel (safe default), 1 Confirm */
+    bool modal_vertical = false;
     bool nav_left = false;
     bool nav_right = false;
     bool nav_accept = false;
     bool scroll_to_focus = false;
+    bool content_scroll_reset = false;
+    bool suppress_content_input = false;
+    bool startup_focus_pending = false;
+    float last_menu_scale = -1.0f;
+    float content_scroll_y = 0.0f;
     bool dirty = false;
     bool save_pending = false;
     GameDataView data;
+    /* Bounded diagnostic markers. Main-thread only: emitted from GUI draw,
+       startup screens, input handling and init/shutdown on the main thread.
+       Reset on init so shutdown/re-init cannot suppress the first marker. */
+    int confirm_markers = 0;
+    int settings_markers = 0;
+    int state_markers = 0;
+    char last_state[320] = "";
 };
 
 constexpr const char* kConfirmPopupId = "Confirm##sssv_confirm";
+constexpr int kCategoryAbout = 5;
 
 int content_item_count(int category) {
-    static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 0, 1 };
+    static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 1, 1 };
     if (category < 0 || category >= kCategoryCount) return 0;
     return kCounts[category];
 }
@@ -138,12 +156,240 @@ bool any_adjust_key_down() {
 void draw_focus_outline() {
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
-    ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x - 2.0f, min.y - 2.0f),
-                                        ImVec2(max.x + 2.0f, max.y + 2.0f),
-                                        IM_COL32(255, 205, 80, 255), 4.0f, 0, 2.0f);
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float pad = 2.0f;
+    ImGui::GetWindowDrawList()->AddRect(
+        ImVec2(min.x - pad, min.y - pad), ImVec2(max.x + pad, max.y + pad),
+        IM_COL32(255, 205, 80, 255), st.FrameRounding, 0,
+        std::max(2.0f, st.FramePadding.y * 0.30f));
+}
+
+/* Wrap an arbitrary (possibly unbroken) UTF-8 string to max_width pixels by
+   inserting explicit newlines.  Used for button labels where ImGui does not
+   wrap the label automatically. */
+std::string wrap_text_for_width(const char* text, float max_width) {
+    std::string out;
+    if (text == nullptr) return out;
+    if (max_width < 1.0f) max_width = 1.0f;
+    const char* p = text;
+    while (*p != '\0') {
+        if (*p == '\n') {
+            out.push_back('\n');
+            ++p;
+            continue;
+        }
+        const char* start = p;
+        const char* q = p;
+        const char* last_space = nullptr;
+        std::string line;
+        while (*q != '\0' && *q != '\n') {
+            unsigned char c = static_cast<unsigned char>(*q);
+            size_t len = 1;
+            if (c >= 0xF0) len = 4;
+            else if (c >= 0xE0) len = 3;
+            else if (c >= 0xC0) len = 2;
+            size_t remaining = std::strlen(q);
+            if (len > remaining) len = remaining;
+            std::string next = line;
+            next.append(q, len);
+            if (!line.empty() && ImGui::CalcTextSize(next.c_str()).x > max_width) break;
+            if (*q == ' ') last_space = q;
+            line = next;
+            q += len;
+        }
+        if (q == start) {
+            /* Extreme narrow width: always consume one byte to make progress. */
+            line.assign(p, 1);
+            q = p + 1;
+        }
+        if (*q != '\0' && *q != '\n' && last_space != nullptr &&
+            last_space > start) {
+            out.append(start, static_cast<size_t>(last_space - start));
+            out.push_back('\n');
+            p = last_space + 1; /* skip the space replaced by the line break */
+        } else {
+            out.append(start, static_cast<size_t>(q - start));
+            if (*q == '\n') {
+                out.push_back('\n');
+                p = q + 1;
+            } else if (*q != '\0') {
+                out.push_back('\n');
+                p = q;
+            } else {
+                p = q;
+            }
+        }
+    }
+    return out;
+}
+
+bool g_in_content_panel = false;
+
+float menu_content_avail_x() {
+    float avail = ImGui::GetContentRegionAvail().x;
+    if (g_in_content_panel) {
+        avail -= ImGui::GetStyle().ScrollbarSize;
+    }
+    return std::max(8.0f, avail);
+}
+
+void ensure_last_item_visible() {
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    const ImVec2 rmin = ImGui::GetItemRectMin();
+    const ImVec2 rmax = ImGui::GetItemRectMax();
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float pad = st.WindowPadding.y + 4.0f;
+    const float top = wp.y + pad;
+    const float bottom = wp.y + ws.y - pad;
+    if (rmin.y < top) {
+        ImGui::SetScrollHereY(0.0f);
+    } else if (rmax.y > bottom) {
+        ImGui::SetScrollHereY(1.0f);
+    }
+}
+
+bool draw_wrapped_button(const char* label, const char* id, bool full_width,
+                         bool wrap) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float avail = menu_content_avail_x();
+    const float max_w = std::max(20.0f, avail);
+    const float pad_x = st.FramePadding.x;
+    std::string visual = label != nullptr ? label : "";
+    float text_w = ImGui::CalcTextSize(visual.c_str()).x;
+    if (wrap && text_w > max_w - pad_x * 2.0f) {
+        visual = wrap_text_for_width(label, std::max(20.0f, max_w - pad_x * 2.0f));
+        text_w = ImGui::CalcTextSize(visual.c_str()).x;
+    }
+    std::string full = visual + "##" + (id != nullptr ? id : visual);
+    ImVec2 size;
+    if (full_width) {
+        size = ImVec2(-FLT_MIN, 0.0f);
+    } else {
+        float w = text_w + pad_x * 2.0f;
+        if (w > max_w) w = max_w;
+        const float min_w = std::min(max_w, ImGui::GetFrameHeight() * 1.6f);
+        if (w < min_w) w = min_w;
+        size = ImVec2(w, 0.0f);
+    }
+    return ImGui::Button(full.c_str(), size);
+}
+
+void draw_text_wrapped(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    va_list ap2;
+    va_copy(ap2, ap);
+    char stack_buf[512];
+    stack_buf[0] = '\0';
+    stack_buf[sizeof(stack_buf) - 1] = '\0';
+    const int needed = std::vsnprintf(stack_buf, sizeof(stack_buf), fmt, ap);
+    va_end(ap);
+    std::string storage;
+    const char* text = stack_buf;
+    if (needed < 0) {
+        text = "";
+    } else if (needed >= (int)sizeof(stack_buf)) {
+        storage.resize((size_t)needed + 1);
+        if (std::vsnprintf(&storage[0], storage.size(), fmt, ap2) < 0) {
+            storage.clear();
+        }
+        text = storage.c_str();
+    }
+    va_end(ap2);
+    stack_buf[sizeof(stack_buf) - 1] = '\0';
+    const float avail = menu_content_avail_x();
+    const float wrap_w = std::max(8.0f, avail - 2.0f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+}
+
+void draw_section_heading(const char* title) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.82f, 0.45f, 1.0f));
+    draw_text_wrapped("%s", title);
+    ImGui::PopStyleColor();
+    ImGui::Separator();
+}
+
+bool draw_slider_row(const char* label, const char* id, int* value, int lo, int hi,
+                     const char* fmt, bool focused) {
+    ImGui::PushID(id);
+    if (focused) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.87f, 0.58f, 1.0f));
+    draw_text_wrapped("%s", label);
+    if (focused) ImGui::PopStyleColor();
+    ImGui::SetNextItemWidth(menu_content_avail_x());
+    const bool changed = ImGui::SliderInt("##value", value, lo, hi, fmt);
+    ImGui::PopID();
+    return changed;
+}
+
+bool draw_checkbox_row(const char* label, const char* id, bool* value, bool focused) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float box = ImGui::GetFrameHeight();
+    const float avail = menu_content_avail_x();
+    const float inner = st.ItemInnerSpacing.x;
+    const float label_w = ImGui::CalcTextSize(label).x;
+    ImGui::PushID(id);
+    if (focused) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.87f, 0.58f, 1.0f));
+    bool changed = false;
+    if (box + inner + label_w <= avail) {
+        changed = ImGui::Checkbox(label, value);
+    } else {
+        ImGui::BeginGroup();
+        changed = ImGui::Checkbox("##cb", value);
+        ImGui::SameLine(0.0f, inner);
+        {
+            const float rest = std::max(8.0f, menu_content_avail_x() - 1.0f);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rest);
+            ImGui::TextUnformatted(label);
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndGroup();
+    }
+    if (focused) ImGui::PopStyleColor();
+    ImGui::PopID();
+    return changed;
+}
+
+bool draw_radio_row(const char* label, const char* id, bool active, bool focused) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float box = ImGui::GetFrameHeight();
+    const float avail = menu_content_avail_x();
+    const float inner = st.ItemInnerSpacing.x;
+    const float label_w = ImGui::CalcTextSize(label).x;
+    ImGui::PushID(id);
+    if (focused) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.87f, 0.58f, 1.0f));
+    bool clicked = false;
+    if (box + inner + label_w <= avail) {
+        clicked = ImGui::RadioButton(label, active);
+    } else {
+        ImGui::BeginGroup();
+        clicked = ImGui::RadioButton("##rb", active);
+        ImGui::SameLine(0.0f, inner);
+        {
+            const float rest = std::max(8.0f, menu_content_avail_x() - 1.0f);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rest);
+            ImGui::TextUnformatted(label);
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndGroup();
+    }
+    if (focused) ImGui::PopStyleColor();
+    ImGui::PopID();
+    return clicked;
+}
+
+bool draw_content_button(const char* label, const char* id) {
+    return draw_wrapped_button(label, id, false, true);
 }
 
 UiState g_ui;
+
+void emit_gui_state();
+void emit_gui_settings();
+const char* category_token(int category);
+const char* confirm_token(int confirm);
 
 void open_confirm_action(int action) {
     g_ui.confirm = action;
@@ -186,6 +432,49 @@ void set_cvar_int(const char* name, int value) {
     if (c != nullptr) c->SetInteger(name, value);
 }
 
+const char* category_token(int category) {
+    static const char* const kTokens[kCategoryCount] = {
+        "AUDIO", "GRAPHICS", "CONTROLS", "INTERFACE",
+        "GAMEDATA", "ABOUT", "SETTINGS",
+    };
+    if (category < 0 || category >= kCategoryCount) return "UNKNOWN";
+    return kTokens[category];
+}
+
+const char* confirm_token(int confirm) {
+    switch (confirm) {
+        case CONFIRM_REBUILD: return "rebuild";
+        case CONFIRM_RESTORE_ALL: return "restore-all";
+        case CONFIRM_RESTORE_CONTROLS: return "restore-controls";
+        case CONFIRM_RESTORE_AUDIO: return "restore-audio";
+        default: return "none";
+    }
+}
+
+void emit_gui_confirm(int confirm, const char* result, bool confirm_focused) {
+    if (g_ui.confirm_markers >= 64) return;
+    ++g_ui.confirm_markers;
+    std::printf("SSSV_NATIVE_GUI_CONFIRM name=%s result=%s focus=%s\n",
+                confirm_token(confirm), result,
+                confirm_focused ? "confirm" : "cancel");
+    std::fflush(stdout);
+}
+
+void emit_gui_settings() {
+    if (g_ui.settings_markers >= 128) return;
+    ++g_ui.settings_markers;
+    std::printf("SSSV_NATIVE_GUI_SETTINGS version=%d master=%d music=%d sfx=%d "
+                "muted=%d fps=%d mode=%d deadzone=%d scale=%d opacity=%d "
+                "diag=%d rebuild=%d\n",
+                cvar_int(kCvarVersion, 0), cvar_int(kCvarAudioMaster, 100),
+                cvar_int(kCvarAudioMusic, 100), cvar_int(kCvarAudioSfx, 100),
+                cvar_int(kCvarAudioMuted, 0), cvar_int(kCvarShowFps, 0),
+                cvar_int(kCvarRenderMode, 0), cvar_int(kCvarDeadzone, 20),
+                cvar_int(kCvarMenuScale, 100), cvar_int(kCvarMenuOpacity, 92),
+                cvar_int(kCvarShowDiag, 0), cvar_int(kCvarRebuild, 0));
+    std::fflush(stdout);
+}
+
 void mark_dirty() {
     g_ui.dirty = true;
 }
@@ -197,6 +486,7 @@ void mark_saved() {
     if (c != nullptr && c->GetWindow() != nullptr && c->GetWindow()->GetGui() != nullptr) {
         c->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
     }
+    emit_gui_settings();
 }
 
 void apply_audio_gains_now() {
@@ -306,6 +596,7 @@ void register_and_validate_settings() {
         /* Single startup write only when migrating/clamping invalid values. */
         c->Save();
     }
+    emit_gui_settings();
 }
 
 void CloseMenuSafely();
@@ -400,11 +691,86 @@ class SssvMenuWindow final : public Ship::GuiWindow {
     void DrawElement() override {}
 
   private:
+    static std::string describe_startup_problem(UiMode mode, const char* problem) {
+        const char* text = problem != nullptr ? problem : "";
+        if (mode == UI_NO_ROM) {
+            if (std::strstr(text, "missing") != nullptr ||
+                std::strstr(text, "not-found") != nullptr) {
+                return "No US 1.0 ROM was found. Put a Space Station Silicon "
+                       "Valley ROM (.z64, .v64 or .n64, any filename) in "
+                       "sdmc:/switch/sssv-game/ and select Rescan.";
+            }
+            if (std::strstr(text, "sha256") != nullptr ||
+                std::strstr(text, "corrupt") != nullptr) {
+                return "The ROM does not match the supported US 1.0 revision "
+                       "(wrong region/revision or corrupted). Replace it with a "
+                       "verified US 1.0 ROM and select Rescan.";
+            }
+            if (std::strstr(text, "pi-header") != nullptr ||
+                std::strstr(text, "order") != nullptr) {
+                return "The file has no valid N64 ROM header. Use a .z64, .v64 "
+                       "or .n64 image of Space Station Silicon Valley (US 1.0), "
+                       "then select Rescan.";
+            }
+            if (std::strstr(text, "size") != nullptr) {
+                return "The ROM is not the expected 8 MiB US 1.0 image. Check the "
+                       "file and select Rescan.";
+            }
+            if (std::strstr(text, "open") != nullptr ||
+                std::strstr(text, "read") != nullptr ||
+                std::strstr(text, "seek") != nullptr ||
+                std::strstr(text, "rewind") != nullptr) {
+                return "The ROM could not be opened or read. Check the SD card "
+                       "and permissions, then select Rescan.";
+            }
+            if (std::strstr(text, "alloc") != nullptr ||
+                std::strstr(text, "argument") != nullptr) {
+                return "The ROM could not be loaded (memory or launch-argument "
+                       "problem). Check the file and select Rescan.";
+            }
+            return "The ROM could not be verified. Check the file in "
+                   "sdmc:/switch/sssv-game/ and select Rescan, or select Exit.";
+        }
+        if (std::strstr(text, "archive-path-conflict") != nullptr ||
+            std::strstr(text, "archive-dir-conflict") != nullptr) {
+            return "A file or folder conflicts with the cache path "
+                   "sdmc:/switch/sssv-game/cache. Move or rename it (no user "
+                   "files were changed), then select Retry.";
+        }
+        if (std::strstr(text, "archive-write") != nullptr ||
+            std::strstr(text, "archive-open") != nullptr ||
+            std::strstr(text, "archive-dir-create") != nullptr ||
+            std::strstr(text, "archive-temp-name") != nullptr ||
+            std::strstr(text, "archive-read") != nullptr ||
+            std::strstr(text, "archive-seek") != nullptr ||
+            std::strstr(text, "promote-") != nullptr) {
+            return "The local asset archive could not be written. Check free "
+                   "space and write permissions on the SD card, then select "
+                   "Retry. ROM and save files are never modified.";
+        }
+        if (std::strstr(text, "archive-rom-mismatch") != nullptr ||
+            std::strstr(text, "manifest") != nullptr ||
+            std::strstr(text, "zip") != nullptr ||
+            std::strstr(text, "archive-size") != nullptr ||
+            std::strstr(text, "archive-too-large") != nullptr) {
+            return "The local asset archive is invalid or damaged. Select Retry "
+                   "to rebuild it safely from the verified ROM; save files are "
+                   "not touched.";
+        }
+        return "The game data could not be prepared. Select Retry to try again "
+               "or Exit to close the application.";
+    }
+
     static void draw_progress() {
         ImGuiIO& io = ImGui::GetIO();
-        const float w = std::min(std::max(io.DisplaySize.x * 0.68f, 520.0f), 980.0f);
-        ImGui::SetNextWindowPos(ImVec2((io.DisplaySize.x - w) * 0.5f, io.DisplaySize.y * 0.34f),
-                                ImGuiCond_Always);
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float margin = std::max(16.0f, st.WindowPadding.x * 0.9f);
+        const float max_w = std::max(160.0f, io.DisplaySize.x - margin * 2.0f);
+        const float w = std::min(max_w, std::max(io.DisplaySize.x * 0.74f,
+                                                 std::min(max_w, 360.0f)));
+        const float x = std::max(margin, (io.DisplaySize.x - w) * 0.5f);
+        const float y = std::max(margin, io.DisplaySize.y * 0.30f);
+        ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(w, 0.0f), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.94f);
         if (ImGui::Begin("SSSV startup progress", nullptr,
@@ -412,9 +778,9 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
                              ImGuiWindowFlags_NoNav)) {
-            ImGui::TextUnformatted("SSSV-NX");
+            draw_text_wrapped("SSSV-NX");
             ImGui::Separator();
-            ImGui::TextUnformatted("Preparing game data");
+            draw_text_wrapped("Preparing game data");
             if (g_ui.total > 0) {
                 const float frac = (float)g_ui.done / (float)g_ui.total;
                 char overlay[96];
@@ -422,11 +788,11 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                               (unsigned)g_ui.total);
                 ImGui::ProgressBar(frac, ImVec2(-FLT_MIN, 0.0f), overlay);
             } else {
-                ImGui::TextUnformatted("Working...");
+                draw_text_wrapped("Working...");
             }
-            ImGui::Text("Phase: %s", g_ui.phase);
+            draw_text_wrapped("Phase: %s", g_ui.phase);
             if (g_ui.detail[0] != '\0') {
-                ImGui::TextWrapped("%s", g_ui.detail);
+                draw_text_wrapped("%s", g_ui.detail);
             }
         }
         ImGui::End();
@@ -434,39 +800,66 @@ class SssvMenuWindow final : public Ship::GuiWindow {
 
     static void draw_startup_choice(const char* title, const char* primary, const char* secondary) {
         ImGuiIO& io = ImGui::GetIO();
-        const float w = std::min(std::max(io.DisplaySize.x * 0.62f, 560.0f), 900.0f);
-        ImGui::SetNextWindowPos(ImVec2((io.DisplaySize.x - w) * 0.5f, io.DisplaySize.y * 0.24f),
-                                ImGuiCond_Always);
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float margin = std::max(16.0f, st.WindowPadding.x * 0.9f);
+        const float max_w = std::max(200.0f, io.DisplaySize.x - margin * 2.0f);
+        const float w = std::min(max_w, std::max(io.DisplaySize.x * 0.86f,
+                                                 std::min(max_w, 420.0f)));
+        const float x = std::max(margin, (io.DisplaySize.x - w) * 0.5f);
+        const float y = std::max(margin, io.DisplaySize.y * 0.20f);
+        ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(w, 0.0f), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.96f);
         if (ImGui::Begin("SSSV startup notice", nullptr,
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking)) {
-            ImGui::TextUnformatted(title);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.82f, 0.45f, 1.0f));
+            draw_text_wrapped("%s", title);
+            ImGui::PopStyleColor();
             ImGui::Separator();
-            ImGui::TextWrapped("%s", g_ui.problem[0] != '\0' ? g_ui.problem : "Unknown problem");
+            const std::string friendly =
+                describe_startup_problem(g_ui.mode, g_ui.problem);
+            draw_text_wrapped("%s", friendly.c_str());
             if (g_ui.mode == UI_NO_ROM) {
+                draw_text_wrapped("Supported: US 1.0 (8 MiB), .z64/.v64/.n64, expected "
+                                  "SHA-256 B125BF0D...6F9BA473.");
+            }
+            if (g_ui.problem[0] != '\0') {
                 ImGui::Spacing();
-                ImGui::TextWrapped("Put a US 1.0 Space Station Silicon Valley ROM (.z64, .v64 or .n64, "
-                                   "any filename) in sdmc:/switch/sssv-game/ and select Rescan. "
-                                   "Discovery scans that folder and the launch directory non-recursively.");
-                ImGui::TextWrapped("Expected SHA-256: B125BF0D...6F9BA473 (8 MiB, US 1.0).");
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.72f, 0.76f, 0.82f, 1.0f));
+                draw_text_wrapped("Details: %s", g_ui.problem);
+                ImGui::PopStyleColor();
             }
             ImGui::Spacing();
             ImGui::Separator();
-            if (ImGui::IsWindowAppearing()) {
+            if (ImGui::IsWindowAppearing() || g_ui.startup_focus_pending) {
                 ImGui::SetKeyboardFocusHere();
+                /* SetKeyboardFocusHere() submits ImGuiNavMoveFlags_NoSetNavCursorVisible;
+                   explicitly make the default primary action visible so the first
+                   gamepad A press activates it without a preliminary direction. */
+                ImGui::SetNavCursorVisible(true);
+                g_ui.startup_focus_pending = false;
             }
-            if (ImGui::Button(primary, ImVec2(260.0f, 0.0f))) {
-                g_ui.action = 1;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(secondary, ImVec2(260.0f, 0.0f))) {
-                g_ui.action = 2;
+            const float avail = ImGui::GetContentRegionAvail().x;
+            const float pad_x = st.FramePadding.x;
+            const float primary_w = ImGui::CalcTextSize(primary).x + pad_x * 2.0f;
+            const float secondary_w = ImGui::CalcTextSize(secondary).x + pad_x * 2.0f;
+            const float min_w = ImGui::GetFrameHeight() * 1.8f;
+            const float bw1 = std::max(primary_w, min_w);
+            const float bw2 = std::max(secondary_w, min_w);
+            const bool side_by_side = bw1 + st.ItemSpacing.x + bw2 <= avail;
+            if (side_by_side) {
+                if (ImGui::Button(primary, ImVec2(bw1, 0.0f))) g_ui.action = 1;
+                ImGui::SameLine();
+                if (ImGui::Button(secondary, ImVec2(bw2, 0.0f))) g_ui.action = 2;
+            } else {
+                if (ImGui::Button(primary, ImVec2(-FLT_MIN, 0.0f))) g_ui.action = 1;
+                if (ImGui::Button(secondary, ImVec2(-FLT_MIN, 0.0f))) g_ui.action = 2;
             }
         }
         ImGui::End();
+        emit_gui_state();
     }
 
     static void perform_confirm_action() {
@@ -497,6 +890,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
     }
 
     static void draw_confirm_popup() {
+        const ImGuiIO& io = ImGui::GetIO();
+        const ImGuiStyle& st = ImGui::GetStyle();
         const bool just_opened = g_ui.open_confirm;
         if (just_opened) {
             ImGui::OpenPopup(kConfirmPopupId);
@@ -511,36 +906,26 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
             }
-            return;
-        }
-        if (!ImGui::BeginPopupModal(kConfirmPopupId, nullptr,
-                                    ImGuiWindowFlags_AlwaysAutoResize |
-                                        ImGuiWindowFlags_NoSavedSettings |
-                                        ImGuiWindowFlags_NoMove |
-                                        ImGuiWindowFlags_NoNav)) {
-            if (g_ui.confirm != CONFIRM_NONE &&
-                !ImGui::IsPopupOpen(kConfirmPopupId)) {
-                g_ui.confirm = CONFIRM_NONE;
-            }
+            g_ui.modal_vertical = false;
             return;
         }
         const char* body = "";
         const char* confirm_label = "Confirm";
         switch (g_ui.confirm) {
             case CONFIRM_REBUILD:
-                body = "Rebuild the asset archive from the verified ROM on the next startup?\n"
-                       "The rebuild checks the ROM again, creates a new archive transactionally and "
-                       "does not touch save files.";
+                body = "Rebuild the asset archive from the verified ROM at next "
+                       "startup?\nThe rebuild replaces the local cache "
+                       "transactionally; save files are never touched.";
                 confirm_label = "Schedule rebuild";
                 break;
             case CONFIRM_RESTORE_ALL:
-                body = "Restore all SSSV-NX menu settings to their defaults?\n"
-                       "Most settings apply immediately; an archive rebuild request is cancelled.";
+                body = "Restore all SSSV-NX menu settings to defaults?\n"
+                       "Most apply immediately; a pending archive rebuild is cancelled.";
                 confirm_label = "Restore defaults";
                 break;
             case CONFIRM_RESTORE_CONTROLS:
-                body = "Restore control settings to defaults (stick deadzone 20%)?\n"
-                       "Controller mappings stay as configured; menu/C-Up button roles are unchanged.";
+                body = "Restore control defaults (stick deadzone 20%)?\n"
+                       "Controller mappings and menu/C-Up roles are unchanged.";
                 confirm_label = "Restore controls";
                 break;
             case CONFIRM_RESTORE_AUDIO:
@@ -551,41 +936,105 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 body = "Confirm?";
                 break;
         }
+        const float margin = std::max(12.0f, st.WindowPadding.x * 0.8f);
+        const float max_w = std::max(220.0f, io.DisplaySize.x - margin * 2.0f);
+        const float max_h = std::max(160.0f, io.DisplaySize.y - margin * 2.0f);
+        const float desired_w = std::min(
+            max_w, std::max(io.DisplaySize.x * 0.62f, ImGui::GetFrameHeight() * 12.0f));
+        const float modal_w = std::max(180.0f, desired_w);
+        const float wrap_w = std::max(80.0f, modal_w - st.WindowPadding.x * 2.0f - 4.0f);
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                                ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(modal_w, 0.0f),
+                                            ImVec2(modal_w, max_h));
+        if (!ImGui::BeginPopupModal(kConfirmPopupId, nullptr,
+                                    ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoMove |
+                                        ImGuiWindowFlags_NoScrollbar |
+                                        ImGuiWindowFlags_NoNav)) {
+            if (g_ui.confirm != CONFIRM_NONE &&
+                !ImGui::IsPopupOpen(kConfirmPopupId)) {
+                g_ui.confirm = CONFIRM_NONE;
+                g_ui.modal_vertical = false;
+            }
+            return;
+        }
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
         ImGui::TextUnformatted(body);
+        ImGui::PopTextWrapPos();
         ImGui::Spacing();
+
+        /* Spatial button layout: Cancel on the left (safe default), Confirm on
+           the right.  Computed from the fixed modal content width, not the
+           auto-sized current window region (which is unstable while appearing). */
+        const float avail = wrap_w;
+        const float pad_x = st.FramePadding.x;
+        const float min_btn_w = ImGui::GetFrameHeight() * 1.4f;
+        const float cancel_w = std::min(
+            avail, std::max(ImGui::CalcTextSize("Cancel").x + pad_x * 2.0f + 4.0f,
+                            min_btn_w));
+        std::string confirm_visual = confirm_label;
+        float confirm_nat = ImGui::CalcTextSize(confirm_visual.c_str()).x +
+                            pad_x * 2.0f + 4.0f;
+        if (confirm_nat > avail) {
+            confirm_visual = wrap_text_for_width(
+                confirm_label, std::max(20.0f, avail - pad_x * 2.0f));
+            confirm_nat = ImGui::CalcTextSize(confirm_visual.c_str()).x +
+                          pad_x * 2.0f + 4.0f;
+        }
+        float confirm_w = std::min(avail, std::max(confirm_nat, min_btn_w));
+        bool vertical = false;
+        if (cancel_w + st.ItemSpacing.x + confirm_w > avail) {
+            vertical = true;
+        }
+        g_ui.modal_vertical = vertical;
+
         bool accept = false;
         bool cancel = false;
         if (!just_opened) {
-            if (key_pressed_repeat(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft) ||
-                key_pressed_repeat(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp)) {
-                g_ui.modal_focus_confirm = 0;
+            const bool up = key_pressed_repeat(ImGuiKey_GamepadDpadUp,
+                                               ImGuiKey_GamepadLStickUp);
+            const bool down = key_pressed_repeat(ImGuiKey_GamepadDpadDown,
+                                                 ImGuiKey_GamepadLStickDown);
+            const bool left = key_pressed_repeat(ImGuiKey_GamepadDpadLeft,
+                                                 ImGuiKey_GamepadLStickLeft);
+            const bool right = key_pressed_repeat(ImGuiKey_GamepadDpadRight,
+                                                  ImGuiKey_GamepadLStickRight);
+            if (vertical) {
+                if (up) g_ui.modal_focus_confirm = 0;
+                if (down) g_ui.modal_focus_confirm = 1;
+            } else {
+                if (left) g_ui.modal_focus_confirm = 0;
+                if (right) g_ui.modal_focus_confirm = 1;
             }
-            if (key_pressed_repeat(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight) ||
-                key_pressed_repeat(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown)) {
-                g_ui.modal_focus_confirm = 1;
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false)) {
-                accept = true;
-            }
+            if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false)) accept = true;
             if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                 ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                 cancel = true;
             }
         }
         const bool confirm_focused = g_ui.modal_focus_confirm != 0;
-        bool confirm_clicked = ImGui::Button(confirm_label, ImVec2(240.0f, 0.0f));
-        if (confirm_focused) draw_focus_outline();
-        ImGui::SameLine();
-        bool cancel_clicked = ImGui::Button("Cancel", ImVec2(200.0f, 0.0f));
+        bool cancel_clicked =
+            ImGui::Button("Cancel##sssv_cancel", ImVec2(cancel_w, 0.0f));
         if (!confirm_focused) draw_focus_outline();
+        if (!vertical) ImGui::SameLine();
+        std::string confirm_full = confirm_visual + "##sssv_confirm_yes";
+        bool confirm_clicked =
+            ImGui::Button(confirm_full.c_str(), ImVec2(confirm_w, 0.0f));
+        if (confirm_focused) draw_focus_outline();
         if (confirm_clicked || (accept && confirm_focused)) {
+            emit_gui_confirm(g_ui.confirm, "accepted", confirm_focused);
             perform_confirm_action();
             g_ui.confirm = CONFIRM_NONE;
             g_ui.modal_focus_confirm = 0;
+            g_ui.modal_vertical = false;
             ImGui::CloseCurrentPopup();
         } else if (cancel_clicked || cancel || (accept && !confirm_focused)) {
+            emit_gui_confirm(g_ui.confirm, "cancelled", confirm_focused);
             g_ui.confirm = CONFIRM_NONE;
             g_ui.modal_focus_confirm = 0;
+            g_ui.modal_vertical = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -614,11 +1063,54 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         return value;
     }
 
-    static void handle_menu_navigation() {
-        g_ui.nav_left = false;
-        g_ui.nav_right = false;
-        g_ui.nav_accept = false;
-        if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) {
+    static void handle_sidebar_navigation() {
+        if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) return;
+        if (g_ui.focus_region != 0) return;
+        const bool up = key_pressed_repeat(ImGuiKey_GamepadDpadUp,
+                                           ImGuiKey_GamepadLStickUp);
+        const bool down = key_pressed_repeat(ImGuiKey_GamepadDpadDown,
+                                             ImGuiKey_GamepadLStickDown);
+        const bool right = key_pressed_repeat(ImGuiKey_GamepadDpadRight,
+                                              ImGuiKey_GamepadLStickRight);
+        const bool accept = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
+        const bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+                          ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        const int old_category = g_ui.category;
+        if (up) {
+            g_ui.category = (g_ui.category + kCategoryCount - 1) % kCategoryCount;
+            g_ui.scroll_to_focus = true;
+        }
+        if (down) {
+            g_ui.category = (g_ui.category + 1) % kCategoryCount;
+            g_ui.scroll_to_focus = true;
+        }
+        if (g_ui.category != old_category) {
+            g_ui.content_index[g_ui.category] = 0;
+            g_ui.content_scroll_reset = true;
+        }
+        if (right || accept) {
+            if (content_item_count(g_ui.category) > 0) {
+                g_ui.focus_region = 1;
+                g_ui.scroll_to_focus = true;
+                g_ui.suppress_content_input = true;
+            }
+        }
+        if (back) {
+            CloseMenuSafely();
+        }
+    }
+
+    /* Called inside the content child so scrolling values belong to it. */
+    static void handle_content_navigation() {
+        if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) return;
+        if (g_ui.focus_region != 1) return;
+        if (g_ui.suppress_content_input) {
+            g_ui.suppress_content_input = false;
+            return;
+        }
+        const int count = content_item_count(g_ui.category);
+        if (count <= 0) {
+            g_ui.focus_region = 0;
             return;
         }
         const bool up = key_pressed_repeat(ImGuiKey_GamepadDpadUp,
@@ -632,48 +1124,41 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         const bool accept = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
         const bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                           ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-        if (g_ui.focus_region == 0) {
-            const int old_category = g_ui.category;
+        int& index = g_ui.content_index[g_ui.category];
+        if (index < 0 || index >= count) index = 0;
+        const float step = ImGui::GetTextLineHeightWithSpacing() * 1.5f;
+        const float scroll_y = ImGui::GetScrollY();
+        const float max_y = ImGui::GetScrollMaxY();
+        if (g_ui.category == kCategoryAbout) {
+            /* ABOUT is read-only: content focus scrolls the panel. */
+            if (up || down) {
+                float next = scroll_y + (down ? step : -step);
+                if (next < 0.0f) next = 0.0f;
+                if (next > max_y) next = max_y;
+                ImGui::SetScrollY(next);
+            }
+            g_ui.scroll_to_focus = false;
+        } else {
             if (up) {
-                g_ui.category = (g_ui.category + kCategoryCount - 1) % kCategoryCount;
-                g_ui.scroll_to_focus = true;
-            }
-            if (down) {
-                g_ui.category = (g_ui.category + 1) % kCategoryCount;
-                g_ui.scroll_to_focus = true;
-            }
-            if (g_ui.category != old_category) {
-                g_ui.content_index[g_ui.category] = 0;
-            }
-            if (right || accept) {
-                if (content_item_count(g_ui.category) > 0) {
-                    g_ui.focus_region = 1;
+                if (index == 0 && scroll_y > 0.5f) {
+                    ImGui::SetScrollY(std::max(0.0f, scroll_y - step));
+                } else {
+                    index = (index + count - 1) % count;
                     g_ui.scroll_to_focus = true;
                 }
             }
-            if (back) {
-                CloseMenuSafely();
+            if (down) {
+                if (index == count - 1 && scroll_y < max_y - 0.5f) {
+                    ImGui::SetScrollY(std::min(max_y, scroll_y + step));
+                } else {
+                    index = (index + 1) % count;
+                    g_ui.scroll_to_focus = true;
+                }
             }
-            return;
+            if (left) g_ui.nav_left = true;
+            if (right) g_ui.nav_right = true;
+            if (accept) g_ui.nav_accept = true;
         }
-        int count = content_item_count(g_ui.category);
-        if (count <= 0) {
-            g_ui.focus_region = 0;
-            return;
-        }
-        int& index = g_ui.content_index[g_ui.category];
-        if (index < 0 || index >= count) index = 0;
-        if (up) {
-            index = (index + count - 1) % count;
-            g_ui.scroll_to_focus = true;
-        }
-        if (down) {
-            index = (index + 1) % count;
-            g_ui.scroll_to_focus = true;
-        }
-        if (left) g_ui.nav_left = true;
-        if (right) g_ui.nav_right = true;
-        if (accept) g_ui.nav_accept = true;
         if (back) {
             g_ui.focus_region = 0;
             g_ui.scroll_to_focus = true;
@@ -682,11 +1167,49 @@ class SssvMenuWindow final : public Ship::GuiWindow {
 
     static void draw_menu() {
         ImGuiIO& io = ImGui::GetIO();
-        handle_menu_navigation();
-        const float scale = (float)clamp_int(cvar_int(kCvarMenuScale, 100), 75, 150) / 100.0f;
-        const float opacity = (float)clamp_int(cvar_int(kCvarMenuOpacity, 92), 50, 100) / 100.0f;
-        const float w = std::min(std::max(io.DisplaySize.x * 0.84f * scale, 640.0f), io.DisplaySize.x - 40.0f);
-        const float h = std::min(std::max(io.DisplaySize.y * 0.84f * scale, 440.0f), io.DisplaySize.y - 40.0f);
+        const float scale =
+            (float)clamp_int(cvar_int(kCvarMenuScale, 100), 75, 150) / 100.0f;
+        const float opacity =
+            (float)clamp_int(cvar_int(kCvarMenuOpacity, 92), 50, 100) / 100.0f;
+        g_ui.nav_left = false;
+        g_ui.nav_right = false;
+        g_ui.nav_accept = false;
+        handle_sidebar_navigation();
+        const ImGuiStyle base = ImGui::GetStyle();
+        const float frame_scale = scale;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            ImVec2(base.WindowPadding.x * frame_scale,
+                                   base.WindowPadding.y * frame_scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            ImVec2(base.FramePadding.x * frame_scale,
+                                   base.FramePadding.y * frame_scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                            ImVec2(base.ItemSpacing.x * frame_scale,
+                                   base.ItemSpacing.y * frame_scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,
+                            ImVec2(base.ItemInnerSpacing.x * frame_scale,
+                                   base.ItemInnerSpacing.y * frame_scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize,
+                            base.ScrollbarSize * frame_scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize,
+                            std::max(4.0f, base.GrabMinSize * frame_scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,
+                            base.FrameRounding * frame_scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding,
+                            base.ChildRounding * frame_scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,
+                            base.PopupRounding * frame_scale);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.075f, 0.105f, 0.72f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.24f, 0.31f, 0.41f, 0.85f));
+        ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.25f, 0.32f, 0.42f, 0.85f));
+
+        const float margin = 20.0f; /* screen-edge inset; content sizes use ImGui metrics */
+        const float max_w = std::max(160.0f, io.DisplaySize.x - margin * 2.0f);
+        const float max_h = std::max(160.0f, io.DisplaySize.y - margin * 2.0f);
+        const float min_w = std::min(max_w, std::max(320.0f, io.DisplaySize.x * 0.55f));
+        const float min_h = std::min(max_h, std::max(260.0f, io.DisplaySize.y * 0.52f));
+        const float w = std::clamp(io.DisplaySize.x * 0.84f * frame_scale, min_w, max_w);
+        const float h = std::clamp(io.DisplaySize.y * 0.84f * frame_scale, min_h, max_h);
         const ImVec2 pos((io.DisplaySize.x - w) * 0.5f, (io.DisplaySize.y - h) * 0.5f);
         ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
@@ -698,132 +1221,219 @@ class SssvMenuWindow final : public Ship::GuiWindow {
             ImGuiWindowFlags_NoNav;
         if (!ImGui::Begin("SSSV Control Panel###sssv_menu", nullptr, flags)) {
             ImGui::End();
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar(9);
             return;
         }
-        ImGui::SetWindowFontScale(scale);
-        ImGui::TextUnformatted("SPACE STATION SILICON VALLEY - SSSV-NX");
+        ImGui::SetWindowFontScale(frame_scale);
+        if (g_ui.last_menu_scale >= 0.0f &&
+            std::fabs(g_ui.last_menu_scale - frame_scale) > 0.001f) {
+            g_ui.scroll_to_focus = true;
+        }
+        g_ui.last_menu_scale = frame_scale;
+
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.82f, 0.45f, 1.0f));
+        draw_text_wrapped("SPACE STATION SILICON VALLEY - SSSV-NX");
+        ImGui::PopStyleColor();
         ImGui::Separator();
-        const float footer = cvar_int(kCvarShowDiag, 0) ? 64.0f : 28.0f;
-        const float body_h = std::max(ImGui::GetContentRegionAvail().y - footer, 120.0f);
-        const float sidebar_w = std::max(std::min(w * 0.27f, 300.0f), 190.0f);
+
+        const bool diag = cvar_int(kCvarShowDiag, 0) != 0;
+        std::string footer;
+        char diag_line[512];
+        if (diag) {
+            std::snprintf(diag_line, sizeof(diag_line),
+                          "Build %s | assets %u | archive v%u | ROM %s",
+                          SSSVNX_BUILD_ID, (unsigned)g_ui.data.asset_count,
+                          (unsigned)g_ui.data.archive_version,
+                          g_ui.data.rom_sha[0] ? g_ui.data.rom_sha : "unverified");
+            footer = diag_line;
+            footer += "\n";
+            footer += "R3: close/cancel dialog | B: back | A: select | D-Pad: navigate";
+        } else {
+            footer = "R3: close menu  |  B: back/cancel  |  A: select  |  D-Pad: navigate";
+        }
+        const ImVec2 header_avail = ImGui::GetContentRegionAvail();
+        const float footer_wrap_w = std::max(8.0f, header_avail.x - 2.0f);
+        const float footer_text_h =
+            ImGui::CalcTextSize(footer.c_str(), nullptr, false, footer_wrap_w).y;
+        const float footer_reserved =
+            footer_text_h + ImGui::GetStyle().ItemSpacing.y * 4.0f + 4.0f;
+
+        const float body_h = std::max(header_avail.y - footer_reserved, 1.0f);
+
+        const ImGuiStyle& st = ImGui::GetStyle();
+        float max_cat_w = 0.0f;
+        for (int i = 0; i < kCategoryCount; ++i) {
+            max_cat_w = std::max(max_cat_w, ImGui::CalcTextSize(kCategories[i]).x);
+        }
+        const float outline_pad = 4.0f;
+        float sidebar_w = max_cat_w + st.FramePadding.x * 2.0f + outline_pad +
+                          st.WindowPadding.x * 2.0f + st.ItemSpacing.x;
+        sidebar_w = std::min(sidebar_w, std::max(80.0f, header_avail.x * 0.42f));
+        sidebar_w = std::max(sidebar_w,
+                             std::min(header_avail.x * 0.25f, 90.0f));
+        sidebar_w = std::min(sidebar_w, std::max(40.0f, header_avail.x - 40.0f));
+
         ImGui::BeginChild("##sidebar", ImVec2(sidebar_w, body_h),
-                          ImGuiChildFlags_Border, ImGuiWindowFlags_NoNav);
+                          ImGuiChildFlags_Border,
+                          ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar);
         for (int i = 0; i < kCategoryCount; ++i) {
             const bool selected = (g_ui.category == i);
             const bool focused = g_ui.focus_region == 0 && selected;
             if (selected) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                                      ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
             }
-            if (ImGui::Button(kCategories[i], ImVec2(-FLT_MIN, 0.0f))) {
+            char id[24];
+            std::snprintf(id, sizeof(id), "sssv_cat_%d", i);
+            const bool clicked =
+                draw_wrapped_button(kCategories[i], id, true, true);
+            if (selected) ImGui::PopStyleColor();
+            if (clicked) {
                 if (g_ui.category != i) {
                     g_ui.category = i;
                     g_ui.content_index[i] = 0;
+                    g_ui.content_scroll_reset = true;
                 }
                 g_ui.focus_region = 0;
+                g_ui.scroll_to_focus = true;
             }
-            if (selected) ImGui::PopStyleColor();
-            if (focused) draw_focus_outline();
-            if (focused && g_ui.scroll_to_focus) {
-                ImGui::SetScrollHereY(0.5f);
-                g_ui.scroll_to_focus = false;
+            if (focused) {
+                if (g_ui.scroll_to_focus) {
+                    ensure_last_item_visible();
+                    g_ui.scroll_to_focus = false;
+                }
+                draw_focus_outline();
             }
         }
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("##content", ImVec2(0.0f, body_h),
                           ImGuiChildFlags_Border, ImGuiWindowFlags_NoNav);
-        draw_category();
-        ImGui::EndChild();
-        if (cvar_int(kCvarShowDiag, 0)) {
-            ImGui::Separator();
-            ImGui::Text("Build %s | assets %u | archive v%u | ROM %s",
-                        SSSVNX_BUILD_ID, (unsigned)g_ui.data.asset_count,
-                        (unsigned)g_ui.data.archive_version,
-                        g_ui.data.rom_sha[0] ? g_ui.data.rom_sha : "unverified");
-            ImGui::TextUnformatted("R3 toggles/closes this menu (cancels dialogs); D-Pad/Left Stick navigate; "
-                                   "A activates; B returns to sidebar / closes menu.");
-        } else {
-            ImGui::TextUnformatted("R3: close menu  |  B: back/cancel  |  A: select  |  D-Pad: navigate");
+        if (g_ui.content_scroll_reset) {
+            ImGui::SetScrollY(0.0f);
+            g_ui.content_scroll_reset = false;
         }
+        handle_content_navigation();
+        g_in_content_panel = true;
+        draw_category();
+        g_in_content_panel = false;
+        g_ui.content_scroll_y = ImGui::GetScrollY();
+        if (g_ui.focus_region == 1 && g_ui.confirm == CONFIRM_NONE &&
+            !g_ui.open_confirm) {
+            const ImVec2 wp = ImGui::GetWindowPos();
+            const ImVec2 ws = ImGui::GetWindowSize();
+            ImGui::GetWindowDrawList()->AddRect(
+                ImVec2(wp.x + 3.0f, wp.y + 3.0f),
+                ImVec2(wp.x + ws.x - 3.0f, wp.y + ws.y - 3.0f),
+                IM_COL32(255, 205, 80, 180), st.ChildRounding, 0,
+                std::max(1.5f, st.FramePadding.y * 0.22f));
+        }
+        ImGui::EndChild();
+
+        ImGui::Separator();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + footer_wrap_w);
+        ImGui::TextUnformatted(footer.c_str());
+        ImGui::PopTextWrapPos();
         draw_confirm_popup();
         if (g_ui.dirty && !ImGui::IsAnyItemActive() && !any_adjust_key_down()) {
             mark_saved();
         }
         ImGui::End();
+        emit_gui_state();
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar(9);
     }
+
     static void finish_content_item(bool focused) {
-        if (focused) draw_focus_outline();
-        if (focused && g_ui.scroll_to_focus) {
-            ImGui::SetScrollHereY(0.5f);
+        if (!focused) return;
+        if (g_ui.scroll_to_focus) {
+            ensure_last_item_visible();
             g_ui.scroll_to_focus = false;
         }
+        draw_focus_outline();
     }
 
     static void draw_category() {
         Ship::ConsoleVariable* c = cvars();
         if (c == nullptr) {
-            ImGui::TextUnformatted("Settings subsystem unavailable.");
+            draw_text_wrapped("Settings subsystem unavailable.");
             return;
         }
         switch (g_ui.category) {
             case 0: { /* AUDIO */
-                ImGui::TextUnformatted("AUDIO");
-                ImGui::Separator();
-                int master = clamp_int(c->GetInteger(kCvarAudioMaster, 100), 0, 100);
-                int music = clamp_int(c->GetInteger(kCvarAudioMusic, 100), 0, 100);
-                int sfx = clamp_int(c->GetInteger(kCvarAudioSfx, 100), 0, 100);
-                int muted = clamp_int(c->GetInteger(kCvarAudioMuted, 0), 0, 1);
+                draw_section_heading("AUDIO");
                 {
                     const bool focused = content_focused(0);
+                    int master = clamp_int(c->GetInteger(kCvarAudioMaster, 100), 0, 100);
                     int value = master;
                     if (focused && take_left()) value = value > 0 ? value - 1 : 0;
                     if (focused && take_right()) value = value < 100 ? value + 1 : 100;
-                    ImGui::SliderInt("Master volume", &value, 0, 100, "%d%%");
-                    if (value != master) {
-                        c->SetInteger(kCvarAudioMaster, clamp_int(value, 0, 100));
-                        apply_audio_gains_now();
-                        mark_dirty();
+                    const bool widget_changed =
+                        draw_slider_row("Master volume", "master", &value, 0, 100, "%d%%",
+                                        focused);
+                    if (value != master || widget_changed) {
+                        const int clamped = clamp_int(value, 0, 100);
+                        if (clamped != master) {
+                            c->SetInteger(kCvarAudioMaster, clamped);
+                            apply_audio_gains_now();
+                            mark_dirty();
+                        }
                     }
                     finish_content_item(focused);
                 }
                 {
                     const bool focused = content_focused(1);
+                    int music = clamp_int(c->GetInteger(kCvarAudioMusic, 100), 0, 100);
                     int value = music;
                     if (focused && take_left()) value = value > 0 ? value - 1 : 0;
                     if (focused && take_right()) value = value < 100 ? value + 1 : 100;
-                    ImGui::SliderInt("Music volume", &value, 0, 100, "%d%%");
-                    if (value != music) {
-                        c->SetInteger(kCvarAudioMusic, clamp_int(value, 0, 100));
-                        apply_audio_gains_now();
-                        mark_dirty();
+                    const bool widget_changed =
+                        draw_slider_row("Music volume", "music", &value, 0, 100, "%d%%",
+                                        focused);
+                    if (value != music || widget_changed) {
+                        const int clamped = clamp_int(value, 0, 100);
+                        if (clamped != music) {
+                            c->SetInteger(kCvarAudioMusic, clamped);
+                            apply_audio_gains_now();
+                            mark_dirty();
+                        }
                     }
                     finish_content_item(focused);
                 }
                 {
                     const bool focused = content_focused(2);
+                    int sfx = clamp_int(c->GetInteger(kCvarAudioSfx, 100), 0, 100);
                     int value = sfx;
                     if (focused && take_left()) value = value > 0 ? value - 1 : 0;
                     if (focused && take_right()) value = value < 100 ? value + 1 : 100;
-                    ImGui::SliderInt("Sound effects volume", &value, 0, 100, "%d%%");
-                    if (value != sfx) {
-                        c->SetInteger(kCvarAudioSfx, clamp_int(value, 0, 100));
-                        apply_audio_gains_now();
-                        mark_dirty();
+                    const bool widget_changed =
+                        draw_slider_row("Sound effects volume", "sfx", &value, 0, 100,
+                                        "%d%%", focused);
+                    if (value != sfx || widget_changed) {
+                        const int clamped = clamp_int(value, 0, 100);
+                        if (clamped != sfx) {
+                            c->SetInteger(kCvarAudioSfx, clamped);
+                            apply_audio_gains_now();
+                            mark_dirty();
+                        }
                     }
                     finish_content_item(focused);
                 }
                 {
                     const bool focused = content_focused(3);
+                    int muted = clamp_int(c->GetInteger(kCvarAudioMuted, 0), 0, 1);
                     bool mute_bool = muted != 0;
-                    bool changed = false;
+                    bool toggled = false;
                     if (focused && take_accept()) {
                         mute_bool = !mute_bool;
-                        changed = true;
+                        toggled = true;
                     }
                     const bool before_widget = mute_bool;
-                    ImGui::Checkbox("Mute all audio##mute", &mute_bool);
-                    if (mute_bool != before_widget) changed = true;
-                    if (changed) {
+                    const bool checked = draw_checkbox_row("Mute all audio", "mute",
+                                                           &mute_bool, focused);
+                    if (checked || mute_bool != before_widget) toggled = true;
+                    if (toggled && (mute_bool ? 1 : 0) != muted) {
                         c->SetInteger(kCvarAudioMuted, mute_bool ? 1 : 0);
                         apply_audio_gains_now();
                         mark_saved();
@@ -832,46 +1442,47 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 }
                 {
                     const bool focused = content_focused(4);
-                    const bool clicked = ImGui::Button("Restore audio defaults...", ImVec2(320.0f, 0.0f));
+                    const bool clicked =
+                        draw_content_button("Restore audio defaults...", "restore_audio");
                     if (clicked || (focused && take_accept())) {
                         open_confirm_action(CONFIRM_RESTORE_AUDIO);
                     }
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                ImGui::TextWrapped("Speech has no independent bus in the original 2.0I AL audio "
+                draw_text_wrapped("Speech has no independent bus in the original 2.0I AL audio "
                                    "runtime: newscaster/character speech is mixed through the "
                                    "Sound effects path, so use Sound effects volume for it.");
 #if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
-                ImGui::TextWrapped("Audio backend: original 2.0I AL runtime, 32 kHz stereo S16.");
+                draw_text_wrapped("Audio backend: original 2.0I AL runtime, 32 kHz stereo S16.");
 #else
-                ImGui::TextWrapped("Audio backend: disabled in this build (SSSVNX_NATIVE_AUDIO=OFF).");
+                draw_text_wrapped("Audio backend: disabled in this build (SSSVNX_NATIVE_AUDIO=OFF).");
 #endif
                 break;
             }
             case 1: { /* GRAPHICS */
-                ImGui::TextUnformatted("GRAPHICS");
-                ImGui::Separator();
+                draw_section_heading("GRAPHICS");
                 {
                     const bool focused = content_focused(0);
                     int show_fps = clamp_int(c->GetInteger(kCvarShowFps, 0), 0, 1);
                     bool fps_bool = show_fps != 0;
-                    bool changed = false;
+                    bool toggled = false;
                     if (focused && take_accept()) {
                         fps_bool = !fps_bool;
-                        changed = true;
+                        toggled = true;
                     }
                     const bool before_widget = fps_bool;
-                    ImGui::Checkbox("Show FPS counter", &fps_bool);
-                    if (fps_bool != before_widget) changed = true;
-                    if (changed) {
+                    const bool checked = draw_checkbox_row("Show FPS counter", "show_fps",
+                                                           &fps_bool, focused);
+                    if (checked || fps_bool != before_widget) toggled = true;
+                    if (toggled && (fps_bool ? 1 : 0) != show_fps) {
                         c->SetInteger(kCvarShowFps, fps_bool ? 1 : 0);
                         mark_saved();
                     }
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                ImGui::TextUnformatted("Internal render resolution");
+                draw_text_wrapped("Internal render resolution");
                 int mode = clamp_int(c->GetInteger(kCvarRenderMode, 0), 0, 3);
                 static const char* const kModes[] = {
                     "Native / automatic (recommended)",
@@ -881,7 +1492,9 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 };
                 for (int i = 0; i < 4; ++i) {
                     const bool focused = content_focused(1 + i);
-                    const bool clicked = ImGui::RadioButton(kModes[i], mode == i);
+                    char id[24];
+                    std::snprintf(id, sizeof(id), "render_mode_%d", i);
+                    const bool clicked = draw_radio_row(kModes[i], id, mode == i, focused);
                     if (clicked || (focused && take_accept())) {
                         if (mode != i) {
                             mode = i;
@@ -893,45 +1506,50 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                ImGui::TextWrapped("The render resolution mode is the existing Fast3D option and "
+                draw_text_wrapped("The render resolution mode is the existing Fast3D option and "
                                    "applies immediately to the next frame. Aspect policy and "
                                    "renderer shaders are unchanged.");
                 break;
             }
             case 2: { /* CONTROLS */
-                ImGui::TextUnformatted("CONTROLS");
-                ImGui::Separator();
+                draw_section_heading("CONTROLS");
                 {
                     const bool focused = content_focused(0);
                     int dz = clamp_int(c->GetInteger(kCvarDeadzone, 20), 0, 50);
                     int value = dz;
                     if (focused && take_left()) value = value > 0 ? value - 1 : 0;
                     if (focused && take_right()) value = value < 50 ? value + 1 : 50;
-                    ImGui::SliderInt("Stick deadzone", &value, 0, 50, "%d%%");
-                    if (value != dz) {
-                        c->SetInteger(kCvarDeadzone, clamp_int(value, 0, 50));
-                        apply_deadzone_now();
-                        mark_dirty();
+                    const bool widget_changed =
+                        draw_slider_row("Stick deadzone", "deadzone", &value, 0, 50,
+                                        "%d%%", focused);
+                    if (value != dz || widget_changed) {
+                        const int clamped = clamp_int(value, 0, 50);
+                        if (clamped != dz) {
+                            c->SetInteger(kCvarDeadzone, clamped);
+                            apply_deadzone_now();
+                            mark_dirty();
+                        }
                     }
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                ImGui::TextUnformatted("Controller layout");
-                ImGui::TextWrapped("A/B/X/Y: N64 A/B + C-right/C-left; R: C-down; L: N64 L; "
+                draw_text_wrapped("Controller layout");
+                draw_text_wrapped("A/B/X/Y: N64 A/B + C-right/C-left; R: C-down; L: N64 L; "
                                    "ZR/ZL: N64 R/Z; Plus: Start; Minus+ZR: exit application.");
-                ImGui::TextWrapped("Right stick: camera / Free Look; Left stick: movement.");
-                ImGui::TextWrapped("R3 (right stick click): open/close this menu (held presses toggle once). "
+                draw_text_wrapped("Right stick: camera / Free Look; Left stick: movement.");
+                draw_text_wrapped("R3 (right stick click): open/close this menu (held presses toggle once). "
                                    "L3 (left stick click): C-Up, replacing the R3 C-Up mapping so the "
                                    "menu button never leaks into gameplay.");
                 ImGui::Spacing();
-                ImGui::TextUnformatted("Menu navigation");
-                ImGui::TextWrapped("D-Pad or Left Stick moves focus; A activates/toggles; Left/Right "
+                draw_text_wrapped("Menu navigation");
+                draw_text_wrapped("D-Pad or Left Stick moves focus; A activates/toggles; Left/Right "
                                    "adjusts sliders and choices; B returns to the sidebar/closes dialogs; "
                                    "R3 closes the menu safely (including cancelling a pending dialog).");
                 ImGui::Spacing();
                 {
                     const bool focused = content_focused(1);
-                    const bool clicked = ImGui::Button("Restore control defaults...", ImVec2(320.0f, 0.0f));
+                    const bool clicked =
+                        draw_content_button("Restore control defaults...", "restore_controls");
                     if (clicked || (focused && take_accept())) {
                         open_confirm_action(CONFIRM_RESTORE_CONTROLS);
                     }
@@ -940,18 +1558,22 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 break;
             }
             case 3: { /* INTERFACE */
-                ImGui::TextUnformatted("INTERFACE");
-                ImGui::Separator();
+                draw_section_heading("INTERFACE");
                 {
                     const bool focused = content_focused(0);
                     int scale = clamp_int(c->GetInteger(kCvarMenuScale, 100), 75, 150);
                     int value = scale;
                     if (focused && take_left()) value = value > 75 ? value - 1 : 75;
                     if (focused && take_right()) value = value < 150 ? value + 1 : 150;
-                    ImGui::SliderInt("Menu scale", &value, 75, 150, "%d%%");
-                    if (value != scale) {
-                        c->SetInteger(kCvarMenuScale, clamp_int(value, 75, 150));
-                        mark_dirty();
+                    const bool widget_changed =
+                        draw_slider_row("Menu scale", "menu_scale", &value, 75, 150,
+                                        "%d%%", focused);
+                    if (value != scale || widget_changed) {
+                        const int clamped = clamp_int(value, 75, 150);
+                        if (clamped != scale) {
+                            c->SetInteger(kCvarMenuScale, clamped);
+                            mark_dirty();
+                        }
                     }
                     finish_content_item(focused);
                 }
@@ -961,10 +1583,15 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     int value = opacity;
                     if (focused && take_left()) value = value > 50 ? value - 1 : 50;
                     if (focused && take_right()) value = value < 100 ? value + 1 : 100;
-                    ImGui::SliderInt("Panel opacity", &value, 50, 100, "%d%%");
-                    if (value != opacity) {
-                        c->SetInteger(kCvarMenuOpacity, clamp_int(value, 50, 100));
-                        mark_dirty();
+                    const bool widget_changed =
+                        draw_slider_row("Panel opacity", "menu_opacity", &value, 50, 100,
+                                        "%d%%", focused);
+                    if (value != opacity || widget_changed) {
+                        const int clamped = clamp_int(value, 50, 100);
+                        if (clamped != opacity) {
+                            c->SetInteger(kCvarMenuOpacity, clamped);
+                            mark_dirty();
+                        }
                     }
                     finish_content_item(focused);
                 }
@@ -972,101 +1599,124 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     const bool focused = content_focused(2);
                     int diag = clamp_int(c->GetInteger(kCvarShowDiag, 0), 0, 1);
                     bool diag_bool = diag != 0;
-                    bool changed = false;
+                    bool toggled = false;
                     if (focused && take_accept()) {
                         diag_bool = !diag_bool;
-                        changed = true;
+                        toggled = true;
                     }
                     const bool before_widget = diag_bool;
-                    ImGui::Checkbox("Show diagnostics footer", &diag_bool);
-                    if (diag_bool != before_widget) changed = true;
-                    if (changed) {
+                    const bool checked = draw_checkbox_row("Show diagnostics footer",
+                                                           "show_diag", &diag_bool, focused);
+                    if (checked || diag_bool != before_widget) toggled = true;
+                    if (toggled && (diag_bool ? 1 : 0) != diag) {
                         c->SetInteger(kCvarShowDiag, diag_bool ? 1 : 0);
                         mark_saved();
                     }
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                ImGui::TextWrapped("Menu scale and opacity apply immediately. Settings are stored "
+                draw_text_wrapped("Menu scale and opacity apply immediately. Settings are stored "
                                    "in sssv-native.json through libultraship Config/CVar; values "
                                    "are clamped to valid ranges and persisted only when changed or "
                                    "committed.");
                 break;
             }
             case 4: { /* GAME DATA */
-                ImGui::TextUnformatted("GAME DATA");
-                ImGui::Separator();
-                ImGui::TextWrapped("ROM: %s", g_ui.data.rom_path[0] ? g_ui.data.rom_path : "(unknown)");
-                ImGui::TextWrapped("Revision: US 1.0 (8 MiB), byte order %s",
-                                   g_ui.data.rom_order[0] ? g_ui.data.rom_order : "canonical z64");
-                ImGui::TextWrapped("Verified SHA-256: %s",
-                                   g_ui.data.rom_sha[0] ? g_ui.data.rom_sha : "(unavailable)");
+                draw_section_heading("GAME DATA");
+                draw_text_wrapped("ROM: %s",
+                                   g_ui.data.rom_path[0] ? g_ui.data.rom_path : "(unknown)");
+                draw_text_wrapped("Revision: US 1.0 (8 MiB), byte order %s",
+                                   g_ui.data.rom_order[0] ? g_ui.data.rom_order
+                                                          : "canonical z64");
+                draw_text_wrapped("Verified SHA-256:\n%s",
+                                   g_ui.data.rom_sha[0] ? g_ui.data.rom_sha
+                                                        : "(unavailable)");
                 ImGui::Spacing();
-                ImGui::TextWrapped("Archive: %s", g_ui.data.archive_path[0] ? g_ui.data.archive_path
-                                                                             : "(unavailable)");
-                ImGui::Text("Format version: %u | entries: %u | size: %.2f MiB",
-                            (unsigned)g_ui.data.archive_version, (unsigned)g_ui.data.asset_count,
-                            (double)g_ui.data.archive_bytes / (1024.0 * 1024.0));
-                ImGui::TextWrapped("Validation: %s%s%s",
-                            g_ui.data.archive_valid ? "valid (CRC + manifest + ROM identity)" : "not validated",
-                            g_ui.data.rebuilt ? " | rebuilt from ROM this launch" : " | loaded from archive",
-                            g_ui.data.recovered_backup ? " | backup restored" : "");
+                draw_text_wrapped("Archive: %s",
+                                   g_ui.data.archive_path[0] ? g_ui.data.archive_path
+                                                             : "(unavailable)");
+                draw_text_wrapped("Archive format version: %u (binary manifest %s)",
+                                   (unsigned)g_ui.data.archive_version,
+                                   SSSVNX_ARCHIVE_MAGIC);
+                draw_text_wrapped("SDK manifest: %s (version %s)",
+                                   SSSVNX_ARCHIVE_MANIFEST_NAME,
+                                   SSSVNX_ARCHIVE_MANIFEST_VERSION);
+                draw_text_wrapped("Asset descriptors: %u",
+                                   (unsigned)g_ui.data.asset_count);
+                draw_text_wrapped("Total archive entries: %u (assets + 2 manifests)",
+                                   (unsigned)g_ui.data.archive_entry_count);
+                draw_text_wrapped("Archive file size: %llu bytes (%.2f MiB)",
+                                   (unsigned long long)g_ui.data.archive_file_size,
+                                   (double)g_ui.data.archive_file_size / (1024.0 * 1024.0));
+                draw_text_wrapped("Extracted payload size: %llu bytes (%.2f MiB)",
+                                   (unsigned long long)g_ui.data.payload_bytes,
+                                   (double)g_ui.data.payload_bytes / (1024.0 * 1024.0));
+                draw_text_wrapped("Validation: %s%s%s",
+                                   g_ui.data.archive_valid
+                                       ? "valid (CRC + manifest + ROM identity)"
+                                       : "not validated",
+                                   g_ui.data.rebuilt ? " | rebuilt from ROM this launch"
+                                                     : " | loaded from archive",
+                                   g_ui.data.recovered_backup ? " | backup restored" : "");
                 ImGui::Spacing();
                 const int scheduled = cvar_int(kCvarRebuild, 0);
                 if (scheduled) {
-                    ImGui::TextUnformatted("Rebuild is scheduled for the next startup.");
+                    draw_text_wrapped("Rebuild is scheduled for the next startup.");
                 }
                 {
                     const bool focused = content_focused(0);
-                    const bool clicked = ImGui::Button("Rebuild archive on next startup...", ImVec2(420.0f, 0.0f));
+                    const bool clicked = draw_content_button(
+                        "Rebuild archive on next startup...", "rebuild_archive");
                     if (clicked || (focused && take_accept())) {
                         open_confirm_action(CONFIRM_REBUILD);
                     }
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                ImGui::TextWrapped("Rebuild extracts the original data from the verified ROM again "
+                draw_text_wrapped("Rebuild extracts the original data from the verified ROM again "
                                    "and replaces the local O2R archive transactionally (unique temp "
                                    "file -> verify -> backup/promote -> decode). Save files are never touched.");
                 break;
             }
-            case 5: { /* ABOUT */
-                ImGui::TextUnformatted("ABOUT");
-                ImGui::Separator();
-                ImGui::TextUnformatted("Space Station Silicon Valley - native Nintendo Switch port");
-                ImGui::TextWrapped("Build: %s", SSSVNX_BUILD_ID);
-                ImGui::TextWrapped("Pinned game source (mkst/sssv): %s", SSSVNX_SSSV_PIN);
-                ImGui::TextWrapped("Pinned SDK (Hellsing/libultraship-nx): %s", SSSVNX_LUS_PIN);
+            case 5: { /* ABOUT (read-only; content focus scrolls) */
+                draw_section_heading("ABOUT");
+                if (g_ui.focus_region == 1) {
+                    draw_text_wrapped("Read-only panel: D-Pad Up/Down scrolls; B returns to categories.");
+                }
+                draw_text_wrapped("Space Station Silicon Valley - native Nintendo Switch port");
+                draw_text_wrapped("Build: %s", SSSVNX_BUILD_ID);
+                draw_text_wrapped("Pinned game source (mkst/sssv): %s", SSSVNX_SSSV_PIN);
+                draw_text_wrapped("Pinned SDK (Hellsing/libultraship-nx): %s", SSSVNX_LUS_PIN);
                 ImGui::Spacing();
-                ImGui::TextWrapped("Credits: Space Station Silicon Valley was developed by DMA Design "
+                draw_text_wrapped("Credits: Space Station Silicon Valley was developed by DMA Design "
                                    "and published by Take-Two Interactive. This port compiles the "
                                    "community decompilation (mkst/sssv), hosts it on libultraship-nx "
                                    "(Fast3D/deko3d, ImGui, ControlDeck, audio/config), and uses the "
                                    "original US 1.0 ROM supplied by the player for game data.");
-                ImGui::TextWrapped("No game data or commercial ROM content is distributed with this "
+                draw_text_wrapped("No game data or commercial ROM content is distributed with this "
                                    "application. A locally generated O2R archive caches extracted data.");
                 break;
             }
             case 6: { /* SETTINGS */
-                ImGui::TextUnformatted("SETTINGS");
-                ImGui::Separator();
-                ImGui::TextWrapped("Settings version: %d", c->GetInteger(kCvarVersion, 1));
+                draw_section_heading("SETTINGS");
+                draw_text_wrapped("Settings version: %d", c->GetInteger(kCvarVersion, 1));
                 ImGui::Spacing();
                 {
                     const bool focused = content_focused(0);
-                    const bool clicked = ImGui::Button("Restore all settings to defaults...", ImVec2(420.0f, 0.0f));
+                    const bool clicked = draw_content_button(
+                        "Restore all settings to defaults...", "restore_all");
                     if (clicked || (focused && take_accept())) {
                         open_confirm_action(CONFIRM_RESTORE_ALL);
                     }
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                ImGui::TextUnformatted("Restart notes");
-                ImGui::TextWrapped("- Audio, controls (deadzone), interface scale/opacity and render "
+                draw_text_wrapped("Restart notes");
+                draw_text_wrapped("- Audio, controls (deadzone), interface scale/opacity and render "
                                    "resolution apply immediately.");
-                ImGui::TextWrapped("- Archive rebuild is scheduled for the next startup; the current "
+                draw_text_wrapped("- Archive rebuild is scheduled for the next startup; the current "
                                    "session keeps using the already loaded data.");
-                ImGui::TextWrapped("- Restoring defaults cancels a pending rebuild and resets all "
+                draw_text_wrapped("- Restoring defaults cancels a pending rebuild and resets all "
                                    "SSSV-NX menu settings; save files and controller mappings are "
                                    "not modified.");
                 break;
@@ -1080,13 +1730,50 @@ std::shared_ptr<SssvMenuWindow> g_menu;
 std::shared_ptr<SssvHudWindow> g_hud;
 bool g_initialized = false;
 
+void emit_gui_state() {
+    if (g_ui.state_markers >= 256) return;
+    const bool visible = g_menu && g_menu->IsVisible();
+    const char* screen = "hidden";
+    if (g_ui.mode == UI_PROGRESS) screen = "progress";
+    else if (g_ui.mode == UI_NO_ROM) screen = "no-rom";
+    else if (g_ui.mode == UI_ERROR) screen = "error";
+    else if (visible && g_ui.game_started) screen = "menu";
+    const int item = (g_ui.category >= 0 && g_ui.category < kCategoryCount)
+                         ? g_ui.content_index[g_ui.category]
+                         : 0;
+    char buf[320];
+    std::snprintf(buf, sizeof(buf),
+                  "SSSV_NATIVE_GUI_STATE visible=%d screen=%s cat=%s region=%s "
+                  "item=%d modal=%s modal_focus=%s modal_vertical=%d scale=%d "
+                  "diag=%d action=%d scroll=%d",
+                  visible ? 1 : 0, screen, category_token(g_ui.category),
+                  g_ui.focus_region == 1 ? "content" : "sidebar", item,
+                  confirm_token(g_ui.confirm),
+                  g_ui.modal_focus_confirm ? "confirm" : "cancel",
+                  g_ui.modal_vertical ? 1 : 0,
+                  cvar_int(kCvarMenuScale, 100),
+                  cvar_int(kCvarShowDiag, 0) ? 1 : 0, g_ui.action,
+                  (int)(g_ui.content_scroll_y + 0.5f));
+    if (std::strcmp(buf, g_ui.last_state) == 0) return;
+    std::snprintf(g_ui.last_state, sizeof(g_ui.last_state), "%s", buf);
+    ++g_ui.state_markers;
+    std::printf("%s\n", buf);
+    std::fflush(stdout);
+}
+
+
 }  // namespace
 
 namespace {
 void CloseMenuSafely() {
+    if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) {
+        emit_gui_confirm(g_ui.confirm, "cancelled",
+                         g_ui.modal_focus_confirm != 0);
+    }
     g_ui.confirm = CONFIRM_NONE;
     g_ui.open_confirm = false;
     g_ui.modal_focus_confirm = 0;
+    g_ui.modal_vertical = false;
     g_ui.focus_region = 0;
     g_ui.nav_left = false;
     g_ui.nav_right = false;
@@ -1094,6 +1781,8 @@ void CloseMenuSafely() {
     g_ui.scroll_to_focus = false;
     if (g_ui.dirty) mark_saved();
     if (g_menu) g_menu->ForceVisible(false);
+    /* Keep marker state across close/open within a process, but reset the
+       dedup cache when the GUI itself is shut down. */
 }
 }  // namespace
 
@@ -1127,14 +1816,31 @@ extern "C" int sssv_gui_init(void) {
     g_ui.confirm = CONFIRM_NONE;
     g_ui.open_confirm = false;
     g_ui.modal_focus_confirm = 0;
+    g_ui.modal_vertical = false;
     g_ui.focus_region = 0;
+    g_ui.category = 0;
     g_ui.nav_left = false;
     g_ui.nav_right = false;
     g_ui.nav_accept = false;
     g_ui.scroll_to_focus = false;
+    g_ui.content_scroll_reset = true;
+    g_ui.suppress_content_input = false;
+    g_ui.startup_focus_pending = false;
+    g_ui.last_menu_scale = -1.0f;
     for (int i = 0; i < kCategoryCount; ++i) g_ui.content_index[i] = 0;
     g_ui.dirty = false;
     g_ui.save_pending = false;
+    g_ui.data = GameDataView{};
+    std::snprintf(g_ui.phase, sizeof(g_ui.phase), "preparing");
+    g_ui.detail[0] = '\0';
+    g_ui.problem[0] = '\0';
+    g_ui.done = 0;
+    g_ui.total = 0;
+    g_ui.content_scroll_y = 0.0f;
+    g_ui.confirm_markers = 0;
+    g_ui.settings_markers = 0;
+    g_ui.state_markers = 0;
+    g_ui.last_state[0] = '\0';
     g_initialized = true;
     return 0;
 }
@@ -1147,6 +1853,7 @@ extern "C" void sssv_gui_shutdown(void) {
         c->GetConsoleVariables()->Save();
         g_ui.dirty = false;
         g_ui.save_pending = false;
+        emit_gui_settings();
     }
     if (c != nullptr && c->GetWindow() != nullptr && c->GetWindow()->GetGui() != nullptr) {
         auto gui = c->GetWindow()->GetGui();
@@ -1186,21 +1893,27 @@ extern "C" void sssv_gui_show_progress(const char* phase, uint32_t completed,
     copy_text(g_ui.detail, sizeof(g_ui.detail), detail != nullptr ? detail : "");
     g_ui.done = completed;
     g_ui.total = total;
+    g_ui.startup_focus_pending = false;
     if (g_menu) g_menu->ForceVisible(true);
+    emit_gui_state();
 }
 
 extern "C" void sssv_gui_show_no_rom(const char* problem) {
     g_ui.mode = UI_NO_ROM;
     copy_text(g_ui.problem, sizeof(g_ui.problem), problem != nullptr ? problem : "ROM not found");
     g_ui.action = 0;
+    g_ui.startup_focus_pending = true;
     if (g_menu) g_menu->ForceVisible(true);
+    emit_gui_state();
 }
 
 extern "C" void sssv_gui_show_error(const char* problem) {
     g_ui.mode = UI_ERROR;
     copy_text(g_ui.problem, sizeof(g_ui.problem), problem != nullptr ? problem : "unknown error");
     g_ui.action = 0;
+    g_ui.startup_focus_pending = true;
     if (g_menu) g_menu->ForceVisible(true);
+    emit_gui_state();
 }
 
 extern "C" void sssv_gui_begin_gameplay(void) {
@@ -1210,15 +1923,21 @@ extern "C" void sssv_gui_begin_gameplay(void) {
     g_ui.confirm = CONFIRM_NONE;
     g_ui.open_confirm = false;
     g_ui.modal_focus_confirm = 0;
+    g_ui.modal_vertical = false;
     g_ui.focus_region = 0;
     g_ui.nav_left = false;
     g_ui.nav_right = false;
     g_ui.nav_accept = false;
     g_ui.scroll_to_focus = false;
+    g_ui.content_scroll_reset = true;
+    g_ui.suppress_content_input = false;
+    g_ui.startup_focus_pending = false;
+    g_ui.last_menu_scale = -1.0f;
     if (g_menu) g_menu->ForceVisible(false);
     apply_audio_gains_now();
     apply_deadzone_now();
     apply_graphics_now();
+    emit_gui_state();
 }
 
 extern "C" int sssv_gui_startup_action(void) {
@@ -1226,21 +1945,28 @@ extern "C" int sssv_gui_startup_action(void) {
 }
 
 extern "C" void sssv_gui_clear_startup_action(void) {
-    g_ui.action = 0;
+    if (g_ui.action != 0) {
+        g_ui.action = 0;
+        emit_gui_state();
+    }
 }
 
 extern "C" void sssv_gui_set_game_data(const char* rom_path, const char* rom_sha256,
                                        const char* rom_order, const char* archive_path,
                                        uint32_t archive_version, uint32_t asset_count,
-                                       uint64_t archive_bytes, int archive_valid,
-                                       int rebuilt, int recovered_backup) {
+                                       uint32_t archive_entry_count,
+                                       uint64_t archive_file_size, uint64_t payload_bytes,
+                                       int archive_valid, int rebuilt,
+                                       int recovered_backup) {
     copy_text(g_ui.data.rom_path, sizeof(g_ui.data.rom_path), rom_path);
     copy_text(g_ui.data.rom_sha, sizeof(g_ui.data.rom_sha), rom_sha256);
     copy_text(g_ui.data.rom_order, sizeof(g_ui.data.rom_order), rom_order);
     copy_text(g_ui.data.archive_path, sizeof(g_ui.data.archive_path), archive_path);
     g_ui.data.archive_version = archive_version;
     g_ui.data.asset_count = asset_count;
-    g_ui.data.archive_bytes = archive_bytes;
+    g_ui.data.archive_entry_count = archive_entry_count;
+    g_ui.data.archive_file_size = archive_file_size;
+    g_ui.data.payload_bytes = payload_bytes;
     g_ui.data.archive_valid = archive_valid;
     g_ui.data.rebuilt = rebuilt;
     g_ui.data.recovered_backup = recovered_backup;
@@ -1253,14 +1979,20 @@ extern "C" int sssv_gui_request_toggle(void) {
         /* R3 always leaves the menu predictably; a pending confirmation is
            safely cancelled and never accepted. */
         CloseMenuSafely();
+        emit_gui_state();
         return 0;
     }
     /* A stale pending modal must not survive into a newly opened menu. */
     g_ui.confirm = CONFIRM_NONE;
     g_ui.open_confirm = false;
+    g_ui.modal_focus_confirm = 0;
+    g_ui.modal_vertical = false;
     g_menu->ForceVisible(true);
     g_ui.focus_region = 0;
     g_ui.scroll_to_focus = true;
+    g_ui.content_scroll_reset = true;
+    g_ui.suppress_content_input = false;
+    emit_gui_state();
     return 1;
 }
 
@@ -1293,6 +2025,7 @@ extern "C" int sssv_gui_take_rebuild_request(int clear_after_read) {
     if (requested && clear_after_read) {
         c->SetInteger(kCvarRebuild, 0);
         c->Save();
+        emit_gui_settings();
     }
     return requested;
 }

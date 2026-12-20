@@ -169,7 +169,7 @@ extern "C" void sssv_gui_show_error(const char*) {}
 extern "C" void sssv_gui_begin_gameplay(void) {}
 extern "C" int sssv_gui_startup_action(void) { return 0; }
 extern "C" void sssv_gui_clear_startup_action(void) {}
-extern "C" void sssv_gui_set_game_data(const char*, const char*, const char*, const char*, uint32_t, uint32_t, uint64_t, int, int, int) {}
+extern "C" void sssv_gui_set_game_data(const char*, const char*, const char*, const char*, uint32_t, uint32_t, uint32_t, uint64_t, uint64_t, int, int, int) {}
 extern "C" int sssv_gui_init(void) { return 0; }
 extern "C" void sssv_gui_shutdown(void) {}
 extern "C" int sssv_gui_tick(void) { return 0; }

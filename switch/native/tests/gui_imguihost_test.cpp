@@ -1,10 +1,17 @@
 /*
  * Host ImGui execution harness for the real SSSV-NX configuration menu
- * (production sssv_gui.cpp) using the actual ImGui library sources.
+ * (production sssv_gui.cpp) using the actual pinned ImGui library sources.
  *
  * Fake libultraship headers/classes provide only the platform seams (Context,
  * CVars, ControlDeck, Window/Gui); the menu windows, widgets, navigation and
  * persistence logic under test are the production code.
+ *
+ * Modes:
+ *   (default)         functional suite (menu/navigation/modals/settings/startup)
+ *   --layout          responsive layout matrix suite at current scaling profile
+ *   --switch-scale    reproduce the SDK Switch initialization:
+ *                       ImGui::GetStyle().ScaleAllSizes(2.0f);
+ *                       io.FontGlobalScale = 2.0f;
  */
 #include "ship/Context.h"
 #include "ship/controller/controldeck/ControlDeck.h"
@@ -16,16 +23,23 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
 int g_checks = 0;
 int g_failures = 0;
 int g_pump_calls = 0;
+bool g_switch_scale = false;
+bool g_layout_suite = false;
 
 void Check(bool condition, const char* what) {
     ++g_checks;
@@ -33,6 +47,15 @@ void Check(bool condition, const char* what) {
         ++g_failures;
         std::printf("FAIL: %s\n", what);
     }
+}
+
+void CheckF(bool condition, const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    Check(condition, buf);
 }
 
 Ship::Context g_context;
@@ -88,6 +111,258 @@ void ResetCvars(bool with_defaults = true) {
     g_cvars->save_calls = 0;
 }
 
+/* ---- Geometry / draw-data inspection helpers ---- */
+
+ImGuiWindow* ActiveWindowContaining(const char* needle) {
+    ImGuiContext* g = ImGui::GetCurrentContext();
+    if (g == nullptr) return nullptr;
+    for (int i = 0; i < g->Windows.Size; ++i) {
+        ImGuiWindow* w = g->Windows[i];
+        if (w != nullptr && w->Active && std::strstr(w->Name, needle) != nullptr) return w;
+    }
+    return nullptr;
+}
+
+ImGuiWindow* ContentChildWindow() {
+    return ActiveWindowContaining("/##content_");
+}
+ImGuiWindow* SidebarChildWindow() {
+    return ActiveWindowContaining("/##sidebar_");
+}
+ImGuiWindow* MenuWindow() {
+    return ImGui::FindWindowByName("SSSV Control Panel###sssv_menu");
+}
+ImGuiWindow* ModalWindow() {
+    return ActiveWindowContaining("Confirm##sssv_confirm");
+}
+
+struct Bounds {
+    bool valid = false;
+    float minx = 0.0f, miny = 0.0f, maxx = 0.0f, maxy = 0.0f;
+    float Width() const { return maxx - minx; }
+    float Height() const { return maxy - miny; }
+    float CenterX() const { return (minx + maxx) * 0.5f; }
+    float CenterY() const { return (miny + maxy) * 0.5f; }
+};
+
+void Expand(Bounds& b, float x, float y) {
+    if (!b.valid) {
+        b.valid = true;
+        b.minx = b.maxx = x;
+        b.miny = b.maxy = y;
+        return;
+    }
+    if (x < b.minx) b.minx = x;
+    if (x > b.maxx) b.maxx = x;
+    if (y < b.miny) b.miny = y;
+    if (y > b.maxy) b.maxy = y;
+}
+
+std::vector<Bounds> FindColorClusters(ImDrawList* list, ImU32 color) {
+    std::vector<Bounds> clusters;
+    if (list == nullptr) return clusters;
+    Bounds current;
+    bool in_run = false;
+    auto flush = [&]() {
+        if (in_run && current.valid && current.Width() > 2.0f && current.Height() > 2.0f) {
+            clusters.push_back(current);
+        }
+        current = Bounds{};
+        in_run = false;
+    };
+    for (int v = 0; v < list->VtxBuffer.Size; ++v) {
+        const ImDrawVert& vert = list->VtxBuffer.Data[v];
+        if (vert.col == color) {
+            in_run = true;
+            Expand(current, vert.pos.x, vert.pos.y);
+        } else {
+            flush();
+        }
+    }
+    flush();
+    return clusters;
+}
+
+bool FocusMatchesButton(const Bounds& focus, const Bounds& button, float tol = 12.0f) {
+    if (!focus.valid || !button.valid) return false;
+    return std::fabs(focus.CenterX() - button.CenterX()) <= tol &&
+           std::fabs(focus.CenterY() - button.CenterY()) <= tol &&
+           std::fabs(focus.Width() - button.Width()) <= tol * 2.0f;
+}
+
+/* Inspect modal popup buttons via rendered draw data. Returns Cancel (left)
+   and Confirm (right) rectangles and the focus outline rectangle. */
+bool InspectModalRects(Bounds* cancel, Bounds* confirm, Bounds* focus) {
+    ImDrawData* dd = ImGui::GetDrawData();
+    if (dd == nullptr) return false;
+    const ImU32 focus_color = IM_COL32(255, 205, 80, 255);
+    const ImU32 button_color = ImGui::GetColorU32(ImGuiCol_Button);
+    bool found = false;
+    Bounds best_focus;
+    std::vector<Bounds> best_clusters;
+    for (int i = 0; i < dd->CmdListsCount; ++i) {
+        ImDrawList* list = dd->CmdLists[i];
+        if (list == nullptr) continue;
+        Bounds fb;
+        int fcount = 0;
+        for (int v = 0; v < list->VtxBuffer.Size; ++v) {
+            const ImDrawVert& vert = list->VtxBuffer.Data[v];
+            if (vert.col == focus_color) {
+                Expand(fb, vert.pos.x, vert.pos.y);
+                ++fcount;
+            }
+        }
+        if (fcount == 0 || !fb.valid) continue;
+        std::vector<Bounds> clusters = FindColorClusters(list, button_color);
+        /* The modal window has two buttons; the menu behind it may also have
+           a focused-item outline in a different draw list. */
+        if (clusters.size() < 2) continue;
+        if (!found || clusters.size() > best_clusters.size()) {
+            found = true;
+            best_focus = fb;
+            best_clusters = clusters;
+        }
+    }
+    if (!found) return false;
+    std::sort(best_clusters.begin(), best_clusters.end(),
+              [](const Bounds& a, const Bounds& b) {
+                  if (a.minx != b.minx) return a.minx < b.minx;
+                  return a.miny < b.miny;
+              });
+    if (cancel != nullptr) *cancel = best_clusters.front();
+    if (confirm != nullptr) *confirm = best_clusters.back();
+    if (focus != nullptr) *focus = best_focus;
+    return true;
+}
+
+/* ---- Layout checks ---- */
+
+bool RectFitsDisplay(float x0, float y0, float x1, float y1, float dw, float dh) {
+    return x0 >= -0.6f && y0 >= -0.6f && x1 <= dw + 0.6f && y1 <= dh + 0.6f;
+}
+
+void CheckMenuLayout(const char* tag) {
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGuiWindow* menu = MenuWindow();
+    ImGuiWindow* sidebar = SidebarChildWindow();
+    ImGuiWindow* content = ContentChildWindow();
+    CheckF(menu != nullptr && menu->Active, "%s: menu window active", tag);
+    if (menu == nullptr || !menu->Active) return;
+    CheckF(RectFitsDisplay(menu->Pos.x, menu->Pos.y, menu->Pos.x + menu->Size.x,
+                           menu->Pos.y + menu->Size.y, io.DisplaySize.x, io.DisplaySize.y),
+           "%s: menu inside display (pos %.1f,%.1f size %.1f,%.1f display %.0fx%.0f)", tag,
+           menu->Pos.x, menu->Pos.y, menu->Size.x, menu->Size.y,
+           io.DisplaySize.x, io.DisplaySize.y);
+    CheckF(menu->ScrollMax.x <= 0.5f, "%s: menu horizontal ScrollMax %.1f", tag,
+           menu->ScrollMax.x);
+    CheckF(menu->ScrollMax.y <= 0.5f, "%s: menu vertical ScrollMax %.1f", tag,
+           menu->ScrollMax.y);
+    CheckF(sidebar != nullptr, "%s: sidebar child active", tag);
+    if (sidebar != nullptr) {
+        CheckF(sidebar->ScrollMax.x <= 0.5f, "%s: sidebar horizontal ScrollMax %.1f", tag,
+               sidebar->ScrollMax.x);
+        CheckF(sidebar->ContentSize.x <= sidebar->WorkRect.GetWidth() + 0.5f,
+               "%s: sidebar content %.1f fits work %.1f", tag,
+               sidebar->ContentSize.x, sidebar->WorkRect.GetWidth());
+    }
+    CheckF(content != nullptr, "%s: content child active", tag);
+    if (content != nullptr) {
+        CheckF(content->ScrollMax.x <= 0.5f, "%s: content horizontal ScrollMax %.1f", tag,
+               content->ScrollMax.x);
+        CheckF(content->ContentSize.x <= content->WorkRect.GetWidth() + 0.5f,
+               "%s: content width %.1f fits work %.1f", tag,
+               content->ContentSize.x, content->WorkRect.GetWidth());
+    }
+}
+
+void CheckModalLayout(const char* tag) {
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGuiWindow* modal = ModalWindow();
+    CheckF(modal != nullptr, "%s: modal window active", tag);
+    if (modal == nullptr) return;
+    CheckF(RectFitsDisplay(modal->Pos.x, modal->Pos.y, modal->Pos.x + modal->Size.x,
+                           modal->Pos.y + modal->Size.y, io.DisplaySize.x, io.DisplaySize.y),
+           "%s: modal inside display (pos %.1f,%.1f size %.1f,%.1f)", tag,
+           modal->Pos.x, modal->Pos.y, modal->Size.x, modal->Size.y);
+    CheckF(modal->ScrollMax.x <= 0.5f, "%s: modal horizontal ScrollMax %.1f", tag,
+           modal->ScrollMax.x);
+    /* Sub-pixel auto-fit rounding (fractional scaled font/title height) is
+       tolerated; the modal must not require vertical scrolling at these
+       viewport sizes. */
+    CheckF(modal->ScrollMax.y <= 1.0f, "%s: modal vertical ScrollMax %.1f", tag,
+           modal->ScrollMax.y);
+    CheckF(modal->ContentSize.x <= modal->WorkRect.GetWidth() + 0.5f,
+           "%s: modal content %.1f fits work %.1f", tag,
+           modal->ContentSize.x, modal->WorkRect.GetWidth());
+    Bounds cancel, confirm, focus;
+    bool rects = InspectModalRects(&cancel, &confirm, &focus);
+    CheckF(rects, "%s: modal rendered rects found", tag);
+    if (rects) {
+        CheckF(cancel.minx < confirm.minx, "%s: Cancel left of Confirm", tag);
+        CheckF(FocusMatchesButton(focus, cancel),
+               "%s: initial focus outline on Cancel (focus %.1f,%.1f %.1fx%.1f cancel %.1f,%.1f %.1fx%.1f)",
+               tag, focus.minx, focus.miny, focus.Width(), focus.Height(),
+               cancel.minx, cancel.miny, cancel.Width(), cancel.Height());
+        CheckF(RectFitsDisplay(cancel.minx, cancel.miny, cancel.maxx, cancel.maxy,
+                               io.DisplaySize.x, io.DisplaySize.y),
+               "%s: Cancel button inside display", tag);
+        CheckF(RectFitsDisplay(confirm.minx, confirm.miny, confirm.maxx, confirm.maxy,
+                               io.DisplaySize.x, io.DisplaySize.y),
+               "%s: Confirm button inside display", tag);
+        CheckF(cancel.minx >= modal->Pos.x - 0.6f && cancel.maxx <= modal->Pos.x + modal->Size.x + 0.6f &&
+                   confirm.minx >= modal->Pos.x - 0.6f &&
+                   confirm.maxx <= modal->Pos.x + modal->Size.x + 0.6f,
+               "%s: modal buttons inside modal window", tag);
+    }
+}
+
+/* ---- Test state setup helpers ---- */
+
+void SetLongGameData() {
+    sssv_gui_set_game_data(
+        "sdmc:/switch/sssv-game/very long directory path with spaces and "
+        "extended segments/My Arbitrary ROM Filename Without Extension "
+        "(USA) (Rev 1.0) (Very Long Name).z64",
+        "B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473",
+        "z64", "sdmc:/switch/sssv-game/cache/sssv-assets.o2r", 2, 3479,
+        3481, 4455667, 1748139, 1, 0, 0);
+}
+
+struct MenuDriver {
+    int category = 0;
+    bool visible = false;
+
+    void Open() {
+        if (!sssv_gui_menu_visible()) {
+            sssv_gui_request_toggle();
+            NeutralFrames(2);
+        }
+        visible = sssv_gui_menu_visible() != 0;
+    }
+    void Close() {
+        if (sssv_gui_menu_visible()) {
+            sssv_gui_request_toggle();
+            NeutralFrames(2);
+        }
+        visible = sssv_gui_menu_visible() != 0;
+    }
+    void ToCategory(int target) {
+        while (category != target) {
+            Tap(ImGuiKey_GamepadDpadDown);
+            category = (category + 1) % 7;
+        }
+        NeutralFrames(1);
+    }
+    void EnterContent() {
+        Tap(ImGuiKey_GamepadDpadRight);
+        NeutralFrames(1);
+    }
+    void BackToSidebar() {
+        Tap(ImGuiKey_GamepadFaceRight);
+        NeutralFrames(1);
+    }
+};
+
 }  // namespace
 
 /* ---- Fake libultraship/SSSV platform seams ---- */
@@ -120,11 +395,18 @@ void Gui::InitForTest() {
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
+    /* Factory order matches the SDK: add the default font (FontAwesome is
+       merged on-device but has no layout effect on the text-only menu), then
+       apply the Switch 2x style + font scaling conditionally. */
     io.Fonts->AddFontDefault();
     unsigned char* pixels = nullptr;
     int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     io.Fonts->SetTexID((ImTextureID)(intptr_t)1);
+    if (g_switch_scale) {
+        ImGui::GetStyle().ScaleAllSizes(2.0f);
+        io.FontGlobalScale = 2.0f;
+    }
 }
 void Gui::AddGuiWindow(std::shared_ptr<GuiWindow> window) {
     windows.push_back(window);
@@ -196,7 +478,9 @@ void Gui::EndDraw() {
 extern "C" int sssv_native_input_preinit(void) { return 0; }
 extern "C" void sssv_native_input_pump(void) { ++g_pump_calls; }
 
-int main() {
+/* ---- Functional suite (existing checks + startup focus/modal/spatial) ---- */
+
+static void RunFunctionalSuite() {
     g_cvars = std::make_shared<Ship::ConsoleVariable>();
     g_window = std::make_shared<Fast::Fast3dWindow>();
     g_deck = std::make_shared<LUS::ControlDeck>();
@@ -308,6 +592,29 @@ int main() {
     Check(PopupOpen(), "confirmation dialog opens from Restore controls");
     Check(sssv_gui_game_input_allowed() == 0,
           "game input blocked while confirmation modal is open");
+    /* Spatial modal verification: Cancel must be rendered on the left and
+       focused initially; Right moves the outline to Confirm on the right. */
+    {
+        Bounds cancel, confirm, focus;
+        bool rects = InspectModalRects(&cancel, &confirm, &focus);
+        Check(rects, "modal button rectangles observable in rendered frame");
+        if (rects) {
+            Check(cancel.minx < confirm.minx,
+                  "modal draws Cancel to the left of Confirm");
+            Check(FocusMatchesButton(focus, cancel),
+                  "modal initial focus outline matches rendered Cancel button");
+        }
+        Tap(ImGuiKey_GamepadDpadRight);
+        Bounds cancel2, confirm2, focus2;
+        bool rects2 = InspectModalRects(&cancel2, &confirm2, &focus2);
+        Check(rects2 && FocusMatchesButton(focus2, confirm2),
+              "D-pad Right moves focus outline to rendered Confirm button");
+        Tap(ImGuiKey_GamepadDpadLeft);
+        Bounds cancel3, confirm3, focus3;
+        bool rects3 = InspectModalRects(&cancel3, &confirm3, &focus3);
+        Check(rects3 && FocusMatchesButton(focus3, cancel3),
+              "D-pad Left moves focus outline back to rendered Cancel button");
+    }
     Tap(ImGuiKey_GamepadFaceDown);
     NeutralFrames(1);
     Check(!PopupOpen(), "A on default Cancel closes dialog");
@@ -370,12 +677,7 @@ int main() {
           "Restore all defaults confirmed");
 
     /* Render every category with long game-data text at multiple scales. */
-    sssv_gui_set_game_data(
-        "/switch/sssv-game/very long directory path with spaces/My Arbitrary "
-        "Unicode-Like ROM Filename Without Extension (USA) (1.0).z64",
-        "B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473",
-        "z64", "sdmc:/switch/sssv-game/cache/sssv-assets.o2r", 2, 3479,
-        4455667, 1, 0, 0);
+    SetLongGameData();
     /* Restore-all put focus back on sidebar AUDIO. */
     for (int cat = 0; cat < 7; ++cat) {
         if (cat > 0) Tap(ImGuiKey_GamepadDpadDown);
@@ -387,6 +689,121 @@ int main() {
         Check(sssv_gui_menu_visible() == 1,
               "every category renders without closing menu");
     }
+    /* Additional confirmation coverage through real ImGui execution:
+       Restore audio defaults, Rebuild archive (with held-open guard), and
+       Restore all cancellation.  State at this point: menu open, category
+       SETTINGS (6), focus in sidebar. */
+    {
+        /* -> AUDIO (0) */
+        Tap(ImGuiKey_GamepadDpadDown);
+        g_cvars->values["sssv.audio.master"] = 35;
+        g_cvars->values["sssv.audio.music"] = 45;
+        g_cvars->values["sssv.audio.sfx"] = 55;
+        g_cvars->values["sssv.audio.muted"] = 1;
+        g_cvars->save_calls = 0;
+        Tap(ImGuiKey_GamepadDpadRight); /* content item 0 Master */
+        NeutralFrames(1);
+        for (int i = 0; i < 4; ++i) Tap(ImGuiKey_GamepadDpadDown);
+        NeutralFrames(1);
+        Tap(ImGuiKey_GamepadFaceDown); /* open Restore audio defaults dialog */
+        Tick();
+        Check(PopupOpen(), "Restore audio defaults confirmation opens");
+        {
+            Bounds cancel, confirm, focus;
+            bool rects = InspectModalRects(&cancel, &confirm, &focus);
+            Check(rects && cancel.minx < confirm.minx &&
+                      FocusMatchesButton(focus, cancel),
+                  "audio confirmation: Cancel left and focused");
+        }
+        Tap(ImGuiKey_GamepadFaceRight); /* B cancel */
+        NeutralFrames(1);
+        Check(!PopupOpen() && g_cvars->GetInteger("sssv.audio.master", 0) == 35 &&
+                  g_cvars->GetInteger("sssv.audio.muted", 0) == 1,
+              "B cancels Restore audio defaults without changing settings");
+        Tap(ImGuiKey_GamepadFaceDown);
+        Tick();
+        Check(PopupOpen(), "audio confirmation reopens");
+        Tap(ImGuiKey_GamepadDpadRight);
+        Tap(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(!PopupOpen() && g_cvars->GetInteger("sssv.audio.master", 0) == 100 &&
+                  g_cvars->GetInteger("sssv.audio.music", 0) == 100 &&
+                  g_cvars->GetInteger("sssv.audio.sfx", 0) == 100 &&
+                  g_cvars->GetInteger("sssv.audio.muted", 0) == 0,
+              "confirmed Restore audio defaults resets master/music/SFX/mute");
+        Check(g_cvars->save_calls >= 1, "audio defaults confirmation saves once");
+        Tap(ImGuiKey_GamepadFaceRight); /* content -> sidebar */
+        NeutralFrames(1);
+
+        /* Rebuild archive confirmation from GAME DATA (category 4). */
+        for (int i = 0; i < 4; ++i) Tap(ImGuiKey_GamepadDpadDown);
+        NeutralFrames(1);
+        Tap(ImGuiKey_GamepadDpadRight); /* content item 0 rebuild button */
+        NeutralFrames(1);
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick(); /* opens dialog; keep A held */
+        Check(PopupOpen(), "Rebuild archive confirmation opens");
+        NeutralFrames(4);
+        Check(PopupOpen() &&
+                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 0,
+              "held A that opened Rebuild dialog never auto-accepts it");
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(2);
+        Check(PopupOpen() &&
+                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 0,
+              "releasing held A does not accept Rebuild dialog");
+        {
+            Bounds cancel, confirm, focus;
+            bool rects = InspectModalRects(&cancel, &confirm, &focus);
+            Check(rects && cancel.minx < confirm.minx &&
+                      FocusMatchesButton(focus, cancel),
+                  "rebuild confirmation: Cancel left and focused");
+        }
+        Tap(ImGuiKey_GamepadFaceRight); /* B cancel */
+        NeutralFrames(1);
+        Check(!PopupOpen() &&
+                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 0,
+              "B cancels Rebuild archive without scheduling");
+        Tap(ImGuiKey_GamepadFaceDown);
+        Tick();
+        Check(PopupOpen(), "Rebuild confirmation reopens");
+        Tap(ImGuiKey_GamepadDpadRight); /* focus Confirm */
+        Tap(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(!PopupOpen() &&
+                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 1,
+              "confirmed Rebuild archive schedules next-startup rebuild");
+        g_cvars->values["sssv.gameData.rebuildNextStartup"] = 0;
+        g_cvars->save_calls = 0;
+        Tap(ImGuiKey_GamepadFaceRight); /* content -> sidebar */
+        NeutralFrames(1);
+
+        /* Restore all settings: B cancel leaves values; confirm also clears a
+           pending rebuild request. */
+        for (int i = 0; i < 2; ++i) Tap(ImGuiKey_GamepadDpadDown); /* -> 6 */
+        NeutralFrames(1);
+        g_cvars->values["sssv.audio.master"] = 42;
+        g_cvars->values["sssv.gameData.rebuildNextStartup"] = 1;
+        Tap(ImGuiKey_GamepadDpadRight);
+        NeutralFrames(1);
+        Tap(ImGuiKey_GamepadFaceDown);
+        Tick();
+        Check(PopupOpen(), "Restore all confirmation opens for cancel test");
+        Tap(ImGuiKey_GamepadFaceRight);
+        NeutralFrames(1);
+        Check(!PopupOpen() && g_cvars->GetInteger("sssv.audio.master", 0) == 42 &&
+                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 1,
+              "B cancels Restore all without changing settings");
+        Tap(ImGuiKey_GamepadFaceDown);
+        Tick();
+        Tap(ImGuiKey_GamepadDpadRight);
+        Tap(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(!PopupOpen() && g_cvars->GetInteger("sssv.audio.master", 0) == 100 &&
+                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 0,
+              "confirmed Restore all resets defaults and clears pending rebuild");
+    }
+
     /* Long ROM path / hash scroll or wrap must not break layout. */
     g_cvars->values["sssv.graphics.showFps"] = 1;
     g_cvars->values["sssv.interface.menuScale"] = 75;
@@ -443,9 +860,7 @@ int main() {
        first, then shut down while still dirty. */
     Check(sssv_gui_request_toggle() == 1, "reopen menu for shutdown persistence");
     Tick();
-    /* Category remained SETTINGS (6): down wraps to AUDIO, then GRAPHICS,
-       then CONTROLS. */
-    Tap(ImGuiKey_GamepadDpadDown);
+    /* Restore-all returned focus to sidebar AUDIO (0); navigate to CONTROLS. */
     Tap(ImGuiKey_GamepadDpadDown);
     Tap(ImGuiKey_GamepadDpadDown);
     Tap(ImGuiKey_GamepadDpadRight);
@@ -479,15 +894,163 @@ int main() {
     Check(sssv_gui_menu_visible() == 1 &&
               ImGui::FindWindowByName("SSSV startup progress") != nullptr,
           "startup progress screen renders");
-    sssv_gui_show_no_rom("ROM missing");
+    Check(ImGui::FindWindowByName("SSSV startup progress")->ScrollMax.x <= 0.5f,
+          "startup progress screen has no horizontal overflow");
+    sssv_gui_show_no_rom("ROM verification failed: missing");
     NeutralFrames(1);
     Check(ImGui::FindWindowByName("SSSV startup notice") != nullptr &&
               sssv_gui_startup_action() == 0,
           "no-ROM startup notice renders with no action selected");
-    sssv_gui_show_error("asset failure");
-    NeutralFrames(1);
-    Check(ImGui::FindWindowByName("SSSV startup notice") != nullptr,
-          "asset error startup notice renders");
+
+    /* Startup dialog initial focus: with neutral frames already rendered, the
+       very first A/GamepadFaceDown press must activate the primary action
+       (Rescan) and the nav cursor must be visible without directional input. */
+    {
+        NeutralFrames(5);
+        ImGuiContext* ctx = ImGui::GetCurrentContext();
+        Check(ctx != nullptr && ctx->NavCursorVisible,
+              "startup notice nav cursor visible before first input");
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick();
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(sssv_gui_startup_action() == 1,
+              "first A press on no-ROM screen activates Rescan (action 1)");
+        sssv_gui_clear_startup_action();
+        NeutralFrames(1);
+        Check(sssv_gui_startup_action() == 0, "startup action cleared");
+    }
+
+    /* Archive-error screen shares the same immediate Retry focus. */
+    sssv_gui_show_error("asset archive could not be prepared");
+    sssv_gui_clear_startup_action();
+    NeutralFrames(5);
+    {
+        ImGuiContext* ctx = ImGui::GetCurrentContext();
+        Check(ctx != nullptr && ctx->NavCursorVisible,
+              "error screen nav cursor visible before first input");
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick();
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(sssv_gui_startup_action() == 1,
+              "first A press on error screen activates Retry (action 1)");
+        sssv_gui_clear_startup_action();
+    }
+
+    /* Exit remains accessible from both startup choice screens. */
+    {
+        sssv_gui_show_no_rom("ROM verification failed: missing");
+        sssv_gui_clear_startup_action();
+        NeutralFrames(4);
+        Tap(ImGuiKey_GamepadDpadRight);
+        CheckF(ImGui::GetCurrentContext()->NavCursorVisible,
+               "no-ROM right navigation keeps cursor visible");
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick();
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(sssv_gui_startup_action() == 2,
+              "no-ROM Exit reachable with Right + A (action 2)");
+        sssv_gui_clear_startup_action();
+
+        sssv_gui_show_error("asset failure");
+        sssv_gui_clear_startup_action();
+        NeutralFrames(4);
+        Tap(ImGuiKey_GamepadDpadRight);
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick();
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(sssv_gui_startup_action() == 2,
+              "error Exit reachable with Right + A (action 2)");
+        sssv_gui_clear_startup_action();
+    }
+
+    /* Held input across a screen transition must not activate an action, and
+       a held press must not activate repeatedly after the action is cleared. */
+    {
+        sssv_gui_show_progress("verify", 0, 1, "checking");
+        sssv_gui_clear_startup_action();
+        NeutralFrames(1);
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick();
+        sssv_gui_show_no_rom("ROM verification failed: missing");
+        sssv_gui_clear_startup_action();
+        NeutralFrames(4);
+        Check(sssv_gui_startup_action() == 0,
+              "held A across progress->no-ROM transition does not activate");
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(2);
+        Check(sssv_gui_startup_action() == 0,
+              "releasing held A after transition does not activate");
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick();
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(sssv_gui_startup_action() == 1,
+              "fresh A press after held-input transition activates Rescan");
+        sssv_gui_clear_startup_action();
+        NeutralFrames(2);
+        Check(sssv_gui_startup_action() == 0,
+              "cleared startup action stays clear after neutral frames");
+
+        /* Held press: single activation, no repeat while held. */
+        KeyDown(ImGuiKey_GamepadFaceDown);
+        Tick();
+        KeyUp(ImGuiKey_GamepadFaceDown);
+        NeutralFrames(1);
+        Check(sssv_gui_startup_action() == 1,
+              "held press activates once");
+        sssv_gui_clear_startup_action();
+        NeutralFrames(3);
+        Check(sssv_gui_startup_action() == 0,
+              "cleared action does not re-trigger without a new press");
+    }
+
+    /* Startup dialog layout at Switch-equivalent / host scaling. */
+    {
+        const ImVec2 sizes[] = { ImVec2(1280.0f, 720.0f), ImVec2(1920.0f, 1080.0f),
+                                 ImVec2(854.0f, 480.0f) };
+        for (const ImVec2& sz : sizes) {
+            ImGui::GetIO().DisplaySize = sz;
+            sssv_gui_show_no_rom("ROM verification failed: missing");
+            NeutralFrames(3);
+            ImGuiWindow* notice = ActiveWindowContaining("SSSV startup notice");
+            CheckF(notice != nullptr, "startup notice active at %.0fx%.0f", sz.x, sz.y);
+            if (notice != nullptr) {
+                CheckF(RectFitsDisplay(notice->Pos.x, notice->Pos.y,
+                                       notice->Pos.x + notice->Size.x,
+                                       notice->Pos.y + notice->Size.y, sz.x, sz.y),
+                       "startup notice fits %.0fx%.0f", sz.x, sz.y);
+                CheckF(notice->ScrollMax.x <= 0.5f,
+                       "startup notice no horizontal overflow at %.0fx%.0f (max %.1f)",
+                       sz.x, sz.y, notice->ScrollMax.x);
+                CheckF(notice->ScrollMax.y <= 0.5f,
+                       "startup notice no vertical overflow at %.0fx%.0f (max %.1f)",
+                       sz.x, sz.y, notice->ScrollMax.y);
+            }
+            sssv_gui_show_progress("verify", 1, 2, "checking archive entries");
+            NeutralFrames(2);
+            ImGuiWindow* prog = ActiveWindowContaining("SSSV startup progress");
+            CheckF(prog != nullptr, "startup progress active at %.0fx%.0f", sz.x, sz.y);
+            if (prog != nullptr) {
+                CheckF(RectFitsDisplay(prog->Pos.x, prog->Pos.y,
+                                       prog->Pos.x + prog->Size.x,
+                                       prog->Pos.y + prog->Size.y, sz.x, sz.y),
+                       "startup progress fits %.0fx%.0f", sz.x, sz.y);
+                CheckF(prog->ScrollMax.x <= 0.5f,
+                       "startup progress no horizontal overflow at %.0fx%.0f (max %.1f)",
+                       sz.x, sz.y, prog->ScrollMax.x);
+            }
+        }
+        ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 720.0f);
+        sssv_gui_show_error("asset failure");
+        NeutralFrames(1);
+        Check(ImGui::FindWindowByName("SSSV startup notice") != nullptr,
+              "asset error startup notice renders");
+    }
+
     const int pumps_before = g_pump_calls;
     sssv_gui_clear_startup_action();
     NeutralFrames(1);
@@ -495,9 +1058,271 @@ int main() {
           "sssv_gui_tick pumps input exactly once per tick");
     Check(sssv_gui_startup_action() == 0, "startup action cleared");
     sssv_gui_shutdown();
+}
 
+/* ---- Layout matrix suite ---- */
+
+static void RunLayoutSuite() {
+    g_cvars = std::make_shared<Ship::ConsoleVariable>();
+    g_window = std::make_shared<Fast::Fast3dWindow>();
+    g_deck = std::make_shared<LUS::ControlDeck>();
+    g_config = std::make_shared<Ship::Config>();
+    g_window->GetGui()->InitForTest();
+    ResetCvars();
+    g_deck->ports[0]->left->deadzone = 20;
+    g_deck->ports[0]->right->deadzone = 20;
+    Check(sssv_gui_init() == 0, "layout: sssv_gui_init succeeds");
+    sssv_gui_begin_gameplay();
+    SetLongGameData();
+
+    const ImVec2 viewports[] = {
+        ImVec2(1280.0f, 720.0f),  /* Switch handheld */
+        ImVec2(1920.0f, 1080.0f), /* Switch docked */
+        ImVec2(1024.0f, 768.0f),
+        ImVec2(960.0f, 540.0f),
+        ImVec2(854.0f, 480.0f),
+        ImVec2(768.0f, 1024.0f),
+    };
+    const int scales[] = { 75, 100, 125, 150 };
+    const int diags[] = { 0, 1 };
+    const char* cats[] = { "AUDIO", "GRAPHICS", "CONTROLS", "INTERFACE",
+                           "GAMEDATA", "ABOUT", "SETTINGS" };
+    MenuDriver drv;
+
+    for (const ImVec2& vp : viewports) {
+        for (int scale : scales) {
+            for (int diag : diags) {
+                ImGui::GetIO().DisplaySize = vp;
+                g_cvars->values["sssv.interface.menuScale"] = scale;
+                g_cvars->values["sssv.interface.menuOpacity"] = 92;
+                g_cvars->values["sssv.interface.showDiagnostics"] = diag;
+                /* Open fresh to reset focus to the sidebar. */
+                if (sssv_gui_menu_visible()) {
+                    sssv_gui_request_toggle();
+                    NeutralFrames(1);
+                }
+                sssv_gui_request_toggle();
+                drv.visible = true;
+                NeutralFrames(2);
+                for (int cat = 0; cat < 7; ++cat) {
+                    drv.ToCategory(cat);
+                    char tag[128];
+                    std::snprintf(tag, sizeof(tag), "layout %s vp=%.0fx%.0f scale=%d diag=%d",
+                                  cats[cat], vp.x, vp.y, scale, diag);
+                    CheckMenuLayout(tag);
+                    ImGuiWindow* content = ContentChildWindow();
+                    if (content != nullptr) {
+                        CheckF(content->Scroll.y <= 0.5f,
+                               "%s: category switch shows heading at top (scrollY %.1f)",
+                               tag, content->Scroll.y);
+                    }
+                    drv.category = cat;
+                }
+                drv.category = 6;
+            }
+        }
+    }
+
+    /* Rebuild confirmation modal across the viewport/scale matrix. */
+    for (const ImVec2& vp : viewports) {
+        for (int scale : scales) {
+            ImGui::GetIO().DisplaySize = vp;
+            g_cvars->values["sssv.interface.menuScale"] = scale;
+            g_cvars->values["sssv.interface.showDiagnostics"] = 1;
+            if (!sssv_gui_menu_visible()) {
+                sssv_gui_request_toggle();
+                NeutralFrames(2);
+            }
+            /* Focus is in the sidebar after the category loop. */
+            drv.ToCategory(4);
+            drv.EnterContent(); /* focus item 0: rebuild button */
+            KeyDown(ImGuiKey_GamepadFaceDown);
+            Tick();
+            KeyUp(ImGuiKey_GamepadFaceDown);
+            NeutralFrames(1);
+            char tag[128];
+            std::snprintf(tag, sizeof(tag), "rebuild modal vp=%.0fx%.0f scale=%d",
+                          vp.x, vp.y, scale);
+            CheckF(PopupOpen(), "%s: popup open", tag);
+            CheckModalLayout(tag);
+            Tap(ImGuiKey_GamepadFaceRight); /* B cancel */
+            NeutralFrames(1);
+            CheckF(!PopupOpen(), "%s: B cancels", tag);
+            drv.BackToSidebar();
+        }
+    }
+
+    /* Narrow viewport: the modal switches to the vertical Cancel-above-
+       Confirm layout and Up/Down (not Left/Right) moves focus. */
+    {
+        const float narrow_w = 260.0f;
+        const float narrow_h = 900.0f;
+        ImGui::GetIO().DisplaySize = ImVec2(narrow_w, narrow_h);
+        g_cvars->values["sssv.interface.menuScale"] =
+            g_switch_scale ? 100 : 150;
+        g_cvars->values["sssv.interface.showDiagnostics"] = 1;
+        if (!sssv_gui_menu_visible()) {
+            sssv_gui_request_toggle();
+            NeutralFrames(2);
+        }
+        drv.ToCategory(4);
+        drv.EnterContent();
+        NeutralFrames(1);
+        Tap(ImGuiKey_GamepadFaceDown);
+        Tick();
+        Check(PopupOpen(), "narrow modal: popup open");
+        Bounds cancel, confirm, focus;
+        bool rects = InspectModalRects(&cancel, &confirm, &focus);
+        Check(rects, "narrow modal: rendered rects found");
+        if (rects) {
+            Check(confirm.miny > cancel.maxy - 0.5f &&
+                      std::fabs(confirm.minx - cancel.minx) <= 2.0f,
+                  "narrow modal: Cancel above Confirm (vertical layout)");
+            Check(FocusMatchesButton(focus, cancel),
+                  "narrow modal: initial focus on Cancel");
+            CheckF(RectFitsDisplay(cancel.minx, cancel.miny, cancel.maxx,
+                                   cancel.maxy, narrow_w, narrow_h) &&
+                       RectFitsDisplay(confirm.minx, confirm.miny, confirm.maxx,
+                                       confirm.maxy, narrow_w, narrow_h),
+                   "narrow modal: both buttons inside display");
+        }
+        Tap(ImGuiKey_GamepadDpadRight);
+        Bounds cancel_r, confirm_r, focus_r;
+        bool rects_r = InspectModalRects(&cancel_r, &confirm_r, &focus_r);
+        Check(rects_r && FocusMatchesButton(focus_r, cancel_r),
+              "narrow modal: D-pad Right leaves Cancel focused in vertical mode");
+        Tap(ImGuiKey_GamepadDpadDown);
+        Bounds cancel_d, confirm_d, focus_d;
+        bool rects_d = InspectModalRects(&cancel_d, &confirm_d, &focus_d);
+        Check(rects_d && FocusMatchesButton(focus_d, confirm_d),
+              "narrow modal: D-pad Down focuses rendered Confirm");
+        Tap(ImGuiKey_GamepadDpadUp);
+        Bounds cancel_u, confirm_u, focus_u;
+        bool rects_u = InspectModalRects(&cancel_u, &confirm_u, &focus_u);
+        Check(rects_u && FocusMatchesButton(focus_u, cancel_u),
+              "narrow modal: D-pad Up returns focus to rendered Cancel");
+        Tap(ImGuiKey_GamepadFaceRight); /* B cancel */
+        NeutralFrames(1);
+        Check(!PopupOpen(), "narrow modal: B cancels");
+        drv.BackToSidebar();
+        ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 720.0f);
+        NeutralFrames(2);
+    }
+
+    /* About category: scrollbar-free wrapping and controller reachability. */
+    {
+        ImGui::GetIO().DisplaySize = g_switch_scale ? ImVec2(1280.0f, 720.0f)
+                                                    : ImVec2(854.0f, 480.0f);
+        g_cvars->values["sssv.interface.menuScale"] = 150;
+        g_cvars->values["sssv.interface.showDiagnostics"] = 1;
+        if (!sssv_gui_menu_visible()) {
+            sssv_gui_request_toggle();
+            NeutralFrames(2);
+        }
+        drv.ToCategory(5); /* ABOUT */
+        ImGuiWindow* content = ContentChildWindow();
+        Check(content != nullptr && content->Scroll.y <= 0.5f,
+              "ABOUT starts at top");
+        drv.EnterContent(); /* Right enters read-only scroll focus */
+        NeutralFrames(1);
+        content = ContentChildWindow();
+        Check(content != nullptr && content->ScrollMax.y > 0.5f,
+              "ABOUT content is vertically scrollable at 150%");
+        float before = content != nullptr ? content->Scroll.y : -1.0f;
+        if (content != nullptr) {
+            const float max_y = content->ScrollMax.y;
+            for (int i = 0; i < 60; ++i) {
+                Tap(ImGuiKey_GamepadDpadDown);
+                content = ContentChildWindow();
+                if (content != nullptr && content->Scroll.y >= max_y - 0.5f) break;
+            }
+            content = ContentChildWindow();
+        }
+        Check(content != nullptr && content->Scroll.y > before + 0.5f,
+              "D-pad Down scrolls ABOUT content with controller");
+        Check(content != nullptr &&
+                  content->Scroll.y >= content->ScrollMax.y - 0.5f,
+              "controller reaches bottom of ABOUT content");
+        /* D-pad Up scrolls back to the top. */
+        if (content != nullptr) {
+            for (int i = 0; i < 60; ++i) {
+                Tap(ImGuiKey_GamepadDpadUp);
+                content = ContentChildWindow();
+                if (content != nullptr && content->Scroll.y <= 0.5f) break;
+            }
+        }
+        Check(content != nullptr && content->Scroll.y <= 0.5f,
+              "D-pad Up scrolls ABOUT content back to heading");
+        drv.BackToSidebar();
+        drv.category = 5;
+    }
+
+    /* Controls category scroll then category switch must reset to top. */
+    {
+        ImGui::GetIO().DisplaySize = g_switch_scale ? ImVec2(1280.0f, 720.0f)
+                                                    : ImVec2(854.0f, 480.0f);
+        g_cvars->values["sssv.interface.menuScale"] = 150;
+        drv.ToCategory(2); /* CONTROLS */
+        drv.EnterContent();
+        NeutralFrames(1);
+        ImGuiWindow* content = ContentChildWindow();
+        Check(content != nullptr && content->ScrollMax.y > 0.5f,
+              "CONTROLS content scrollable at 150%");
+        if (content != nullptr) {
+            const float max_y = content->ScrollMax.y;
+            for (int i = 0; i < 60; ++i) {
+                Tap(ImGuiKey_GamepadDpadDown);
+                content = ContentChildWindow();
+                if (content != nullptr && content->Scroll.y >= max_y - 0.5f) break;
+            }
+        }
+        Check(content != nullptr && content->Scroll.y > 0.5f,
+              "CONTROLS content scrolled away from heading");
+        drv.BackToSidebar();
+        drv.category = 2;
+        drv.ToCategory(3); /* INTERFACE */
+        content = ContentChildWindow();
+        Check(content != nullptr && content->Scroll.y <= 0.5f,
+              "category switch resets scroll to show next heading");
+    }
+
+    /* Scale change while menu open keeps layout valid and focused item usable. */
+    {
+        ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 720.0f);
+        g_cvars->values["sssv.interface.showDiagnostics"] = 0;
+        drv.ToCategory(1); /* GRAPHICS */
+        drv.EnterContent();
+        NeutralFrames(1);
+        for (int scale : { 75, 100, 125, 150 }) {
+            g_cvars->values["sssv.interface.menuScale"] = scale;
+            NeutralFrames(3);
+            char tag[96];
+            std::snprintf(tag, sizeof(tag), "scale-change %d%%", scale);
+            CheckMenuLayout(tag);
+            CheckF(sssv_gui_menu_visible() == 1,
+                   "%s: menu remains open", tag);
+        }
+        g_cvars->values["sssv.interface.menuScale"] = 100;
+        NeutralFrames(1);
+    }
+
+    sssv_gui_shutdown();
+}
+
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--layout") == 0) g_layout_suite = true;
+        if (std::strcmp(argv[i], "--switch-scale") == 0) g_switch_scale = true;
+    }
+    if (g_layout_suite) {
+        RunLayoutSuite();
+    } else {
+        RunFunctionalSuite();
+    }
     ImGui::DestroyContext();
-    std::printf("RESULT: %s checks=%d failures=%d\n",
-                g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
+    std::printf("RESULT: %s checks=%d failures=%d scale=%s suite=%s\n",
+                g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures,
+                g_switch_scale ? "switch2x" : "unscaled",
+                g_layout_suite ? "layout" : "functional");
     return g_failures == 0 ? 0 : 1;
 }

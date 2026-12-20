@@ -248,6 +248,8 @@ int main(int argc, char** argv) {
           "archive-validate");
     check(info.version == SSSVNX_ARCHIVE_VERSION, "archive-version");
     check(info.asset_count == g_sssvnx_asset_count, "archive-count");
+    check(info.entry_count == g_sssvnx_asset_count + 2u, "archive-entry-count");
+    check(info.file_size > 0u, "archive-file-size-positive");
     check(info.total_bytes > 1500000u, "archive-total-bytes");
     check(sssvnx_archive_validate_path(archive_path, rom, (uint32_t)rom_size, "0000000000000000000000000000000000000000000000000000000000000000",
                                        g_sssvnx_assets, g_sssvnx_asset_count,
@@ -273,6 +275,7 @@ int main(int argc, char** argv) {
     size_t archive_size = 0;
     uint8_t* archive_bytes = read_file(archive_path, &archive_size);
     check(archive_bytes != NULL && archive_size > 1024u, "archive-read");
+    check(info.file_size == (uint64_t)archive_size, "archive-file-size");
     if (archive_bytes != NULL) {
         uint8_t* bad = (uint8_t*)malloc(archive_size);
         memcpy(bad, archive_bytes, archive_size);
@@ -691,6 +694,77 @@ int main(int argc, char** argv) {
               "legacy-unknown-file-left-untouched");
         check(sres.migrated_legacy == 0 && sres.rebuilt == 1,
               "legacy-unknown-result-flags");
+
+        /* Session 56 v1-format archive at the legacy path is not a valid v2
+           archive: it is preserved untouched (not renamed/migrated) and a new
+           v2 archive is built at the cache path; the following warm boot then
+           reuses the v2 cache archive. */
+        {
+            char v1_dir[592], v1_legacy[640], v1_new[640];
+            snprintf(v1_dir, sizeof(v1_dir), "%s/legacy_v1_format", base);
+            mkdir(v1_dir, 0755);
+            snprintf(v1_legacy, sizeof(v1_legacy), "%s/sssv-assets.o2r", v1_dir);
+            check(sssvnx_archive_build(v1_legacy, rom, (uint32_t)rom_size, sha,
+                                       g_sssvnx_assets, g_sssvnx_asset_count,
+                                       &g_sssvnx_asset_recipes, NULL, NULL,
+                                       sreason, sizeof(sreason)) == 0,
+                  "legacy-v1-shaped-built");
+            size_t v1_size = 0;
+            uint8_t* v1_bytes = read_file(v1_legacy, &v1_size);
+            check(v1_bytes != NULL && v1_size > 128u, "legacy-v1-shaped-read");
+            int patched_bin = 0, patched_json = 0;
+            if (v1_bytes != NULL) {
+                const char magic[8] = {'S','S','S','V','N','X','A','1'};
+                for (size_t i = 0; i + 12u <= v1_size; ++i) {
+                    if (memcmp(v1_bytes + i, magic, 8u) == 0 &&
+                        v1_bytes[i + 8] == 2u && v1_bytes[i + 9] == 0u) {
+                        v1_bytes[i + 8] = 1u;
+                        patched_bin = 1;
+                        break;
+                    }
+                }
+                const char jtag[] = "\"format_version\":2";
+                for (size_t i = 0; i + sizeof(jtag) <= v1_size; ++i) {
+                    if (memcmp(v1_bytes + i, jtag, sizeof(jtag) - 1u) == 0) {
+                        v1_bytes[i + sizeof(jtag) - 2u] = '1';
+                        patched_json = 1;
+                        break;
+                    }
+                }
+                check(write_file(v1_legacy, v1_bytes, v1_size) == 0,
+                      "legacy-v1-shaped-written");
+            }
+            check(patched_bin == 1 && patched_json == 1,
+                  "legacy-v1-shaped-version-patched");
+            snprintf(v1_new, sizeof(v1_new), "%s/cache/sssv-assets.o2r", v1_dir);
+            memset(&sres, 0, sizeof(sres));
+            sreason[0] = '\0';
+            check(sssvnx_asset_store_boot_ex(v1_new, v1_legacy, rom,
+                                             (uint32_t)rom_size, sha, 0,
+                                             g_sssvnx_assets, g_sssvnx_asset_count,
+                                             &g_sssvnx_asset_recipes, NULL, NULL,
+                                             &sres, sreason, sizeof(sreason)) == 0,
+                  "legacy-v1-shaped-boot-succeeds-by-rebuild");
+            check(sres.migrated_legacy == 0 && sres.rebuilt == 1 &&
+                      file_has(v1_new) && file_has(v1_legacy) &&
+                      (v1_bytes != NULL ?
+                           file_equals_bytes(v1_legacy, v1_bytes, v1_size) : 0),
+                  "legacy-v1-shaped-preserved-rebuilt-not-migrated");
+            memset(&sres, 0, sizeof(sres));
+            sreason[0] = '\0';
+            check(sssvnx_asset_store_boot_ex(v1_new, v1_legacy, rom,
+                                             (uint32_t)rom_size, sha, 0,
+                                             g_sssvnx_assets, g_sssvnx_asset_count,
+                                             &g_sssvnx_asset_recipes, NULL, NULL,
+                                             &sres, sreason, sizeof(sreason)) == 0,
+                  "legacy-v1-shaped-second-boot-succeeds");
+            check(sres.migrated_legacy == 0 && sres.rebuilt == 0 &&
+                      file_has(v1_new) && file_has(v1_legacy) &&
+                      (v1_bytes != NULL ?
+                           file_equals_bytes(v1_legacy, v1_bytes, v1_size) : 0),
+                  "legacy-v1-shaped-next-launch-reuses-v2-cache");
+            free(v1_bytes);
+        }
 
         /* Invalid backup is never restored or deleted; fresh archive builds. */
         char badbak_dir[592], badbak_archive[640], badbak_file[640];

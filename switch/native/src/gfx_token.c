@@ -181,9 +181,25 @@ uint32_t sssvnx_gfx_token_from_ptr(const void* ptr) {
     }
     unlock_registry();
 
-    /* Original absolute N64 KSEG token. */
-    if (value >= 0x80000000u && value <= 0xFFFFFFFFu) {
-        return (uint32_t)value;
+    /* Original absolute N64 KSEG token: pass through only when the value
+       lies inside a registered static N64 VRAM range. Switch NRO/heap host
+       pointers can also be below 4 GiB with the high bit set (for example
+       0xCE......); a bare 0x80000000..0xFFFFFFFF test misclassifies them as
+       KSEG tokens and emits a raw host pointer the resolver cannot map. */
+    if (value <= 0xFFFFFFFFu) {
+        int static_vram = 0;
+        lock_registry();
+        for (size_t i = 0; i < g_static_count; ++i) {
+            const uintptr_t start = (uintptr_t)g_static[i].vram;
+            if (value >= start && value < start + g_static[i].span) {
+                static_vram = 1;
+                break;
+            }
+        }
+        unlock_registry();
+        if (static_vram) {
+            return (uint32_t)value;
+        }
     }
     /* Project dynamic token (already interned). */
     if (value >= SSSVNX_TOKEN_DYNAMIC_BASE && value < SSSVNX_TOKEN_DYNAMIC_LIMIT) {

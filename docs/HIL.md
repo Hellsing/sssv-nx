@@ -2438,3 +2438,44 @@ hardware coverage gap). Named-human visual menu acceptance and audio
 listening/N07/N08 remain **NOT VERIFIED** (agent-observed 54 captures + logs
 only); SGI `csplayer.c` local-only licensing blocker and R65 output-aspect
 deferral are unchanged. Residuals in R85.
+
+### 11.32 Session 59 clean-room ALCSPlayer replacement bounded hardware validation (2026-12-20, no console restart)
+
+**No console restart (D-79).** Non-restarting readiness flow
+`recovery-20261220-181324-sl9w` returned `sphaira` visible, `canTransfer=true`,
+FW 22.5.0 / Atmosphère 1.12.2 / sys-autopilot 1.6.0, auth enforced, uptime
+531,234 s, `restartAuthorized=false`. No automatic or manual restart was
+performed.
+
+Final candidates (after all review fixes and rebuilds):
+
+| Build | NRO SHA-256 | ELF SHA-256 | Map SHA-256 |
+|---|---|---|---|
+| audio `m04a-s59-audio` | `10A9230809670544EC1641D7474E527052466B1B670617D4CD8F46BCBEEB8DA4` (12,897,547 B) | `644B5F586CB7A1A99548EBC5E0378607BDDFB7C428B56395A5AA357CD42E2DC7` (34,865,416 B) | `7DFA6E8AD58341247404033E27DFED459C82296DEE6433B1EA79DCE7F11E0ADE` (16,311,379 B) |
+| fallback `m04a-s59-fallback` | `924DECF43F7C933B54FEF5AF2222A7A5AC85EA6456FF255F88A53B067D0BDBA5` (12,827,915 B) | `DD7AC1D2979899E33C2BC407A475DDF60FDBA375FDAF234B0EBD4570479782DD` (34,493,016 B) | `8211E72910603EB786A8F97809062D594D1ABC0543D873471184D9E48BBBCE0A` (16,236,092 B) |
+
+Both builds passed POST_BUILD link (`bytes=16,123,364` audio, `16,049,149`
+fallback), UAM isolation 13/0, runtime payload 28/29/192/0/0, and the new
+`audit_audio_provenance.py` (`AUDIO_PROVENANCE: PASS issues=0`; clean-room
+marker present in ELF/NRO, no pinned csplayer path/symbol/stale object/stage
+artifact). `audit_artifact.py --profile full-native` PASS and `nm -u` 0 on both.
+
+Two bounded non-restarting NXLink runs on the final artifacts (canonical
+`/switch/sssv-game/sssv-nx.nro`, isolated fresh `--save-id`, timeout 150 s;
+raw runs under `out/hil/runs/`):
+
+| Run ID | Artifact | Elapsed ms | Uptime after restore s | Result |
+|---|---|---:|---:|---|
+| `nxlink-20261220-s59-audio-r2` | audio | 116,797.50 | 531,356 | **PASS**; on-card SHA matched; `RESULT: PASS`/`APP_EXIT=clean`; startup/intro/newscaster reached title state 3 frame 4149 (`pwin=1 pdrawn=1 tcnt=0`); one R3 tap at 95 s opened menu (`SSSV_NATIVE_GUI_STATE visible=1 screen=menu cat=AUDIO modal=none`); audio frames=3,519,552 failures=0 clipped=0 peak=12,528, SFX 227 req/229 sched/alloc/start/stop/done reject/expire=0, music voices=1,165 frames_nz=2,344,028 peaks 9,729/9,848, AI 3,519,024 accepted rejects/drop/under/over/err=0; input plan 1/1 applied, `inputCleared=true` |
+| `nxlink-20261220-s59-fallback-r2` | fallback | 116,407.34 | 531,485 | **PASS**; on-card SHA matched; `RESULT: PASS`/`APP_EXIT=clean`; title state 3 frame 4149; no audio report (disabled fallback); `inputCleared=true` |
+
+Non-restarting restores returned `netloader-ready`/HOME with
+`restartAuthorized=false`; console uptime ran continuously
+531,234 -> 531,356 -> 531,485 s (**console restarted NO**, D-79). Final
+`switch_clear_input` succeeded; status uptime 531,495 s continuous. Scope was
+startup/intro/newscaster/title and one R3 menu open only; no save slot
+selection, save load or world entry was performed. Named-human audio/visual
+review (N07/N08) and Session 58 named-human acceptance remain **NOT VERIFIED**;
+audio playback is agent-observed metric/PCM-path evidence only, no SysDVR
+capture, no human listening; legal clearance of remaining game/SDK header
+boundary is not claimed. Residuals in R86.

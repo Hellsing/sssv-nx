@@ -236,7 +236,8 @@ changes as follows; the ROM prohibition in §3 and the distribution position in
 | `BM64Switch` `41ae393` | no root licence at pin | **Reference only** (display-list/framebuffer behaviour) |
 | `SSSV-PCPort` `7a4a7d0` | no root licence; fork of `SSSV_Recomp` | **Behaviour reference only**, and only for optional improvements after vanilla gameplay is stable |
 | `mkst/sssv` `lib/libultra_rom.a` | MIPS binary from the SDK | **Not linked** on ARM64. Not distributed |
-| `mkst/sssv` `src.us/libultra/audio/csplayer.c` | **SGI proprietary** 1995 notice ("may not be disclosed to third parties, copied or duplicated in any form ... without prior written permission") | Compiled as one source file only by the opt-in `SSSVNX_NATIVE_AUDIO=ON` build from the out-of-tree pinned checkout; **not present in this repository and not distributable**. Audio-enabled candidates are local-only until this unit is replaced clean-room or licensed in writing |
+| `mkst/sssv` `src.us/libultra/audio/csplayer.c` | **SGI proprietary** 1995 notice ("may not be disclosed to third parties, copied or duplicated in any form ... without prior written permission") | **Not compiled, staged or copied by any build/test path in this repository (Session 59); not used to author the replacement.** The out-of-tree pinned checkout still physically carries the file (pin unchanged), but CMake excludes the entire pinned `src.us/libultra/audio/` source directory before classification/staging, rejects a staged `csplayer.c` fail-closed, and the POST_BUILD `audit_audio_provenance.py` audit rejects reintroduction via sources/globs/staging/stale objects/archives/map/ELF/NRO. The earlier Session 57 candidates that compiled it are historical local-only evidence and were not redistributed. |
+| `switch/native/src/audio_al_csplayer.c`, `audio_al_seq_common.c`, `audio_al_music_bridge.c`, `compat/sssvnx_al_audio.h` | **MIT** (SPDX-License-Identifier: MIT) | Independently authored project clean-room ALCSPlayer/helper/bridge/narrow AL ABI header implemented in Session 59 from public 2.0I API behavior and black-box host/hardware traces; no SGI source, comments, code or ROM data copied. Source is committed; no binary is released |
 | `assets/logo/sssv-nx-{logo.svg,logo.png,icon.jpg}` | Original project artwork generated deterministically by `tools/brand/make_logo.py` | No Nintendo marks, game sprites or extracted artwork; part of the project's own material |
 
 The GPL-3.0 obligations of §4.2 no longer attach to the production executable
@@ -245,31 +246,11 @@ GPL-3.0 `N64ModernRuntime`; its notices remain in place for as long as it can
 be built. `LICENSES/` and `THIRD_PARTY_NOTICES.md` must gain the libultraship
 MIT notice before any binary is distributed.
 
-**Native audio source provenance (Session 57 audit).** The opt-in
-`SSSVNX_NATIVE_AUDIO=ON` build compiles the original game's
-`src.us/core/audiomgr.c` (game source, out-of-tree) together with project
-clean-room `audio_al_*.c` code and exactly one SGI-derived unit:
-`src.us/libultra/audio/csplayer.c` from the pinned `mkst/sssv` checkout. Its
-header retains the 1995 Silicon Graphics proprietary notice (unpublished
-proprietary source; no disclosure/copying without prior written permission;
-DFARS restricted-rights legend). A symbol/size inspection of the audio-enabled
-candidate ELF shows its functions (`alCSPNew`, `__CSPHandleMIDIMsg`,
-`__CSPHandleNextSeqEvent`, `__CSPVoiceHandler`, `__CSPRepostEvent`,
-`__CSPPostNextSeqEvent`, `__setUsptFromTempo`, `func_801352E8`,
-`func_80135518`; object `text=6104`, `bss=12`) are present only in the
-audio-enabled build; the audio-disabled fallback ELF contains none of them.
-Independently licensed drop-in alternatives for the 2.0I ALCSPlayer were
-searched for and not found: the available N64 audio implementations are either
-GPL-2.0 (incompatible with the current distribution position), SGI proprietary
-source/headers, or a different API (for example libdragon's audio library is
-not 2.0I ALCSPlayer-compatible). The project's own clean-room AL runtime
-already covers the synth/player/SFX side; replacing this compressed-sequence
-player clean-room (or obtaining written SGI permission) is a prerequisite for
-any binary distribution of an audio-enabled build. The audio-disabled fallback
-does not include the file. Separately, the 256x256 home-menu icon and logo are
-original deterministic project artwork (`tools/brand/make_logo.py`; no
-Nintendo marks, game sprites or extracted artwork), verified by
-`test_brand_assets.py`.
+**Native audio source provenance (Session 57 audit; Session 59 clean-room replacement).** The Session 57 record correctly documented that the then-current opt-in audio build compiled the SGI-derived unit `src.us/libultra/audio/csplayer.c` (1995 proprietary notice) and that a clean-room replacement was a prerequisite for binary distribution. **Session 59 removes that unit from every build/test path and replaces it.** The opt-in native audio route now compiles the original game's `src.us/core/audiomgr.c` (out-of-tree CC0-game source), project clean-room runtime `audio_al_*.c`/`audio_mixer.c`/`audio_ai.c`, and the independently authored MIT-licensed `switch/native/src/audio_al_csplayer.c` (with `audio_al_seq_common.c`, `audio_al_music_bridge.c` and `compat/sssvnx_al_audio.h`). The replacement implementation context never received or used proprietary source: behavior was established from the public 2.0I API/ABI, the project's own host harness and black-box probes against prebuilt old binaries/objects (no disassembly). A separate provenance/build audit subagent reported that an initial broad search incidentally matched a few lines of the out-of-tree file; those lines were not used to write, copy, translate, paraphrase or adapt the implementation. No SGI source, comments, tables or algorithms were copied into this repository. The old SGI file remains only in the out-of-tree pinned checkout; the repository CMake glob/source lists/staging guards and `tools/audit_audio_provenance.py` reject it (including via stale objects/archives/map/ELF/NRO). The audio-enabled ELF now contains the project player/bridge symbols (`alCSPNew`, `sssv_al_csp_reset`, `sssv_al_music_bridge_install`, `audio_al_csplayer.c`) and none of the legacy proprietary symbols (`__CSPHandleMIDIMsg`, `__CSPHandleNextSeqEvent`, `__CSPVoiceHandler`, `__CSPRepostEvent`, `__CSPPostNextSeqEvent`, `__setUsptFromTempo`, `func_801352E8`, `func_80135518`). The audio-disabled fallback still uses `al_stubs.c` (fatal `alCSPNew`, zeroed game-visible beat-phase storage) and contains none of the audio player modules.
+
+**Dependency/header boundary (Session 59).** The old shared runtime header `audio_al_internal.h` pulled pinned `ultra64.h`, `PR/libaudio.h`, `seqp.h` and `cseq.h` with SGI notices; the native runtime/tests now use the project-owned narrow `compat/sssvnx_al_audio.h` plus the width-fixed `compat/PR/ultratypes.h`. `tests/audio_al_abi_compare_host_test.c` compiles both headers separately and compares 316 size/offset/constant entries with zero differences. This is a host LP64/target-compiler layout check, not a legal clearance. The audit's repository-artifact scan uses tracked files (or walks the repo while excluding gitignored `out/` and `rom/`); `out/` holds local-only build/probe/evidence artifacts and is not part of the committed tree. **Remaining open scope, not cleared:** game translation units still include the pinned `include/2.0I` SDK headers (`ultra64.h`, `PR/os.h`, `PR/sched.h`, etc.) and the out-of-tree game source/ROM remain subject to the project position; `switch/native/src/audio_task.c` still includes `<ultra64.h>`/`<PR/sched.h>` for the OScTask M_AUDTASK ABI check (reported by the provenance audit as remaining open scope); `audio_game_host_test.c` compiles the staged original `audiomgr.c` against the pinned public headers, and the SFX coverage host tests include the pinned game `src.us/core/pitch.h` table. The public SGI headers and `libultra_rom.a` are still present in the out-of-tree pinned checkout and are not copied into this repository. The anchored SGI source is no longer in any compilation unit, but this does **not** constitute complete NRO legal clearance: distribution remains prohibited pending the §4/§5 gates, review of the remaining SDK/game header boundary, and named-human review.
+
+**Alternative research (Session 59):** no drop-in permissively licensed 2.0I ALCSPlayer was found: libdragon audio is Unlicense but has a different API and no 2.0I ALCSPlayer; TinySoundFont is MIT but implements a SoundFont API, not 2.0I AL; Shipwright/other N64 projects lack a permissive root license or are incompatible; libultraship-nx is MIT but provides the SDL audio bridge only. Independent implementation was therefore the bounded route. Original project artwork/icon notes are unchanged (`tools/brand/make_logo.py`, brand tests 3 OK).
 
 **ROM-derived data.** The 637 generated data segments, extracted textures and
 any `.inc.c` output remain local and gitignored. The decomp checkout's own

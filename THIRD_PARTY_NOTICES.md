@@ -184,27 +184,13 @@ components is in the tree today; the pins come from [`docs/deps.lock.md`](docs/d
 | SDL2 (`switch-sdl2`) | `2.28.5-4` | zlib | Sam Lantinga and contributors | No — devkitPro portlib package |
 | Mesa (`switch-mesa`) | `20.1.0-5` | MIT | Mesa contributors | No — devkitPro portlib package |
 | `mkst/sssv` game source | `1ed404c386dba09450502b96b631643e343b09e3` | **CC0-1.0** for the decompilation project's contribution (`LICENSE.md`); the original game remains copyrighted | The game's original authors/rights holders | No — out-of-tree pinned checkout, staged locally at build time |
-| `mkst/sssv` `src.us/libultra/audio/csplayer.c` | `1ed404c386dba09450502b96b631643e343b09e3` (path in pinned checkout) | **SGI proprietary** — header: "Copyright 1995, Silicon Graphics, Inc. All Rights Reserved. This is UNPUBLISHED PROPRIETARY SOURCE CODE of Silicon Graphics, Inc.; the contents of this file may not be disclosed to third parties, copied or duplicated in any form, in whole or in part, without the prior written permission of Silicon Graphics, Inc." | Silicon Graphics, Inc. | No — out-of-tree checkout only; compiled only when the opt-in `SSSVNX_NATIVE_AUDIO=ON` build is selected. Not redistributable; local-only build pending a clean-room replacement or SGI permission |
+| `mkst/sssv` `src.us/libultra/audio/csplayer.c` | `1ed404c386dba09450502b96b631643e343b09e3` (path in pinned checkout) | **SGI proprietary** - header: "Copyright 1995, Silicon Graphics, Inc. All Rights Reserved. This is UNPUBLISHED PROPRIETARY SOURCE CODE of Silicon Graphics, Inc.; the contents of this file may not be disclosed to third parties, copied or duplicated in any form, in whole or in part, without the prior written permission of Silicon Graphics, Inc." | Silicon Graphics, Inc. | No - out-of-tree pinned checkout only; **not compiled, staged or copied by any build/test path; not used to author the replacement** (Session 59). CMake excludes the pinned audio source directory and rejects staged `csplayer.c`; POST_BUILD `audit_audio_provenance.py` rejects reintroduction via sources/globs/staging/stale objects/archives/map/ELF/NRO. Retained only in the unchanged out-of-tree pin |
 
 MPL-2.0 is GPL-3.0-compatible through its secondary-license provision (§3.3). The text is
 pre-positioned at [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt). **No MPL-2.0 code is in this
 repository today.**
 
-**Native-audio provenance note (Session 57).** The clean-room AL runtime
-(`switch/native/src/audio_al_*.c`), the original project voice/mixer code and the
-original game's `src.us/core/audiomgr.c` are separate from the single SGI-derived
-compilation unit `src.us/libultra/audio/csplayer.c` pulled from the pinned
-`mkst/sssv` checkout when `SSSVNX_NATIVE_AUDIO=ON`. An analysis of the
-audio-enabled ELF confirms the csplayer functions (`alCSPNew`,
-`__CSPVoiceHandler`, `__CSPHandleMIDIMsg`, `__CSPHandleNextSeqEvent`,
-`__CSPRepostEvent`, `__setUsptFromTempo`, `func_801352E8`, `func_80135518`) are
-present only in the audio-enabled candidate; the audio-disabled fallback ELF
-contains none of them. Because the file carries an express SGI proprietary
-notice, the audio-enabled candidate is **local-only and not distributable**;
-before any binary distribution the compressed-sequence-player functionality must
-be replaced by an independently written clean-room implementation or covered by
-written SGI permission. No SGI source file is present in this repository, and
-the existing no-binaries/no-release policy remains binding.
+**Native-audio provenance note (Session 57 audit; Session 59 clean-room replacement).** Session 57 recorded that the then-current audio candidate compiled the SGI-derived unit `src.us/libultra/audio/csplayer.c`. Session 59 removes it from all build and host-test paths and replaces it with independently authored MIT-licensed project source (SPDX-License-Identifier: MIT): `switch/native/src/audio_al_csplayer.c`, `audio_al_seq_common.c`, `audio_al_music_bridge.c` and the narrow ABI header `switch/native/compat/sssvnx_al_audio.h`. The replacement implementation context did not use proprietary source; behavior was derived from the public 2.0I API/ABI and black-box host/hardware traces (no disassembly). A separate provenance audit subagent disclosed an incidental broad-search match of a few out-of-tree lines, which were not used for the implementation; no SGI source, comments, tables or algorithms were copied into this repository. The pinned `csplayer.c` remains physically only in the out-of-tree pinned checkout at `1ed404c`; it is not a compilation input. CMake glob/source/staging guards and the POST_BUILD provenance audit (`switch/native/tools/audit_audio_provenance.py`) fail closed on reintroduction via globs, staging, stale objects/dependencies, archives, link map or ELF/NRO, and check audio sources/objects for proprietary notices or embedded ROM header data. The old proprietary symbols (`__CSPHandleMIDIMsg`, `__CSPHandleNextSeqEvent`, `__CSPVoiceHandler`, `__CSPRepostEvent`, `__CSPPostNextSeqEvent`, `__setUsptFromTempo`, `func_801352E8`, `func_80135518`) are absent from the new audio-enabled ELF; the fallback remains `al_stubs.c` with fatal `alCSPNew`. **Remaining open scope (not cleared):** the game translation units still include pinned out-of-tree SDK headers (`include/2.0I`, e.g. `ultra64.h`, `PR/os.h`, `PR/sched.h`), `switch/native/src/audio_task.c` still includes `<ultra64.h>`/`<PR/sched.h>` for the OScTask M_AUDTASK ABI check, host game tests compile the staged original `audiomgr.c` against pinned public headers and the SFX tests include pinned game `src.us/core/pitch.h`. No complete NRO legal clearance is claimed; the §4/§5 distribution gates and no-binaries/no-release policy remain binding, and named-human audio/visual review is still pending.
 
 ### 2.1 Open licence question — resolve before vendoring uam
 

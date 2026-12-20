@@ -16,8 +16,10 @@ US 1.0 ROM and the pinned out-of-tree sources described in
 > locally and passes the repository's build and hardware harnesses, but
 > public binary distribution is not cleared. The compiled game code is
 > derived from the original copyrighted game, and game translation units plus
-> `switch/native/src/audio_task.c` still compile against the pinned
-> proprietary-notice 2.0I SDK headers. Those rights are unresolved; see
+> native compatibility/generated units (including
+> `switch/native/src/audio_task.c`, `controller_compat.c` and
+> `eeprom_switch.c`) still compile against the pinned proprietary-notice 2.0I
+> SDK headers. Those rights are unresolved; see
 > [docs/licensing/position.md](docs/licensing/position.md) and
 > [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). No tag, binary asset or
 > GitHub release has been published from this tree.
@@ -42,8 +44,9 @@ US 1.0 ROM and the pinned out-of-tree sources described in
   interface, game data, about/notices and settings. The owner confirmed
   audible audio on the Session 59 development build; a full playthrough and
   extended sessions remain unverified.
-- **Third-party notices:** the complete notice set for shipped dependencies,
-  including the pinned libultraship-nx MIT notice, is in
+- **Third-party notices:** the full notice set for shipped dependencies,
+  including the pinned libultraship-nx MIT notice and the complete newlib
+  `COPYING.NEWLIB` text, is in
   [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and is also embedded in
   the NRO's About screen. Historical notices remain in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `LICENSES/`.

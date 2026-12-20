@@ -662,8 +662,9 @@ if(SSSVNX_STAGE_GAME_SOURCES)
     if(NOT EXISTS "${_sssvnx_glyph_widths}")
         message(FATAL_ERROR
             "staged glyph-width table missing: ${_sssvnx_glyph_widths}. "
-            "It is generated from pinned asm/data/2FA70.data.s by "
-            "tools/gen_glyph_widths.py during source staging.")
+            "It is emitted as the BSS-only runtime skeleton by "
+            "tools/gen_runtime_assets.py during source staging (after "
+            "tools/gen_glyph_widths.py validates the pinned table).")
     endif()
     target_sources(sssvnx_game PRIVATE "${_sssvnx_glyph_widths}")
 endif()

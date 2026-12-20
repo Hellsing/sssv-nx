@@ -82,10 +82,13 @@ python switch/native/tools/stage_game_data.py `
   --rom "rom/SpaceStation Silicon Valley (USA).z64"
 ```
 
-`gen_glyph_widths.py` is invoked during source staging; it reads the pinned
-`asm/data/2FA70.data.s` and produces a BSS-only runtime skeleton in the build
-stage (the 400-byte table is populated from the verified ROM at runtime and is
-not embedded in the NRO). `gen_game_assets.py` invokes the pinned decomp
+`gen_glyph_widths.py` is invoked during source staging; it parses the pinned
+`asm/data/2FA70.data.s` and writes a verified initialized `D_80154370[400]`
+definition into the build stage (never committed). `gen_runtime_assets.py`
+then emits the final staged `src/sssvnx_glyph_widths.c` as a payload-free
+BSS-only `D_80154370[400]` skeleton; the 400-byte table is populated from the
+verified ROM at runtime and is not embedded in the NRO. `gen_game_assets.py`
+invokes the pinned decomp
 `tools/image_converter.py` with `SSSVNX_IMAGE_PYTHON` (default:
 `out/native/tools/venv-splat310/Scripts/python.exe`) for the raw image assets.
 
@@ -243,7 +246,10 @@ established non-restarting workflow and isolated save IDs for tests.
   `python switch/native/tools/gen_embedded_notices.py`.
 - [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and `LICENSES/` retain
   the historical notices and license texts; `LICENSES/libultraship-nx-MIT.txt`
-  is the complete MIT notice from the pinned SDK fork.
+  is the complete MIT notice from the pinned SDK fork, and
+  `LICENSES/newlib-COPYING.NEWLIB.txt` is the verbatim `COPYING.NEWLIB` from
+  the newlib-4.6.0.20260123 source release (also reproduced in
+  `THIRD_PARTY_NOTICES.txt` and the embedded notices).
 - Release staging (when authorized) produces `sssv-nx.nro`,
   `sssv-nx-0.1.0-preview.1.zip` (containing
   `switch/sssv-game/sssv-nx.nro` so extraction to the microSD card root places

@@ -21,9 +21,11 @@ typedef struct { int dummy; } FsFile;
 typedef struct { int handle; } Thread;
 
 enum {
+    FsOpenMode_Read = 1,
     FsOpenMode_Write = 2,
     FsOpenMode_Append = 4,
-    FsWriteOption_Flush = 1
+    FsWriteOption_Flush = 1,
+    FsReadOption_None = 0
 };
 
 #define R_FAILED(r) ((r) != 0)
@@ -48,6 +50,8 @@ Result fsFsOpenFile(FsFileSystem* fs, const char* path, uint32_t mode,
                     FsFile* out);
 Result fsFileWrite(FsFile* file, s64 offset, const void* bytes, u64 length,
                    uint32_t option);
+Result fsFileRead(FsFile* file, s64 offset, void* out, u64 length,
+                  uint32_t option, u64* out_read);
 Result fsFileFlush(FsFile* file);
 Result fsFileGetSize(FsFile* file, s64* out);
 void fsFileClose(FsFile* file);

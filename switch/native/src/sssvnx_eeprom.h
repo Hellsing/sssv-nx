@@ -45,6 +45,17 @@ const char* sssv_eeprom_store_id(void);
 const char* sssv_eeprom_store_path(void);         /* fopen path */
 const char* sssv_eeprom_store_display_path(void); /* console/log path */
 
+/* Protect a verified ROM path from ever being treated as save storage.  The
+   write path additionally refuses non-regular files, any file larger than the
+   512-byte save image, N64-ROM-shaped files, and probe errors, preserving user
+   files untouched (a <=512-byte regular file is treated as the save image;
+   short own saves are zero-extended on write). */
+void sssv_eeprom_set_protected_rom_path(const char* path);
+
+/* Returns 1 when the currently selected save path collides with a protected
+   ROM path or an existing non-save file (ROM image / oversized file). */
+int sssv_eeprom_store_path_protected(void);
+
 /* Host-test hook: bind the store to an arbitrary path in isolated mode.
    Not compiled into the production route; host tests define
    SSSVNX_EEPROM_TEST_HOOK=1. */

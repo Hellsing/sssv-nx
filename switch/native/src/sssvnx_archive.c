@@ -2,11 +2,21 @@
  * Portable O2R/ZIP-store asset archive + transactional startup store.
  * No third-party dependency; host and Horizon share the same code.
  */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "sssvnx_archive.h"
 
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "sssvnx_fs.h"
 
 #define ZIP_LOCAL_SIG 0x04034B50u
 #define ZIP_CENTRAL_SIG 0x02014B50u
@@ -14,6 +24,50 @@
 #define ZIP_FLAG_UTF8 0x0800u
 #define MANIFEST_HEADER_SIZE 88u
 #define MANIFEST_ENTRY_FIXED 24u
+
+#if defined(SSSVNX_ARCHIVE_TEST_HOOK) && SSSVNX_ARCHIVE_TEST_HOOK
+static int g_fault_code = SSSVNX_ARCHIVE_FAULT_NONE;
+static uint64_t g_fault_param = 0;
+static uint32_t g_fault_write_calls = 0;
+
+void sssvnx_archive_test_set_fault(int fault, uint64_t param) {
+    g_fault_code = fault;
+    g_fault_param = param;
+    g_fault_write_calls = 0;
+}
+
+void sssvnx_archive_test_clear_faults(void) {
+    g_fault_code = SSSVNX_ARCHIVE_FAULT_NONE;
+    g_fault_param = 0;
+    g_fault_write_calls = 0;
+}
+
+static int fault_take(int code) {
+    if (g_fault_code == code) {
+        g_fault_code = SSSVNX_ARCHIVE_FAULT_NONE;
+        return 1;
+    }
+    return 0;
+}
+#else
+static int fault_take(int code) {
+    (void)code;
+    return 0;
+}
+#endif
+
+static int open_new_exclusive(const char* path, FILE** out) {
+    if (path == NULL || out == NULL) return -1;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) return -1;
+    FILE* f = fdopen(fd, "wb");
+    if (f == NULL) {
+        close(fd);
+        return -1;
+    }
+    *out = f;
+    return 0;
+}
 
 typedef struct {
     const uint8_t* data;
@@ -97,6 +151,286 @@ static int valid_asset_name(const char* name) {
     return 1;
 }
 
+typedef struct {
+    const char* s;
+    size_t len;
+    size_t pos;
+} JsonParser;
+
+static void jp_skip_ws(JsonParser* p) {
+    while (p->pos < p->len) {
+        const char c = p->s[p->pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++p->pos;
+        } else {
+            break;
+        }
+    }
+}
+
+static int jp_hex(char c, int* out) {
+    if (c >= '0' && c <= '9') { *out = c - '0'; return 0; }
+    if (c >= 'a' && c <= 'f') { *out = c - 'a' + 10; return 0; }
+    if (c >= 'A' && c <= 'F') { *out = c - 'A' + 10; return 0; }
+    return -1;
+}
+
+static int jp_string(JsonParser* p, char* out, size_t cap) {
+    jp_skip_ws(p);
+    if (p->pos >= p->len || p->s[p->pos] != '"') return -1;
+    ++p->pos;
+    size_t n = 0;
+    while (p->pos < p->len) {
+        unsigned char c = (unsigned char)p->s[p->pos++];
+        if (c == '"') {
+            if (out != NULL && cap > 0) {
+                if (n >= cap) return -1;
+                out[n] = '\0';
+            }
+            return 0;
+        }
+        if (c < 0x20) return -1;
+        if (c == '\\') {
+            if (p->pos >= p->len) return -1;
+            char e = p->s[p->pos++];
+            switch (e) {
+                case '"': c = '"'; break;
+                case '\\': c = '\\'; break;
+                case '/': c = '/'; break;
+                case 'b': c = '\b'; break;
+                case 'f': c = '\f'; break;
+                case 'n': c = '\n'; break;
+                case 'r': c = '\r'; break;
+                case 't': c = '\t'; break;
+                case 'u': {
+                    if (p->pos + 4 > p->len) return -1;
+                    int v = 0;
+                    for (int k = 0; k < 4; ++k) {
+                        int h = 0;
+                        if (jp_hex(p->s[p->pos + (size_t)k], &h) != 0) return -1;
+                        v = (v << 4) | h;
+                    }
+                    p->pos += 4;
+                    if (v <= 0 || v > 0x7E) return -1;
+                    c = (unsigned char)v;
+                    break;
+                }
+                default:
+                    return -1;
+            }
+        }
+        /* Manifest strings are restricted to printable ASCII; escaped control
+           bytes are never allowed (prevents log/marker injection). */
+        if (c < 0x20 || c > 0x7E) return -1;
+        if (out != NULL && cap > 0) {
+            if (n + 1 >= cap) return -1;
+            out[n++] = (char)c;
+        }
+    }
+    return -1;
+}
+
+static int jp_uint(JsonParser* p, uint64_t* out) {
+    jp_skip_ws(p);
+    if (p->pos >= p->len) return -1;
+    if (p->s[p->pos] < '0' || p->s[p->pos] > '9') return -1;
+    uint64_t v = 0;
+    size_t digits = 0;
+    while (p->pos < p->len) {
+        const char c = p->s[p->pos];
+        if (c < '0' || c > '9') break;
+        if (digits == 1 && v == 0) return -1; /* no leading zeros */
+        const uint64_t d = (uint64_t)(c - '0');
+        if (v > (UINT64_MAX - d) / 10u) return -1;
+        v = v * 10u + d;
+        ++digits;
+        ++p->pos;
+    }
+    if (digits == 0) return -1;
+    *out = v;
+    return 0;
+}
+
+int sssvnx_archive_manifest_json_valid(const char* json, size_t len,
+                                       const char* expected_rom_sha256_hex,
+                                       uint32_t expected_asset_count,
+                                       uint64_t expected_total_bytes,
+                                       char* reason, size_t reason_cap) {
+    if (json == NULL || expected_rom_sha256_hex == NULL ||
+        strlen(expected_rom_sha256_hex) != 64) {
+        set_reason(reason, reason_cap, "manifest-json-argument");
+        return 0;
+    }
+    JsonParser p = { json, len, 0 };
+    jp_skip_ws(&p);
+    if (p.pos >= p.len || p.s[p.pos] != '{') {
+        set_reason(reason, reason_cap, "manifest-json-format");
+        return 0;
+    }
+    ++p.pos;
+    unsigned seen = 0;
+    enum {
+        F_NAME = 1u << 0,
+        F_VERSION = 1u << 1,
+        F_FORMAT = 1u << 2,
+        F_FORMAT_VERSION = 1u << 3,
+        F_CODE_VERSION = 1u << 4,
+        F_ROM = 1u << 5,
+        F_COUNT = 1u << 6,
+        F_TOTAL = 1u << 7,
+    };
+    uint32_t format_version = 0;
+    uint32_t code_version = 0;
+    uint32_t asset_count = 0;
+    uint64_t total_bytes = 0;
+    char rom_sha[65] = "";
+    int first = 1;
+    for (;;) {
+        jp_skip_ws(&p);
+        if (p.pos >= p.len) {
+            set_reason(reason, reason_cap, "manifest-json-format");
+            return 0;
+        }
+        if (p.s[p.pos] == '}') {
+            ++p.pos;
+            break;
+        }
+        if (!first) {
+            if (p.s[p.pos] != ',') {
+                set_reason(reason, reason_cap, "manifest-json-format");
+                return 0;
+            }
+            ++p.pos;
+            jp_skip_ws(&p);
+        }
+        first = 0;
+        char key[48];
+        if (jp_string(&p, key, sizeof(key)) != 0) {
+            set_reason(reason, reason_cap, "manifest-json-format");
+            return 0;
+        }
+        jp_skip_ws(&p);
+        if (p.pos >= p.len || p.s[p.pos] != ':') {
+            set_reason(reason, reason_cap, "manifest-json-format");
+            return 0;
+        }
+        ++p.pos;
+        jp_skip_ws(&p);
+        if (p.pos >= p.len) {
+            set_reason(reason, reason_cap, "manifest-json-format");
+            return 0;
+        }
+        if (strcmp(key, "name") == 0) {
+            char val[128];
+            if ((seen & F_NAME) != 0 || jp_string(&p, val, sizeof(val)) != 0 ||
+                strcmp(val, SSSVNX_ARCHIVE_MANIFEST_NAME) != 0) {
+                set_reason(reason, reason_cap, "manifest-json-schema");
+                return 0;
+            }
+            seen |= F_NAME;
+        } else if (strcmp(key, "version") == 0) {
+            char val[64];
+            if ((seen & F_VERSION) != 0 ||
+                jp_string(&p, val, sizeof(val)) != 0 ||
+                strcmp(val, SSSVNX_ARCHIVE_MANIFEST_VERSION) != 0) {
+                set_reason(reason, reason_cap, "manifest-json-schema");
+                return 0;
+            }
+            seen |= F_VERSION;
+        } else if (strcmp(key, "format") == 0) {
+            char val[64];
+            if ((seen & F_FORMAT) != 0 ||
+                jp_string(&p, val, sizeof(val)) != 0 ||
+                strcmp(val, "sssvnx-o2r") != 0) {
+                set_reason(reason, reason_cap, "manifest-json-schema");
+                return 0;
+            }
+            seen |= F_FORMAT;
+        } else if (strcmp(key, "format_version") == 0) {
+            uint64_t v = 0;
+            if ((seen & F_FORMAT_VERSION) != 0 || jp_uint(&p, &v) != 0 ||
+                v != SSSVNX_ARCHIVE_VERSION) {
+                set_reason(reason, reason_cap, "manifest-json-version");
+                return 0;
+            }
+            format_version = (uint32_t)v;
+            seen |= F_FORMAT_VERSION;
+        } else if (strcmp(key, "code_version") == 0) {
+            uint64_t v = 0;
+            if ((seen & F_CODE_VERSION) != 0 || jp_uint(&p, &v) != 0 ||
+                v != 1u) {
+                set_reason(reason, reason_cap, "manifest-json-schema");
+                return 0;
+            }
+            code_version = (uint32_t)v;
+            seen |= F_CODE_VERSION;
+        } else if (strcmp(key, "rom_sha256") == 0) {
+            char val[80];
+            if ((seen & F_ROM) != 0 || jp_string(&p, val, sizeof(val)) != 0 ||
+                strlen(val) != 64) {
+                set_reason(reason, reason_cap, "manifest-json-rom");
+                return 0;
+            }
+            for (size_t i = 0; i < 64; ++i) {
+                int h = 0;
+                if (jp_hex(val[i], &h) != 0) {
+                    set_reason(reason, reason_cap, "manifest-json-rom");
+                    return 0;
+                }
+                char up = (val[i] >= 'a' && val[i] <= 'f') ? (char)(val[i] - 'a' + 'A') : val[i];
+                rom_sha[i] = up;
+            }
+            rom_sha[64] = '\0';
+            seen |= F_ROM;
+        } else if (strcmp(key, "asset_count") == 0) {
+            uint64_t v = 0;
+            if ((seen & F_COUNT) != 0 || jp_uint(&p, &v) != 0 ||
+                v != (uint64_t)expected_asset_count) {
+                set_reason(reason, reason_cap, "manifest-json-count");
+                return 0;
+            }
+            asset_count = (uint32_t)v;
+            seen |= F_COUNT;
+        } else if (strcmp(key, "total_bytes") == 0) {
+            uint64_t v = 0;
+            if ((seen & F_TOTAL) != 0 || jp_uint(&p, &v) != 0 ||
+                v != expected_total_bytes) {
+                set_reason(reason, reason_cap, "manifest-json-total");
+                return 0;
+            }
+            total_bytes = v;
+            seen |= F_TOTAL;
+        } else {
+            set_reason(reason, reason_cap, "manifest-json-schema");
+            return 0;
+        }
+    }
+    jp_skip_ws(&p);
+    if (p.pos != p.len) {
+        set_reason(reason, reason_cap, "manifest-json-trailing");
+        return 0;
+    }
+    const unsigned required = F_NAME | F_VERSION | F_FORMAT | F_FORMAT_VERSION |
+                              F_CODE_VERSION | F_ROM | F_COUNT | F_TOTAL;
+    if (seen != required) {
+        set_reason(reason, reason_cap, "manifest-json-schema");
+        return 0;
+    }
+    (void)format_version;
+    (void)code_version;
+    (void)asset_count;
+    (void)total_bytes;
+    for (size_t i = 0; i < 64; ++i) {
+        char want = expected_rom_sha256_hex[i];
+        if (want >= 'a' && want <= 'f') want = (char)(want - 'a' + 'A');
+        if (rom_sha[i] != want) {
+            set_reason(reason, reason_cap, "manifest-json-rom");
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int read_entire_file(const char* path, uint8_t** out_data,
                             size_t* out_size, char* reason, size_t reason_cap) {
     FILE* f = fopen(path, "rb");
@@ -139,6 +473,20 @@ static int read_entire_file(const char* path, uint8_t** out_data,
 }
 
 static int write_all(FILE* f, const void* data, size_t len) {
+#if defined(SSSVNX_ARCHIVE_TEST_HOOK) && SSSVNX_ARCHIVE_TEST_HOOK
+    if (g_fault_code == SSSVNX_ARCHIVE_FAULT_WRITE) {
+        if (g_fault_write_calls >= g_fault_param) {
+            g_fault_code = SSSVNX_ARCHIVE_FAULT_NONE;
+            /* Simulate a short/interrupted write on a partially written file. */
+            if (len > 0) {
+                const size_t partial = len > 1 ? len / 2 : 0;
+                if (partial > 0) (void)fwrite(data, 1, partial, f);
+            }
+            return -1;
+        }
+        ++g_fault_write_calls;
+    }
+#endif
     return len == 0 || fwrite(data, 1, len, f) == len ? 0 : -1;
 }
 
@@ -248,11 +596,13 @@ int sssvnx_archive_build(const char* temp_path,
         set_reason(reason, reason_cap, "archive-alloc");
         return -1;
     }
-    FILE* f = fopen(temp_path, "wb");
-    if (f == NULL) {
+    FILE* f = NULL;
+    if (open_new_exclusive(temp_path, &f) != 0) {
         free(manifest);
         free(entries);
-        set_reason(reason, reason_cap, "archive-temp-open");
+        set_reason(reason, reason_cap,
+                   (errno == EEXIST) ? "archive-temp-exists"
+                                     : "archive-temp-open");
         return -1;
     }
     int ok = 0;
@@ -321,11 +671,13 @@ int sssvnx_archive_build(const char* temp_path,
         memcpy(manifest + mpos + MANIFEST_ENTRY_FIXED, assets[i].name, nlen);
         mpos += MANIFEST_ENTRY_FIXED + nlen;
     }
-    char json[384];
+    char json[512];
     int json_len = snprintf(
         json, sizeof(json),
-        "{\"format\":\"sssvnx-o2r\",\"version\":%u,\"rom_sha256\":\"%s\","
+        "{\"name\":\"%s\",\"version\":\"%s\",\"format\":\"sssvnx-o2r\","
+        "\"format_version\":%u,\"code_version\":1,\"rom_sha256\":\"%s\","
         "\"asset_count\":%u,\"total_bytes\":%llu}\n",
+        SSSVNX_ARCHIVE_MANIFEST_NAME, SSSVNX_ARCHIVE_MANIFEST_VERSION,
         SSSVNX_ARCHIVE_VERSION, rom_sha256_hex, asset_count,
         (unsigned long long)total_bytes);
     if (json_len <= 0 || (size_t)json_len >= sizeof(json)) {
@@ -725,7 +1077,8 @@ int sssvnx_archive_open_validate(const char* path,
         archive_free(ar);
         return -1;
     }
-    /* Basic manifest.json shape/version check. */
+    /* Strict JSON schema check (types, required fields, no duplicates or
+       trailing data).  Substring matching is intentionally not used. */
     if (mjson->size < 40 || mjson->size > 1024) {
         set_reason(reason, reason_cap, "json-size");
         archive_free(ar);
@@ -734,11 +1087,25 @@ int sssvnx_archive_open_validate(const char* path,
     char jbuf[1025];
     memcpy(jbuf, mjson->data, mjson->size);
     jbuf[mjson->size] = '\0';
-    if (strstr(jbuf, "\"format\":\"sssvnx-o2r\"") == NULL ||
-        strstr(jbuf, "\"version\":1") == NULL) {
-        set_reason(reason, reason_cap, "json-format");
-        archive_free(ar);
-        return -1;
+    {
+        char manifest_sha[65];
+        const char* expected_sha = expected_rom_sha256_hex;
+        if (expected_sha == NULL) {
+            memcpy(manifest_sha, mbin->data + 24, 64);
+            manifest_sha[64] = '\0';
+            expected_sha = manifest_sha;
+        }
+        if (strlen(expected_sha) != 64) {
+            set_reason(reason, reason_cap, "manifest-rom");
+            archive_free(ar);
+            return -1;
+        }
+        if (!sssvnx_archive_manifest_json_valid(
+                jbuf, mjson->size, expected_sha, asset_count,
+                rd_le64(mbin->data + 16), reason, reason_cap)) {
+            archive_free(ar);
+            return -1;
+        }
     }
     /* Authenticate archive payload bytes against the verified ROM buffer.
        Manifest hashes/CRCs are self-supplied, so only this comparison binds
@@ -808,16 +1175,415 @@ int sssvnx_archive_apply(SssvnxArchive* archive,
     return 0;
 }
 
-static int file_exists(const char* path) {
-    FILE* f = fopen(path, "rb");
-    if (f == NULL) return 0;
-    fclose(f);
-    return 1;
+static int path_is_regular_file(const char* path) {
+    SssvnxFsProbe probe;
+    if (sssvnx_fs_probe(path, &probe) != 0) return 0;
+    return probe.exists && probe.is_regular;
 }
 
-static void make_side_path(char* out, size_t cap, const char* base,
-                           const char* suffix) {
-    snprintf(out, cap, "%s%s", base, suffix);
+static void parent_directory(const char* path, char* out, size_t cap) {
+    if (out == NULL || cap == 0) return;
+    size_t len = path != NULL ? strlen(path) : 0;
+    while (len > 1 && (path[len - 1] == '/' || path[len - 1] == '\\')) --len;
+    while (len > 0 && path[len - 1] != '/' && path[len - 1] != '\\') --len;
+    if (len == 0) {
+        snprintf(out, cap, ".");
+        return;
+    }
+    if (len == 1) {
+        snprintf(out, cap, "/");
+        return;
+    }
+    while (len > 1 && (path[len - 1] == '/' || path[len - 1] == '\\')) --len;
+    if (len >= cap) len = cap - 1;
+    memcpy(out, path, len);
+    out[len] = '\0';
+}
+
+static void file_basename(const char* path, char* out, size_t cap) {
+    const char* base = path;
+    for (const char* p = path; p != NULL && *p != '\0'; ++p) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    snprintf(out, cap, "%s", base);
+}
+
+static int prefix_case_equal(const char* a, const char* b) {
+    for (; *a != '\0' && *b != '\0'; ++a, ++b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+    }
+    return *b == '\0' ? 1 : 0;
+}
+
+static int looks_like_owned_archive_prefix(const char* path,
+                                           const SssvnxAssetDescriptor* assets,
+                                           uint32_t asset_count) {
+    if (path == NULL || assets == NULL || asset_count == 0 ||
+        !path_is_regular_file(path)) {
+        return 0;
+    }
+    char expected[320];
+    const size_t alen = strlen(assets[0].name);
+    if (alen + 8u >= sizeof(expected)) return 0;
+    memcpy(expected, "assets/", 7);
+    memcpy(expected + 7, assets[0].name, alen + 1);
+    unsigned char hdr[30 + 256];
+    const size_t want = 30u + strlen(expected);
+    if (want > sizeof(hdr)) return 0;
+    size_t got = 0;
+    if (sssvnx_fs_read_prefix(path, hdr, want, &got) != 0 || got < 30u) {
+        return 0;
+    }
+    if (hdr[0] != 'P' || hdr[1] != 'K' || hdr[2] != 3 || hdr[3] != 4) {
+        return 0;
+    }
+    const uint16_t version = (uint16_t)(hdr[4] | (hdr[5] << 8));
+    const uint16_t flags = (uint16_t)(hdr[6] | (hdr[7] << 8));
+    const uint16_t method = (uint16_t)(hdr[8] | (hdr[9] << 8));
+    const uint16_t nlen = (uint16_t)(hdr[26] | (hdr[27] << 8));
+    if (version != 20 || (flags & ~0x0800u) != 0 || method != 0 ||
+        nlen != strlen(expected) || got < 30u + nlen) {
+        return 0;
+    }
+    return memcmp(hdr + 30u, expected, nlen) == 0 ? 1 : 0;
+}
+
+static int compare_paths(const void* a, const void* b) {
+    return strcmp((const char*)a, (const char*)b);
+}
+
+static int list_backup_candidates(const char* archive_path,
+                                  char paths[][592], int max_paths) {
+    char dir[560], base[128], prefix[160];
+    parent_directory(archive_path, dir, sizeof(dir));
+    file_basename(archive_path, base, sizeof(base));
+    snprintf(prefix, sizeof(prefix), "%s.bak", base);
+    DIR* d = opendir(dir);
+    if (d == NULL) return 0;
+    int count = 0;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (count >= max_paths) break;
+        if (!prefix_case_equal(ent->d_name, prefix)) continue;
+        const char* rest = ent->d_name + strlen(prefix);
+        if (*rest != '\0' && *rest != '.') continue;
+        char full[592];
+        int n;
+        if (dir[1] == '\0' && dir[0] == '/') {
+            n = snprintf(full, sizeof(full), "/%s", ent->d_name);
+        } else {
+            n = snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name);
+        }
+        if (n <= 0 || (size_t)n >= sizeof(full)) continue;
+        SssvnxFsProbe probe;
+        if (sssvnx_fs_probe(full, &probe) != 0 || !probe.is_regular) continue;
+        snprintf(paths[count], 592, "%s", full);
+        ++count;
+    }
+    closedir(d);
+    if (count > 1) {
+        qsort(paths, (size_t)count, 592, compare_paths);
+    }
+    return count;
+}
+
+static int try_recover_backup(const char* archive_path,
+                              const uint8_t* rom, uint32_t rom_size,
+                              const char* rom_sha256_hex,
+                              const SssvnxAssetDescriptor* assets,
+                              uint32_t asset_count,
+                              SssvnxArchiveInfo* out_info,
+                              int* out_recovered,
+                              char* reason, size_t reason_cap) {
+    *out_recovered = 0;
+    char candidates[64][592];
+    int count = list_backup_candidates(archive_path, candidates, 64);
+    if (count <= 0) return 0;
+    char vreason[64] = "";
+    for (int i = 0; i < count; ++i) {
+        if (sssvnx_archive_validate_path(candidates[i], rom, rom_size,
+                                         rom_sha256_hex, assets, asset_count,
+                                         out_info, vreason, sizeof(vreason)) != 0) {
+            continue; /* never delete or rename an unverified backup */
+        }
+        if (fault_take(SSSVNX_ARCHIVE_FAULT_RECOVER_RENAME) ||
+            rename(candidates[i], archive_path) != 0) {
+            set_reason(reason, reason_cap, "recover-rename");
+            return -1;
+        }
+        *out_recovered = 1;
+        return 0;
+    }
+    return 0;
+}
+
+static int restore_backup_file(const char* backup_path,
+                               const char* archive_path) {
+    if (backup_path == NULL || backup_path[0] == '\0') return 0;
+    return rename(backup_path, archive_path) == 0 ? 0 : -1;
+}
+
+int sssvnx_asset_store_boot_ex(const char* archive_path,
+                               const char* legacy_archive_path,
+                               const uint8_t* rom, uint32_t rom_size,
+                               const char* rom_sha256_hex,
+                               int rebuild_requested,
+                               const SssvnxAssetDescriptor* assets, uint32_t asset_count,
+                               const SssvnxAssetRecipes* recipes,
+                               void (*progress)(void* user, const SssvnxArchiveProgress* p),
+                               void* user,
+                               SssvnxAssetStoreResult* out_result,
+                               char* reason, size_t reason_cap) {
+    if (out_result != NULL) memset(out_result, 0, sizeof(*out_result));
+    if (archive_path == NULL || archive_path[0] == '\0' || rom == NULL ||
+        assets == NULL || rom_sha256_hex == NULL || out_result == NULL ||
+        asset_count == 0) {
+        set_reason(reason, reason_cap, "store-argument");
+        return -1;
+    }
+    if (legacy_archive_path != NULL &&
+        strcmp(archive_path, legacy_archive_path) == 0) {
+        legacy_archive_path = NULL;
+    }
+
+    /* Ensure the application-owned cache directory exists.  Never replace a
+       file occupying the directory path. */
+    char parent[560];
+    parent_directory(archive_path, parent, sizeof(parent));
+    int dir_rc = sssvnx_fs_ensure_dir(parent);
+    if (dir_rc == 1) {
+        set_reason(reason, reason_cap, "archive-dir-conflict");
+        return -1;
+    }
+    if (dir_rc != 0) {
+        set_reason(reason, reason_cap, "archive-dir-create");
+        return -1;
+    }
+
+    SssvnxArchive* archive = NULL;
+    SssvnxArchiveInfo info;
+    memset(&info, 0, sizeof(info));
+    char vreason[64] = "";
+    int have_valid = 0;
+    int existing_owned = 0;
+    int existing_exists = 0;
+
+    SssvnxFsProbe primary_probe;
+    if (sssvnx_fs_probe(archive_path, &primary_probe) != 0) {
+        set_reason(reason, reason_cap, "archive-probe");
+        return -1;
+    }
+    existing_exists = primary_probe.exists;
+    if (existing_exists && !primary_probe.is_regular) {
+        set_reason(reason, reason_cap, "archive-path-conflict");
+        return -1;
+    }
+
+    if (existing_exists) {
+        if (sssvnx_archive_open_validate(archive_path, rom, rom_size,
+                                         rom_sha256_hex, assets, asset_count,
+                                         &archive, &info, vreason,
+                                         sizeof(vreason)) == 0) {
+            have_valid = 1;
+            existing_owned = 1;
+        } else if (looks_like_owned_archive_prefix(archive_path, assets, asset_count)) {
+            existing_owned = 1; /* corrupt/incomplete owned archive; preserve */
+        } else {
+            set_reason(reason, reason_cap, "archive-path-conflict");
+            return -1;
+        }
+    } else if (!rebuild_requested) {
+        /* Crash recovery: restore a strictly validated backup if primary is
+           missing.  Invalid/unrecognized backups are left untouched. */
+        int recovered = 0;
+        if (try_recover_backup(archive_path, rom, rom_size, rom_sha256_hex,
+                               assets, asset_count, &info, &recovered,
+                               reason, reason_cap) != 0) {
+            return -1;
+        }
+        if (recovered) {
+            out_result->recovered_backup = 1;
+            if (sssvnx_archive_open_validate(archive_path, rom, rom_size,
+                                             rom_sha256_hex, assets, asset_count,
+                                             &archive, &info, vreason,
+                                             sizeof(vreason)) == 0) {
+                have_valid = 1;
+                existing_exists = 1;
+                existing_owned = 1;
+            } else {
+                have_valid = 0;
+                existing_exists = 1;
+                existing_owned = 1;
+            }
+        } else if (legacy_archive_path != NULL && legacy_archive_path[0] != '\0') {
+            SssvnxFsProbe legacy_probe;
+            if (sssvnx_fs_probe(legacy_archive_path, &legacy_probe) == 0 &&
+                legacy_probe.exists && legacy_probe.is_regular) {
+                SssvnxArchiveInfo legacy_info;
+                memset(&legacy_info, 0, sizeof(legacy_info));
+                if (sssvnx_archive_validate_path(legacy_archive_path, rom, rom_size,
+                                                 rom_sha256_hex, assets, asset_count,
+                                                 &legacy_info, vreason,
+                                                 sizeof(vreason)) == 0) {
+                    SssvnxFsProbe recheck;
+                    if (sssvnx_fs_probe(archive_path, &recheck) == 0 &&
+                        !recheck.exists &&
+                        rename(legacy_archive_path, archive_path) == 0) {
+                        out_result->migrated_legacy = 1;
+                        if (sssvnx_archive_open_validate(archive_path, rom, rom_size,
+                                                         rom_sha256_hex, assets,
+                                                         asset_count, &archive, &info,
+                                                         vreason, sizeof(vreason)) == 0) {
+                            have_valid = 1;
+                            existing_exists = 1;
+                            existing_owned = 1;
+                        } else {
+                            existing_exists = 1;
+                            existing_owned = 1;
+                        }
+                    }
+                    /* If migration rename fails, leave the legacy file
+                       untouched and build a fresh archive in the new cache. */
+                }
+            }
+        }
+    }
+
+    if (have_valid && !rebuild_requested) {
+        if (sssvnx_archive_apply(archive, assets, asset_count, recipes,
+                                 progress, user, reason, reason_cap) == 0) {
+            sssvnx_archive_close(archive);
+            out_result->applied_from_archive = 1;
+            out_result->info = info;
+            return 0;
+        }
+        /* Valid structure but decode failure: preserve the old archive while
+           attempting a transactional rebuild. */
+        sssvnx_archive_close(archive);
+        archive = NULL;
+        have_valid = 0;
+    } else if (have_valid) {
+        sssvnx_archive_close(archive);
+        archive = NULL;
+        have_valid = 0;
+    }
+
+    if (existing_exists && !existing_owned) {
+        set_reason(reason, reason_cap, "archive-path-conflict");
+        return -1;
+    }
+
+    /* Build into a unique, newly created temp sibling.  An existing file named
+       "*.tmp" is never touched. */
+    char tmp_path[592];
+    if (sssvnx_fs_make_unique_sibling(archive_path, ".tmp", tmp_path,
+                                      sizeof(tmp_path)) != 0) {
+        set_reason(reason, reason_cap, "archive-temp-name");
+        return -1;
+    }
+    if (sssvnx_archive_build(tmp_path, rom, rom_size, rom_sha256_hex,
+                             assets, asset_count, recipes, progress, user,
+                             reason, reason_cap) != 0) {
+        return -1;
+    }
+    report_progress(progress, user, 0, asset_count, "verify");
+    if (sssvnx_archive_validate_path(tmp_path, rom, rom_size, rom_sha256_hex,
+                                     assets, asset_count, &info,
+                                     reason, reason_cap) != 0) {
+        remove(tmp_path); /* created exclusively by us */
+        return -1;
+    }
+
+    /* Promotion transaction: existing owned archive -> unique backup; temp ->
+       primary; validate/decode; remove backup only after full success. */
+    char bak_path[592];
+    bak_path[0] = '\0';
+    int have_backup = 0;
+    SssvnxFsProbe recheck_primary;
+    if (sssvnx_fs_probe(archive_path, &recheck_primary) != 0) {
+        remove(tmp_path);
+        set_reason(reason, reason_cap, "promote-probe");
+        return -1;
+    }
+    if (recheck_primary.exists) {
+        if (!recheck_primary.is_regular ||
+            !looks_like_owned_archive_prefix(archive_path, assets, asset_count)) {
+            /* Re-check ownership at promotion time (the rebuild can take a
+               long time); never backup/delete a foreign file that appeared. */
+            remove(tmp_path);
+            set_reason(reason, reason_cap, "archive-path-conflict");
+            return -1;
+        }
+        if (sssvnx_fs_make_unique_sibling(archive_path, ".bak", bak_path,
+                                          sizeof(bak_path)) != 0) {
+            remove(tmp_path);
+            set_reason(reason, reason_cap, "promote-backup-name");
+            return -1;
+        }
+        if (fault_take(SSSVNX_ARCHIVE_FAULT_BACKUP_RENAME) ||
+            rename(archive_path, bak_path) != 0) {
+            remove(tmp_path);
+            bak_path[0] = '\0';
+            set_reason(reason, reason_cap, "promote-backup");
+            return -1;
+        }
+        have_backup = 1;
+    }
+    report_progress(progress, user, 0, asset_count, "promote");
+    if (fault_take(SSSVNX_ARCHIVE_FAULT_PROMOTE_RENAME) ||
+        rename(tmp_path, archive_path) != 0) {
+        remove(tmp_path);
+        if (have_backup && restore_backup_file(bak_path, archive_path) != 0) {
+            set_reason(reason, reason_cap, "promote-restore");
+        } else {
+            set_reason(reason, reason_cap, "promote-rename");
+        }
+        return -1;
+    }
+    if (sssvnx_archive_open_validate(archive_path, rom, rom_size,
+                                     rom_sha256_hex, assets, asset_count,
+                                     &archive, &info, reason,
+                                     reason_cap) != 0) {
+        remove(archive_path); /* our newly promoted archive */
+        if (have_backup) {
+            if (restore_backup_file(bak_path, archive_path) != 0) {
+                set_reason(reason, reason_cap, "promote-restore");
+            }
+        }
+        return -1;
+    }
+    int apply_ok = 0;
+#if defined(SSSVNX_ARCHIVE_TEST_HOOK) && SSSVNX_ARCHIVE_TEST_HOOK
+    if (fault_take(SSSVNX_ARCHIVE_FAULT_APPLY)) {
+        set_reason(reason, reason_cap, "apply-injected");
+    } else
+#endif
+    {
+        apply_ok = sssvnx_archive_apply(archive, assets, asset_count, recipes,
+                                        progress, user, reason, reason_cap) == 0;
+    }
+    sssvnx_archive_close(archive);
+    if (!apply_ok) {
+        remove(archive_path); /* our newly promoted archive */
+        if (have_backup) {
+            if (restore_backup_file(bak_path, archive_path) != 0) {
+                set_reason(reason, reason_cap, "apply-restore");
+            }
+        }
+        return -1;
+    }
+    if (have_backup) {
+        /* Best-effort cleanup after the new archive has been validated AND
+           fully decoded.  A leftover backup is harmless and recoverable. */
+        (void)remove(bak_path);
+    }
+    out_result->rebuilt = 1;
+    out_result->applied_from_archive = 1;
+    out_result->info = info;
+    return 0;
 }
 
 int sssvnx_asset_store_boot(const char* archive_path,
@@ -830,116 +1596,8 @@ int sssvnx_asset_store_boot(const char* archive_path,
                             void* user,
                             SssvnxAssetStoreResult* out_result,
                             char* reason, size_t reason_cap) {
-    if (out_result != NULL) memset(out_result, 0, sizeof(*out_result));
-    if (archive_path == NULL || rom == NULL || assets == NULL ||
-        rom_sha256_hex == NULL || out_result == NULL) {
-        set_reason(reason, reason_cap, "store-argument");
-        return -1;
-    }
-    char tmp_path[560], bak_path[560];
-    make_side_path(tmp_path, sizeof(tmp_path), archive_path, ".tmp");
-    make_side_path(bak_path, sizeof(bak_path), archive_path, ".bak");
-
-    SssvnxArchive* archive = NULL;
-    SssvnxArchiveInfo info;
-    memset(&info, 0, sizeof(info));
-    char vreason[64] = "";
-    int have_valid = 0;
-
-    if (!rebuild_requested) {
-        if (sssvnx_archive_open_validate(archive_path, rom, rom_size,
-                                         rom_sha256_hex, assets, asset_count,
-                                         &archive, &info, vreason,
-                                         sizeof(vreason)) == 0) {
-            have_valid = 1;
-        } else if (!file_exists(archive_path) && file_exists(bak_path)) {
-            /* Crash recovery: restore a valid backup. */
-            if (sssvnx_archive_validate_path(bak_path, rom, rom_size,
-                                             rom_sha256_hex, assets,
-                                             asset_count, &info, vreason,
-                                             sizeof(vreason)) == 0) {
-                remove(archive_path);
-                if (rename(bak_path, archive_path) == 0) {
-                    out_result->recovered_backup = 1;
-                    if (sssvnx_archive_open_validate(archive_path, rom, rom_size,
-                                                     rom_sha256_hex, assets,
-                                                     asset_count, &archive,
-                                                     &info, vreason,
-                                                     sizeof(vreason)) == 0) {
-                        have_valid = 1;
-                    }
-                }
-            }
-        }
-    }
-
-    if (have_valid) {
-        if (sssvnx_archive_apply(archive, assets, asset_count, recipes,
-                                 progress, user, reason, reason_cap) == 0) {
-            sssvnx_archive_close(archive);
-            out_result->applied_from_archive = 1;
-            out_result->info = info;
-            return 0;
-        }
-        /* A validated archive that cannot be decoded must not brick startup:
-           close it and fall through to a transactional rebuild from ROM. */
-        sssvnx_archive_close(archive);
-        archive = NULL;
-        have_valid = 0;
-    }
-
-    /* Rebuild transactionally from the verified ROM. */
-    remove(tmp_path);
-    if (sssvnx_archive_build(tmp_path, rom, rom_size, rom_sha256_hex,
-                             assets, asset_count, recipes, progress, user,
-                             reason, reason_cap) != 0) {
-        return -1;
-    }
-    report_progress(progress, user, 0, asset_count, "verify");
-    if (sssvnx_archive_validate_path(tmp_path, rom, rom_size, rom_sha256_hex,
-                                     assets, asset_count, &info,
-                                     reason, reason_cap) != 0) {
-        remove(tmp_path);
-        return -1;
-    }
-    /* Promote: existing archive -> .bak, temp -> archive, drop .bak. */
-    remove(bak_path);
-    int have_backup = 0;
-    if (file_exists(archive_path)) {
-        if (rename(archive_path, bak_path) != 0) {
-            remove(tmp_path);
-            set_reason(reason, reason_cap, "promote-backup");
-            return -1;
-        }
-        have_backup = 1;
-    }
-    report_progress(progress, user, 0, asset_count, "promote");
-    if (rename(tmp_path, archive_path) != 0) {
-        if (have_backup) {
-            rename(bak_path, archive_path);
-        }
-        remove(tmp_path);
-        set_reason(reason, reason_cap, "promote-rename");
-        return -1;
-    }
-    if (have_backup) {
-        /* Best effort cleanup; a leftover backup is harmless and recoverable. */
-        remove(bak_path);
-    }
-    if (sssvnx_archive_open_validate(archive_path, rom, rom_size,
-                                     rom_sha256_hex, assets, asset_count,
-                                     &archive, &info, reason,
-                                     reason_cap) != 0) {
-        return -1;
-    }
-    if (sssvnx_archive_apply(archive, assets, asset_count, recipes,
-                             progress, user, reason, reason_cap) != 0) {
-        sssvnx_archive_close(archive);
-        return -1;
-    }
-    sssvnx_archive_close(archive);
-    out_result->rebuilt = 1;
-    out_result->applied_from_archive = 1;
-    out_result->info = info;
-    return 0;
+    return sssvnx_asset_store_boot_ex(archive_path, NULL, rom, rom_size,
+                                      rom_sha256_hex, rebuild_requested,
+                                      assets, asset_count, recipes, progress,
+                                      user, out_result, reason, reason_cap);
 }

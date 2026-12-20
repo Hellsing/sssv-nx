@@ -40,15 +40,51 @@
 #include "audio_bridge.h"
 #endif
 #include "sssv_gui.h"
+#include "lus_platform.h"
 
 extern "C" {
 #include "platform.h"
 #include "startup_diag.h"
+#include "sssvnx_fs.h"
+#include "sssvnx_archive.h"
 }
 
 namespace {
 std::shared_ptr<Ship::Context> g_context;
 int g_init_ok = 0;
+char g_config_file[96] = "sssv-native.json";
+
+/* Choose a config filename safely: never point libultraship's Config at an
+   existing non-JSON user file (for example a ROM with that exact arbitrary
+   name).  A conflicting file is left untouched and an alternate config file is
+   used instead.  If no safe name can be found, fail closed (never fall back to
+   a conflicting path). */
+int choose_safe_config_file() {
+    snprintf(g_config_file, sizeof(g_config_file), "%s", "sssv-native.json");
+    const int safe = sssvnx_fs_is_json_object_path(g_config_file);
+    if (safe == 1) {
+        return 0;
+    }
+    char candidate[96];
+    for (int i = 0; i < 1000; ++i) {
+        if (i == 0) {
+            snprintf(candidate, sizeof(candidate), "sssv-native.alt.json");
+        } else {
+            snprintf(candidate, sizeof(candidate), "sssv-native.alt.%d.json", i);
+        }
+        const int alt_safe = sssvnx_fs_is_json_object_path(candidate);
+        if (alt_safe == 1) {
+            snprintf(g_config_file, sizeof(g_config_file), "%s", candidate);
+            std::printf("SSSV_NATIVE_CONFIG conflict=sssv-native.json fallback=%s\n",
+                        g_config_file);
+            std::fflush(stdout);
+            return 0;
+        }
+    }
+    std::printf("SSSV_NATIVE_CONFIG conflict=sssv-native.json fallback=none action=fail-closed\n");
+    std::fflush(stdout);
+    return -1;
+}
 
 template <typename Fn>
 bool Step(SssvDiagCheckpoint enter, SssvDiagCheckpoint leave, Fn&& fn) {
@@ -74,9 +110,12 @@ extern "C" int sssv_native_lus_init(void) {
         return g_init_ok ? 0 : 1;
     }
     g_init_ok = 0;
+    if (choose_safe_config_file() != 0) {
+        return FailInit();
+    }
 
     Ship::Context* raw = Ship::Context::CreateUninitializedInstance(
-        "SSSV native", "sssv", "sssv-native.json");
+        "SSSV native", "sssv", g_config_file);
     sssv_diag_record(SSSV_DIAG_LUS_CONTEXT_RETURN, raw != nullptr ? 1 : 0, 0);
     if (raw == nullptr) {
         return FailInit();
@@ -124,10 +163,10 @@ extern "C" int sssv_native_lus_init(void) {
         return FailInit();
     }
 
-    /* Archives are produced from the user's own US 1.0 ROM by the N04 asset
-       pipeline; none are loaded at this checkpoint. Note the pinned Context
-       expands an empty list to "."/"./mods" FolderArchives, which is why this
-       step has its own durable checkpoint. */
+    /* Deferred resource manager: allowEmptyPaths=true now initializes an empty
+       manager WITHOUT scanning "." / "./mods" for arbitrary OTR/ZIP/O2R files.
+       The strictly validated SSSV archive is mounted after startup extraction
+       and decoding via sssv_native_lus_mount_archive(). */
     if (!Step(SSSV_DIAG_LUS_RESOURCE_ENTER, SSSV_DIAG_LUS_RESOURCE_RETURN,
               [raw] { return raw->InitResourceManager({}, {}, 2, true); })) {
         return FailInit();
@@ -178,6 +217,43 @@ extern "C" int sssv_native_lus_init(void) {
     fflush(stdout);
     g_init_ok = 1;
     sssv_diag_record(SSSV_DIAG_LUS_INIT_RETURN, 0, 0);
+    return 0;
+}
+
+extern "C" int sssv_native_lus_mount_archive(const char* archive_path) {
+    if (g_context == nullptr || archive_path == nullptr || archive_path[0] == '\0') {
+        return -1;
+    }
+    auto rm = g_context->GetResourceManager();
+    if (rm == nullptr) return -1;
+    auto am = rm->GetArchiveManager();
+    if (am == nullptr) return -1;
+    auto existing = am->GetArchives();
+    if (existing != nullptr && !existing->empty()) {
+        /* Deferred startup expects an empty manager; never silently double
+           mount an archive. */
+        for (const auto& mounted : *existing) {
+            if (mounted != nullptr && mounted->GetPath() == archive_path) {
+                return mounted->IsLoaded() ? 0 : -1;
+            }
+        }
+        return -1;
+    }
+    auto archive = am->AddArchive(archive_path);
+    if (archive == nullptr || !archive->IsLoaded()) {
+        return -1;
+    }
+    const auto& manifest = archive->GetManifest();
+    if (manifest.Name != SSSVNX_ARCHIVE_MANIFEST_NAME ||
+        manifest.Version != SSSVNX_ARCHIVE_MANIFEST_VERSION ||
+        manifest.CodeVersion != 1u || archive->ListFiles()->empty()) {
+        am->RemoveArchive(archive);
+        return -1;
+    }
+    std::printf("SSSV_NATIVE_ASSETS_MOUNTED path=%s name=%s version=%s entries=%zu\n",
+                archive_path, manifest.Name.c_str(), manifest.Version.c_str(),
+                archive->ListFiles()->size());
+    std::fflush(stdout);
     return 0;
 }
 

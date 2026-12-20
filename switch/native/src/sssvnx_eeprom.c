@@ -22,6 +22,7 @@
 #endif
 
 #include "save_id_policy.h"
+#include "sssvnx_fs.h"
 
 #define SSSV_EEPROM_SDMC_PREFIX "sdmc:/switch/sssv-game/saves/"
 #define SSSV_EEPROM_FS_PREFIX "/switch/sssv-game/saves/"
@@ -31,6 +32,7 @@ static int g_isolated;
 static char g_id[SSSV_EEPROM_ISOLATED_ID_MAX + 1];
 static char g_path[SSSV_EEPROM_PATH_MAX];
 static char g_display[SSSV_EEPROM_PATH_MAX];
+static char g_protected_rom_path[SSSVNX_FS_PATH_MAX];
 /* Written by guest game threads (EEPROM load/write) while the main thread
    polls io_failed and prints the report. All accesses go through these
    relaxed atomic helpers so the counters are race-free; the report takes one
@@ -74,9 +76,50 @@ static void set_default_path(void) {
     (void)snprintf(g_display, sizeof(g_display), "./default.sav");
 }
 
+void sssv_eeprom_set_protected_rom_path(const char* path) {
+    if (path == NULL || path[0] == '\0') {
+        g_protected_rom_path[0] = '\0';
+        return;
+    }
+    size_t n = strlen(path);
+    if (n >= sizeof(g_protected_rom_path)) {
+        n = sizeof(g_protected_rom_path) - 1;
+    }
+    memcpy(g_protected_rom_path, path, n);
+    g_protected_rom_path[n] = '\0';
+}
+
+int sssv_eeprom_store_path_protected(void) {
+    if (g_protected_rom_path[0] != '\0' &&
+        sssvnx_path_equal(g_path, g_protected_rom_path)) {
+        return 1;
+    }
+    SssvnxFsProbe probe;
+    const int probe_rc = sssvnx_fs_probe(g_path, &probe);
+    if (probe_rc != 0) {
+        /* Unknown filesystem/probe errors fail closed: never truncate an
+           existing path we could not classify. */
+        return 1;
+    }
+    if (probe.exists) {
+        /* Valid save images are exactly 512 bytes; a short nonzero file may
+           be an interrupted own save (repaired like a missing image) and is
+           never extended/truncated past 512.  Larger/non-regular files are
+           foreign and protected. */
+        if (!probe.is_regular || probe.size > SSSV_EEPROM_FILE_BYTES) {
+            return 1;
+        }
+        if (sssvnx_fs_is_rom_image_path(g_path)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void sssv_eeprom_store_reset(void) {
     g_isolated = 0;
     g_id[0] = '\0';
+    g_protected_rom_path[0] = '\0';
     set_default_path();
     atomic_store_u32(&g_read_ok, 0);
     atomic_store_u32(&g_read_fail, 0);
@@ -213,6 +256,10 @@ int32_t sssv_eeprom_read_block(uint32_t address, uint8_t* buffer, int32_t length
         atomic_add_u32(&g_read_fail, 1u);
         return -1;
     }
+    if (sssv_eeprom_store_path_protected()) {
+        atomic_add_u32(&g_read_fail, 1u);
+        return -1;
+    }
     memset(content, 0, sizeof(content));
     if (load_image(content) != 0) {
         atomic_add_u32(&g_read_fail, 1u);
@@ -238,6 +285,14 @@ int32_t sssv_eeprom_write_block(uint32_t address, const uint8_t* buffer,
     size_t written;
     if (!range_valid(address, length) ||
         (length > 0 && buffer == NULL)) {
+        return -1;
+    }
+    if (sssv_eeprom_store_path_protected()) {
+        atomic_add_u32(&g_write_fail, 1u);
+        atomic_store_u32(&g_io_failed, 1u);
+        printf("SSSV_NATIVE_SAVE_IO mode=%s op=write ok=0 reason=protected\n",
+               g_isolated ? "isolated" : "default");
+        fflush(stdout);
         return -1;
     }
     memset(content, 0, sizeof(content));

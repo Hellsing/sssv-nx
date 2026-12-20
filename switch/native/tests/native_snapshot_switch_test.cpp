@@ -52,6 +52,8 @@ struct FakeFs {
     int fs_open_calls = 0;
     int create_calls = 0;
     int open_calls = 0;
+    int read_calls = 0;
+    int read_open_calls = 0;
     int write_calls = 0;
     int flush_calls = 0;
     int file_close_calls = 0;
@@ -248,12 +250,40 @@ Result fsFsCreateFile(FsFileSystem*, const char*, s64 size, uint32_t) {
 
 Result fsFsOpenFile(FsFileSystem*, const char*, uint32_t mode, FsFile*) {
     ++g_fs.open_calls;
+    if (mode == FsOpenMode_Read) {
+        ++g_fs.read_open_calls;
+        if (!g_fs.exists) return SSSV_DIAG_FS_RESULT_PATH_NOT_FOUND;
+        g_fs.file_open = true;
+        return 0;
+    }
     if (mode != (SSSV_DIAG_FS_MODE_WRITE | SSSV_DIAG_FS_MODE_APPEND)) {
         return 0x2EE202u;
     }
     if (g_fs.fail_open != 0u) return g_fs.fail_open;
     if (!g_fs.exists) return SSSV_DIAG_FS_RESULT_PATH_NOT_FOUND;
     g_fs.file_open = true;
+    return 0;
+}
+
+Result fsFileRead(FsFile*, s64 offset, void* out, u64 length, uint32_t option,
+                  u64* out_read) {
+    ++g_fs.read_calls;
+    if (out_read != nullptr) *out_read = 0;
+    if (option != FsReadOption_None || !g_fs.file_open ||
+        out == nullptr || out_read == nullptr) {
+        return 0x2EE202u;
+    }
+    if (offset < 0 || static_cast<size_t>(offset) > g_fs.content.size()) {
+        return 0x2EE202u;
+    }
+    const size_t available = g_fs.content.size() - static_cast<size_t>(offset);
+    const size_t got = static_cast<size_t>(length) < available
+                           ? static_cast<size_t>(length)
+                           : available;
+    if (got > 0) {
+        std::memcpy(out, g_fs.content.data() + static_cast<size_t>(offset), got);
+    }
+    *out_read = static_cast<u64>(got);
     return 0;
 }
 
@@ -611,6 +641,48 @@ void TestJoinTimeoutAndBusyRestart() {
           "wait-error recovery joins observer");
 }
 
+void TestOwnershipPrefixProtection() {
+    /* Foreign existing file at native-snapshot.log is preserved untouched. */
+    ResetScenario();
+    g_fs.exists = true;
+    g_fs.content = "FOREIGN USER DATA NOT OUR LOG";
+    Check(sssv_native_snapshot_start("B", "R") == 0,
+          "foreign-log scenario thread starts");
+    Check(WaitStatus(HasStopped), "foreign-log observer fails closed");
+    SssvSnapStatus s{};
+    Check(sssv_snap_status_read(&s) == 1 &&
+              s.core_rc == -2 &&
+              s.open_state == SSSV_SNAP_OPEN_FAILED_STORE &&
+              s.first_failure_rc == SSSV_DIAG_FS_RESULT_FOREIGN_FILE &&
+              s.first_failure_op == SSSV_DIAG_FS_OP_FILE_CHECK,
+          "foreign existing snapshot log rejected with raw FILE_CHECK result");
+    Check(g_fs.content == "FOREIGN USER DATA NOT OUR LOG" &&
+              g_fs.create_calls == 0 && g_fs.write_calls == 0,
+          "foreign snapshot log preserved byte-for-byte without create/write");
+    Check(g_fs.read_open_calls == 1 && g_fs.read_calls == 1 &&
+              g_fs.file_close_calls == 1 && g_fs.fs_close_calls == 1,
+          "foreign snapshot log read/close handles balanced");
+    Check(sssv_native_snapshot_stop() == 0, "foreign-log stop joins");
+
+    /* Own existing log (matching header prefix) is replaced normally. */
+    ResetScenario();
+    g_fs.exists = true;
+    g_fs.content = "SSSV-SNAP v1\nSTALE-BUILD\nSTALE-RUN\n";
+    Check(sssv_native_snapshot_start("NEW-BUILD", "NEW-RUN") == 0,
+          "owned-log scenario thread starts");
+    Check(WaitStatus(HasFirstRecord), "owned-log first record written");
+    WakeSleep();
+    Check(sssv_native_snapshot_stop() == 0, "owned-log stop joins");
+    Check(sssv_snap_status_read(&s) == 1 && s.core_rc == 0 &&
+              s.failed_operation == SSSV_SNAP_OPERATION_NONE &&
+              g_fs.content.rfind("SSSV-SNAP v1\nBUILD=NEW-BUILD\nRUN=NEW-RUN\n", 0) == 0 &&
+              g_fs.content.find("STALE-BUILD") == std::string::npos,
+          "owned existing snapshot log replaced with fresh header");
+    Check(g_fs.read_open_calls == 1 && g_fs.read_calls == 1 &&
+              g_fs.file_close_calls == 2 && g_fs.fs_close_calls == 1,
+          "owned snapshot log read+write handles closed exactly once");
+}
+
 }  // namespace
 
 int main() {
@@ -620,6 +692,7 @@ int main() {
     TestRecordCapAndSingleClose();
     TestStartupFailureSeparation();
     TestJoinTimeoutAndBusyRestart();
+    TestOwnershipPrefixProtection();
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

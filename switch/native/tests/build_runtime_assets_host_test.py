@@ -291,10 +291,12 @@ def main() -> int:
     # Build command without a stray source placeholder.
     cmd = (
         "gcc -std=c17 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation "
+        "-DSSSVNX_ARCHIVE_TEST_HOOK=1 "
         "-fsanitize=address,undefined -fno-sanitize-recover=undefined "
-        "-fno-omit-frame-pointer -I%s %s %s %s %s %s -o %s && %s %s %s %s"
+        "-fno-omit-frame-pointer -I%s %s %s %s %s %s %s -o %s && %s %s %s %s"
         % (
-            q(SRC), q(SRC / "sssvnx_assets.c"), q(SRC / "sssvnx_archive.c"),
+            q(SRC), q(SRC / "sssvnx_assets.c"), q(SRC / "sssvnx_fs.c"),
+            q(SRC / "sssvnx_archive.c"),
             q(stub_path), q(table_c), q(TESTS / "runtime_assets_host_test.c"),
             q(exe), q(exe), q(ROM), q(ROOT / "work"), quote_arg(expected),
         )
@@ -318,8 +320,12 @@ def main() -> int:
         checks = [
             (bad is None, f"zip CRC failure: {bad}"),
             (len(names) == expected_entries, (len(names), expected_entries)),
-            (manifest["format"] == "sssvnx-o2r" and manifest["version"] == 1,
-             "manifest format/version"),
+            (manifest["format"] == "sssvnx-o2r" and
+             manifest["format_version"] == 2 and
+             isinstance(manifest["name"], str) and manifest["name"] and
+             isinstance(manifest["version"], str) and manifest["version"],
+             "manifest SDK-compatible name/version plus format_version"),
+            (manifest["code_version"] == 1, "manifest code_version"),
             (manifest["asset_count"] == meta["count"], "manifest count"),
             (manifest["rom_sha256"] == meta["rom_sha256"], "manifest rom sha"),
             (names[0] == "assets/" + meta["descriptors"][0]["name"],
@@ -331,7 +337,7 @@ def main() -> int:
             if not ok:
                 print(f"ZIP_COMPAT: FAIL {detail}", file=sys.stderr)
                 return 1
-    print("ZIP_COMPAT: PASS entries=%d format=sssvnx-o2r version=1" % expected_entries)
+    print("ZIP_COMPAT: PASS entries=%d format=sssvnx-o2r version=2" % expected_entries)
     return 0
 
 

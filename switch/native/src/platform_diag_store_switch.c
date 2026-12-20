@@ -77,6 +77,27 @@ static void sw_close_file(void* user, SssvDiagFsFile* file) {
     fsFileClose(file);
 }
 
+static SssvDiagFsResult sw_read_prefix(void* user, SssvDiagFsFileSystem* fs,
+                                       const char* path, void* out, size_t cap,
+                                       uint64_t* bytes_read) {
+    (void)user;
+    if (bytes_read != NULL) *bytes_read = 0;
+    FsFile file;
+    Result rc = fsFsOpenFile(fs, path, FsOpenMode_Read, &file);
+    if (R_FAILED(rc)) {
+        return (SssvDiagFsResult)rc;
+    }
+    u64 got = 0;
+    if (cap > 0 && out != NULL) {
+        rc = fsFileRead(&file, 0, out, (u64)cap, FsReadOption_None, &got);
+    }
+    fsFileClose(&file);
+    if (R_SUCCEEDED(rc) && bytes_read != NULL) {
+        *bytes_read = (uint64_t)got;
+    }
+    return (SssvDiagFsResult)rc;
+}
+
 static const SssvDiagFsOps g_switch_fs_ops = {
     NULL,
     sw_open_sd_fs,
@@ -88,6 +109,7 @@ static const SssvDiagFsOps g_switch_fs_ops = {
     sw_flush_file,
     sw_get_size,
     sw_close_file,
+    sw_read_prefix,
 };
 
 const SssvDiagFsOps* sssv_switch_diag_fs_ops(void) {

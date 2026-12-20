@@ -144,9 +144,15 @@ void CloseFile(void*, SssvDiagFsFile* file) {
     if (f != nullptr) f->open = false;
 }
 
+static SssvDiagFsResult NoReadPrefix(void*, SssvDiagFsFileSystem*,
+                                     const char*, void*, size_t, uint64_t* out) {
+    if (out != nullptr) *out = 0;
+    return SSSV_DIAG_FS_RESULT_PATH_NOT_FOUND;
+}
+
 const SssvDiagFsOps kOps = {
     nullptr, FsOpen, FsClose, DeleteFile, CreateFile, OpenFile, WriteFile,
-    FlushFile, GetSize, CloseFile,
+    FlushFile, GetSize, CloseFile, NoReadPrefix,
 };
 
 SssvDiagStore g_boot_store;

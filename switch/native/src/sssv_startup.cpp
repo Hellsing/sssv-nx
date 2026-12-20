@@ -7,6 +7,9 @@
 
 #include <switch.h>
 
+#include "sssvnx_paths.h"
+#include "lus_platform.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +21,7 @@
 #include "sssvnx_archive.h"
 #include "sssvnx_assets.h"
 #include "sssvnx_rom.h"
+#include "sssvnx_eeprom.h"
 
 namespace {
 
@@ -140,6 +144,7 @@ extern "C" int sssv_native_startup_prepare(int bounded, const char* archive_path
         if (info == nullptr || sssv_native_rom_data() == nullptr) {
             return fail_startup("startup-rom", "rom-info-missing");
         }
+        sssv_eeprom_set_protected_rom_path(info->path);
 
         /* 2. Validate or rebuild the local O2R archive, then decode all assets
               into BSS before any game thread can consume them. */
@@ -157,8 +162,9 @@ extern "C" int sssv_native_startup_prepare(int bounded, const char* archive_path
         SssvnxAssetStoreResult result;
         std::memset(&result, 0, sizeof(result));
         char reason[128] = "";
-        const int store_rc = sssvnx_asset_store_boot(
-            archive_path, sssv_native_rom_data(), sssv_native_rom_size(),
+        const int store_rc = sssvnx_asset_store_boot_ex(
+            archive_path, SSSVNX_GAME_LEGACY_ARCHIVE_PATH,
+            sssv_native_rom_data(), sssv_native_rom_size(),
             info->sha256_hex, rebuild, g_sssvnx_assets, g_sssvnx_asset_count,
             &g_sssvnx_asset_recipes, progress_cb, &pc, &result,
             reason, sizeof(reason));
@@ -197,11 +203,18 @@ extern "C" int sssv_native_startup_prepare(int bounded, const char* archive_path
             }
             continue; /* Retry ROM/archive bootstrap from a clean attempt. */
         }
-        /* 3. Publish verification/archive facts and start gameplay. */
-        const char* source = result.rebuilt ? "rebuilt" : "archive";
+        /* 3. Mount the validated archive through the SDK resource manager
+              (read-only, SDK-compatible manifest) only after strict validation
+              and full decode succeeded. */
+        if (sssv_native_lus_mount_archive(archive_path) != 0) {
+            return fail_startup("asset-mount", "sdk-resource-manager");
+        }
+        /* 4. Publish verification/archive facts and start gameplay. */
+        const char* source = result.rebuilt ? "rebuilt"
+                              : (result.migrated_legacy ? "migrated" : "archive");
         std::printf("SSSV_NATIVE_ASSETS_READY source=%s recovered_backup=%d "
-                    "entries=%u version=%u bytes=%llu sha256=%s\n",
-                    source, result.recovered_backup,
+                    "migrated_legacy=%d entries=%u version=%u bytes=%llu sha256=%s\n",
+                    source, result.recovered_backup, result.migrated_legacy,
                     (unsigned)result.info.asset_count,
                     (unsigned)result.info.version,
                     (unsigned long long)result.info.total_bytes,

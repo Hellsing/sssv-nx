@@ -40,8 +40,9 @@ void sssv_gui_set_game_data(const char* rom_path, const char* rom_sha256,
                             int rebuilt, int recovered_backup);
 
 /* Called by controller input pump on a physical R3 rising edge. Returns the
-   new menu visibility (0 hidden, 1 visible). Ignored during startup screens,
-   before gameplay starts and while a confirmation modal is open. */
+   new menu visibility (0 hidden, 1 visible). Ignored during startup screens or
+   before gameplay starts. When the menu is visible, R3 closes it predictably
+   and safely cancels any pending confirmation modal without accepting it. */
 int sssv_gui_request_toggle(void);
 int sssv_gui_menu_visible(void);
 int sssv_gui_gameplay_active(void);

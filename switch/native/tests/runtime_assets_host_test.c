@@ -1,11 +1,14 @@
 /* Host regression for portable runtime asset decoding and O2R archive store. */
+#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "sssvnx_archive.h"
 #include "sssvnx_assets.h"
+#include "sssvnx_fs.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -138,6 +141,52 @@ static int g_progress_calls = 0;
 static void progress_cb(void* user, const SssvnxArchiveProgress* p) {
     (void)user;
     if (p != NULL && p->phase != NULL && p->total > 0) ++g_progress_calls;
+}
+
+typedef struct {
+    const char* path;
+    int injected;
+} InjectDuringBuild;
+
+static void inject_primary_progress_cb(void* user,
+                                       const SssvnxArchiveProgress* p) {
+    InjectDuringBuild* ctx = (InjectDuringBuild*)user;
+    if (ctx != NULL && !ctx->injected && p != NULL && p->phase != NULL &&
+        strcmp(p->phase, "verify") == 0) {
+        write_file(ctx->path, (const uint8_t*)"FOREIGN DURING REBUILD", 22u);
+        ctx->injected = 1;
+    }
+}
+
+static int file_equals_bytes(const char* path, const uint8_t* data, size_t size) {
+    size_t got_size = 0;
+    uint8_t* got = read_file(path, &got_size);
+    int equal = got != NULL && got_size == size &&
+                (size == 0 || memcmp(got, data, size) == 0);
+    free(got);
+    return equal;
+}
+
+static int count_dir_entries_with_prefix(const char* dir, const char* prefix) {
+    DIR* d = opendir(dir);
+    if (d == NULL) return -1;
+    int count = 0;
+    size_t plen = strlen(prefix);
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strncmp(ent->d_name, prefix, plen) == 0) ++count;
+    }
+    closedir(d);
+    return count;
+}
+
+static void expect_json_reject(const char* json, const char* sha,
+                               uint32_t count, uint64_t total,
+                               const char* label) {
+    char reason[128] = "";
+    check(sssvnx_archive_manifest_json_valid(json, strlen(json), sha, count,
+                                             total, reason, sizeof(reason)) == 0,
+          label);
 }
 
 int main(int argc, char** argv) {
@@ -413,6 +462,424 @@ int main(int argc, char** argv) {
               "store-bad-rom-preserved-old");
     }
     free(bad_rom);
+
+    /* ---- Session 57: strict SDK-compatible manifest JSON schema ---- */
+    {
+        char good[512];
+        const uint64_t total = 1234567u;
+        snprintf(good, sizeof(good),
+                 "{\"name\":\"SSSV-NX Runtime Assets\",\"version\":\"1.0\","
+                 "\"format\":\"sssvnx-o2r\",\"format_version\":2,"
+                 "\"code_version\":1,\"rom_sha256\":\"%s\","
+                 "\"asset_count\":%u,\"total_bytes\":%llu}\n",
+                 sha, (unsigned)g_sssvnx_asset_count,
+                 (unsigned long long)total);
+        char reason[128] = "";
+        check(sssvnx_archive_manifest_json_valid(good, strlen(good), sha,
+                                                 g_sssvnx_asset_count, total,
+                                                 reason, sizeof(reason)) == 1,
+              "manifest-json-valid");
+        expect_json_reject("{\"format\":\"sssvnx-o2r\",\"version\":1,"
+                           "\"rom_sha256\":\"00000000000000000000000000000000"
+                           "00000000000000000000000000000000\",\"asset_count\":0}",
+                           sha, g_sssvnx_asset_count, total,
+                           "manifest-json-reject-old-substring-shape");
+        {
+            char bad[512];
+            snprintf(bad, sizeof(bad),
+                     "{\"version\":\"1.0\",\"format\":\"sssvnx-o2r\","
+                     "\"format_version\":2,\"code_version\":1,"
+                     "\"rom_sha256\":\"%s\",\"asset_count\":%u,"
+                     "\"total_bytes\":%llu}",
+                     sha, (unsigned)g_sssvnx_asset_count,
+                     (unsigned long long)total);
+            expect_json_reject(bad, sha, g_sssvnx_asset_count, total,
+                               "manifest-json-reject-missing-name");
+        }
+        {
+            char bad[512];
+            snprintf(bad, sizeof(bad),
+                     "{\"name\":\"SSSV-NX Runtime Assets\",\"version\":1,"
+                     "\"format\":\"sssvnx-o2r\",\"format_version\":2,"
+                     "\"code_version\":1,\"rom_sha256\":\"%s\","
+                     "\"asset_count\":%u,\"total_bytes\":%llu}",
+                     sha, (unsigned)g_sssvnx_asset_count,
+                     (unsigned long long)total);
+            expect_json_reject(bad, sha, g_sssvnx_asset_count, total,
+                               "manifest-json-reject-numeric-version");
+        }
+        {
+            char bad[512];
+            snprintf(bad, sizeof(bad),
+                     "{\"name\":\"SSSV-NX Runtime Assets\",\"version\":\"1.0\","
+                     "\"format\":\"sssvnx-o2r\",\"format_version\":2,"
+                     "\"code_version\":1,\"rom_sha256\":\"%s\","
+                     "\"asset_count\":%u,\"total_bytes\":%llu,"
+                     "\"extra\":\"x\"}",
+                     sha, (unsigned)g_sssvnx_asset_count,
+                     (unsigned long long)total);
+            expect_json_reject(bad, sha, g_sssvnx_asset_count, total,
+                               "manifest-json-reject-extra-field");
+        }
+        {
+            char bad[512];
+            snprintf(bad, sizeof(bad),
+                     "{\"name\":\"SSSV-NX Runtime Assets\",\"version\":\"1.0\","
+                     "\"format\":\"sssvnx-o2r\",\"format_version\":2,"
+                     "\"code_version\":1,\"rom_sha256\":\"%s\","
+                     "\"asset_count\":%u,\"total_bytes\":%llu} trailing",
+                     sha, (unsigned)g_sssvnx_asset_count,
+                     (unsigned long long)total);
+            expect_json_reject(bad, sha, g_sssvnx_asset_count, total,
+                               "manifest-json-reject-trailing-data");
+        }
+        {
+            char bad[512];
+            snprintf(bad, sizeof(bad),
+                     "{\"name\":\"SSSV-NX Runtime Assets\",\"name\":\"dup\","
+                     "\"version\":\"1.0\",\"format\":\"sssvnx-o2r\","
+                     "\"format_version\":2,\"code_version\":1,"
+                     "\"rom_sha256\":\"%s\",\"asset_count\":%u,"
+                     "\"total_bytes\":%llu}",
+                     sha, (unsigned)g_sssvnx_asset_count,
+                     (unsigned long long)total);
+            expect_json_reject(bad, sha, g_sssvnx_asset_count, total,
+                               "manifest-json-reject-duplicate-key");
+        }
+        {
+            char bad[512];
+            snprintf(bad, sizeof(bad),
+                     "{\"name\":\"SSSV-NX Runtime Assets\",\"version\":\"1.0\","
+                     "\"format\":\"sssvnx-o2r\",\"format_version\":2,"
+                     "\"code_version\":1,\"rom_sha256\":\"%s\","
+                     "\"asset_count\":%u,\"total_bytes\":%llu}",
+                     sha, (unsigned)g_sssvnx_asset_count,
+                     (unsigned long long)(total + 1u));
+            expect_json_reject(bad, sha, g_sssvnx_asset_count, total,
+                               "manifest-json-reject-wrong-total");
+        }
+    }
+
+    /* ---- Session 57: user-file protection / ownership / collision cases ---- */
+    {
+        char base[512], dir[592], path[640], tmp_user[640], bak_user[640];
+        snprintf(base, sizeof(base), "%s/s57", work);
+        mkdir(base, 0755);
+        snprintf(dir, sizeof(dir), "%s/conflict_primary", base);
+        mkdir(dir, 0755);
+        snprintf(path, sizeof(path), "%s/sssv-assets.o2r", dir);
+        check(write_file(path, rom, rom_size) == 0,
+              "user-rom-at-primary-written");
+        SssvnxAssetStoreResult sres;
+        char sreason[128] = "";
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0,
+              "store-refuses-rom-filled-primary-path");
+        check(strcmp(sreason, "archive-path-conflict") == 0,
+              "store-primary-conflict-reason");
+        check(file_equals_bytes(path, rom, (size_t)rom_size),
+              "store-primary-conflict-preserved-bytes");
+        check(count_dir_entries_with_prefix(dir, "sssv-assets.o2r.tmp") == 0,
+              "store-primary-conflict-no-temp");
+
+        /* User files with recognized temp/backup names must survive a
+           successful build untouched. */
+        snprintf(dir, sizeof(dir), "%s/tmp_bak_user_files", base);
+        mkdir(dir, 0755);
+        snprintf(path, sizeof(path), "%s/sssv-assets.o2r", dir);
+        snprintf(tmp_user, sizeof(tmp_user), "%s.tmp", path);
+        snprintf(bak_user, sizeof(bak_user), "%s.bak", path);
+        check(write_file(tmp_user, rom, rom_size) == 0,
+              "user-tmp-named-file-written");
+        check(write_file(bak_user, rom, rom_size) == 0,
+              "user-bak-named-file-written");
+        memset(&sres, 0, sizeof(sres));
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) == 0,
+              "store-build-with-user-tmp-bak-succeeds");
+        check(file_equals_bytes(tmp_user, rom, (size_t)rom_size),
+              "user-tmp-named-file-preserved");
+        check(file_equals_bytes(bak_user, rom, (size_t)rom_size),
+              "user-bak-named-file-preserved");
+        check(file_has(path), "store-build-created-own-archive");
+
+        /* Direct archive_build contract: an existing temp_path is never
+           truncated or reused (open_new_exclusive), even with valid content. */
+        {
+            SssvnxAssetStoreResult ignored;
+            (void)ignored;
+            sreason[0] = '\0';
+            check(sssvnx_archive_build(tmp_user, rom, (uint32_t)rom_size, sha,
+                                       g_sssvnx_assets, g_sssvnx_asset_count,
+                                       &g_sssvnx_asset_recipes, NULL, NULL,
+                                       sreason, sizeof(sreason)) != 0 &&
+                      strcmp(sreason, "archive-temp-exists") == 0,
+                  "direct-build-refuses-existing-temp-path");
+            check(file_equals_bytes(tmp_user, rom, (size_t)rom_size),
+                  "direct-build-existing-temp-preserved");
+        }
+
+        /* A user file occupying the cache directory path is not replaced. */
+        snprintf(dir, sizeof(dir), "%s/dir_conflict", base);
+        mkdir(dir, 0755);
+        char cache_occ[592];
+        snprintf(cache_occ, sizeof(cache_occ), "%s/cache", dir);
+        check(write_file(cache_occ, rom, 4096u) == 0,
+              "user-file-occupying-cache-dir-written");
+        char blocked_archive[640];
+        snprintf(blocked_archive, sizeof(blocked_archive),
+                 "%s/sssv-assets.o2r", cache_occ);
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(blocked_archive, rom,
+                                      (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0 &&
+                  strcmp(sreason, "archive-dir-conflict") == 0,
+              "store-refuses-file-occupying-cache-dir");
+        check(file_equals_bytes(cache_occ, rom, 4096u),
+              "cache-dir-conflict-file-preserved");
+
+        /* Legacy migration only moves a strictly validated owned archive;
+           unknown legacy files stay untouched. */
+        char legacy_dir[592], legacy_ok[640], new_path[640], legacy_bad[640];
+        snprintf(legacy_dir, sizeof(legacy_dir), "%s/legacy_ok", base);
+        mkdir(legacy_dir, 0755);
+        snprintf(legacy_ok, sizeof(legacy_ok), "%s/sssv-assets.o2r",
+                 legacy_dir);
+        check(sssvnx_archive_build(legacy_ok, rom, (uint32_t)rom_size, sha,
+                                   g_sssvnx_assets, g_sssvnx_asset_count,
+                                   &g_sssvnx_asset_recipes, NULL, NULL,
+                                   sreason, sizeof(sreason)) == 0,
+              "legacy-valid-archive-built");
+        snprintf(new_path, sizeof(new_path), "%s/cache/sssv-assets.o2r",
+                 legacy_dir);
+        memset(&sres, 0, sizeof(sres));
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot_ex(new_path, legacy_ok, rom,
+                                         (uint32_t)rom_size, sha, 0,
+                                         g_sssvnx_assets, g_sssvnx_asset_count,
+                                         &g_sssvnx_asset_recipes, NULL, NULL,
+                                         &sres, sreason, sizeof(sreason)) == 0,
+              "legacy-valid-archive-migrated");
+        check(sres.migrated_legacy == 1 && sres.rebuilt == 0 &&
+                  file_has(new_path) && !file_has(legacy_ok),
+              "legacy-migration-result-and-paths");
+
+        snprintf(legacy_dir, sizeof(legacy_dir), "%s/legacy_unknown", base);
+        mkdir(legacy_dir, 0755);
+        snprintf(legacy_bad, sizeof(legacy_bad), "%s/sssv-assets.o2r",
+                 legacy_dir);
+        check(write_file(legacy_bad, rom, rom_size) == 0,
+              "legacy-unknown-rom-written");
+        snprintf(new_path, sizeof(new_path), "%s/cache/sssv-assets.o2r",
+                 legacy_dir);
+        memset(&sres, 0, sizeof(sres));
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot_ex(new_path, legacy_bad, rom,
+                                         (uint32_t)rom_size, sha, 0,
+                                         g_sssvnx_assets, g_sssvnx_asset_count,
+                                         &g_sssvnx_asset_recipes, NULL, NULL,
+                                         &sres, sreason, sizeof(sreason)) == 0,
+              "legacy-unknown-file-ignored-build-new");
+        check(file_equals_bytes(legacy_bad, rom, (size_t)rom_size),
+              "legacy-unknown-file-left-untouched");
+        check(sres.migrated_legacy == 0 && sres.rebuilt == 1,
+              "legacy-unknown-result-flags");
+
+        /* Invalid backup is never restored or deleted; fresh archive builds. */
+        char badbak_dir[592], badbak_archive[640], badbak_file[640];
+        snprintf(badbak_dir, sizeof(badbak_dir), "%s/bad_backup", base);
+        mkdir(badbak_dir, 0755);
+        snprintf(badbak_archive, sizeof(badbak_archive), "%s/sssv-assets.o2r",
+                 badbak_dir);
+        snprintf(badbak_file, sizeof(badbak_file),
+                 "%s/sssv-assets.o2r.bak", badbak_dir);
+        check(write_file(badbak_file, rom, rom_size) == 0,
+              "invalid-backup-file-written");
+        memset(&sres, 0, sizeof(sres));
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(badbak_archive, rom,
+                                      (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) == 0,
+              "invalid-backup-not-used-build-succeeds");
+        check(sres.recovered_backup == 0 &&
+                  file_equals_bytes(badbak_file, rom, (size_t)rom_size),
+              "invalid-backup-preserved");
+    }
+
+    /* ---- Session 57: promotion-time ownership re-check (TOCTOU) ---- */
+    {
+        char base[512], dir[592], path[640];
+        snprintf(base, sizeof(base), "%s/s57_promote_recheck", work);
+        mkdir(base, 0755);
+        snprintf(dir, sizeof(dir), "%s/cache", base);
+        mkdir(dir, 0755);
+        snprintf(path, sizeof(path), "%s/sssv-assets.o2r", dir);
+        InjectDuringBuild ctx;
+        ctx.path = path;
+        ctx.injected = 0;
+        SssvnxAssetStoreResult sres;
+        char sreason[128] = "";
+        const char* foreign = "FOREIGN DURING REBUILD";
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes,
+                                      inject_primary_progress_cb, &ctx,
+                                      &sres, sreason, sizeof(sreason)) != 0 &&
+                  ctx.injected == 1 &&
+                  strcmp(sreason, "archive-path-conflict") == 0,
+              "promotion-recheck-rejects-foreign-file-appearing-mid-build");
+        check(file_equals_bytes(path, (const uint8_t*)foreign, 22u),
+              "promotion-recheck-foreign-file-preserved");
+        check(count_dir_entries_with_prefix(dir, "sssv-assets.o2r.tmp") == 0,
+              "promotion-recheck-no-temp-left");
+    }
+
+    /* ---- Session 57: transactional failure injection / recovery ---- */
+    {
+        char base[512], dir[592], path[640];
+        snprintf(base, sizeof(base), "%s/s57_faults", work);
+        mkdir(base, 0755);
+        snprintf(dir, sizeof(dir), "%s/primary", base);
+        mkdir(dir, 0755);
+        snprintf(path, sizeof(path), "%s/sssv-assets.o2r", dir);
+        SssvnxAssetStoreResult sres;
+        char sreason[128] = "";
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) == 0,
+              "fault-baseline-archive-built");
+        size_t before_size = 0;
+        uint8_t* before_bytes = read_file(path, &before_size);
+        check(before_bytes != NULL && before_size > 1024u,
+              "fault-baseline-snapshot");
+
+        /* Interrupted write / simulated ENOSPC. */
+        sssvnx_archive_test_set_fault(SSSVNX_ARCHIVE_FAULT_WRITE, 12);
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 1,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0,
+              "fault-write-fails");
+        sssvnx_archive_test_clear_faults();
+        check(file_equals_bytes(path, before_bytes, before_size),
+              "fault-write-preserves-old-archive");
+        check(count_dir_entries_with_prefix(dir, "sssv-assets.o2r.tmp") == 0,
+              "fault-write-no-temp-left");
+
+        /* Failed backup rename leaves primary intact and no temp. */
+        sssvnx_archive_test_set_fault(SSSVNX_ARCHIVE_FAULT_BACKUP_RENAME, 0);
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 1,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0 &&
+                  strcmp(sreason, "promote-backup") == 0,
+              "fault-backup-rename-fails");
+        sssvnx_archive_test_clear_faults();
+        check(file_equals_bytes(path, before_bytes, before_size),
+              "fault-backup-rename-preserves-old");
+        check(count_dir_entries_with_prefix(dir, "sssv-assets.o2r.tmp") == 0,
+              "fault-backup-rename-no-temp");
+
+        /* Failed promotion rename restores previous archive. */
+        sssvnx_archive_test_set_fault(SSSVNX_ARCHIVE_FAULT_PROMOTE_RENAME, 0);
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 1,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0 &&
+                  strcmp(sreason, "promote-rename") == 0,
+              "fault-promote-rename-fails");
+        sssvnx_archive_test_clear_faults();
+        check(file_equals_bytes(path, before_bytes, before_size),
+              "fault-promote-rename-restores-old");
+        check(count_dir_entries_with_prefix(dir, "sssv-assets.o2r.tmp") == 0,
+              "fault-promote-rename-no-temp");
+
+        /* Decode failure after promotion restores previous archive. */
+        sssvnx_archive_test_set_fault(SSSVNX_ARCHIVE_FAULT_APPLY, 0);
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 1,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0 &&
+                  strcmp(sreason, "apply-injected") == 0,
+              "fault-apply-fails");
+        sssvnx_archive_test_clear_faults();
+        check(file_equals_bytes(path, before_bytes, before_size),
+              "fault-apply-restores-old");
+        check(count_dir_entries_with_prefix(dir, "sssv-assets.o2r.tmp") == 0,
+              "fault-apply-no-temp");
+
+        /* Failed backup recovery rename preserves backup and errors. */
+        char bak_name[640];
+        snprintf(bak_name, sizeof(bak_name), "%s.bak", path);
+        check(rename(path, bak_name) == 0, "fault-recover-move-primary-to-bak");
+        sssvnx_archive_test_set_fault(SSSVNX_ARCHIVE_FAULT_RECOVER_RENAME, 0);
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0 &&
+                  strcmp(sreason, "recover-rename") == 0,
+              "fault-recover-rename-fails");
+        sssvnx_archive_test_clear_faults();
+        check(!file_has(path) &&
+                  file_equals_bytes(bak_name, before_bytes, before_size),
+              "fault-recover-rename-preserves-backup");
+        /* Real recovery then succeeds. */
+        memset(&sres, 0, sizeof(sres));
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) == 0 &&
+                  sres.recovered_backup == 1 &&
+                  file_has(path) && !file_has(bak_name),
+              "fault-recover-real-succeeds");
+
+        /* Incomplete owned archive at primary is preserved if rebuild fails,
+           and rebuilt transactionally when possible. */
+        size_t half = before_size / 2u;
+        check(write_file(path, before_bytes, half) == 0,
+              "fault-incomplete-archive-written");
+        sssvnx_archive_test_set_fault(SSSVNX_ARCHIVE_FAULT_WRITE, 4);
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) != 0,
+              "incomplete-archive-failed-rebuild-keeps-file");
+        sssvnx_archive_test_clear_faults();
+        check(file_equals_bytes(path, before_bytes, half),
+              "incomplete-archive-preserved-on-failed-rebuild");
+        memset(&sres, 0, sizeof(sres));
+        sreason[0] = '\0';
+        check(sssvnx_asset_store_boot(path, rom, (uint32_t)rom_size, sha, 0,
+                                      g_sssvnx_assets, g_sssvnx_asset_count,
+                                      &g_sssvnx_asset_recipes, NULL, NULL,
+                                      &sres, sreason, sizeof(sreason)) == 0 &&
+                  sres.rebuilt == 1,
+              "incomplete-owned-archive-rebuilt");
+        check(sssvnx_archive_validate_path(path, rom, (uint32_t)rom_size, sha,
+                                           g_sssvnx_assets,
+                                           g_sssvnx_asset_count, &info,
+                                           sreason, sizeof(sreason)) == 0,
+              "incomplete-owned-rebuilt-valid");
+        free(before_bytes);
+    }
+
     free(rom);
     printf("RESULT: %s checks=%d failures=%d digest=%016llX\n",
            g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures,

@@ -258,6 +258,7 @@ void __appInit(void) {
     SssvDiagFsObserver no_observer = { NULL, NULL };
     sssv_diag_store_init(&g_boot_store, sssv_switch_diag_fs_ops(), kBootPath,
                          &no_observer);
+    sssv_diag_store_set_existing_prefix(&g_boot_store, "SSSV-BOOT-DIAG v1\n");
 
     const SssvEarlyBootOps ops = {
         NULL,

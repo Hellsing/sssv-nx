@@ -21,7 +21,7 @@
 #include <ship/config/ConsoleVariable.h>
 #include <ship/controller/controldeck/ControlDeck.h>
 #include <ship/controller/controldevice/controller/Controller.h>
-#include <ship/controller/physicaldevice/GlobalSDLDeviceSettings.h>
+#include <ship/controller/controldevice/controller/ControllerStick.h>
 #include <ship/window/gui/Gui.h>
 #include <ship/window/gui/GuiWindow.h>
 #include <fast/Fast3dWindow.h>
@@ -45,6 +45,7 @@
 namespace {
 
 constexpr const char* kCvarVersion = "sssv.settings.version";
+constexpr int kSettingsVersion = 2; /* v2: SDK-default deadzone 20% migration */
 constexpr const char* kCvarAudioMaster = "sssv.audio.master";
 constexpr const char* kCvarAudioMusic = "sssv.audio.music";
 constexpr const char* kCvarAudioSfx = "sssv.audio.sfx";
@@ -103,12 +104,52 @@ struct UiState {
     int category = 0;
     int confirm = CONFIRM_NONE;
     bool open_confirm = false;
-    bool focus_first = false;
+    int focus_region = 0; /* 0 sidebar, 1 content */
+    int content_index[kCategoryCount] = {};
+    int modal_focus_confirm = 0; /* 0 Cancel (safe default), 1 Confirm */
+    bool nav_left = false;
+    bool nav_right = false;
+    bool nav_accept = false;
+    bool scroll_to_focus = false;
     bool dirty = false;
+    bool save_pending = false;
     GameDataView data;
 };
 
+constexpr const char* kConfirmPopupId = "Confirm##sssv_confirm";
+
+int content_item_count(int category) {
+    static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 0, 1 };
+    if (category < 0 || category >= kCategoryCount) return 0;
+    return kCounts[category];
+}
+
+bool key_pressed_repeat(ImGuiKey a, ImGuiKey b) {
+    return ImGui::IsKeyPressed(a, true) || ImGui::IsKeyPressed(b, true);
+}
+
+bool any_adjust_key_down() {
+    return ImGui::IsKeyDown(ImGuiKey_GamepadDpadLeft) ||
+           ImGui::IsKeyDown(ImGuiKey_GamepadDpadRight) ||
+           ImGui::IsKeyDown(ImGuiKey_GamepadLStickLeft) ||
+           ImGui::IsKeyDown(ImGuiKey_GamepadLStickRight);
+}
+
+void draw_focus_outline() {
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x - 2.0f, min.y - 2.0f),
+                                        ImVec2(max.x + 2.0f, max.y + 2.0f),
+                                        IM_COL32(255, 205, 80, 255), 4.0f, 0, 2.0f);
+}
+
 UiState g_ui;
+
+void open_confirm_action(int action) {
+    g_ui.confirm = action;
+    g_ui.open_confirm = true;
+    g_ui.modal_focus_confirm = 0; /* safe default: Cancel */
+}
 
 void copy_text(char* dst, size_t cap, const char* src) {
     if (dst == nullptr || cap == 0) return;
@@ -151,6 +192,7 @@ void mark_dirty() {
 
 void mark_saved() {
     g_ui.dirty = false;
+    g_ui.save_pending = true;
     Ship::Context* c = ctx();
     if (c != nullptr && c->GetWindow() != nullptr && c->GetWindow()->GetGui() != nullptr) {
         c->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
@@ -171,11 +213,24 @@ void apply_audio_gains_now() {
 void apply_deadzone_now() {
     Ship::Context* c = ctx();
     if (c == nullptr || c->GetControlDeck() == nullptr) return;
-    auto settings = c->GetControlDeck()->GetGlobalSDLDeviceSettings();
-    if (settings == nullptr) return;
-    const int dz = clamp_int(cvar_int(kCvarDeadzone, 25), 0, 50);
-    if (settings->GetStickAxisThresholdPercentage() != dz) {
-        settings->SetStickAxisThresholdPercentage(dz);
+    /* One authoritative analog deadzone: the SDK ControllerStick circular
+       deadzone.  Do NOT write GlobalSDLDeviceSettings::StickAxisThreshold,
+       which is an independent SDL axis-to-button trigger threshold.  Use the
+       non-saving setter so live slider movement does not touch the SD card;
+       the persisted app CVar and CVar store are committed once on release. */
+    const int dz = clamp_int(cvar_int(kCvarDeadzone, 20), 0, 50);
+    auto deck = c->GetControlDeck();
+    for (uint8_t port = 0; port < 4; ++port) {
+        auto controller = deck->GetControllerByPort(port);
+        if (controller == nullptr) continue;
+        auto left = controller->GetLeftStick();
+        auto right = controller->GetRightStick();
+        if (left != nullptr && left->GetDeadzonePercentage() != (uint8_t)dz) {
+            left->SetDeadzone((uint8_t)dz, false);
+        }
+        if (right != nullptr && right->GetDeadzonePercentage() != (uint8_t)dz) {
+            right->SetDeadzone((uint8_t)dz, false);
+        }
     }
 }
 
@@ -200,7 +255,7 @@ const SettingSpec kSpecs[] = {
     {kCvarAudioMuted, 0, 0, 1},
     {kCvarShowFps, 0, 0, 1},
     {kCvarRenderMode, 0, 0, 3},
-    {kCvarDeadzone, 25, 0, 50},
+    {kCvarDeadzone, 20, 0, 50},
     {kCvarMenuScale, 100, 75, 150},
     {kCvarMenuOpacity, 92, 50, 100},
     {kCvarShowDiag, 0, 0, 1},
@@ -212,11 +267,19 @@ void register_and_validate_settings() {
     if (c == nullptr) return;
     bool repaired = false;
     const int version = c->GetInteger(kCvarVersion, 0);
-    if (version != 1) {
+    if (version == 1) {
+        /* Migrate Session 56 configs: unchanged old 25% default becomes the
+           SDK default 20%; explicit user values are preserved. */
+        if (c->GetInteger(kCvarDeadzone, 25) == 25) {
+            c->SetInteger(kCvarDeadzone, 20);
+        }
+        c->SetInteger(kCvarVersion, kSettingsVersion);
+        repaired = true;
+    } else if (version != kSettingsVersion) {
         for (const SettingSpec& s : kSpecs) {
             c->SetInteger(s.name, s.def);
         }
-        c->SetInteger(kCvarVersion, 1);
+        c->SetInteger(kCvarVersion, kSettingsVersion);
         repaired = true;
     }
     for (const SettingSpec& s : kSpecs) {
@@ -244,6 +307,8 @@ void register_and_validate_settings() {
         c->Save();
     }
 }
+
+void CloseMenuSafely();
 
 class SssvHudWindow final : public Ship::GuiWindow {
   public:
@@ -291,7 +356,20 @@ class SssvMenuWindow final : public Ship::GuiWindow {
     }
 
     void Draw() override {
-        if (!IsVisible()) return;
+        if (!IsVisible()) {
+            /* If the menu was dismissed (e.g. R3) while a confirmation popup
+               was open, cancel/close the modal without accepting anything. */
+            if ((g_ui.confirm == CONFIRM_NONE || !g_ui.open_confirm) &&
+                ImGui::IsPopupOpen(kConfirmPopupId)) {
+                if (ImGui::BeginPopupModal(kConfirmPopupId, nullptr,
+                                           ImGuiWindowFlags_NoSavedSettings |
+                                               ImGuiWindowFlags_NoMove)) {
+                    ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+            }
+            return;
+        }
         switch (g_ui.mode) {
             case UI_PROGRESS:
                 draw_progress();
@@ -391,14 +469,57 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         ImGui::End();
     }
 
+    static void perform_confirm_action() {
+        if (g_ui.confirm == CONFIRM_REBUILD) {
+            set_cvar_int(kCvarRebuild, 1);
+            mark_saved();
+        } else if (g_ui.confirm == CONFIRM_RESTORE_ALL) {
+            for (const SettingSpec& s : kSpecs) set_cvar_int(s.name, s.def);
+            set_cvar_int(kCvarLowResLegacy, cvar_int(kCvarRenderMode, 0));
+            apply_audio_gains_now();
+            apply_deadzone_now();
+            apply_graphics_now();
+            g_ui.category = 0;
+            g_ui.focus_region = 0;
+            mark_saved();
+        } else if (g_ui.confirm == CONFIRM_RESTORE_CONTROLS) {
+            set_cvar_int(kCvarDeadzone, 20);
+            apply_deadzone_now();
+            mark_saved();
+        } else if (g_ui.confirm == CONFIRM_RESTORE_AUDIO) {
+            set_cvar_int(kCvarAudioMaster, 100);
+            set_cvar_int(kCvarAudioMusic, 100);
+            set_cvar_int(kCvarAudioSfx, 100);
+            set_cvar_int(kCvarAudioMuted, 0);
+            apply_audio_gains_now();
+            mark_saved();
+        }
+    }
+
     static void draw_confirm_popup() {
-        static const char* kPopupId = "Confirm##sssv_confirm";
-        if (g_ui.open_confirm) {
-            ImGui::OpenPopup(kPopupId);
+        const bool just_opened = g_ui.open_confirm;
+        if (just_opened) {
+            ImGui::OpenPopup(kConfirmPopupId);
             g_ui.open_confirm = false;
         }
-        if (!ImGui::BeginPopupModal(kPopupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            if (g_ui.confirm != CONFIRM_NONE && !ImGui::IsPopupOpen(kPopupId)) {
+        if (g_ui.confirm == CONFIRM_NONE) {
+            if (ImGui::IsPopupOpen(kConfirmPopupId) &&
+                ImGui::BeginPopupModal(kConfirmPopupId, nullptr,
+                                       ImGuiWindowFlags_NoSavedSettings |
+                                           ImGuiWindowFlags_NoMove |
+                                           ImGuiWindowFlags_NoNav)) {
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            return;
+        }
+        if (!ImGui::BeginPopupModal(kConfirmPopupId, nullptr,
+                                    ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoMove |
+                                        ImGuiWindowFlags_NoNav)) {
+            if (g_ui.confirm != CONFIRM_NONE &&
+                !ImGui::IsPopupOpen(kConfirmPopupId)) {
                 g_ui.confirm = CONFIRM_NONE;
             }
             return;
@@ -418,7 +539,7 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 confirm_label = "Restore defaults";
                 break;
             case CONFIRM_RESTORE_CONTROLS:
-                body = "Restore control settings to defaults (stick deadzone 25%)?\n"
+                body = "Restore control settings to defaults (stick deadzone 20%)?\n"
                        "Controller mappings stay as configured; menu/C-Up button roles are unchanged.";
                 confirm_label = "Restore controls";
                 break;
@@ -432,43 +553,136 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         }
         ImGui::TextUnformatted(body);
         ImGui::Spacing();
-        if (ImGui::Button(confirm_label, ImVec2(240.0f, 0.0f))) {
-            if (g_ui.confirm == CONFIRM_REBUILD) {
-                set_cvar_int(kCvarRebuild, 1);
-                mark_saved();
-            } else if (g_ui.confirm == CONFIRM_RESTORE_ALL) {
-                for (const SettingSpec& s : kSpecs) set_cvar_int(s.name, s.def);
-                set_cvar_int(kCvarLowResLegacy, cvar_int(kCvarRenderMode, 0));
-                apply_audio_gains_now();
-                apply_deadzone_now();
-                apply_graphics_now();
-                g_ui.category = 0;
-                mark_saved();
-            } else if (g_ui.confirm == CONFIRM_RESTORE_CONTROLS) {
-                set_cvar_int(kCvarDeadzone, 25);
-                apply_deadzone_now();
-                mark_saved();
-            } else if (g_ui.confirm == CONFIRM_RESTORE_AUDIO) {
-                set_cvar_int(kCvarAudioMaster, 100);
-                set_cvar_int(kCvarAudioMusic, 100);
-                set_cvar_int(kCvarAudioSfx, 100);
-                set_cvar_int(kCvarAudioMuted, 0);
-                apply_audio_gains_now();
-                mark_saved();
+        bool accept = false;
+        bool cancel = false;
+        if (!just_opened) {
+            if (key_pressed_repeat(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft) ||
+                key_pressed_repeat(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp)) {
+                g_ui.modal_focus_confirm = 0;
             }
-            g_ui.confirm = CONFIRM_NONE;
-            ImGui::CloseCurrentPopup();
+            if (key_pressed_repeat(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight) ||
+                key_pressed_repeat(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown)) {
+                g_ui.modal_focus_confirm = 1;
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false)) {
+                accept = true;
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                cancel = true;
+            }
         }
+        const bool confirm_focused = g_ui.modal_focus_confirm != 0;
+        bool confirm_clicked = ImGui::Button(confirm_label, ImVec2(240.0f, 0.0f));
+        if (confirm_focused) draw_focus_outline();
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(200.0f, 0.0f))) {
+        bool cancel_clicked = ImGui::Button("Cancel", ImVec2(200.0f, 0.0f));
+        if (!confirm_focused) draw_focus_outline();
+        if (confirm_clicked || (accept && confirm_focused)) {
+            perform_confirm_action();
             g_ui.confirm = CONFIRM_NONE;
+            g_ui.modal_focus_confirm = 0;
+            ImGui::CloseCurrentPopup();
+        } else if (cancel_clicked || cancel || (accept && !confirm_focused)) {
+            g_ui.confirm = CONFIRM_NONE;
+            g_ui.modal_focus_confirm = 0;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
 
+    static bool content_focused(int index) {
+        return g_ui.focus_region == 1 &&
+               g_ui.content_index[g_ui.category] == index;
+    }
+
+    static bool take_accept() {
+        bool value = g_ui.nav_accept;
+        g_ui.nav_accept = false;
+        return value;
+    }
+
+    static bool take_left() {
+        bool value = g_ui.nav_left;
+        g_ui.nav_left = false;
+        return value;
+    }
+
+    static bool take_right() {
+        bool value = g_ui.nav_right;
+        g_ui.nav_right = false;
+        return value;
+    }
+
+    static void handle_menu_navigation() {
+        g_ui.nav_left = false;
+        g_ui.nav_right = false;
+        g_ui.nav_accept = false;
+        if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) {
+            return;
+        }
+        const bool up = key_pressed_repeat(ImGuiKey_GamepadDpadUp,
+                                           ImGuiKey_GamepadLStickUp);
+        const bool down = key_pressed_repeat(ImGuiKey_GamepadDpadDown,
+                                             ImGuiKey_GamepadLStickDown);
+        const bool left = key_pressed_repeat(ImGuiKey_GamepadDpadLeft,
+                                             ImGuiKey_GamepadLStickLeft);
+        const bool right = key_pressed_repeat(ImGuiKey_GamepadDpadRight,
+                                              ImGuiKey_GamepadLStickRight);
+        const bool accept = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
+        const bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+                          ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (g_ui.focus_region == 0) {
+            const int old_category = g_ui.category;
+            if (up) {
+                g_ui.category = (g_ui.category + kCategoryCount - 1) % kCategoryCount;
+                g_ui.scroll_to_focus = true;
+            }
+            if (down) {
+                g_ui.category = (g_ui.category + 1) % kCategoryCount;
+                g_ui.scroll_to_focus = true;
+            }
+            if (g_ui.category != old_category) {
+                g_ui.content_index[g_ui.category] = 0;
+            }
+            if (right || accept) {
+                if (content_item_count(g_ui.category) > 0) {
+                    g_ui.focus_region = 1;
+                    g_ui.scroll_to_focus = true;
+                }
+            }
+            if (back) {
+                CloseMenuSafely();
+            }
+            return;
+        }
+        int count = content_item_count(g_ui.category);
+        if (count <= 0) {
+            g_ui.focus_region = 0;
+            return;
+        }
+        int& index = g_ui.content_index[g_ui.category];
+        if (index < 0 || index >= count) index = 0;
+        if (up) {
+            index = (index + count - 1) % count;
+            g_ui.scroll_to_focus = true;
+        }
+        if (down) {
+            index = (index + 1) % count;
+            g_ui.scroll_to_focus = true;
+        }
+        if (left) g_ui.nav_left = true;
+        if (right) g_ui.nav_right = true;
+        if (accept) g_ui.nav_accept = true;
+        if (back) {
+            g_ui.focus_region = 0;
+            g_ui.scroll_to_focus = true;
+        }
+    }
+
     static void draw_menu() {
         ImGuiIO& io = ImGui::GetIO();
+        handle_menu_navigation();
         const float scale = (float)clamp_int(cvar_int(kCvarMenuScale, 100), 75, 150) / 100.0f;
         const float opacity = (float)clamp_int(cvar_int(kCvarMenuOpacity, 92), 50, 100) / 100.0f;
         const float w = std::min(std::max(io.DisplaySize.x * 0.84f * scale, 640.0f), io.DisplaySize.x - 40.0f);
@@ -480,7 +694,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         const ImGuiWindowFlags flags =
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus;
+            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus |
+            ImGuiWindowFlags_NoNav;
         if (!ImGui::Begin("SSSV Control Panel###sssv_menu", nullptr, flags)) {
             ImGui::End();
             return;
@@ -491,24 +706,32 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         const float footer = cvar_int(kCvarShowDiag, 0) ? 64.0f : 28.0f;
         const float body_h = std::max(ImGui::GetContentRegionAvail().y - footer, 120.0f);
         const float sidebar_w = std::max(std::min(w * 0.27f, 300.0f), 190.0f);
-        ImGui::BeginChild("##sidebar", ImVec2(sidebar_w, body_h), true);
-        if (g_ui.focus_first) {
-            ImGui::SetKeyboardFocusHere();
-            g_ui.focus_first = false;
-        }
+        ImGui::BeginChild("##sidebar", ImVec2(sidebar_w, body_h),
+                          ImGuiChildFlags_Border, ImGuiWindowFlags_NoNav);
         for (int i = 0; i < kCategoryCount; ++i) {
             const bool selected = (g_ui.category == i);
+            const bool focused = g_ui.focus_region == 0 && selected;
             if (selected) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
             }
             if (ImGui::Button(kCategories[i], ImVec2(-FLT_MIN, 0.0f))) {
-                g_ui.category = i;
+                if (g_ui.category != i) {
+                    g_ui.category = i;
+                    g_ui.content_index[i] = 0;
+                }
+                g_ui.focus_region = 0;
             }
             if (selected) ImGui::PopStyleColor();
+            if (focused) draw_focus_outline();
+            if (focused && g_ui.scroll_to_focus) {
+                ImGui::SetScrollHereY(0.5f);
+                g_ui.scroll_to_focus = false;
+            }
         }
         ImGui::EndChild();
         ImGui::SameLine();
-        ImGui::BeginChild("##content", ImVec2(0.0f, body_h), true);
+        ImGui::BeginChild("##content", ImVec2(0.0f, body_h),
+                          ImGuiChildFlags_Border, ImGuiWindowFlags_NoNav);
         draw_category();
         ImGui::EndChild();
         if (cvar_int(kCvarShowDiag, 0)) {
@@ -517,13 +740,23 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                         SSSVNX_BUILD_ID, (unsigned)g_ui.data.asset_count,
                         (unsigned)g_ui.data.archive_version,
                         g_ui.data.rom_sha[0] ? g_ui.data.rom_sha : "unverified");
-            ImGui::TextUnformatted("R3 toggles this menu; D-Pad/Left Stick navigate; A activates; "
-                                   "B cancels (when offered).");
+            ImGui::TextUnformatted("R3 toggles/closes this menu (cancels dialogs); D-Pad/Left Stick navigate; "
+                                   "A activates; B returns to sidebar / closes menu.");
         } else {
-            ImGui::TextUnformatted("R3: close menu");
+            ImGui::TextUnformatted("R3: close menu  |  B: back/cancel  |  A: select  |  D-Pad: navigate");
         }
         draw_confirm_popup();
+        if (g_ui.dirty && !ImGui::IsAnyItemActive() && !any_adjust_key_down()) {
+            mark_saved();
+        }
         ImGui::End();
+    }
+    static void finish_content_item(bool focused) {
+        if (focused) draw_focus_outline();
+        if (focused && g_ui.scroll_to_focus) {
+            ImGui::SetScrollHereY(0.5f);
+            g_ui.scroll_to_focus = false;
+        }
     }
 
     static void draw_category() {
@@ -540,33 +773,70 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 int music = clamp_int(c->GetInteger(kCvarAudioMusic, 100), 0, 100);
                 int sfx = clamp_int(c->GetInteger(kCvarAudioSfx, 100), 0, 100);
                 int muted = clamp_int(c->GetInteger(kCvarAudioMuted, 0), 0, 1);
-                if (ImGui::SliderInt("Master volume", &master, 0, 100, "%d%%")) {
-                    c->SetInteger(kCvarAudioMaster, master);
-                    apply_audio_gains_now();
-                    mark_dirty();
+                {
+                    const bool focused = content_focused(0);
+                    int value = master;
+                    if (focused && take_left()) value = value > 0 ? value - 1 : 0;
+                    if (focused && take_right()) value = value < 100 ? value + 1 : 100;
+                    ImGui::SliderInt("Master volume", &value, 0, 100, "%d%%");
+                    if (value != master) {
+                        c->SetInteger(kCvarAudioMaster, clamp_int(value, 0, 100));
+                        apply_audio_gains_now();
+                        mark_dirty();
+                    }
+                    finish_content_item(focused);
                 }
-                if (ImGui::IsItemDeactivatedAfterEdit() && g_ui.dirty) mark_saved();
-                if (ImGui::SliderInt("Music volume", &music, 0, 100, "%d%%")) {
-                    c->SetInteger(kCvarAudioMusic, music);
-                    apply_audio_gains_now();
-                    mark_dirty();
+                {
+                    const bool focused = content_focused(1);
+                    int value = music;
+                    if (focused && take_left()) value = value > 0 ? value - 1 : 0;
+                    if (focused && take_right()) value = value < 100 ? value + 1 : 100;
+                    ImGui::SliderInt("Music volume", &value, 0, 100, "%d%%");
+                    if (value != music) {
+                        c->SetInteger(kCvarAudioMusic, clamp_int(value, 0, 100));
+                        apply_audio_gains_now();
+                        mark_dirty();
+                    }
+                    finish_content_item(focused);
                 }
-                if (ImGui::IsItemDeactivatedAfterEdit() && g_ui.dirty) mark_saved();
-                if (ImGui::SliderInt("Sound effects volume", &sfx, 0, 100, "%d%%")) {
-                    c->SetInteger(kCvarAudioSfx, sfx);
-                    apply_audio_gains_now();
-                    mark_dirty();
+                {
+                    const bool focused = content_focused(2);
+                    int value = sfx;
+                    if (focused && take_left()) value = value > 0 ? value - 1 : 0;
+                    if (focused && take_right()) value = value < 100 ? value + 1 : 100;
+                    ImGui::SliderInt("Sound effects volume", &value, 0, 100, "%d%%");
+                    if (value != sfx) {
+                        c->SetInteger(kCvarAudioSfx, clamp_int(value, 0, 100));
+                        apply_audio_gains_now();
+                        mark_dirty();
+                    }
+                    finish_content_item(focused);
                 }
-                if (ImGui::IsItemDeactivatedAfterEdit() && g_ui.dirty) mark_saved();
-                bool mute_bool = muted != 0;
-                if (ImGui::Checkbox("Mute all audio##mute", &mute_bool)) {
-                    c->SetInteger(kCvarAudioMuted, mute_bool ? 1 : 0);
-                    apply_audio_gains_now();
-                    mark_saved();
+                {
+                    const bool focused = content_focused(3);
+                    bool mute_bool = muted != 0;
+                    bool changed = false;
+                    if (focused && take_accept()) {
+                        mute_bool = !mute_bool;
+                        changed = true;
+                    }
+                    const bool before_widget = mute_bool;
+                    ImGui::Checkbox("Mute all audio##mute", &mute_bool);
+                    if (mute_bool != before_widget) changed = true;
+                    if (changed) {
+                        c->SetInteger(kCvarAudioMuted, mute_bool ? 1 : 0);
+                        apply_audio_gains_now();
+                        mark_saved();
+                    }
+                    finish_content_item(focused);
                 }
-                if (ImGui::Button("Restore audio defaults...", ImVec2(320.0f, 0.0f))) {
-                    g_ui.confirm = CONFIRM_RESTORE_AUDIO;
-                    g_ui.open_confirm = true;
+                {
+                    const bool focused = content_focused(4);
+                    const bool clicked = ImGui::Button("Restore audio defaults...", ImVec2(320.0f, 0.0f));
+                    if (clicked || (focused && take_accept())) {
+                        open_confirm_action(CONFIRM_RESTORE_AUDIO);
+                    }
+                    finish_content_item(focused);
                 }
                 ImGui::Spacing();
                 ImGui::TextWrapped("Speech has no independent bus in the original 2.0I AL audio "
@@ -582,11 +852,23 @@ class SssvMenuWindow final : public Ship::GuiWindow {
             case 1: { /* GRAPHICS */
                 ImGui::TextUnformatted("GRAPHICS");
                 ImGui::Separator();
-                int show_fps = clamp_int(c->GetInteger(kCvarShowFps, 0), 0, 1);
-                bool fps_bool = show_fps != 0;
-                if (ImGui::Checkbox("Show FPS counter", &fps_bool)) {
-                    c->SetInteger(kCvarShowFps, fps_bool ? 1 : 0);
-                    mark_saved();
+                {
+                    const bool focused = content_focused(0);
+                    int show_fps = clamp_int(c->GetInteger(kCvarShowFps, 0), 0, 1);
+                    bool fps_bool = show_fps != 0;
+                    bool changed = false;
+                    if (focused && take_accept()) {
+                        fps_bool = !fps_bool;
+                        changed = true;
+                    }
+                    const bool before_widget = fps_bool;
+                    ImGui::Checkbox("Show FPS counter", &fps_bool);
+                    if (fps_bool != before_widget) changed = true;
+                    if (changed) {
+                        c->SetInteger(kCvarShowFps, fps_bool ? 1 : 0);
+                        mark_saved();
+                    }
+                    finish_content_item(focused);
                 }
                 ImGui::Spacing();
                 ImGui::TextUnformatted("Internal render resolution");
@@ -598,12 +880,17 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     "480p widescreen",
                 };
                 for (int i = 0; i < 4; ++i) {
-                    if (ImGui::RadioButton(kModes[i], mode == i)) {
-                        mode = i;
-                        c->SetInteger(kCvarRenderMode, mode);
-                        apply_graphics_now();
-                        mark_saved();
+                    const bool focused = content_focused(1 + i);
+                    const bool clicked = ImGui::RadioButton(kModes[i], mode == i);
+                    if (clicked || (focused && take_accept())) {
+                        if (mode != i) {
+                            mode = i;
+                            c->SetInteger(kCvarRenderMode, mode);
+                            apply_graphics_now();
+                            mark_saved();
+                        }
                     }
+                    finish_content_item(focused);
                 }
                 ImGui::Spacing();
                 ImGui::TextWrapped("The render resolution mode is the existing Fast3D option and "
@@ -614,13 +901,20 @@ class SssvMenuWindow final : public Ship::GuiWindow {
             case 2: { /* CONTROLS */
                 ImGui::TextUnformatted("CONTROLS");
                 ImGui::Separator();
-                int dz = clamp_int(c->GetInteger(kCvarDeadzone, 25), 0, 50);
-                if (ImGui::SliderInt("Stick deadzone", &dz, 0, 50, "%d%%")) {
-                    c->SetInteger(kCvarDeadzone, dz);
-                    apply_deadzone_now();
-                    mark_dirty();
+                {
+                    const bool focused = content_focused(0);
+                    int dz = clamp_int(c->GetInteger(kCvarDeadzone, 20), 0, 50);
+                    int value = dz;
+                    if (focused && take_left()) value = value > 0 ? value - 1 : 0;
+                    if (focused && take_right()) value = value < 50 ? value + 1 : 50;
+                    ImGui::SliderInt("Stick deadzone", &value, 0, 50, "%d%%");
+                    if (value != dz) {
+                        c->SetInteger(kCvarDeadzone, clamp_int(value, 0, 50));
+                        apply_deadzone_now();
+                        mark_dirty();
+                    }
+                    finish_content_item(focused);
                 }
-                if (ImGui::IsItemDeactivatedAfterEdit() && g_ui.dirty) mark_saved();
                 ImGui::Spacing();
                 ImGui::TextUnformatted("Controller layout");
                 ImGui::TextWrapped("A/B/X/Y: N64 A/B + C-right/C-left; R: C-down; L: N64 L; "
@@ -632,34 +926,65 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 ImGui::Spacing();
                 ImGui::TextUnformatted("Menu navigation");
                 ImGui::TextWrapped("D-Pad or Left Stick moves focus; A activates/toggles; Left/Right "
-                                   "adjusts sliders and choices; B closes dialogs; R3 closes the menu.");
+                                   "adjusts sliders and choices; B returns to the sidebar/closes dialogs; "
+                                   "R3 closes the menu safely (including cancelling a pending dialog).");
                 ImGui::Spacing();
-                if (ImGui::Button("Restore control defaults...", ImVec2(320.0f, 0.0f))) {
-                    g_ui.confirm = CONFIRM_RESTORE_CONTROLS;
-                    g_ui.open_confirm = true;
+                {
+                    const bool focused = content_focused(1);
+                    const bool clicked = ImGui::Button("Restore control defaults...", ImVec2(320.0f, 0.0f));
+                    if (clicked || (focused && take_accept())) {
+                        open_confirm_action(CONFIRM_RESTORE_CONTROLS);
+                    }
+                    finish_content_item(focused);
                 }
                 break;
             }
             case 3: { /* INTERFACE */
                 ImGui::TextUnformatted("INTERFACE");
                 ImGui::Separator();
-                int scale = clamp_int(c->GetInteger(kCvarMenuScale, 100), 75, 150);
-                if (ImGui::SliderInt("Menu scale", &scale, 75, 150, "%d%%")) {
-                    c->SetInteger(kCvarMenuScale, scale);
-                    mark_dirty();
+                {
+                    const bool focused = content_focused(0);
+                    int scale = clamp_int(c->GetInteger(kCvarMenuScale, 100), 75, 150);
+                    int value = scale;
+                    if (focused && take_left()) value = value > 75 ? value - 1 : 75;
+                    if (focused && take_right()) value = value < 150 ? value + 1 : 150;
+                    ImGui::SliderInt("Menu scale", &value, 75, 150, "%d%%");
+                    if (value != scale) {
+                        c->SetInteger(kCvarMenuScale, clamp_int(value, 75, 150));
+                        mark_dirty();
+                    }
+                    finish_content_item(focused);
                 }
-                if (ImGui::IsItemDeactivatedAfterEdit() && g_ui.dirty) mark_saved();
-                int opacity = clamp_int(c->GetInteger(kCvarMenuOpacity, 92), 50, 100);
-                if (ImGui::SliderInt("Panel opacity", &opacity, 50, 100, "%d%%")) {
-                    c->SetInteger(kCvarMenuOpacity, opacity);
-                    mark_dirty();
+                {
+                    const bool focused = content_focused(1);
+                    int opacity = clamp_int(c->GetInteger(kCvarMenuOpacity, 92), 50, 100);
+                    int value = opacity;
+                    if (focused && take_left()) value = value > 50 ? value - 1 : 50;
+                    if (focused && take_right()) value = value < 100 ? value + 1 : 100;
+                    ImGui::SliderInt("Panel opacity", &value, 50, 100, "%d%%");
+                    if (value != opacity) {
+                        c->SetInteger(kCvarMenuOpacity, clamp_int(value, 50, 100));
+                        mark_dirty();
+                    }
+                    finish_content_item(focused);
                 }
-                if (ImGui::IsItemDeactivatedAfterEdit() && g_ui.dirty) mark_saved();
-                int diag = clamp_int(c->GetInteger(kCvarShowDiag, 0), 0, 1);
-                bool diag_bool = diag != 0;
-                if (ImGui::Checkbox("Show diagnostics footer", &diag_bool)) {
-                    c->SetInteger(kCvarShowDiag, diag_bool ? 1 : 0);
-                    mark_saved();
+                {
+                    const bool focused = content_focused(2);
+                    int diag = clamp_int(c->GetInteger(kCvarShowDiag, 0), 0, 1);
+                    bool diag_bool = diag != 0;
+                    bool changed = false;
+                    if (focused && take_accept()) {
+                        diag_bool = !diag_bool;
+                        changed = true;
+                    }
+                    const bool before_widget = diag_bool;
+                    ImGui::Checkbox("Show diagnostics footer", &diag_bool);
+                    if (diag_bool != before_widget) changed = true;
+                    if (changed) {
+                        c->SetInteger(kCvarShowDiag, diag_bool ? 1 : 0);
+                        mark_saved();
+                    }
+                    finish_content_item(focused);
                 }
                 ImGui::Spacing();
                 ImGui::TextWrapped("Menu scale and opacity apply immediately. Settings are stored "
@@ -682,7 +1007,7 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 ImGui::Text("Format version: %u | entries: %u | size: %.2f MiB",
                             (unsigned)g_ui.data.archive_version, (unsigned)g_ui.data.asset_count,
                             (double)g_ui.data.archive_bytes / (1024.0 * 1024.0));
-                ImGui::Text("Validation: %s%s%s",
+                ImGui::TextWrapped("Validation: %s%s%s",
                             g_ui.data.archive_valid ? "valid (CRC + manifest + ROM identity)" : "not validated",
                             g_ui.data.rebuilt ? " | rebuilt from ROM this launch" : " | loaded from archive",
                             g_ui.data.recovered_backup ? " | backup restored" : "");
@@ -691,14 +1016,18 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 if (scheduled) {
                     ImGui::TextUnformatted("Rebuild is scheduled for the next startup.");
                 }
-                if (ImGui::Button("Rebuild archive on next startup...", ImVec2(420.0f, 0.0f))) {
-                    g_ui.confirm = CONFIRM_REBUILD;
-                    g_ui.open_confirm = true;
+                {
+                    const bool focused = content_focused(0);
+                    const bool clicked = ImGui::Button("Rebuild archive on next startup...", ImVec2(420.0f, 0.0f));
+                    if (clicked || (focused && take_accept())) {
+                        open_confirm_action(CONFIRM_REBUILD);
+                    }
+                    finish_content_item(focused);
                 }
                 ImGui::Spacing();
                 ImGui::TextWrapped("Rebuild extracts the original data from the verified ROM again "
-                                   "and replaces the local O2R archive transactionally (temp file -> "
-                                   "verify -> backup/promote). Save files are never touched.");
+                                   "and replaces the local O2R archive transactionally (unique temp "
+                                   "file -> verify -> backup/promote -> decode). Save files are never touched.");
                 break;
             }
             case 5: { /* ABOUT */
@@ -723,9 +1052,13 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 ImGui::Separator();
                 ImGui::TextWrapped("Settings version: %d", c->GetInteger(kCvarVersion, 1));
                 ImGui::Spacing();
-                if (ImGui::Button("Restore all settings to defaults...", ImVec2(420.0f, 0.0f))) {
-                    g_ui.confirm = CONFIRM_RESTORE_ALL;
-                    g_ui.open_confirm = true;
+                {
+                    const bool focused = content_focused(0);
+                    const bool clicked = ImGui::Button("Restore all settings to defaults...", ImVec2(420.0f, 0.0f));
+                    if (clicked || (focused && take_accept())) {
+                        open_confirm_action(CONFIRM_RESTORE_ALL);
+                    }
+                    finish_content_item(focused);
                 }
                 ImGui::Spacing();
                 ImGui::TextUnformatted("Restart notes");
@@ -743,11 +1076,25 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         }
     }
 };
-
 std::shared_ptr<SssvMenuWindow> g_menu;
 std::shared_ptr<SssvHudWindow> g_hud;
 bool g_initialized = false;
 
+}  // namespace
+
+namespace {
+void CloseMenuSafely() {
+    g_ui.confirm = CONFIRM_NONE;
+    g_ui.open_confirm = false;
+    g_ui.modal_focus_confirm = 0;
+    g_ui.focus_region = 0;
+    g_ui.nav_left = false;
+    g_ui.nav_right = false;
+    g_ui.nav_accept = false;
+    g_ui.scroll_to_focus = false;
+    if (g_ui.dirty) mark_saved();
+    if (g_menu) g_menu->ForceVisible(false);
+}
 }  // namespace
 
 extern "C" int sssv_gui_init(void) {
@@ -757,6 +1104,12 @@ extern "C" int sssv_gui_init(void) {
         return -1;
     }
     auto gui = c->GetWindow()->GetGui();
+    /* Our windows use NoSavedSettings and the layout is fixed by the app;
+       disable ImGui's implicit imgui.ini/imgui_log.txt writes so a user file
+       with either name can never be overwritten. */
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
     g_menu = std::make_shared<SssvMenuWindow>();
     g_hud = std::make_shared<SssvHudWindow>();
     gui->AddGuiWindow(g_hud);
@@ -773,7 +1126,15 @@ extern "C" int sssv_gui_init(void) {
     g_ui.action = 0;
     g_ui.confirm = CONFIRM_NONE;
     g_ui.open_confirm = false;
+    g_ui.modal_focus_confirm = 0;
+    g_ui.focus_region = 0;
+    g_ui.nav_left = false;
+    g_ui.nav_right = false;
+    g_ui.nav_accept = false;
+    g_ui.scroll_to_focus = false;
+    for (int i = 0; i < kCategoryCount; ++i) g_ui.content_index[i] = 0;
     g_ui.dirty = false;
+    g_ui.save_pending = false;
     g_initialized = true;
     return 0;
 }
@@ -781,9 +1142,11 @@ extern "C" int sssv_gui_init(void) {
 extern "C" void sssv_gui_shutdown(void) {
     if (!g_initialized) return;
     Ship::Context* c = ctx();
-    if (g_ui.dirty && c != nullptr && c->GetConsoleVariables() != nullptr) {
+    if ((g_ui.dirty || g_ui.save_pending) && c != nullptr &&
+        c->GetConsoleVariables() != nullptr) {
         c->GetConsoleVariables()->Save();
         g_ui.dirty = false;
+        g_ui.save_pending = false;
     }
     if (c != nullptr && c->GetWindow() != nullptr && c->GetWindow()->GetGui() != nullptr) {
         auto gui = c->GetWindow()->GetGui();
@@ -810,6 +1173,8 @@ extern "C" int sssv_gui_tick(void) {
     window->StartFrame();
     window->RunGuiOnly();
     gui->EndDraw();
+    /* EndDraw consumed any queued SaveConsoleVariablesNextFrame request. */
+    g_ui.save_pending = false;
     window->EndFrame();
     return 0;
 }
@@ -844,6 +1209,12 @@ extern "C" void sssv_gui_begin_gameplay(void) {
     g_ui.action = 0;
     g_ui.confirm = CONFIRM_NONE;
     g_ui.open_confirm = false;
+    g_ui.modal_focus_confirm = 0;
+    g_ui.focus_region = 0;
+    g_ui.nav_left = false;
+    g_ui.nav_right = false;
+    g_ui.nav_accept = false;
+    g_ui.scroll_to_focus = false;
     if (g_menu) g_menu->ForceVisible(false);
     apply_audio_gains_now();
     apply_deadzone_now();
@@ -878,12 +1249,19 @@ extern "C" void sssv_gui_set_game_data(const char* rom_path, const char* rom_sha
 extern "C" int sssv_gui_request_toggle(void) {
     if (!g_initialized || !g_menu) return 0;
     if (!g_ui.game_started || g_ui.mode != UI_HIDDEN) return 0;
-    if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) return 0;
-    const bool next = !g_menu->IsVisible();
-    if (!next && g_ui.dirty) mark_saved();
-    g_menu->ForceVisible(next);
-    if (next) g_ui.focus_first = true;
-    return next ? 1 : 0;
+    if (g_menu->IsVisible()) {
+        /* R3 always leaves the menu predictably; a pending confirmation is
+           safely cancelled and never accepted. */
+        CloseMenuSafely();
+        return 0;
+    }
+    /* A stale pending modal must not survive into a newly opened menu. */
+    g_ui.confirm = CONFIRM_NONE;
+    g_ui.open_confirm = false;
+    g_menu->ForceVisible(true);
+    g_ui.focus_region = 0;
+    g_ui.scroll_to_focus = true;
+    return 1;
 }
 
 extern "C" int sssv_gui_menu_visible(void) {
@@ -895,7 +1273,10 @@ extern "C" int sssv_gui_gameplay_active(void) {
 }
 
 extern "C" int sssv_gui_game_input_allowed(void) {
-    return sssv_gui_gameplay_active() && !(g_menu && g_menu->IsVisible()) ? 1 : 0;
+    if (!sssv_gui_gameplay_active()) return 0;
+    if (g_menu && g_menu->IsVisible()) return 0;
+    if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) return 0;
+    return 1;
 }
 
 extern "C" void sssv_gui_apply_audio_settings(void) {

@@ -175,6 +175,7 @@ static int diag_sink_open(void* user, const char* path, int truncate_existing) {
 #endif
     sssv_diag_store_init(&g_diag_store, sssv_switch_diag_fs_ops(), kDiagPath,
                          &observer);
+    sssv_diag_store_set_existing_prefix(&g_diag_store, "SSSV-DIAG v1\n");
     SssvDiagFsResult rc = sssv_diag_store_open(&g_diag_store, truncate_existing);
     return rc == 0u ? 0 : -1;
 }
@@ -337,10 +338,15 @@ int sssv_native_platform_init(const SssvNativeBootOptions* options) {
            (int)g_logging.nxlink_errno,
            (unsigned)g_logging.auto_sleep_rc);
     printf("SSSV_NATIVE_DIAG status=%s path=%s\n", sssv_diag_status_reason(), kDiagPath);
-    printf("SSSV_NATIVE_DIAG_BACKEND open_rc=0x%08X first_failure_rc=0x%08X first_failure_op=%d\n",
+    printf("SSSV_NATIVE_DIAG_BACKEND open_rc=0x%08X check_rc=0x%08X first_failure_rc=0x%08X first_failure_op=%d\n",
            (unsigned)g_diag_store.last_open_rc,
+           (unsigned)g_diag_store.last_check_rc,
            (unsigned)g_diag_store.first_failure_rc,
            (int)g_diag_store.first_failure_op);
+    if (g_diag_store.last_check_rc == SSSV_DIAG_FS_RESULT_FOREIGN_FILE) {
+        printf("SSSV_NATIVE_DIAG_CONFLICT path=%s action=preserved-user-file\n",
+               kDiagPath);
+    }
     fflush(stdout);
 
     sssv_diag_record(SSSV_DIAG_PLATFORM_INIT_RETURN, 0, 0);

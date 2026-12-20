@@ -110,6 +110,12 @@ extern "C" int sssv_native_game_boot(void) {
         sssv_run_state_fail("game-boot-rom-rejected");
         return 1;
     }
+    {
+        const SssvnxRomInfo* info = sssv_native_rom_info();
+        if (info != nullptr) {
+            sssv_eeprom_set_protected_rom_path(info->path);
+        }
+    }
     sssv_diag_note("ROM_PROBLEM", "ok");
 #if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
     sssv_audio_runtime_reset();

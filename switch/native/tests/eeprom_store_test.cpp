@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -25,15 +26,41 @@ void Check(bool condition, const char* what) {
     }
 }
 
-bool ReadWhole(const char* path, uint8_t out[512]) {
+bool ReadWhole512(const char* path, uint8_t out[512]) {
     std::memset(out, 0, 512);
     FILE* fp = std::fopen(path, "rb");
     if (fp == nullptr) {
         return false;
     }
     const size_t got = std::fread(out, 1, 512, fp);
+    const int extra = std::fgetc(fp);
     std::fclose(fp);
-    return got == 512;
+    return got == 512 && extra == EOF;
+}
+
+bool FileEquals(const char* path, const uint8_t* expected, size_t size) {
+    FILE* fp = std::fopen(path, "rb");
+    if (fp == nullptr) {
+        return false;
+    }
+    std::fseek(fp, 0, SEEK_END);
+    const long length = std::ftell(fp);
+    std::rewind(fp);
+    if (length < 0 || static_cast<size_t>(length) != size) {
+        std::fclose(fp);
+        return false;
+    }
+    uint8_t* actual = static_cast<uint8_t*>(std::malloc(size));
+    if (actual == nullptr) {
+        std::fclose(fp);
+        return false;
+    }
+    const size_t got = std::fread(actual, 1, size, fp);
+    std::fclose(fp);
+    const bool equal = got == size &&
+                       (size == 0 || std::memcmp(actual, expected, size) == 0);
+    std::free(actual);
+    return equal;
 }
 }  // namespace
 
@@ -145,7 +172,7 @@ int main() {
     Check(sssv_eeprom_store_write_ok() == 1 && sssv_eeprom_store_write_fail() == 0,
           "global bank write counted");
     uint8_t whole[512];
-    Check(ReadWhole(kTestFile, whole), "whole file is 512 bytes after write");
+    Check(ReadWhole512(kTestFile, whole), "whole file is 512 bytes after write");
     bool zeros_before = true;
     for (int i = 0; i < 256; ++i) {
         if (whole[i] != 0) {
@@ -170,7 +197,7 @@ int main() {
     }
     Check(sssv_eeprom_write_block(0, bank0, 64) == 0,
           "bank 0 write succeeds");
-    Check(ReadWhole(kTestFile, whole), "file still 512 bytes after bank 0");
+    Check(ReadWhole512(kTestFile, whole), "file still 512 bytes after bank 0");
     Check(std::memcmp(whole, bank0, 64) == 0, "bank 0 bytes at offset 0");
     Check(std::memcmp(whole + 256, global_bank, 64) == 0,
           "bank 0 write preserves bank 4 via read-modify-write");
@@ -230,7 +257,7 @@ int main() {
         Check(out[0] == 0x55, "short-file failed read leaves buffer intact");
         Check(sssv_eeprom_write_block(0, bank0, 64) == 0,
               "short-file read-modify-write write succeeds");
-        Check(ReadWhole(kShortFile, whole),
+        Check(ReadWhole512(kShortFile, whole),
               "short-file write produces full 512-byte image");
         Check(std::memcmp(whole, bank0, 64) == 0,
               "short-file new block at offset 0");
@@ -256,9 +283,123 @@ int main() {
     }
     Check(sssv_eeprom_write_block(0, full, 512) == 0,
           "full image write succeeds");
-    Check(ReadWhole(kTestFile, whole), "file readable after full write");
+    Check(ReadWhole512(kTestFile, whole), "file readable after full write");
     Check(std::memcmp(whole, full, 512) == 0,
           "full image overwrite exact");
+
+    // Session 57: never treat a ROM-named or oversized user file as save
+    // storage.  Synthetic 8 MiB N64-header image must remain byte-identical.
+    {
+        const char* kRomLike = "out/native/tests/eeprom_romlike.sav";
+        std::remove(kRomLike);
+        const size_t kRomSize = 8u * 1024u * 1024u;
+        uint8_t* rom_like = static_cast<uint8_t*>(std::malloc(kRomSize));
+        Check(rom_like != nullptr, "rom-like fixture allocated");
+        if (rom_like != nullptr) {
+            std::memset(rom_like, 0x5A, kRomSize);
+            rom_like[0] = 0x80; rom_like[1] = 0x37;
+            rom_like[2] = 0x12; rom_like[3] = 0x40;
+            FILE* rf = std::fopen(kRomLike, "wb");
+            Check(rf != nullptr, "rom-like fixture opens");
+            if (rf != nullptr) {
+                Check(std::fwrite(rom_like, 1, kRomSize, rf) == kRomSize,
+                      "rom-like fixture written");
+                std::fclose(rf);
+            }
+            const uint8_t probe_byte = rom_like[100];
+            sssv_eeprom_store_reset();
+            Check(sssv_eeprom_store_set_path_for_test(kRomLike) == 0,
+                  "rom-like path bind accepted");
+            Check(sssv_eeprom_store_path_protected() == 1,
+                  "rom-like path detected as protected");
+            sssv_eeprom_store_reset();
+            Check(sssv_eeprom_store_set_path_for_test(kRomLike) == 0,
+                  "rom-like path bind accepted after reset");
+            std::memset(out, 0x66, sizeof(out));
+            Check(sssv_eeprom_read_block(0, out, 64) == -1,
+                  "rom-like save read fails closed");
+            Check(out[0] == 0x66, "rom-like save failed read leaves buffer");
+            Check(sssv_eeprom_write_block(0, bank0, 64) == -1,
+                  "rom-like save write fails closed");
+            Check(sssv_eeprom_io_failed() == 1,
+                  "rom-like save write marks io_failed");
+            uint8_t check_first = 0;
+            FILE* vf = std::fopen(kRomLike, "rb");
+            Check(vf != nullptr, "rom-like fixture reopens");
+            if (vf != nullptr) {
+                Check(std::fread(&check_first, 1, 1, vf) == 1 &&
+                          check_first == 0x80,
+                      "rom-like save bytes unchanged prefix");
+                std::fseek(vf, 100, SEEK_SET);
+                Check(std::fread(&check_first, 1, 1, vf) == 1 &&
+                          check_first == probe_byte,
+                      "rom-like save bytes unchanged body");
+                std::fclose(vf);
+            }
+            std::remove(kRomLike);
+            std::free(rom_like);
+        }
+    }
+
+    // Session 57: a 600-byte foreign file at the save path (>512 bytes) is
+    // preserved untouched without an explicit ROM-path binding.
+    {
+        const char* kForeign = "out/native/tests/eeprom_foreign600.sav";
+        std::remove(kForeign);
+        uint8_t foreign[600];
+        for (int i = 0; i < 600; ++i) {
+            foreign[i] = static_cast<uint8_t>(i * 3 + 1);
+        }
+        FILE* ff = std::fopen(kForeign, "wb");
+        Check(ff != nullptr, "foreign 600-byte save fixture opens");
+        if (ff != nullptr) {
+            Check(std::fwrite(foreign, 1, sizeof(foreign), ff) == sizeof(foreign),
+                  "foreign 600-byte save fixture written");
+            std::fclose(ff);
+        }
+        sssv_eeprom_store_reset();
+        Check(sssv_eeprom_store_set_path_for_test(kForeign) == 0,
+              "foreign 600-byte path bind accepted");
+        Check(sssv_eeprom_store_path_protected() == 1,
+              "foreign >512-byte file detected as protected");
+        Check(sssv_eeprom_write_block(0, bank0, 64) == -1,
+              "foreign 600-byte save write rejected");
+        Check(FileEquals(kForeign, foreign, sizeof(foreign)),
+              "foreign 600-byte file preserved byte-for-byte");
+        std::remove(kForeign);
+        sssv_eeprom_store_reset();
+        Check(sssv_eeprom_store_set_path_for_test(kTestFile) == 0,
+              "restore primary test path after foreign-file case");
+    }
+
+    // Explicit protected ROM path catches even non-ROM-looking filenames.
+    {
+        const char* kProtected = "out/native/tests/eeprom_protected.sav";
+        std::remove(kProtected);
+        uint8_t sentinel[64];
+        std::memset(sentinel, 0xAB, sizeof(sentinel));
+        FILE* pf = std::fopen(kProtected, "wb");
+        Check(pf != nullptr, "protected-path fixture opens");
+        if (pf != nullptr) {
+            Check(std::fwrite(sentinel, 1, sizeof(sentinel), pf) == sizeof(sentinel),
+                  "protected-path fixture written");
+            std::fclose(pf);
+        }
+        sssv_eeprom_store_reset();
+        Check(sssv_eeprom_store_set_path_for_test(kProtected) == 0,
+              "protected-path bind accepted");
+        sssv_eeprom_set_protected_rom_path(kProtected);
+        Check(sssv_eeprom_store_path_protected() == 1,
+              "explicit protected path detected");
+        Check(sssv_eeprom_write_block(0, bank0, 64) == -1,
+              "explicit protected path write rejected");
+        Check(sssv_eeprom_io_failed() == 1,
+              "explicit protected path marks io_failed");
+        Check(FileEquals(kProtected, sentinel, sizeof(sentinel)),
+              "protected fixture bytes unchanged");
+        std::remove(kProtected);
+        sssv_eeprom_set_protected_rom_path(nullptr);
+    }
 
     // An unwritable path fails closed and increments the write failure count.
     sssv_eeprom_store_reset();

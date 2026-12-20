@@ -12,7 +12,12 @@
 #define SSSVNX_GAME_NRO_PATH "/switch/sssv-game/sssv-nx.nro"
 #define SSSVNX_GAME_ROM_PATH "sdmc:/switch/sssv-game/rom.z64"
 #define SSSVNX_GAME_ASSET_DIR "sdmc:/switch/sssv-game/data"
-#define SSSVNX_GAME_ARCHIVE_PATH "sdmc:/switch/sssv-game/sssv-assets.o2r"
+/* Application-owned cache directory: runtime archive/backups/temp files live
+ * here, separate from user-supplied ROM/log/config/save paths in the game
+ * folder.  The Session 56 location is kept only as a read/migrate source. */
+#define SSSVNX_GAME_CACHE_DIR "sdmc:/switch/sssv-game/cache"
+#define SSSVNX_GAME_ARCHIVE_PATH "sdmc:/switch/sssv-game/cache/sssv-assets.o2r"
+#define SSSVNX_GAME_LEGACY_ARCHIVE_PATH "sdmc:/switch/sssv-game/sssv-assets.o2r"
 #define SSSVNX_DIAG_LOG_PATH "/switch/sssv-game/native-diag.log"
 #define SSSVNX_BOOT_LOG_PATH "/switch/sssv-game/native-boot.log"
 #define SSSVNX_SNAPSHOT_LOG_PATH "/switch/sssv-game/native-snapshot.log"

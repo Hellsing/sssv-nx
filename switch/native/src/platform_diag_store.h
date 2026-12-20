@@ -45,9 +45,11 @@ typedef uint32_t SssvDiagFsResult;
 #define SSSV_DIAG_FS_RESULT_FILE_EXTENSION_WITHOUT_APPEND 0x307202u
 #define SSSV_DIAG_FS_RESULT_LOCAL_INVALID 0xE0000001u
 #define SSSV_DIAG_FS_RESULT_LOCAL_STATE   0xE0000002u
+#define SSSV_DIAG_FS_RESULT_FOREIGN_FILE  0xE0000003u
 
 typedef enum SssvDiagFsOp {
     SSSV_DIAG_FS_OP_FS_OPEN = 1,
+    SSSV_DIAG_FS_OP_FILE_CHECK,
     SSSV_DIAG_FS_OP_FILE_DELETE,
     SSSV_DIAG_FS_OP_FILE_CREATE,
     SSSV_DIAG_FS_OP_FILE_OPEN,
@@ -78,6 +80,12 @@ typedef struct SssvDiagFsOps {
     SssvDiagFsResult (*flush_file)(void* user, SssvDiagFsFile* file);
     SssvDiagFsResult (*get_size)(void* user, SssvDiagFsFile* file, int64_t* out);
     void (*close_file)(void* user, SssvDiagFsFile* file);
+    /* Optional prefix read for ownership pre-check before truncation.  Returns
+     * 0 on success (bytes_read may be shorter than cap), raw PATH_NOT_FOUND if
+     * the file does not exist, or another raw error. */
+    SssvDiagFsResult (*read_prefix)(void* user, SssvDiagFsFileSystem* fs,
+                                    const char* path, void* out, size_t cap,
+                                    uint64_t* bytes_read);
 } SssvDiagFsOps;
 
 typedef struct SssvDiagFsObserver {
@@ -111,14 +119,22 @@ typedef struct SssvDiagStore {
     SssvDiagFsResult last_write_rc;
     SssvDiagFsResult last_flush_rc;
     SssvDiagFsResult last_get_size_rc;
+    SssvDiagFsResult last_check_rc;
     SssvDiagFsResult first_failure_rc;
     SssvDiagFsOp first_failure_op;
     SssvDiagFsOp last_failure_op;
     SssvDiagFsObserver observer;
+    const char* existing_prefix;
 } SssvDiagStore;
 
 void sssv_diag_store_init(SssvDiagStore* store, const SssvDiagFsOps* ops,
                           const char* fixed_path, const SssvDiagFsObserver* observer);
+
+/* Require an existing file at the fixed path to start with this exact prefix
+ * before it may be deleted/truncated (when read_prefix is available).  A
+ * foreign file fails closed and is left byte-for-byte untouched. */
+void sssv_diag_store_set_existing_prefix(SssvDiagStore* store,
+                                         const char* prefix);
 
 /* Open/truncate the fixed path. Returns the raw Horizon Result (0 success). */
 SssvDiagFsResult sssv_diag_store_open(SssvDiagStore* store, int truncate_existing);

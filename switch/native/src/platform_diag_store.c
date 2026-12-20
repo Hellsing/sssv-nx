@@ -10,6 +10,13 @@
 
 #include <string.h>
 
+void sssv_diag_store_set_existing_prefix(SssvDiagStore* store,
+                                         const char* prefix) {
+    if (store != NULL) {
+        store->existing_prefix = prefix;
+    }
+}
+
 static void record_failure(SssvDiagStore* s, SssvDiagFsOp op, SssvDiagFsResult rc) {
     if (rc == 0u) {
         return;
@@ -84,6 +91,7 @@ SssvDiagFsResult sssv_diag_store_open(SssvDiagStore* store, int truncate_existin
     store->last_write_rc = 0;
     store->last_flush_rc = 0;
     store->last_get_size_rc = 0;
+    store->last_check_rc = 0;
 
     emit(store, SSSV_DIAG_FS_OP_FS_OPEN, SSSV_DIAG_FS_PHASE_ENTER, 0, 0, 0);
     SssvDiagFsResult rc = store->ops->open_sd_fs(store->ops->user, &store->fs);
@@ -94,6 +102,44 @@ SssvDiagFsResult sssv_diag_store_open(SssvDiagStore* store, int truncate_existin
         return rc;
     }
     store->fs_open = 1;
+
+    /* Ownership pre-check: never delete/truncate an existing file (for
+       example a user-supplied ROM with the same name) unless it carries our
+       log header.  Missing files proceed to creation normally.  If a prefix
+       is configured but the backend cannot read it, fail closed. */
+    if (truncate_existing && store->existing_prefix != NULL) {
+        if (store->ops->read_prefix == NULL) {
+            record_failure(store, SSSV_DIAG_FS_OP_FILE_CHECK,
+                           SSSV_DIAG_FS_RESULT_LOCAL_INVALID);
+            close_fs_handle(store);
+            return SSSV_DIAG_FS_RESULT_LOCAL_INVALID;
+        }
+        const size_t plen = strlen(store->existing_prefix);
+        char prefix_buf[128];
+        if (plen == 0 || plen > sizeof(prefix_buf)) {
+            record_failure(store, SSSV_DIAG_FS_OP_FILE_CHECK,
+                           SSSV_DIAG_FS_RESULT_LOCAL_INVALID);
+            close_fs_handle(store);
+            return SSSV_DIAG_FS_RESULT_LOCAL_INVALID;
+        }
+        emit(store, SSSV_DIAG_FS_OP_FILE_CHECK, SSSV_DIAG_FS_PHASE_ENTER, 0,
+             (int64_t)plen, 0);
+        uint64_t got = 0;
+        rc = store->ops->read_prefix(store->ops->user, &store->fs,
+                                     store->fixed_path, prefix_buf, plen, &got);
+        if (rc == 0u && (got != plen ||
+                         memcmp(prefix_buf, store->existing_prefix, plen) != 0)) {
+            rc = SSSV_DIAG_FS_RESULT_FOREIGN_FILE;
+        }
+        store->last_check_rc = rc;
+        emit(store, SSSV_DIAG_FS_OP_FILE_CHECK, SSSV_DIAG_FS_PHASE_RETURN, rc,
+             (int64_t)got, 0);
+        if (rc != 0u && rc != SSSV_DIAG_FS_RESULT_PATH_NOT_FOUND) {
+            record_failure(store, SSSV_DIAG_FS_OP_FILE_CHECK, rc);
+            close_fs_handle(store);
+            return rc;
+        }
+    }
 
     if (truncate_existing) {
         emit(store, SSSV_DIAG_FS_OP_FILE_DELETE, SSSV_DIAG_FS_PHASE_ENTER, 0, 0, 0);
@@ -228,6 +274,7 @@ void sssv_diag_store_close(SssvDiagStore* store) {
 const char* sssv_diag_store_op_name(SssvDiagFsOp op) {
     switch (op) {
         case SSSV_DIAG_FS_OP_FS_OPEN: return "FS_OPEN";
+        case SSSV_DIAG_FS_OP_FILE_CHECK: return "FILE_CHECK";
         case SSSV_DIAG_FS_OP_FILE_DELETE: return "FILE_DELETE";
         case SSSV_DIAG_FS_OP_FILE_CREATE: return "FILE_CREATE";
         case SSSV_DIAG_FS_OP_FILE_OPEN: return "FILE_OPEN";

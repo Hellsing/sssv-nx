@@ -43,6 +43,7 @@ int SnapshotOpen(void* user, const char* path, const char* header, size_t header
     }
     sssv_snap_status_note_operation(SSSV_SNAP_OPERATION_OPEN);
     sssv_diag_store_init(&g_store, sssv_switch_diag_fs_ops(), kSnapshotPath, nullptr);
+    sssv_diag_store_set_existing_prefix(&g_store, "SSSV-SNAP v1\n");
     const SssvDiagFsResult open_rc = sssv_diag_store_open(&g_store, 1);
     if (open_rc != 0u) {
         sssv_snap_status_note_open(SSSV_SNAP_OPEN_FAILED_STORE, 0u);

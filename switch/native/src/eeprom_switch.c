@@ -91,6 +91,9 @@ int sssv_native_save_prepare(void) {
     if (ok != 0) {
         return -1;
     }
+    if (sssv_eeprom_store_path_protected()) {
+        return -1;
+    }
     /* Verify the isolated file is openable/writable before game boot. A new
        0-byte file makes the game's initial read fail into its normal
        reset-and-write initialization path, which writes the isolated file. */

@@ -184,9 +184,21 @@ void CloseFile(void*, SssvDiagFsFile*) {
     g_fs.file_open = false;
 }
 
+SssvDiagFsResult ReadPrefix(void*, SssvDiagFsFileSystem*, const char* path,
+                           void* out, size_t cap, uint64_t* bytes_read) {
+    if (bytes_read != nullptr) *bytes_read = 0;
+    if (!g_fs.exists || path == nullptr || g_fs.path != path) {
+        return SSSV_DIAG_FS_RESULT_PATH_NOT_FOUND;
+    }
+    const size_t n = g_fs.content.size() < cap ? g_fs.content.size() : cap;
+    if (n > 0) std::memcpy(out, g_fs.content.data(), n);
+    if (bytes_read != nullptr) *bytes_read = n;
+    return 0;
+}
+
 const SssvDiagFsOps kOps = {
     nullptr, FsOpen, FsClose, Delete, Create, OpenFile, WriteFile, FlushFile,
-    GetSize, CloseFile,
+    GetSize, CloseFile, ReadPrefix,
 };
 
 void InitStore(SssvDiagStore* store) {
@@ -455,6 +467,82 @@ int main() {
         Check(a.close_file_calls == 1 && a.close_fs_calls == 1,
               "file handle closed before filesystem handle count is balanced");
         (void)a;
+    }
+
+    // 11. Ownership pre-check: a foreign existing file (e.g. a user ROM named
+    //     like the log) must not be deleted, truncated or replaced.
+    {
+        Reset();
+        g_fs.exists = true;
+        g_fs.content = "ROM-LIKE FOREIGN USER FILE CONTENT";
+        const std::string before = g_fs.content;
+        SssvDiagStore store;
+        InitStore(&store);
+        sssv_diag_store_set_existing_prefix(&store, "SSSV-DIAG v1\n");
+        Check(sssv_diag_store_open(&store, 1) == SSSV_DIAG_FS_RESULT_FOREIGN_FILE,
+              "foreign existing log path rejected");
+        Check(store.last_check_rc == SSSV_DIAG_FS_RESULT_FOREIGN_FILE,
+              "foreign check result recorded");
+        Check(g_fs.delete_calls == 0 && g_fs.create_calls == 0 &&
+                  g_fs.open_file_calls == 0,
+              "foreign file receives no delete/create/open");
+        Check(g_fs.content == before && g_fs.exists,
+              "foreign file bytes preserved unchanged");
+        Check(g_fs.close_fs_calls == 1 && !g_fs.fs_open,
+              "foreign check closes fs handle");
+        Check(CountEvents(SSSV_DIAG_FS_OP_FILE_CHECK, SSSV_DIAG_FS_PHASE_ENTER) == 1 &&
+                  CountEvents(SSSV_DIAG_FS_OP_FILE_CHECK, SSSV_DIAG_FS_PHASE_RETURN) == 1,
+              "ownership check observer events exact");
+    }
+
+    // 12. Owned existing log is replaced; missing file passes check.
+    {
+        Reset();
+        g_fs.exists = true;
+        g_fs.content = "SSSV-DIAG v1\nBUILD=old\nSTALE\n";
+        SssvDiagStore store;
+        InitStore(&store);
+        sssv_diag_store_set_existing_prefix(&store, "SSSV-DIAG v1\n");
+        Check(sssv_diag_store_open(&store, 1) == 0u,
+              "owned existing log accepted for replacement");
+        Check(g_fs.delete_calls == 1 && g_fs.create_calls == 1 &&
+                  g_fs.content.empty(),
+              "owned log deleted/recreated");
+        sssv_diag_store_close(&store);
+
+        Reset();
+        SssvDiagStore missing;
+        InitStore(&missing);
+        sssv_diag_store_set_existing_prefix(&missing, "SSSV-DIAG v1\n");
+        Check(sssv_diag_store_open(&missing, 1) == 0u,
+              "missing file passes ownership prefix check");
+        Check(missing.last_check_rc == SSSV_DIAG_FS_RESULT_PATH_NOT_FOUND,
+              "missing check result retained");
+        sssv_diag_store_close(&missing);
+    }
+
+    // 13. Fail closed when an ownership prefix is requested but the backend
+    //     cannot provide read_prefix.
+    {
+        Reset();
+        g_fs.exists = true;
+        g_fs.content = "FOREIGN USER DATA";
+        const std::string before = g_fs.content;
+        SssvDiagFsOps no_read = kOps;
+        no_read.read_prefix = nullptr;
+        SssvDiagStore store;
+        sssv_diag_store_init(&store, &no_read, g_fs.path.c_str(), nullptr);
+        sssv_diag_store_set_existing_prefix(&store, "SSSV-DIAG v1\n");
+        Check(sssv_diag_store_open(&store, 1) == SSSV_DIAG_FS_RESULT_LOCAL_INVALID,
+              "prefix without read_prefix fails closed");
+        Check(store.last_check_rc == 0u &&
+                  store.first_failure_op == SSSV_DIAG_FS_OP_FILE_CHECK,
+              "missing read_prefix recorded as local invalid check");
+        Check(g_fs.delete_calls == 0 && g_fs.create_calls == 0 &&
+                  g_fs.open_file_calls == 0 && g_fs.content == before,
+              "missing read_prefix never touches the existing file");
+        Check(g_fs.close_fs_calls == 1 && !g_fs.fs_open,
+              "missing read_prefix closes fs handle");
     }
 
     std::printf("RESULT: %s checks=%d failures=%d\n",

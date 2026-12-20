@@ -1,15 +1,18 @@
 #include "controller_bridge.h"
 #include "platform.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 #include <libultraship/libultraship.h>
 #include <ship/Context.h>
 #include <libultraship/controller/controldeck/ControlDeck.h>
-#include <ship/controller/physicaldevice/GlobalSDLDeviceSettings.h>
 #include <SDL2/SDL.h>
 
 #include "sssv_gui.h"
@@ -25,6 +28,19 @@ uint8_t g_connected;
 bool g_preinitialized = false;
 uint8_t g_cachedConnected = 0;
 std::mutex g_lock;
+
+constexpr int32_t kGameInputBlockId = 0x53535601;
+constexpr uint16_t kN64CUp = 0x0008u;
+constexpr uint16_t kN64RButton = 0x0010u;
+
+bool g_sdkInputBlocked = false;
+bool g_wasInputAllowed = false;
+uint32_t g_latchedButtons[4];
+bool g_latchedStickX[4];
+bool g_latchedStickY[4];
+bool g_prevR3[4];
+uint64_t g_deviceSignature = 0;
+bool g_haveDeviceSignature = false;
 
 std::shared_ptr<LUS::ControlDeck> GetDeck() {
     Ship::Context* context = Ship::Context::GetRawInstance();
@@ -47,49 +63,71 @@ uint8_t ConnectedMask(const std::shared_ptr<LUS::ControlDeck>& deck) {
     return mask;
 }
 
+struct PortRawButtons {
+    bool r3 = false;
+    bool l3 = false;
+};
 
-int8_t ApplyStickDeadzone(int8_t value, int threshold_percent) {
-    int mag = value < 0 ? -(int)value : (int)value;
-    int threshold = (threshold_percent * 127 + 50) / 100;
-    if (threshold < 0) threshold = 0;
-    if (threshold > 127) threshold = 127;
-    if (mag <= threshold) {
-        return 0;
-    }
-    const int span = 127 - threshold;
-    if (span <= 0) {
-        return value;
-    }
-    int scaled = ((mag - threshold) * 127 + span / 2) / span;
-    if (scaled > 127) scaled = 127;
-    return static_cast<int8_t>(value < 0 ? -scaled : scaled);
+uint64_t MixSignature(uint64_t hash, uint64_t value) {
+    hash ^= value + 0x9E3779B97F4A7C15ULL + (hash << 6) + (hash >> 2);
+    return hash;
 }
 
-uint32_t RawMenuButtons() {
+/* Read physical R3/L3 per port and build a deterministic connected-device
+   signature.  No input from one port is aggregated into another port's
+   gameplay pad. */
+void ReadRawMenuButtons(const std::shared_ptr<LUS::ControlDeck>& deck,
+                        PortRawButtons raw[4], uint64_t* outSignature) {
+    for (int i = 0; i < 4; ++i) raw[i] = PortRawButtons{};
+    uint64_t sig = 1469598103934665603ULL;
     Ship::Context* context = Ship::Context::GetRawInstance();
-    if (context == nullptr || context->GetControlDeck() == nullptr) {
-        return 0;
+    if (context == nullptr || context->GetControlDeck() == nullptr ||
+        deck == nullptr) {
+        if (outSignature != nullptr) *outSignature = sig;
+        return;
     }
-    auto manager = context->GetControlDeck()->GetConnectedPhysicalDeviceManager();
+    auto manager = deck->GetConnectedPhysicalDeviceManager();
     if (manager == nullptr) {
-        return 0;
+        if (outSignature != nullptr) *outSignature = sig;
+        return;
     }
-    uint32_t mask = 0;
     for (uint8_t port = 0; port < 4; ++port) {
-        for (const auto& entry : manager->GetConnectedSDLGamepadsForPort(port)) {
-            SDL_GameController* pad = entry.second;
-            if (pad == nullptr) {
-                continue;
-            }
-            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) {
-                mask |= 1u;
-            }
-            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK)) {
-                mask |= 2u;
+        const auto gamepads = manager->GetConnectedSDLGamepadsForPort(port);
+        /* unordered_map iteration order is unspecified; sort by instance id so
+           the device signature is deterministic across rehashes. */
+        std::vector<std::pair<int32_t, SDL_GameController*>> ordered;
+        ordered.reserve(gamepads.size());
+        for (const auto& entry : gamepads) {
+            if (entry.second != nullptr) {
+                ordered.emplace_back(entry.first, entry.second);
             }
         }
+        std::sort(ordered.begin(), ordered.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        int count = 0;
+        for (const auto& entry : ordered) {
+            SDL_GameController* pad = entry.second;
+            ++count;
+            sig = MixSignature(sig, (uint64_t)port * 1000003ULL +
+                                        (uint64_t)(uint32_t)entry.first);
+            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) {
+                raw[port].r3 = true;
+            }
+            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK)) {
+                raw[port].l3 = true;
+            }
+        }
+        sig = MixSignature(sig, ((uint64_t)port << 32) | (uint64_t)count);
     }
-    return mask;
+    if (outSignature != nullptr) *outSignature = sig;
+}
+
+void ResetInputOwnershipState() {
+    std::memset(g_latchedButtons, 0, sizeof(g_latchedButtons));
+    std::memset(g_latchedStickX, 0, sizeof(g_latchedStickX));
+    std::memset(g_latchedStickY, 0, sizeof(g_latchedStickY));
+    std::memset(g_prevR3, 0, sizeof(g_prevR3));
+    g_wasInputAllowed = false;
 }
 
 void Publish(const OSContPad* pads, uint8_t connected) {
@@ -99,7 +137,6 @@ void Publish(const OSContPad* pads, uint8_t connected) {
        default Switch mapping assigns ZR to N64 R, so strip that bit while the
        platform poll reports the chord held (other bits, including Start from
        Plus, stay untouched). N64 R is 0x0010 in the shared controller layout. */
-    constexpr uint16_t kN64RButton = 0x0010u;
     const bool suppress_r = sssv_native_platform_exit_combo_held() != 0;
     for (size_t i = 0; i < 4; ++i) {
         if ((connected & (1u << i)) == 0) {
@@ -142,6 +179,11 @@ extern "C" int sssv_native_input_preinit(void) {
     s_controllerBits = 0;
     deck->Init(&s_controllerBits);
 
+    /* The application owns the single SDL event pump in input_pump; disable
+       the SDK's internal duplicate pump for this deck. */
+    deck->SetPumpEventsOnWrite(false);
+    deck->UnblockGameInput(kGameInputBlockId);
+
     const uint8_t connected = ConnectedMask(deck);
     Publish(g_lusPads, connected);
     {
@@ -149,6 +191,9 @@ extern "C" int sssv_native_input_preinit(void) {
         g_cachedConnected = connected;
         g_preinitialized = true;
     }
+    g_sdkInputBlocked = false;
+    ResetInputOwnershipState();
+    g_haveDeviceSignature = false;
     std::printf("SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x%02X\n",
                 (unsigned)connected);
     std::fflush(stdout);
@@ -184,51 +229,101 @@ extern "C" void sssv_native_input_pump(void) {
         return;
     }
 
-    /* Drain SDL once before reading the physical R3/L3 menu buttons and let
-       the ControlDeck mapping layer populate the pad snapshot. */
+    /* Single authoritative SDL event pump for this input update path.  The
+       same state is then read by the SDK mappings and by the raw R3/L3 menu
+       queries below. */
     SDL_PumpEvents();
-    const uint32_t raw_menu = RawMenuButtons();
-    const bool r3 = (raw_menu & 1u) != 0;
-    const bool l3 = (raw_menu & 2u) != 0;
-    static bool s_prev_r3 = false;
-    if (r3 && !s_prev_r3) {
+
+    PortRawButtons raw[4];
+    uint64_t signature = 0;
+    ReadRawMenuButtons(deck, raw, &signature);
+    if (!g_haveDeviceSignature || signature != g_deviceSignature) {
+        /* Controller disconnect/reconnect (or first device observation): reset
+           ownership/latch and edge state so stale presses cannot fire. */
+        ResetInputOwnershipState();
+        for (int i = 0; i < 4; ++i) {
+            g_prevR3[i] = raw[i].r3;
+        }
+        g_deviceSignature = signature;
+        g_haveDeviceSignature = true;
+    }
+
+    bool toggle_edge = false;
+    for (int i = 0; i < 4; ++i) {
+        if (raw[i].r3 && !g_prevR3[i]) {
+            toggle_edge = true;
+        }
+        g_prevR3[i] = raw[i].r3;
+    }
+    if (toggle_edge) {
         sssv_gui_request_toggle();
     }
-    s_prev_r3 = r3;
+
+    const bool allowed = sssv_gui_game_input_allowed() != 0;
+    if (!allowed && !g_sdkInputBlocked) {
+        deck->BlockGameInput(kGameInputBlockId);
+        g_sdkInputBlocked = true;
+    } else if (allowed && g_sdkInputBlocked) {
+        deck->UnblockGameInput(kGameInputBlockId);
+        g_sdkInputBlocked = false;
+    }
 
     std::memset(g_lusPads, 0, sizeof(g_lusPads));
-    /* SDL_PumpEvents is also called inside WriteToOSContPad; it runs on the
-       renderer owner thread. The array is static because ControlDeck remembers
-       the pointer it is given. */
     deck->WriteToPad(g_lusPads);
-    constexpr uint16_t kN64CUp = 0x0008u;
-    if (!sssv_gui_game_input_allowed()) {
+
+    if (!allowed) {
         for (size_t i = 0; i < 4; ++i) {
             g_lusPads[i].button = 0;
             g_lusPads[i].stick_x = 0;
             g_lusPads[i].stick_y = 0;
         }
-    } else {
-        /* R3 is reserved for the menu toggle; C-Up (normally mapped to R3 by
-           the LUS Switch defaults) is provided on L3 instead. */
-        int deadzone = 25;
-        auto settings = deck->GetGlobalSDLDeviceSettings();
-        if (settings != nullptr) {
-            deadzone = settings->GetStickAxisThresholdPercentage();
-            if (deadzone < 0) deadzone = 0;
-            if (deadzone > 50) deadzone = 50;
+        std::memset(g_latchedButtons, 0, sizeof(g_latchedButtons));
+        std::memset(g_latchedStickX, 0, sizeof(g_latchedStickX));
+        std::memset(g_latchedStickY, 0, sizeof(g_latchedStickY));
+        g_wasInputAllowed = false;
+        Publish(g_lusPads, connected);
+        return;
+    }
+
+    const bool transition = !g_wasInputAllowed;
+    for (size_t i = 0; i < 4; ++i) {
+        uint16_t button = g_lusPads[i].button;
+        /* Per-port R3/L3 semantics: R3 is the menu button and never supplies
+           C-Up; physical L3 supplies N64 C-Up.  One port's buttons never
+           rewrite another port's pad. */
+        if (raw[i].r3) {
+            button = static_cast<uint16_t>(button & ~kN64CUp);
         }
-        for (size_t i = 0; i < 4; ++i) {
-            if (r3) {
-                g_lusPads[i].button = static_cast<uint16_t>(g_lusPads[i].button & ~kN64CUp);
+        if (raw[i].l3) {
+            button = static_cast<uint16_t>(button | kN64CUp);
+        }
+        if (transition) {
+            g_latchedButtons[i] = button;
+            g_latchedStickX[i] = g_lusPads[i].stick_x != 0;
+            g_latchedStickY[i] = g_lusPads[i].stick_y != 0;
+        }
+        /* Suppress controls that were held across the menu/popup/startup
+           closure until each one is released; newly pressed independent
+           controls pass through. */
+        g_latchedButtons[i] &= button;
+        button = static_cast<uint16_t>(button & ~g_latchedButtons[i]);
+        g_lusPads[i].button = button;
+        if (g_latchedStickX[i]) {
+            if (g_lusPads[i].stick_x == 0) {
+                g_latchedStickX[i] = false;
+            } else {
+                g_lusPads[i].stick_x = 0;
             }
-            if (l3) {
-                g_lusPads[i].button = static_cast<uint16_t>(g_lusPads[i].button | kN64CUp);
+        }
+        if (g_latchedStickY[i]) {
+            if (g_lusPads[i].stick_y == 0) {
+                g_latchedStickY[i] = false;
+            } else {
+                g_lusPads[i].stick_y = 0;
             }
-            g_lusPads[i].stick_x = ApplyStickDeadzone(g_lusPads[i].stick_x, deadzone);
-            g_lusPads[i].stick_y = ApplyStickDeadzone(g_lusPads[i].stick_y, deadzone);
         }
     }
+    g_wasInputAllowed = true;
     Publish(g_lusPads, connected);
 }
 

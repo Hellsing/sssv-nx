@@ -2595,3 +2595,35 @@ for this final artifact was not re-run (the owner audible confirmation in
 §11.32 applies to the Session 59 NRO); release publication remains blocked by
 unresolved compiled-game/SGI-header rights per `docs/licensing/position.md`
 §10.
+
+### 11.35 Session 61 public v1.0.0 release native validation (2026-12-20, no console restart)
+
+Bounded non-restarting validation of the exact published 1.0.0 NRO
+(`out/native/release-1.0.0/sssv-nx.nro`, 13,069,579 B, SHA-256
+`3EA3FCCB36840A6BC2F05EFCA783927D5830FD44B9ACE86B22C27F83F4A828E3`, build
+`sssv-nx-1.0.0`, release version `1.0.0`) from release source commit
+`95cd8442f8cf3a82330b732656c3b462e9eece7e`. Non-restarting readiness
+`recovery-20261220-215822-l0a3` / `recovery-20261220-220036-96ms` returned
+`sphaira-visible`, `canTransfer=true`, FW 22.5.0 / Atmosphère 1.12.2 /
+sys-autopilot 1.6.0, auth enforced, uptime 12,118 / 12,252 s,
+`restartAuthorized=false`. Two bounded non-restarting NXLink runs on the
+exact artifact (canonical `/switch/sssv-game/sssv-nx.nro`, fresh isolated save
+IDs, timeout 150 s; raw runs `out/hil/runs/nxlink-20261220-v100-r1/` and
+`out/hil/runs/nxlink-20261220-v100-r2/`):
+
+| Run ID | Mode / input | Elapsed ms | Uptime after restore s | Result |
+|---|---|---:|---:|---|
+| `nxlink-20261220-v100-r1` | bounded 115 s; R3 at 95 s, then 5 D-pad Down taps (AUDIO -> GRAPHICS -> CONTROLS -> INTERFACE -> GAMEDATA -> ABOUT) | 121,531.08 | 12,242 | **PASS**; on-card SHA matched; archive `source=archive` entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149 (`pwin=1 pdrawn=1 tcnt=0`); R3 opened menu and navigation reached `cat=ABOUT`; GFX accepted=6077 translated=6077 executed=6076 presented=6076 dropped=0 rejected=0 failed=0; audio report `frames=3,679,680 failures=0 clipped=0 peak=13,368`, `ai_sub=3,679,136 ai_acc=3,679,136`, AI rejects/drops/underruns/overruns/errors=0; isolated save `m04-release-v100-r1` reads=4/read_fail=4/writes=6/write_fail=0; input plan 6/6; `RESULT: PASS`/`APP_EXIT=clean` |
+| `nxlink-20261220-v100-r2` | bounded 110 s; relaunch, no input | 116,606.52 | 12,371 | **PASS**; on-card SHA matched; relaunch archive `source=archive` entries=3479 version=2 bytes=1,748,139; title state 3 frame 4149; GFX accepted=5777 translated=5777 executed=5777 presented=5777 dropped=0 rejected=0 failed=0; audio report `frames=3,519,632 failures=0 clipped=0 peak=12,528`, `ai_sub=3,519,104 ai_acc=3,519,104`, AI rejects/drops/underruns/overruns/errors=0; isolated save `m04-release-v100-r2` reads=4/read_fail=4/writes=6/write_fail=0; `RESULT: PASS`/`APP_EXIT=clean` |
+
+Both runs recorded `deployment_method=nxlink`, `inputCleared=true`, no
+post-exit HOME screenshot (netloader hazard; NOT PERFORMED), `restore` state
+`netloader-ready`/`home`, `restartAuthorized=false`; console uptime ran
+continuously 12,118 -> 12,242 -> 12,252 -> 12,371 s (**console restarted NO**, D-79).
+Final `switch_clear_input` succeeded. Scope was startup/intro/newscaster/title,
+archive reuse, audio metric paths, one R3 menu open with category navigation
+to ABOUT, clean bounded exit and relaunch only; no save slot selection, save
+load or world entry was performed. Named-human viewing/listening was not
+re-run. The release was published as public v1.0.0 under the owner-confirmed
+clearance in `docs/licensing/position.md` §11 and verified anonymously per
+`docs/PROGRESS.md`.

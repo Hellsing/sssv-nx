@@ -511,3 +511,20 @@ gates and the unpublished Session 60 candidate.
 
 Release verification and artifact identities are recorded in
 [`docs/PROGRESS.md`](../PROGRESS.md) and [`docs/RISKS.md`](../RISKS.md) (R88).
+
+**Release outcome (2026-12-20):** the public GitHub release `v1.0.0`
+(`sssv-nx v1.0.0 — First Launch`, ID `490447778`) was published as
+public draft=false prerelease=false latest=true with the annotated tag peeled
+to build commit `95cd8442f8cf3a82330b732656c3b462e9eece7e`, and four uploaded
+assets (`sssv-nx.nro` SHA-256
+`3EA3FCCB36840A6BC2F05EFCA783927D5830FD44B9ACE86B22C27F83F4A828E3`,
+`sssv-nx-1.0.0.zip` SHA-256
+`B71504AE9CB2E389119781E2790A95D14C8E164F6DE167F351ACA9A0DBCD65E0`,
+`THIRD_PARTY_NOTICES.txt` SHA-256
+`1895B0E377315BC9079FBBE5EB58041202162122E001428619F96B0CFED3A1C2`,
+`SHA256SUMS` SHA-256
+`D1651B155329F231B53B002083F375B71202748064096C5EBAED5946CBFB0EF9`).
+The build audits, host checks, bounded non-restarting Switch validation and
+anonymous public download/page verification are recorded in
+[`docs/PROGRESS.md`](../PROGRESS.md); no ROM, extracted assets, SDK sources,
+personal files or legacy target were published.

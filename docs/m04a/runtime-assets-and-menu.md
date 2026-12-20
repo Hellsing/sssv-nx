@@ -611,3 +611,99 @@ original deterministic project artwork (`tools/brand/make_logo.py`,
   O2rArchive WriteFiles in-place rewrite, csplayer local-only provenance).
   This technical work is not legal clearance; no binaries/releases, no
   milestone closure.
+
+## 10. Session 58 - responsive menu, confirmed dialogs and real-SDK persistence (2026-12-20)
+
+**Scope and starting state.** HEAD `8059b8a` clean; pins unchanged
+(`mkst/sssv` `1ed404c`, SDK `43bca986`; no SDK fork or game source change).
+Code/tests commit `0507d7b`; docs commit follows.
+
+**Menu/UI fixes.** `sssv_gui.cpp` now sizes the R3 menu and modals from live
+ImGui metrics instead of fixed pixel constants while leaving SDK global
+scaling (`ScaleAllSizes(2.0)`, `FontGlobalScale=2.0`) untouched: local menu
+style variables x menu scale plus `SetWindowFontScale(menu_scale)`,
+line-wrapped buttons/checkboxes/radios/sliders/footer, `NoScrollbar` sidebar
+and modal with fixed modal width constraints, content scroll reset on category
+switch, boundary/wrap scrolling, and read-only controller scrolling for ABOUT.
+The startup dialog uses `SetKeyboardFocusHere` + `SetNavCursorVisible(true)`
+so the first physical A activates Rescan/Retry immediately (held-input
+guarded), with friendly explanations for ROM/archive problems. Confirmation
+modals use Cancel-left (safe default) / Confirm-right spatial layout,
+Up/Down vertical navigation when narrow, B/R3 safe cancellation, visible focus
+outline, wrapped labels and cover all four confirmations. GAME DATA now
+reports distinct archive format version, SDK manifest name/version, asset
+descriptor count, total archive entry count, archive file size and extracted
+payload bytes. Bounded change-only `SSSV_NATIVE_GUI_STATE` (with
+`modal_vertical`), `SSSV_NATIVE_GUI_SETTINGS` and `SSSV_NATIVE_GUI_CONFIRM`
+markers are main-thread-only, reset on `sssv_gui_init`, and share one
+64-entry confirm cap.
+
+**Persistence/relaunch and host coverage.** New
+`build_config_persistence_host_test.py` compiles the actual pinned SDK
+`Config.cpp` + `ConsoleVariable.cpp` with production `sssv_gui.cpp` + real
+ImGui (C++17, ASan/UBSan, pin HEAD/clean checked, ImGui >= 1.91.4) and runs
+separate processes: save -> new process verify -> cleared relaunch, v1->v2
+settings migration for default 25->20 and explicit 33, missing-primary +
+valid-backup recovery, corrupt JSON-shaped primary quarantine with valid
+backup restore, and invalid backup preservation; the SDK stick fixture now
+records `saveToConfig` and all live deadzone changes assert non-saving
+`SetDeadzone(..., false)`. `CONFIG_RELAUNCH: PASS failed_processes=0`
+(10 process phases, 125 checks). Actual-ImGui host harness (unscaled + Switch
+2x profiles): functional 131/0 x2, layout 4070/0 x2 including vertical narrow
+modal Up/Down and raw-emitter marker format checks (138/143/282/282 lines,
+bad=0). `runtime_assets_host_test.c` adds `entry_count = descriptors + 2`
+and archive file-size assertions -> 126/0 digest `F9FCB66B96D876BA` + ZIP
+3481 v2; GUI contract tests 12 OK.
+
+**Token classification fix found on hardware.** An intermediate rebuild
+exposed an ASLR-dependent title-init failure: `sssvnx_gfx_token_from_ptr`
+mistook host pointers below 4 GiB with the high bit set (Switch
+NRO/heap around `0xCD..`/`0xCE..`) for original N64 KSEG tokens, emitting raw
+host pointer tokens for `gSPLight` operands. The registry now passes through
+as KSEG only values inside registered static N64 VRAM ranges and interns all
+other host pointers dynamically; LookAt host regression is 48/0 (legacy
+control 15/48). Final artifacts were rebuilt after the fix.
+
+**Final candidates.** Audio `out/native/build-m04a-s58-audio` (`m04a-s58-audio`):
+NRO `A02FC77CA1FFB9DFED544C07F3189DBC32D170056FA563258631E592ACB6A897`
+(12,893,451 B), ELF `A9D7EF2C...39EB3E` (34,804,400 B; text 12,170,131 /
+data 683,656 / bss 7,351,832), map `BC145206...52C120` (16,300,188 B),
+NACP `DDAD6FCA...5ED88`; full-native PASS errors=0 mapped=0x1347000
+rela=645 relr=1188/39870; link PASS bytes=16,112,316; UAM 13/0; payload PASS
+28/29/192/0/0; `nm -u` 0. Fallback `out/native/build-m04a-s58-fallback`
+(`m04a-s58-fallback`): NRO
+`CAF58B07D9642FC3DA59C9F877E46A1C6C7981FAAE800EBDE63075752A88F7E5`
+(12,827,915 B), ELF `10355F5D...3F77677` (34,527,864 B; text 12,105,115 /
+data 683,488 / bss 6,546,488), map `84B7EBD2...1E4507A` (16,242,457 B),
+NACP `DDAD6FCA...5ED88`; full-native PASS errors=0 mapped=0x1272000
+rela=638 relr=1186/39856; link PASS bytes=16,055,413; UAM 13/0; payload PASS;
+`nm -u` 0. Prior Session 57 audio candidate remains retained as reference.
+
+**Hardware validation (D-79 non-restarting).** `tools/hil/interactive_menu.py`
+ran nine bounded interactive passes on the final artifacts (warm, menu tour
+with 54 captures across all seven categories, settings change / relaunch
+verify / final verify, rebuild schedule / rebuild verify / warm after rebuild,
+fallback warm): all PASS with `observerComplete=true`, empty missing
+evidence, clean exit, on-card SHA match and `inputCleared=true`; settings
+master 99/muted 1/fps 1/diag 1 persisted across real app relaunches and were
+restored, originals persisted on a third launch, rebuild=1 persisted after
+modal accept and the next launch rebuilt the archive (source=rebuilt,
+entries 3479, v2, 1,748,139 B) clearing the flag, and the following launch
+reused archive source. Non-restarting restores returned netloader-ready/HOME
+with uptime continuous 519,662 -> 522,317 s (**no console restart**).
+Screenshots/evidence: `out/native/evidence/session58/hardware/`.
+**Not verified:** Scenario E no-ROM/error screens on hardware (no safe
+normal-mode HIL path; host harness only), named-human N07/N08 visual/audio
+acceptance, audio listening; SGI `csplayer.c` local-only licensing blocker,
+R65 output-aspect deferral and `OVERLAY2_LINKED=OFF` limitation remain;
+residual R85.
+
+**Independent reviews (ECC cpp/python/security reviewers on the Session 58
+change set):** all CRITICAL/HIGH/MEDIUM findings were addressed or recorded:
+state-file fail-open/schema/path checks, callable step serialization, failure
+exit policy gating, intro overlay-2 classification, duplicate plan steps,
+settings-change placeholder/final state writes, fresh-log re-derivation and
+capture file re-verification, last-moment sent-after baseline, control-scroll
+wrap acceptance, strict build-script pins/timeouts/JSON assertions, real
+emitter marker checks, token reset/unified confirm cap, vertical modal test
+and negative `vsnprintf` handling. Residuals in R85.

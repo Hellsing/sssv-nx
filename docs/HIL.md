@@ -2364,3 +2364,77 @@ injection no-crash and clean exit. On-screen menu navigation/dialog/settings
 persistence across relaunch, no-ROM screen interaction, audio listening and
 named-human N08/N07 acceptance remain **NOT VERIFIED** (host/static-contract
 or pending). Residuals in R84.
+
+### 11.31 Session 58 interactive menu, settings relaunch and rebuild hardware validation (2026-12-20, no console restart)
+
+Final audio-enabled candidate `out/native/build-m04a-s58-audio/sssv-nx.nro`
+(`m04a-s58-audio`, SDK pin `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`, NRO
+`A02FC77CA1FFB9DFED544C07F3189DBC32D170056FA563258631E592ACB6A897`,
+12,893,451 B) and final audio-disabled fallback
+`out/native/build-m04a-s58-fallback/sssv-nx.nro` (`m04a-s58-fallback`, NRO
+`CAF58B07D9642FC3DA59C9F877E46A1C6C7981FAAE800EBDE63075752A88F7E5`,
+12,827,915 B), both with full-native/link/UAM/payload audits PASS and `nm -u`
+0. New dedicated normal-mode observer `tools/hil/interactive_menu.py` was used
+for all runs: only RSTICK, D-PAD, A, B and the single MINUS+ZR exit chord are
+ever sent (plus never PLUS/START), every input is preceded by a freshly
+captured locally verified guard screenshot and state precondition, the
+isolated `--save-id` save is fresh per launch, and the observer never restores
+or restarts the console. The observer rejects gameplay markers, accepts only
+the real level-0/36 overlay-2 intro before title, validates restore state files
+strictly and re-derives final evidence from the fresh log; its offline tests
+are **20 OK** (full HIL offline **290 OK**).
+
+Nine bounded non-restarting interactive runs on the final artifacts, all
+`observerComplete=true`, `missingEvidence=[]`, policy violations `[]`, clean
+user exit (`RESULT: PASS`, `APP_EXIT=clean`), `inputCleared=true`, no input
+plan and matching local/on-card SHA-256 (raw runs under `out/hil/runs/`,
+collected evidence `out/native/evidence/session58/hardware/`):
+
+| Run ID | Scenario | Elapsed ms | Key observed result |
+|---|---|---:|---|
+| `nxlink-20261220-s58-warm-final` | audio warm | 93,474.46 | archive source=archive, title ready, clean exit |
+| `nxlink-20261220-s58-menu-r2` | audio menu tour | 203,956.16 | 54 verified captures; all 7 categories; CONTROLS boundary wrap at default scale; ABOUT controller scroll; rebuild modal B cancel, Right focus Confirm, R3 cancel, B close; settings restored |
+| `nxlink-20261220-s58-set-change` | settings-change | 139,143.88 | master 99, muted 1, fps 1, diag 1 applied; state file phase completed |
+| `nxlink-20261220-s58-set-verify` | settings-verify | 138,567.20 | real relaunch startup showed changed values; UI restored originals (100/0/0/0) |
+| `nxlink-20261220-s58-set-final` | settings-final-verify | 93,440.80 | third real relaunch startup showed originals persisted |
+| `nxlink-20261220-s58-rebuild-sched` | rebuild-cancel-confirm | 129,558.46 | B cancelled; D-pad Right focused Confirm; A accepted; rebuild=1 persisted |
+| `nxlink-20261220-s58-rebuild-verify` | verify-rebuilt | 101,790.93 | next launch source=rebuilt entries=3479 version=2 bytes=1,748,139; rebuild flag cleared to 0 |
+| `nxlink-20261220-s58-warm-after` | warm-after-rebuild | 93,890.75 | following launch source=archive, rebuild 0 |
+| `nxlink-20261220-s58-fallback-warm` | fallback warm | 93,683.76 | audio-disabled NRO booted from archive, empty audio report, clean exit |
+
+Non-restarting restores returned `netloader-ready`/HOME with
+`restartAuthorized=false` and `inputCleared=true`; console uptime ran
+continuously 519,662 -> 522,317 s (**console restarted NO**, D-79). Key captures
+(1280x720 JPEG) are preserved under
+`out/native/evidence/session58/hardware/captures/menu-r2/` (for example
+`startup_title.jpg` 124,165 B SHA `556A73FC8902...`, `cat_gamedata.jpg`
+161,491 B SHA `247E73DA89E3...`, `modal_rebuild_cancel_focus.jpg` 145,246 B
+SHA `CC69652CBC1C...`, `modal_rebuild_confirm_focus.jpg` 145,122 B SHA
+`006AF354FC15...`) and `captures/rebuild-schedule/`, with per-run metadata in
+`out/native/evidence/session58/hardware/*.summary.json` and
+`summary.json`.
+
+**Pre-fix diagnostic runs retained:** `nxlink-20261220-s58-warm-r2` on an
+intermediate build failed at title init with
+`SSSV_NATIVE_GFX_TRANSLATE_FAIL ... G_MOVEMEM operand 0xCDFEB8B8 ... token is
+not in the static or dynamic address registry`. Root cause was a pre-existing
+ASLR-dependent bug in `sssvnx_gfx_token_from_ptr`: host pointers below 4 GiB
+with the high bit set (Switch NRO/heap around `0xCD..`/`0xCE..`) were
+misclassified as original N64 KSEG tokens; `&gIntroLogoLight.l` then emitted a
+raw host pointer token the resolver could not map. `gfx_token.c` now passes
+through as KSEG only values inside registered static N64 VRAM ranges and
+interns all other host pointers dynamically (LookAt host test 48/0, legacy
+control 15/48). The final audio and fallback NROs were rebuilt after this fix
+and passed all final runs. `nxlink-20261220-s58-menu-r1` on the earlier
+observer timed out waiting for CONTROLS scroll at default scale because the
+real menu wraps to item 0 when already at the end of a short list; the
+observer now accepts either scroll increase or wrap, and `menu-r2` passed.
+
+**Not verified / gaps:** Scenario E no-ROM/error startup screens were not
+exercised on hardware because normal-mode launch rejects `--rom` and there is
+no safe HIL isolation path without modifying the owner ROM; the actual-ImGui
+host harness covers those screens at both scaling profiles (recorded as a
+hardware coverage gap). Named-human visual menu acceptance and audio
+listening/N07/N08 remain **NOT VERIFIED** (agent-observed 54 captures + logs
+only); SGI `csplayer.c` local-only licensing blocker and R65 output-aspect
+deferral are unchanged. Residuals in R85.

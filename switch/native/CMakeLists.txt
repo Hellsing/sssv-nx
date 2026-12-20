@@ -33,7 +33,10 @@ set(SSSVNX_LIBULTRASHIP_SRC "${CMAKE_CURRENT_LIST_DIR}/../../../sssv-native/libu
 # sources with forward slashes and some with backslashes on Windows, so map
 # both spellings.
 function(_sssvnx_prefix_map old_path new_path)
-    file(TO_CMAKE_PATH "${old_path}" _sssvnx_old_fwd)
+    # Canonicalize so prefixes contain no ../ components and match the source
+    # paths actually emitted by CMake/Ninja in __FILE__ and debug information.
+    file(REAL_PATH "${old_path}" _sssvnx_old_fwd)
+    file(TO_CMAKE_PATH "${_sssvnx_old_fwd}" _sssvnx_old_fwd)
     add_compile_options("-ffile-prefix-map=${_sssvnx_old_fwd}=${new_path}")
     string(REPLACE "/" "\\" _sssvnx_old_back "${_sssvnx_old_fwd}")
     if(NOT _sssvnx_old_back STREQUAL _sssvnx_old_fwd)

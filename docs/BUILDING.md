@@ -244,7 +244,10 @@ established non-restarting workflow and isolated save IDs for tests.
 - [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and `LICENSES/` retain
   the historical notices and license texts; `LICENSES/libultraship-nx-MIT.txt`
   is the complete MIT notice from the pinned SDK fork.
-- Release staging (when authorized) produces only `sssv-nx.nro`,
-  `THIRD_PARTY_NOTICES.txt` and `SHA256SUMS`; never include ELF/map files,
-  logs, saves, ROMs, generated archives, caches or build trees. No binaries or
-  ROM-derived files are committed to this repository.
+- Release staging (when authorized) produces `sssv-nx.nro`,
+  `sssv-nx-0.1.0-preview.1.zip` (containing
+  `switch/sssv-game/sssv-nx.nro` so extraction to the microSD card root places
+  the NRO in the canonical folder), `THIRD_PARTY_NOTICES.txt` and
+  `SHA256SUMS`; never include ELF/map files, logs, saves, ROMs, generated
+  archives, caches or build trees. No binaries or ROM-derived files are
+  committed to this repository.

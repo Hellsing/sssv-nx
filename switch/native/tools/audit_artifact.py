@@ -629,6 +629,39 @@ def _cstring_field(blob: bytes, offset: int, length: int) -> bytes:
     return field if end < 0 else field[:end]
 
 
+def parse_nacp_fields(blob: bytes) -> dict[str, Any]:
+    """Return the fixed NACP identity fields and their raw field bounds."""
+    if len(blob) < 0x3070:
+        raise ValueError(f"NACP asset too small: {len(blob)} bytes")
+    fields = {
+        "name": _cstring_field(blob, 0x0, 0x200),
+        "author": _cstring_field(blob, 0x200, 0x100),
+        "version": _cstring_field(blob, 0x3060, 0x10),
+    }
+    result: dict[str, Any] = {
+        "name": fields["name"].decode("utf-8", "replace"),
+        "author": fields["author"].decode("utf-8", "replace"),
+        "version": fields["version"].decode("utf-8", "replace"),
+    }
+    return result
+
+
+def validate_nacp_caps(fields: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return (code, detail) errors for fixed-width NACP field violations."""
+    errors: list[tuple[str, str]] = []
+    raw_limits = (("name", 0x200), ("author", 0x100), ("version", 0x10))
+    for key, limit in raw_limits:
+        raw = fields.get(key)
+        if not isinstance(raw, bytes):
+            continue
+        if len(raw) == 0:
+            errors.append((f"full_native_nacp_{key}", f"NACP {key} is empty"))
+        if len(raw) >= limit:
+            errors.append((f"full_native_nacp_{key}_length",
+                           f"NACP {key} is {len(raw)} bytes; field capacity is {limit - 1} bytes + NUL"))
+    return errors
+
+
 def _jpeg_sof_dims(data: bytes) -> tuple[int, int, int] | None:
     """Return (width, height, components) from the first JPEG SOF marker."""
     if len(data) < 4 or data[:2] != b"\xff\xd8":
@@ -659,10 +692,12 @@ def _jpeg_sof_dims(data: bytes) -> tuple[int, int, int] | None:
 
 
 def _validate_full_native_identity(nro_data: bytes, elf_data: bytes, nro: dict,
-                                   errors: list[dict]) -> None:
+                                   errors: list[dict],
+                                   expect_nacp_version: str | None = None) -> dict[str, Any]:
     header_size = nro.get("header_size", 0)
     tail = nro_data[header_size:]
     assets = {a["name"]: a for a in nro.get("assets", [])}
+    nacp_report: dict[str, Any] = {}
 
     for name, code in (("icon", "full_native_missing_icon"),
                        ("nacp", "full_native_missing_nacp")):
@@ -684,6 +719,16 @@ def _validate_full_native_identity(nro_data: bytes, elf_data: bytes, nro: dict,
                 name_value = _cstring_field(blob, 0x0, 0x200)
                 author_value = _cstring_field(blob, 0x200, 0x100)
                 version_value = _cstring_field(blob, 0x3060, 0x10)
+                parsed = {
+                    "name": name_value,
+                    "author": author_value,
+                    "version": version_value,
+                }
+                nacp_report = {
+                    k: v.decode("utf-8", "replace") for k, v in parsed.items()
+                }
+                for err_code, detail in validate_nacp_caps(parsed):
+                    _err(errors, err_code, detail)
                 if name_value != FULL_NATIVE_NACP_NAME:
                     _err(errors, "full_native_nacp_name",
                          f"NACP name is {name_value!r}, expected {FULL_NATIVE_NACP_NAME!r}")
@@ -693,6 +738,9 @@ def _validate_full_native_identity(nro_data: bytes, elf_data: bytes, nro: dict,
                 if not version_value:
                     _err(errors, "full_native_nacp_version",
                          "NACP display version is empty")
+                if expect_nacp_version is not None and version_value != expect_nacp_version.encode():
+                    _err(errors, "full_native_nacp_version_mismatch",
+                         f"NACP display version is {version_value!r}, expected {expect_nacp_version!r}")
 
     if FULL_NATIVE_CANONICAL_PATH not in nro_data:
         _err(errors, "full_native_canonical_path",
@@ -705,12 +753,14 @@ def _validate_full_native_identity(nro_data: bytes, elf_data: bytes, nro: dict,
             if token in blob:
                 _err(errors, code,
                      f"{blob_name} contains forbidden legacy string {token!r}")
+    return nacp_report
 
 
 def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
                       map_path: pathlib.Path | None = None, *,
                       profile: str = "generic",
-                      expect_build_id: str | None = None) -> dict[str, Any]:
+                      expect_build_id: str | None = None,
+                      expect_nacp_version: str | None = None) -> dict[str, Any]:
     errors: list[dict] = []
     warnings: list[dict] = []
     nro_data = nro_path.read_bytes()
@@ -786,13 +836,19 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
                 _err(errors, "control_build_id",
                      f"NRO missing build id {expect_build_id}")
 
+    nacp_report: dict[str, Any] = {}
     if profile == "full-native":
         lowered_map = map_text.replace("\\", "/").lower()
         if "libsssvnx_game.a" not in lowered_map:
             _err(errors, "full_native_missing_game", "map lacks libsssvnx_game.a")
         if "libultraship" not in lowered_map:
             _err(errors, "full_native_missing_lus", "map lacks libultraship")
-        _validate_full_native_identity(nro_data, elf_data, nro, errors)
+        nacp_report = _validate_full_native_identity(
+            nro_data, elf_data, nro, errors,
+            expect_nacp_version=expect_nacp_version)
+    elif expect_nacp_version is not None:
+        _err(errors, "nacp_version_profile",
+             "--expect-nacp-version requires --profile full-native")
 
     if expect_build_id and profile != "control-c0":
         if expect_build_id.encode() not in nro_data:
@@ -840,6 +896,7 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
         "nro_size": len(nro_data),
         "elf_size": len(elf_data),
         "profile": profile,
+        "nacp": nacp_report,
     }
     return result
 
@@ -852,12 +909,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", choices=("generic", "control-c0", "full-native"),
                         default="generic")
     parser.add_argument("--expect-build-id")
+    parser.add_argument("--expect-nacp-version",
+                        help="Require the full-native NACP display version to equal this value")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     result = validate_artifact(
         pathlib.Path(args.nro), pathlib.Path(args.elf),
         pathlib.Path(args.map) if args.map else None,
-        profile=args.profile, expect_build_id=args.expect_build_id)
+        profile=args.profile, expect_build_id=args.expect_build_id,
+        expect_nacp_version=args.expect_nacp_version)
     if args.json:
         import json
         print(json.dumps(result, indent=2, sort_keys=True))

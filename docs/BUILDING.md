@@ -1,0 +1,250 @@
+# Building sssv-nx
+
+This guide covers the native source route that compiles the game C from the
+pinned [`mkst/sssv`](https://github.com/mkst/sssv) checkout for AArch64 Horizon OS
+and hosts it on the pinned [`Hellsing/libultraship-nx`](https://github.com/Hellsing/libultraship-nx)
+SDK fork (descended from `MintCarasique/libultraship-nx`). It is not the legacy
+Recompile target. Build trees, staging trees, ROMs, generated game data and
+release artifacts stay under gitignored paths and are never committed.
+
+Hardware deployment, console safety (D-79: never restart the console without a
+fresh explicit owner instruction), the canonical `/switch/sssv-game/` layout and
+HIL automation are documented in [`HIL.md`](HIL.md). Installation/player
+instructions and credits are in the top-level [`README.md`](../README.md).
+Current distribution/rights status is recorded in
+[`licensing/position.md`](licensing/position.md) and
+[`THIRD_PARTY_NOTICES.txt`](../THIRD_PARTY_NOTICES.txt).
+
+## Requirements
+
+- **Windows host with PowerShell 7 (`pwsh`)** and the repositories' paths. The
+  build helper resolves the toolchain explicitly:
+  - Git for Windows at `C:\Program Files\Git\cmd` (used for pin/status checks
+    and byte-preserving Git operations);
+  - CMake and Ninja bundled with Visual Studio 18 BuildTools under
+    `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake`;
+  - Python 3 on `PATH`;
+  - devkitPro at `C:\devkitPro` with devkitA64 GCC 16.1.0, libnx 4.12.0,
+    deko3d, `switch-mesa`, `switch-sdl2`, `switch-glad`,
+    `switch-libdrm_nouveau`, `switch-zlib`, `nacptool`, `elf2nro` and
+    `nxlink` (`C:\devkitPro\tools\bin`, `C:\devkitPro\devkitA64\bin`).
+- **Pinned out-of-tree checkouts** beside this repository (relative to the
+  repository root, i.e. `..\sssv-native\`):
+  - `..\sssv-native\sssv` — `mkst/sssv` at
+    `1ed404c386dba09450502b96b631643e343b09e3`;
+  - `..\sssv-native\libultraship-nx-fork` — `Hellsing/libultraship-nx`,
+    branch `switch`, at `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (upstream
+    base `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).
+
+  Both checkouts must be at the exact pinned revision with no staged,
+  unstaged or untracked changes. Pins live in
+  [`switch/native/pins.cmake`](../switch/native/pins.cmake) and are verified at
+  configure time; the SDK is consumed directly from its clean checkout and is
+  never staged or patched by this consumer. A fresh build also lets
+  libultraship's CMake fetch its pinned dependencies (ImGui, spdlog, tinyxml2,
+  libzip, nlohmann_json, stb, prism, Monocypher, ThreadPool) into the build
+  tree's `_deps/` directory.
+- **Your own verified US 1.0 ROM for building** (private, never committed):
+  - 8,388,608 bytes, big-endian `.z64`, at the default path
+    `rom/SpaceStation Silicon Valley (USA).z64` (gitignored; see
+    [`rom/README.md`](../rom/README.md)) or passed with `-RomPath`.
+  - XXH3-64 `912a068aadb0d0c5`; SHA-256
+    `B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473`.
+  - This is a **build-time** requirement in canonical big-endian form.
+    The built NRO's runtime loader is more flexible: it scans
+    `/switch/sssv-game/` (plus the launch/CWD directory) for any filename with
+    a valid `.z64`/`.v64`/`.n64` content header, converts byte order only in
+    memory, and verifies the same SHA-256 without modifying the original file.
+- **A Python 3.10 venv with the decomp extraction/conversion packages** for
+  preparing the private data stage and image conversion. The default expected
+  interpreter is `out/native/tools/venv-splat310/Scripts/python.exe`
+  (`splat64[mips]==0.40.1`, `spimdisasm==1.40.3`, `pypng`, `xxhash` and the
+  other entries in the pinned checkout's `requirements.txt`). Override with
+  `-ImagePython` if needed.
+- **WSL with GCC** for the portable host-test builder scripts, or MSVC as
+  described in [`switch/native/tests/README.md`](../switch/native/tests/README.md).
+  The builder scripts under `switch/native/tests/build_*_host_test.py` use
+  WSL GCC with ASan/UBSan; several test sources can also be compiled with
+  MSVC using the commands in that README.
+
+## Prepare the private data stage
+
+Run this once per pinned checkout/ROM (or when the ROM changes). It verifies
+the ROM first, stages `baserom.us.z64` inside the out-of-tree checkout, runs
+splat `split` + `fixup_tlut.py` + splat `split` (the decomp's `make extract`
+sequence), and checks the pinned checkout remains tracked-clean. The generated
+`src.us/data/inc/*.inc.c` fragments stay out-of-tree and untracked/gitignored.
+
+```powershell
+python switch/native/tools/stage_game_data.py `
+  --python out/native/tools/venv-splat310/Scripts/python.exe `
+  --checkout ..\sssv-native\sssv `
+  --rom "rom/SpaceStation Silicon Valley (USA).z64"
+```
+
+`gen_glyph_widths.py` is invoked during source staging; it reads the pinned
+`asm/data/2FA70.data.s` and produces a BSS-only runtime skeleton in the build
+stage (the 400-byte table is populated from the verified ROM at runtime and is
+not embedded in the NRO). `gen_game_assets.py` invokes the pinned decomp
+`tools/image_converter.py` with `SSSVNX_IMAGE_PYTHON` (default:
+`out/native/tools/venv-splat310/Scripts/python.exe`) for the raw image assets.
+
+## Configure and build
+
+From the repository root, the default build (audio disabled) is:
+
+```powershell
+pwsh switch/native/tools/build_native.ps1 -Fresh `
+  -BuildDir out/native/build-sssv-nx `
+  -BuildId sssv-nx-20261216 `
+  -LinkGame -Overlay2Linked `
+  -GameStageDir out/native/staged/sssv-sssv-nx
+```
+
+The audio-enabled preview/release configuration adds `-NativeAudio`. The
+narrow release-version option selects the NACP display version and the About
+screen version while keeping the separate build ID; it is valid only for a
+normal linked game build (not diagnostic/early-boot diagnostic builds):
+
+```powershell
+pwsh switch/native/tools/build_native.ps1 -Fresh `
+  -BuildDir out/native/release-0.1.0-preview.1 `
+  -GameStageDir out/native/staged/release-0.1.0-preview.1 `
+  -BuildId sssv-nx-0.1.0-preview.1 `
+  -ReleaseVersion 0.1.0-preview.1 `
+  -LinkGame -Overlay2Linked -NativeAudio
+```
+
+Key build facts:
+
+- `SSSVNX_NATIVE_AUDIO=OFF` is the default; `-NativeAudio` enables the
+  clean-room native audio route. `SSSVNX_NATIVE_DIAGNOSTIC=OFF` and
+  `SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=OFF` are the production defaults.
+- `-ReleaseVersion` is validated as `[A-Za-z0-9._-]{1,15}`; `-BuildId` is
+  validated as `[A-Za-z0-9._-]{1,64}`. NACP fields are length-checked at
+  configure time (title <= 511 bytes, author <= 255 bytes, display version
+  <= 15 bytes because its field is 16 bytes including NUL). Without
+  `-ReleaseVersion`, diagnostic-aware identities remain `0.1.0-m04a`,
+  `0.1.0-m04a-diag` and `0.1.0-m04a-bootdiag`.
+- NACP visible identity: title `sssv-nx`, author `Hellsing`; the 256x256 icon
+  is embedded from [`assets/logo/sssv-nx-icon.jpg`](../assets/logo/sssv-nx-icon.jpg).
+- Outputs in the build directory:
+  - `sssv-nx.nro` — canonical game NRO (stable executable name);
+  - `native/sssvnx-native.elf` — matching ELF with symbols;
+  - `sssvnx-native.map` — matching linker map;
+  - `sssvnx-native.nacp` — packaged NACP (16 KiB);
+  - `evidence/tools.txt` — resolved tool report.
+  `sssvnx-stub.nro` is a separate non-game control artifact. The build's
+  POST_BUILD steps run the link, UAM isolation, runtime payload and audio
+  provenance audits and fail closed on any violation.
+- The staged game source and generated runtime metadata/skeletons live under
+  the isolated `-GameStageDir` (gitignored `out/`); they are inputs to the
+  build, not committed files or release assets.
+
+## Verify an artifact
+
+Run the full native audit with the exact build ID, NRO, ELF and map (add
+`--expect-nacp-version` to assert the packaged display version):
+
+```powershell
+python switch/native/tools/audit_artifact.py --profile full-native `
+  --expect-build-id sssv-nx-0.1.0-preview.1 `
+  --expect-nacp-version 0.1.0-preview.1 `
+  --nro out/native/release-0.1.0-preview.1/sssv-nx.nro `
+  --elf out/native/release-0.1.0-preview.1/native/sssvnx-native.elf `
+  --map out/native/release-0.1.0-preview.1/sssvnx-native.map
+```
+
+Check undefined symbols with the matching devkitA64 binutils (`nm -u` must be
+empty):
+
+```powershell
+& C:\devkitPro\devkitA64\bin\aarch64-none-elf-nm.exe -u `
+  out/native/release-0.1.0-preview.1/native/sssvnx-native.elf
+```
+
+The build's automatic POST_BUILD audits are:
+
+- `audit_link.py --phase native` — archive/link closure and absence of legacy
+  runtime/code sources;
+- `audit_uam_isolation.py` — UAM symbol/COMDAT isolation and diagnostic marker
+  state;
+- `audit_runtime_payload.py` — generated skeleton/BSS-only and 192-anchor
+  ROM-payload absence checks on the NRO, ELF and generated objects;
+- `audit_audio_provenance.py` — clean-room audio provenance and rejection of
+  proprietary `csplayer.c` reintroduction via sources, staging, stale objects,
+  archives, map, ELF or NRO (it also records the remaining pinned 2.0I header
+  boundary, including `audio_task.c`, as open scope).
+
+### Host checks
+
+From the repository root:
+
+```powershell
+python -m unittest discover -s switch\native\tests -p "test_*.py"
+python -m unittest discover -s tools\hil -p "test_*.py"
+python tools/hil/switch_hil.py self-check
+python tools/hygiene/check_references.py
+python switch/native/tools/gen_embedded_notices.py --check
+```
+
+The buildable host regressions are listed in
+[`switch/native/tests/README.md`](../switch/native/tests/README.md). The
+frequently used scripts include:
+
+```powershell
+python switch/native/tests/build_rom_discovery_host_test.py
+python switch/native/tests/build_runtime_assets_host_test.py
+python switch/native/tests/build_filesystem_safety_host_test.py
+python switch/native/tests/build_config_persistence_host_test.py
+python switch/native/tests/build_gui_imguihost_test.py
+python switch/native/tests/build_audio_al_host_test.py
+python switch/native/tests/build_audio_al_csplayer_host_test.py
+python switch/native/tests/build_audio_al_abi_compare_host_test.py
+python switch/native/tests/build_audio_game_host_test.py
+python switch/native/tests/build_audio_sfx_coverage_host_test.py
+python switch/native/tests/build_audio_sfx_mixed_coverage_host_test.py
+```
+
+Some scripts need the local verified ROM (they return skip code 77 when it is
+absent) or cached dependency sources under `out/native/build-*/_deps`
+(`build_gui_imguihost_test.py` / `build_config_persistence_host_test.py`).
+Audio host tests compare the native clean-room AL player against the synthetic
+suite, ABI entries, game newscaster/SFX mixing and the full SFX bank coverage.
+The test suite README carries the complete historical matrix and the MSVC
+compile commands for the C++ suites.
+
+## Runtime layout and launch
+
+On the console the canonical game folder is `/switch/sssv-game/`:
+
+| Path | Purpose |
+|---|---|
+| `/switch/sssv-game/sssv-nx.nro` | the one canonical game NRO (overwritten per deployment) |
+| `/switch/sssv-game/rom.z64` (or any filename in that folder) | the player's verified US 1.0 ROM (any filename/format; the runtime discovers it) |
+| `/switch/sssv-game/default.sav` | game progress on a normal launch (cwd-relative `./default.sav`) |
+| `/switch/sssv-game/sssv-native.json` | menu settings (safe alternate names may be chosen if it conflicts with a non-config file) |
+| `/switch/sssv-game/cache/sssv-assets.o2r` | game data archive generated from the verified ROM on first launch (rebuilt transactionally when requested/corrupt) |
+| `/switch/sssv-game/native-{diag,boot,snapshot}.log` | owned durable diagnostic logs (boot/snapshot only for diagnostic builds) |
+| `/switch/sssv-game/saves/<save-id>/default.sav` | isolated disposable saves for HIL runs (`--save-id=m04-*`) |
+
+The NRO embeds no ROM image or extracted asset payload and needs only the NRO
+plus the player's ROM for a fresh install. Runtime settings and saves are
+described in the README; deployment, NXLink/HIL commands, recovery and safety
+rules are in [`HIL.md`](HIL.md). Never restart the console under D-79; use the
+established non-restarting workflow and isolated save IDs for tests.
+
+## Notices and release files
+
+- [`THIRD_PARTY_NOTICES.txt`](../THIRD_PARTY_NOTICES.txt) is the current
+  companion notice file and is embedded in the NRO (shown in `R3 -> About`,
+  paginated). Keep it in sync with
+  `switch/native/src/sssv_embedded_notices.h` via
+  `python switch/native/tools/gen_embedded_notices.py`.
+- [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and `LICENSES/` retain
+  the historical notices and license texts; `LICENSES/libultraship-nx-MIT.txt`
+  is the complete MIT notice from the pinned SDK fork.
+- Release staging (when authorized) produces only `sssv-nx.nro`,
+  `THIRD_PARTY_NOTICES.txt` and `SHA256SUMS`; never include ELF/map files,
+  logs, saves, ROMs, generated archives, caches or build trees. No binaries or
+  ROM-derived files are committed to this repository.

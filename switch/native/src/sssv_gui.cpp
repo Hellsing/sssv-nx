@@ -15,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <imgui.h>
 #include <ship/Context.h>
@@ -33,9 +34,13 @@
 #include "sssvnx_paths.h"
 #include "sssvnx_audio_hooks.h"
 #include "sssvnx_archive.h"
+#include "sssv_embedded_notices.h"
 
 #ifndef SSSVNX_BUILD_ID
 #define SSSVNX_BUILD_ID "m04a-native-bringup"
+#endif
+#ifndef SSSVNX_DISPLAY_VERSION
+#define SSSVNX_DISPLAY_VERSION "0.1.0-m04a"
 #endif
 #ifndef SSSVNX_SSSV_PIN
 #define SSSVNX_SSSV_PIN "unknown"
@@ -106,6 +111,7 @@ struct UiState {
     char problem[192] = "";
     int action = 0;
     int category = 0;
+    int notices_page = 0;
     int confirm = CONFIRM_NONE;
     bool open_confirm = false;
     int focus_region = 0; /* 0 sidebar, 1 content */
@@ -135,6 +141,38 @@ struct UiState {
 
 constexpr const char* kConfirmPopupId = "Confirm##sssv_confirm";
 constexpr int kCategoryAbout = 5;
+constexpr size_t kNoticesPageChars = 1500;
+
+struct NoticePage {
+    const char* begin;
+    const char* end;
+};
+
+const std::vector<NoticePage>& notice_pages() {
+    static const std::vector<NoticePage> pages = []() {
+        std::vector<NoticePage> out;
+        const size_t total = sizeof(kSssvThirdPartyNotices) - 1;
+        size_t pos = 0;
+        while (pos < total) {
+            size_t end = pos + kNoticesPageChars;
+            if (end >= total) {
+                end = total;
+            } else {
+                size_t nl = end;
+                while (nl > pos && kSssvThirdPartyNotices[nl] != '\n') --nl;
+                if (nl > pos) end = nl + 1;
+            }
+            out.push_back({kSssvThirdPartyNotices + pos,
+                           kSssvThirdPartyNotices + end});
+            pos = end;
+        }
+        if (out.empty()) {
+            out.push_back({kSssvThirdPartyNotices, kSssvThirdPartyNotices});
+        }
+        return out;
+    }();
+    return pages;
+}
 
 int content_item_count(int category) {
     static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 1, 1 };
@@ -1130,7 +1168,21 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         const float scroll_y = ImGui::GetScrollY();
         const float max_y = ImGui::GetScrollMaxY();
         if (g_ui.category == kCategoryAbout) {
-            /* ABOUT is read-only: content focus scrolls the panel. */
+            /* ABOUT is read-only: content focus scrolls the panel and
+               Left/Right turns pages of the embedded third-party notices. */
+            const int page_count = (int)notice_pages().size();
+            int page = g_ui.notices_page;
+            if (page < 0) page = 0;
+            if (page >= page_count) page = page_count - 1;
+            if (left && page > 0) {
+                --page;
+                ImGui::SetScrollY(0.0f);
+            }
+            if (right && page < page_count - 1) {
+                ++page;
+                ImGui::SetScrollY(0.0f);
+            }
+            g_ui.notices_page = page;
             if (up || down) {
                 float next = scroll_y + (down ? step : -step);
                 if (next < 0.0f) next = 0.0f;
@@ -1536,7 +1588,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 draw_text_wrapped("Controller layout");
                 draw_text_wrapped("A/B/X/Y: N64 A/B + C-right/C-left; R: C-down; L: N64 L; "
                                    "ZR/ZL: N64 R/Z; Plus: Start; Minus+ZR: exit application.");
-                draw_text_wrapped("Right stick: camera / Free Look; Left stick: movement.");
+                draw_text_wrapped("Left stick: the N64 gameplay stick. C buttons: Y/X = C-Left/C-Right, "
+                                   "R = C-Down, L3 = C-Up (the N64 game uses the C buttons for camera/actions).");
                 draw_text_wrapped("R3 (right stick click): open/close this menu (held presses toggle once). "
                                    "L3 (left stick click): C-Up, replacing the R3 C-Up mapping so the "
                                    "menu button never leaks into gameplay.");
@@ -1678,13 +1731,14 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                                    "file -> verify -> backup/promote -> decode). Save files are never touched.");
                 break;
             }
-            case 5: { /* ABOUT (read-only; content focus scrolls) */
+            case 5: { /* ABOUT (read-only; content focus scrolls/pages) */
                 draw_section_heading("ABOUT");
                 if (g_ui.focus_region == 1) {
-                    draw_text_wrapped("Read-only panel: D-Pad Up/Down scrolls; B returns to categories.");
+                    draw_text_wrapped("Read-only panel: D-Pad Up/Down scrolls, Left/Right changes notices page; B returns to categories.");
                 }
                 draw_text_wrapped("Space Station Silicon Valley - native Nintendo Switch port");
                 draw_text_wrapped("Build: %s", SSSVNX_BUILD_ID);
+                draw_text_wrapped("Version: %s", SSSVNX_DISPLAY_VERSION);
                 draw_text_wrapped("Pinned game source (mkst/sssv): %s", SSSVNX_SSSV_PIN);
                 draw_text_wrapped("Pinned SDK (Hellsing/libultraship-nx): %s", SSSVNX_LUS_PIN);
                 ImGui::Spacing();
@@ -1693,8 +1747,23 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                                    "community decompilation (mkst/sssv), hosts it on libultraship-nx "
                                    "(Fast3D/deko3d, ImGui, ControlDeck, audio/config), and uses the "
                                    "original US 1.0 ROM supplied by the player for game data.");
-                draw_text_wrapped("No game data or commercial ROM content is distributed with this "
-                                   "application. A locally generated O2R archive caches extracted data.");
+                draw_text_wrapped("No ROM image or extracted asset payload is embedded; a locally "
+                                   "generated O2R archive caches extracted data. Rights in the "
+                                   "compiled game code and remaining SDK headers are unresolved; "
+                                   "see the third-party notices below (a copy also ships as "
+                                   "THIRD_PARTY_NOTICES.txt).");
+                ImGui::Spacing();
+                const std::vector<NoticePage>& pages = notice_pages();
+                int page = clamp_int(g_ui.notices_page, 0, (int)pages.size() - 1);
+                g_ui.notices_page = page;
+                draw_text_wrapped("THIRD-PARTY NOTICES - page %d / %d (Left/Right changes page)",
+                                  page + 1, (int)pages.size());
+                const float avail = menu_content_avail_x();
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
+                                       std::max(8.0f, avail - 2.0f));
+                ImGui::TextUnformatted(pages[(size_t)page].begin,
+                                       pages[(size_t)page].end);
+                ImGui::PopTextWrapPos();
                 break;
             }
             case 6: { /* SETTINGS */
@@ -1819,6 +1888,7 @@ extern "C" int sssv_gui_init(void) {
     g_ui.modal_vertical = false;
     g_ui.focus_region = 0;
     g_ui.category = 0;
+    g_ui.notices_page = 0;
     g_ui.nav_left = false;
     g_ui.nav_right = false;
     g_ui.nav_accept = false;
@@ -1925,6 +1995,7 @@ extern "C" void sssv_gui_begin_gameplay(void) {
     g_ui.modal_focus_confirm = 0;
     g_ui.modal_vertical = false;
     g_ui.focus_region = 0;
+    g_ui.notices_page = 0;
     g_ui.nav_left = false;
     g_ui.nav_right = false;
     g_ui.nav_accept = false;

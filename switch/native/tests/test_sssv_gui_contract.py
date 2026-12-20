@@ -266,13 +266,30 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("ImGui::SetNavCursorVisible(true);", start_choice)
         self.assertIn("g_ui.startup_focus_pending", start_choice)
         self.assertIn("draw_text_wrapped(", start_choice)
-        # ABOUT has a controller-scrollable read-only focus mode.
+        # ABOUT has a controller-scrollable read-only focus mode with paginated
+        # embedded third-party notices.
         self.assertIn("constexpr int kCategoryCount = 7;", self.gui)
         self.assertIn("{ 5, 5, 2, 3, 1, 1, 1 }", self.gui)
-        self.assertIn("ABOUT (read-only; content focus scrolls)", self.gui)
+        self.assertIn("ABOUT (read-only; content focus scrolls/pages)", self.gui)
         self.assertIn("Read-only panel: D-Pad Up/Down scrolls", self.gui)
         self.assertIn("g_ui.content_scroll_reset", self.gui)
         self.assertIn("ImGui::SetScrollY(0.0f);", self.gui)
+        self.assertIn("#include \"sssv_embedded_notices.h\"", self.gui)
+        self.assertIn("kSssvThirdPartyNotices", self.gui)
+        self.assertIn("THIRD-PARTY NOTICES - page %d / %d", self.gui)
+        self.assertIn("Left/Right changes page", self.gui)
+        self.assertIn("draw_text_wrapped(\"Version: %s\", SSSVNX_DISPLAY_VERSION);",
+                      self.gui)
+        self.assertIn("if (left && page > 0)", self.gui)
+        self.assertIn("if (right && page < page_count - 1)", self.gui)
+        self.assertIn("g_ui.notices_page = 0;", self.gui)
+        # Do not claim right-stick camera support: the native input bridge
+        # publishes only the single N64 gameplay stick and the C buttons.
+        self.assertNotIn("Right stick: camera", self.gui)
+        self.assertNotIn("Free Look", self.gui)
+        self.assertIn("Left stick: the N64 gameplay stick.", self.gui)
+        self.assertIn("Y/X = C-Left/C-Right", self.gui)
+        self.assertIn("L3 = C-Up", self.gui)
 
     def test_game_data_reports_distinct_archive_facts(self):
         for label in ("Archive format version:", "SDK manifest:",

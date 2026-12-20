@@ -110,6 +110,7 @@ def main() -> int:
     src_flags = " ".join(q(p) for p in sources)
     defines = [
         f'-DSSSVNX_BUILD_ID="{BUILD_ID}"',
+        '-DSSSVNX_DISPLAY_VERSION="0.1.0-preview.1-host"',
         f'-DSSSVNX_SSSV_PIN="{sssv_pin}"',
         f'-DSSSVNX_LUS_PIN="{lus_pin}"',
     ]

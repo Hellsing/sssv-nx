@@ -207,6 +207,7 @@ def main() -> int:
     defines = [
         "-DSSSVNX_NATIVE_AUDIO=1",
         '-DSSSVNX_BUILD_ID="m04a-s58-config-host"',
+        '-DSSSVNX_DISPLAY_VERSION="0.1.0-preview.1-host"',
         f'-DSSSVNX_SSSV_PIN="{sssv_pin}"',
         f'-DSSSVNX_LUS_PIN="{lus_pin}"',
     ]

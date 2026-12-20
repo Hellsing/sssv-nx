@@ -57,6 +57,24 @@ if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC AND NOT SSSVNX_NATIVE_DIAGNOSTIC)
     message(FATAL_ERROR
         "SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=ON requires SSSVNX_NATIVE_DIAGNOSTIC=ON")
 endif()
+set(SSSVNX_NATIVE_RELEASE_VERSION "" CACHE STRING
+    "Optional NACP release/display version (1-15 chars, e.g. 0.1.0-preview.1); empty keeps the diagnostic-aware 0.1.0-m04a* identity")
+if(NOT "${SSSVNX_NATIVE_RELEASE_VERSION}" STREQUAL "")
+    string(LENGTH "${SSSVNX_NATIVE_RELEASE_VERSION}" _sssvnx_release_version_len)
+    if(NOT "${SSSVNX_NATIVE_RELEASE_VERSION}" MATCHES "^[A-Za-z0-9._-]+$"
+       OR _sssvnx_release_version_len GREATER 15)
+        message(FATAL_ERROR
+            "SSSVNX_NATIVE_RELEASE_VERSION must match [A-Za-z0-9._-]{1,15}; got '${SSSVNX_NATIVE_RELEASE_VERSION}'")
+    endif()
+    if(SSSVNX_NATIVE_DIAGNOSTIC OR SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+        message(FATAL_ERROR
+            "SSSVNX_NATIVE_RELEASE_VERSION is for the normal release build and cannot be combined with diagnostic NACP identities")
+    endif()
+    if(NOT SSSVNX_NATIVE_LINK_GAME)
+        message(FATAL_ERROR
+            "SSSVNX_NATIVE_RELEASE_VERSION requires SSSVNX_NATIVE_LINK_GAME=ON")
+    endif()
+endif()
 set(SSSVNX_NATIVE_BUILD_ID "" CACHE STRING
     "Explicit native build ID override; empty selects the diagnostic-aware default")
 if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
@@ -83,7 +101,49 @@ foreach(_sssvnx_pin_var IN ITEMS SSSVNX_SSSV_PIN SSSVNX_LUS_PIN)
         message(FATAL_ERROR "${_sssvnx_pin_var} must be a 40-hex git revision; got '${${_sssvnx_pin_var}}'")
     endif()
 endforeach()
-message(STATUS "SSSV native: build_id=${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID} diagnostic=${SSSVNX_NATIVE_DIAGNOSTIC} early_boot_diagnostic=${SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC}")
+# Visible identity shown by Horizon (home menu): project name sssv-nx, author
+# Hellsing. The normal release build may select a release/display version;
+# diagnostic builds keep their diagnostic-aware identity. nacptool's argument
+# order is <name> <author> <version> <outfile>; the old invocation passed the
+# short description in the author position.
+set(SSSVNX_NATIVE_NACP_TITLE "sssv-nx")
+set(SSSVNX_NATIVE_NACP_AUTHOR "Hellsing")
+if(NOT "${SSSVNX_NATIVE_RELEASE_VERSION}" STREQUAL "")
+    set(SSSVNX_NATIVE_NACP_VERSION "${SSSVNX_NATIVE_RELEASE_VERSION}")
+elseif(SSSVNX_NATIVE_LINK_GAME)
+    if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
+    elseif(SSSVNX_NATIVE_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
+    else()
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
+    endif()
+else()
+    if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
+    elseif(SSSVNX_NATIVE_DIAGNOSTIC)
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
+    else()
+        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
+    endif()
+endif()
+# NACP fixed-width fields: name 512 B, author 256 B, display version 16 B
+# (including the NUL terminator); nacptool silently truncates overlong input,
+# so reject it at configure time instead.
+string(LENGTH "${SSSVNX_NATIVE_NACP_TITLE}" _sssvnx_nacp_title_len)
+string(LENGTH "${SSSVNX_NATIVE_NACP_AUTHOR}" _sssvnx_nacp_author_len)
+string(LENGTH "${SSSVNX_NATIVE_NACP_VERSION}" _sssvnx_nacp_version_len)
+if(_sssvnx_nacp_title_len EQUAL 0 OR _sssvnx_nacp_title_len GREATER 511)
+    message(FATAL_ERROR "NACP title must be 1..511 bytes, got ${_sssvnx_nacp_title_len}")
+endif()
+if(_sssvnx_nacp_author_len EQUAL 0 OR _sssvnx_nacp_author_len GREATER 255)
+    message(FATAL_ERROR "NACP author must be 1..255 bytes, got ${_sssvnx_nacp_author_len}")
+endif()
+if(_sssvnx_nacp_version_len EQUAL 0 OR _sssvnx_nacp_version_len GREATER 15)
+    message(FATAL_ERROR
+        "NACP display version must be 1..15 bytes (16-byte field including NUL), got '${SSSVNX_NATIVE_NACP_VERSION}' (${_sssvnx_nacp_version_len})")
+endif()
+message(STATUS "SSSV native: build_id=${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID} release_version=${SSSVNX_NATIVE_RELEASE_VERSION} nacp_version=${SSSVNX_NATIVE_NACP_VERSION} diagnostic=${SSSVNX_NATIVE_DIAGNOSTIC} early_boot_diagnostic=${SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC}")
 
 sssvnx_verify_git_pin("SSSVNX_SSSV" "${SSSVNX_SSSV_SRC}" "${SSSVNX_SSSV_PIN}")
 if(SSSVNX_NATIVE_LUS)
@@ -924,6 +984,7 @@ endif()
 target_compile_definitions(sssvnx-native PRIVATE
     __SWITCH__
     SSSVNX_BUILD_ID="${SSSVNX_NATIVE_EFFECTIVE_BUILD_ID}"
+    SSSVNX_DISPLAY_VERSION="${SSSVNX_NATIVE_NACP_VERSION}"
     SSSVNX_SSSV_PIN="${SSSVNX_SSSV_PIN}"
     SSSVNX_LUS_PIN="${SSSVNX_LUS_PIN}"
 )
@@ -1074,29 +1135,6 @@ if(NOT EXISTS "${SSSVNX_NATIVE_ICON}")
     message(FATAL_ERROR
         "native icon missing: ${SSSVNX_NATIVE_ICON}. "
         "Generate it with tools/brand/make_logo.py.")
-endif()
-# Visible identity shown by Horizon (home menu): project name sssv-nx, author
-# Hellsing. The build variant stays in the display version. nacptool's
-# argument order is <name> <author> <version> <outfile>; the old invocation
-# passed the short description in the author position.
-set(SSSVNX_NATIVE_NACP_TITLE "sssv-nx")
-set(SSSVNX_NATIVE_NACP_AUTHOR "Hellsing")
-if(SSSVNX_NATIVE_LINK_GAME)
-    if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
-    elseif(SSSVNX_NATIVE_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
-    else()
-        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
-    endif()
-else()
-    if(SSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-bootdiag")
-    elseif(SSSVNX_NATIVE_DIAGNOSTIC)
-        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a-diag")
-    else()
-        set(SSSVNX_NATIVE_NACP_VERSION "0.1.0-m04a")
-    endif()
 endif()
 # One canonical output NRO. Every test and production deployment overwrites
 # /switch/sssv-game/sssv-nx.nro on the console (see tools/hil policy).

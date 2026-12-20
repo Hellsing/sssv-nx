@@ -1020,6 +1020,34 @@ static void test_exhaustion_and_malformed(void) {
                 strcmp(sssv_audio_failure_reason(), "alcsp-event-loop") == 0);
 }
 
+static void test_time_boundary_saturation(void) {
+    /* ALMicroTime is a signed 32-bit microsecond counter: INT32_MAX is
+       2,147,483,647 us = 35 min 47.483647 s. The shared helpers saturate
+       instead of wrapping; no crash is implied by reaching this boundary. */
+    const ALMicroTime kMax = (ALMicroTime)0x7FFFFFFF;
+    expect_int("time boundary seconds", (int64_t)(kMax / 1000000), 2147);
+    expect_int("time boundary remainder", (int64_t)(kMax % 1000000), 483647);
+    expect_int("time add near boundary saturates",
+               (int64_t)sssv_al_time_add((ALMicroTime)(kMax - 999), 1000),
+               (int64_t)kMax);
+    expect_int("time add past boundary saturates",
+               (int64_t)sssv_al_time_add(kMax, 1000), (int64_t)kMax);
+    expect_int("time add negative keeps saturated value",
+               (int64_t)sssv_al_time_add(kMax, -1), (int64_t)kMax);
+    expect_int("time add from negative returns delta",
+               (int64_t)sssv_al_time_add(-10, 5), 5);
+    expect_int("u64 clamp below boundary",
+               (int64_t)sssv_al_time_from_u64((uint64_t)kMax - 1),
+               (int64_t)kMax - 1);
+    expect_int("u64 clamp at boundary",
+               (int64_t)sssv_al_time_from_u64((uint64_t)kMax), (int64_t)kMax);
+    expect_int("u64 clamp above boundary",
+               (int64_t)sssv_al_time_from_u64((uint64_t)kMax + 1),
+               (int64_t)kMax);
+    expect_int("u64 clamp max",
+               (int64_t)sssv_al_time_from_u64(UINT64_MAX), (int64_t)kMax);
+}
+
 static void test_long_running_stability(void) {
     rig_reset(20, 12, 128);
     SeqBuilder* sb = &g_rig.sb;
@@ -1245,6 +1273,7 @@ int main(void) {
     test_stolen_pvoice_releases_voice_state();
     test_loops_stop_restart_replace();
     test_exhaustion_and_malformed();
+    test_time_boundary_saturation();
     test_long_running_stability();
     test_game_bridge_flags_beat_and_track();
     test_cseq_public_conversions();

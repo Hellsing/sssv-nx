@@ -178,6 +178,13 @@ static inline ALMicroTime sssv_al_time_add(ALMicroTime a, ALMicroTime b) {
     return a + b;
 }
 
+/* Clamp a 64-bit microsecond accumulator into the 32-bit ALMicroTime domain.
+   INT32_MAX microseconds is 2,147.483647 s (~35 min 47.48 s); this saturates
+   instead of wrapping or crashing after long sessions. */
+static inline ALMicroTime sssv_al_time_from_u64(uint64_t us) {
+    return us > 0x7FFFFFFFULL ? (ALMicroTime)0x7FFFFFFF : (ALMicroTime)us;
+}
+
 /* ---- project-owned sequence helper layer --------------------------------- */
 
 void sssv_al_seq_reset_channel(ALSeqPlayer* seqp, s32 chan);

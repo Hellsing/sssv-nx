@@ -1,0 +1,108 @@
+"""Release identity, embedded notices and packaged-metadata contracts."""
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+REPO = pathlib.Path(__file__).resolve().parents[3]
+SRC = REPO / "switch" / "native" / "src"
+TOOLS = REPO / "switch" / "native" / "tools"
+TESTS = REPO / "switch" / "native" / "tests"
+sys.path.insert(0, str(TOOLS))
+import gen_embedded_notices  # noqa: E402
+
+
+class ReleaseMetadataTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cmake = (REPO / "switch" / "native" / "CMakeLists.txt").read_text(
+            encoding="utf-8")
+        cls.build_ps1 = (REPO / "switch" / "native" / "tools" /
+                         "build_native.ps1").read_text(encoding="utf-8")
+        cls.gui = (SRC / "sssv_gui.cpp").read_text(encoding="utf-8")
+        cls.notices = (REPO / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
+
+    def test_release_version_is_narrow_and_preserves_diagnostic_identities(self):
+        self.assertIn('set(SSSVNX_NATIVE_RELEASE_VERSION "" CACHE STRING', self.cmake)
+        self.assertIn('SSSVNX_NATIVE_RELEASE_VERSION must match [A-Za-z0-9._-]{1,15}',
+                      self.cmake)
+        self.assertIn("cannot be combined with diagnostic NACP identities", self.cmake)
+        self.assertIn("SSSVNX_NATIVE_RELEASE_VERSION requires SSSVNX_NATIVE_LINK_GAME=ON",
+                      self.cmake)
+        # Diagnostic defaults stay unchanged when no release version is set.
+        for version in ("0.1.0-m04a-bootdiag", "0.1.0-m04a-diag", "0.1.0-m04a"):
+            self.assertIn(f'set(SSSVNX_NATIVE_NACP_VERSION "{version}")', self.cmake)
+        self.assertIn('set(SSSVNX_NATIVE_NACP_TITLE "sssv-nx")', self.cmake)
+        self.assertIn('set(SSSVNX_NATIVE_NACP_AUTHOR "Hellsing")', self.cmake)
+        self.assertIn('SSSVNX_DISPLAY_VERSION="${SSSVNX_NATIVE_NACP_VERSION}"',
+                      self.cmake)
+        for cap_check in ("NACP title must be 1..511 bytes",
+                          "NACP author must be 1..255 bytes",
+                          "NACP display version must be 1..15 bytes"):
+            self.assertIn(cap_check, self.cmake)
+        self.assertIn("[string]$ReleaseVersion = ''", self.build_ps1)
+        self.assertIn("ReleaseVersion must match [A-Za-z0-9._-]{1,15}",
+                      self.build_ps1)
+        self.assertIn("ReleaseVersion cannot be combined with Diagnostic", self.build_ps1)
+        self.assertIn("-DSSSVNX_NATIVE_RELEASE_VERSION=$ReleaseVersion",
+                      self.build_ps1)
+
+    def test_about_shows_build_version_and_embedded_notices(self):
+        self.assertIn('#include "sssv_embedded_notices.h"', self.gui)
+        self.assertIn('draw_text_wrapped("Build: %s", SSSVNX_BUILD_ID);', self.gui)
+        self.assertIn('draw_text_wrapped("Version: %s", SSSVNX_DISPLAY_VERSION);',
+                      self.gui)
+        self.assertIn("THIRD-PARTY NOTICES - page %d / %d", self.gui)
+        self.assertIn("ImGui::TextUnformatted(pages[(size_t)page].begin",
+                      self.gui)
+        # The misleading right-stick camera string is gone from the UI.
+        self.assertNotIn("Right stick: camera", self.gui)
+        self.assertNotIn("Free Look", self.gui)
+
+    def test_notices_are_synced_and_include_required_license_texts(self):
+        expected = gen_embedded_notices.render(self.notices)
+        actual = (SRC / "sssv_embedded_notices.h").read_text(encoding="utf-8")
+        self.assertEqual(actual, expected)
+        self.assertIn("THIRD_PARTY_NOTICES", self.notices)
+        self.assertIn("Hellsing/libultraship-nx @ 43bca986",
+                      self.notices)
+        self.assertIn("audio_task.c", self.notices)
+        self.assertIn("mkst/sssv", self.notices)
+        self.assertIn("SSSV_Recomp", self.notices)
+        self.assertIn("GCC Runtime Library Exception 3.1", self.notices)
+        self.assertIn("Mozilla Public License 2.0", self.notices)
+        lus_license = (REPO.parent / "sssv-native" / "libultraship-nx-fork" /
+                       "LICENSE")
+        if lus_license.is_file():
+            text = lus_license.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+            self.assertIn(text, self.notices)
+        fast_license = (REPO.parent / "sssv-native" / "libultraship-nx-fork" /
+                        "src" / "fast" / "LICENSE.txt")
+        if fast_license.is_file():
+            text = fast_license.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+            self.assertIn(text, self.notices)
+        # The complete pinned libultraship MIT text is also present as a
+        # standalone license file with the exact copyright line.
+        lic = REPO / "LICENSES" / "libultraship-nx-MIT.txt"
+        self.assertTrue(lic.is_file(), "LICENSES/libultraship-nx-MIT.txt missing")
+        self.assertEqual(
+            lic.read_text(encoding="utf-8").replace("\r\n", "\n").strip(),
+            lus_license.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+            if lus_license.is_file() else lic.read_text(encoding="utf-8").strip())
+        self.assertIn("Copyright (c) 2022 kenix3 kenixwhisperwind@gmail.com",
+                      self.notices)
+
+    def test_audio_time_boundary_helper_contract(self):
+        csplayer = (SRC / "audio_al_csplayer.c").read_text(encoding="utf-8")
+        internal = (SRC / "audio_al_internal.h").read_text(encoding="utf-8")
+        self.assertIn("sssv_al_time_from_u64", internal)
+        self.assertIn("sssv_al_time_from_u64(ext->current_us)", csplayer)
+        test = (TESTS / "audio_al_csplayer_host_test.c").read_text(
+            encoding="utf-8")
+        self.assertIn("test_time_boundary_saturation", test)
+        self.assertIn("time boundary seconds", test)
+
+
+if __name__ == "__main__":
+    unittest.main()

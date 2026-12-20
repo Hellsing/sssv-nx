@@ -226,3 +226,36 @@ time.** GitHub reporting "no license" is accurate.
 
 Choosing a project-wide license later does not relicense any component in §1 or §2; their terms
 stay with their copyright holders.
+
+---
+
+## 5. Native binary notice addendum (2026-12-20)
+
+This section records the current native `sssv-nx.nro` notice set without
+rewriting the historical records above.
+
+- [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) is the current
+  companion notice file for the native NRO. It is embedded in the NRO (available
+  through `R3 -> About`, paginated) and generated into
+  `switch/native/src/sssv_embedded_notices.h` by
+  `switch/native/tools/gen_embedded_notices.py`.
+- The complete MIT notice from the pinned `Hellsing/libultraship-nx` LICENSE is
+  reproduced in [`LICENSES/libultraship-nx-MIT.txt`](LICENSES/libultraship-nx-MIT.txt)
+  and in `THIRD_PARTY_NOTICES.txt`; the Fast3D renderer's MIT notice, libnx ISC,
+  deko3d/SDL2/zlib/tinyxml2 zlib, libzip BSD-3-Clause, Mesa/glad/libdrm/
+  ImGui/stb/nlohmann_json/spdlog/fmt/prism/ThreadPool MIT, uam zlib+Mesa MIT+
+  MPL-2.0 modifications, newlib and GCC Runtime Library Exception texts are
+  recorded there with the actual shipped dependency pins.
+- **Rights remain unresolved and are not waived by these notices.** The native
+  NRO contains compiled game code from `mkst/sssv` (CC0 covers the
+  decompilation project's contribution; the original game remains copyrighted)
+  and code compiled against pinned out-of-tree SGI 2.0I headers, including
+  `switch/native/src/audio_task.c`. The historical `SSSV_Recomp` permission
+  question applies to the separate legacy Recompile target, not to this native
+  artifact (no `SSSV_Recomp`, `RecompFrontend`, `SSSVRecompSyms`,
+  `N64ModernRuntime`, RT64, plume, NVK/Vulkan, GLideN64 or MIPS
+  `libultra_rom.a` is linked). See
+  [`docs/licensing/position.md`](docs/licensing/position.md) for the
+  distribution assessment.
+- No blanket license is assigned to project material, and no binary release or
+  public download is published.

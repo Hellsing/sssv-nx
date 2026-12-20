@@ -24,6 +24,11 @@
 
 .EXAMPLE
     pwsh switch/native/tools/build_native.ps1 -Fresh -BuildDir out/native/build-n03
+    pwsh switch/native/tools/build_native.ps1 -Fresh `
+      -BuildDir out/native/release-0.1.0-preview.1 `
+      -GameStageDir out/native/staged/release-0.1.0-preview.1 `
+      -BuildId sssv-nx-0.1.0-preview.1 -ReleaseVersion 0.1.0-preview.1 `
+      -LinkGame -Overlay2Linked -NativeAudio
 #>
 [CmdletBinding()]
 param(
@@ -41,6 +46,7 @@ param(
     [switch]$EarlyBootDiagnostic,
     [switch]$NativeAudio,
     [string]$BuildId = '',
+    [string]$ReleaseVersion = '',
     [string]$RomPath = '',
     [string]$ImagePython = '',
     [int]$Jobs = 0
@@ -150,6 +156,18 @@ if ($Overlay2Linked -and -not $LinkGame) {
 if ($NativeAudio -and -not $LinkGame) {
     throw "NativeAudio requires LinkGame (native game audio needs the staged game archive)"
 }
+# Narrow release identity option: selects the NACP display version and the
+# About-screen version without touching BuildId or the diagnostic identities.
+# Empty keeps the existing diagnostic-aware 0.1.0-m04a* NACP behavior.
+if ($ReleaseVersion -and $ReleaseVersion -notmatch '\A[A-Za-z0-9._-]{1,15}\z') {
+    throw "ReleaseVersion must match [A-Za-z0-9._-]{1,15} (got '$ReleaseVersion')"
+}
+if ($ReleaseVersion -and ($Diagnostic -or $EarlyBootDiagnostic)) {
+    throw "ReleaseVersion cannot be combined with Diagnostic or EarlyBootDiagnostic (diagnostic NACP identities are preserved)"
+}
+if ($ReleaseVersion -and -not $LinkGame) {
+    throw "ReleaseVersion requires LinkGame (release identity is for the linked game NRO)"
+}
 # Cross-builds must isolate the game staging tree before the first configure:
 # stage_game_sources.py removes/recreates its stage, so a fresh build directory
 # alone is not isolation. The SDK is consumed directly from its pinned clean
@@ -158,6 +176,7 @@ if ($gameStagePath) { $configureArgs += "-DSSSVNX_GAME_STAGE_DIR=$($gameStagePat
 $configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=$($(if ($EarlyBootDiagnostic) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_AUDIO=$($(if ($NativeAudio) { 'ON' } else { 'OFF' }))"
+$configureArgs += "-DSSSVNX_NATIVE_RELEASE_VERSION=$ReleaseVersion"
 if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {
     throw "BuildId must match [A-Za-z0-9._-]{1,64} (got '$BuildId')"
 }

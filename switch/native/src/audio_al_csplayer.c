@@ -973,8 +973,7 @@ static ALMicroTime csp_voice_handler(void* node) {
     if (ext->initialized) {
         ext->current_us += (uint64_t)(uint32_t)(ext->last_delta > 0
                                                     ? ext->last_delta : 0);
-        seqp->curTime = (ALMicroTime)(ext->current_us > 0x7FFFFFFFULL
-                                          ? 0x7FFFFFFF : ext->current_us);
+        seqp->curTime = sssv_al_time_from_u64(ext->current_us);
     } else {
         ext->initialized = 1;
         ext->current_us = 0;

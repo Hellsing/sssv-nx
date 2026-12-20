@@ -364,14 +364,27 @@ class AuditArtifactTest(unittest.TestCase):
             "\n .text 0x0 0x0 native/libultraship.a(x.o)\n")
         return bytes(elf), bytes(nro), map_text
 
-    def run_full_validation(self, **kwargs):
+    def run_full_validation(self, expect_nacp_version=None, **kwargs):
         elf, nro, map_text = self.full_fixture(**kwargs)
         return self.run_validation(elf=elf, nro=nro, map_text=map_text,
-                                   profile="full-native")
+                                   profile="full-native",
+                                   expect_nacp_version=expect_nacp_version)
 
     def test_full_native_identity_icon_and_canonical_path(self):
         valid = self.run_full_validation()
         self.assertTrue(valid["ok"], valid["errors"])
+        self.assertEqual(valid["nacp"],
+                         {"name": "sssv-nx", "author": "Hellsing",
+                          "version": "0.1.0-m04a"})
+        expected = self.run_full_validation(expect_nacp_version="0.1.0-m04a")
+        self.assertTrue(expected["ok"], expected["errors"])
+        mismatch = self.run_full_validation(expect_nacp_version="0.1.0-preview.1")
+        self.assert_error(mismatch, "full_native_nacp_version_mismatch")
+        preview = self.run_full_validation(version=b"0.1.0-preview.1",
+                                           expect_nacp_version="0.1.0-preview.1")
+        self.assertTrue(preview["ok"], preview["errors"])
+        too_long = self.run_full_validation(version=b"0123456789abcdef")
+        self.assert_error(too_long, "full_native_nacp_version_length")
         cases = [
             (dict(include_icon=False), "full_native_missing_icon"),
             (dict(include_nacp=False), "full_native_missing_nacp"),
@@ -380,6 +393,9 @@ class AuditArtifactTest(unittest.TestCase):
             (dict(name=b"SSSV-NX"), "full_native_nacp_name"),
             (dict(author=b"sssv-nx"), "full_native_nacp_author"),
             (dict(version=b""), "full_native_nacp_version"),
+            (dict(version=b"0123456789abcdef"), "full_native_nacp_version_length"),
+            (dict(name=b"x" * 512), "full_native_nacp_name_length"),
+            (dict(author=b"y" * 256), "full_native_nacp_author_length"),
             (dict(include_path=False), "full_native_canonical_path"),
             (dict(extra_nro=b"/switch/sssvnx-game/native-diag.log"),
              "full_native_old_path"),

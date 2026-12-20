@@ -37,8 +37,8 @@ libultra_rom.a code, is linked into this native NRO. The legacy permission
 question is therefore inapplicable to this artifact, but that does not clear
 the compiled game code or the remaining 2.0I header boundary above.
 
-The audio-enabled build removes the proprietary pinned csplayer.c from all
-build and test paths and uses the independently authored MIT project source
+The audio-enabled build removes the proprietary pinned SGI audio-player
+source from all build and test paths and uses the independently authored MIT project source
 listed below. That replacement alone does not settle rights in the whole
 binary. Distribution review remains required before publishing a binary.
 

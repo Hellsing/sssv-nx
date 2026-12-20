@@ -72,6 +72,11 @@ class ReleaseMetadataTest(unittest.TestCase):
         self.assertIn("SSSV_Recomp", self.notices)
         self.assertIn("GCC Runtime Library Exception 3.1", self.notices)
         self.assertIn("Mozilla Public License 2.0", self.notices)
+        # Embedded notice text must not trip the audio-provenance binary token
+        # scan with a bare proprietary filename; only the project-owned
+        # audio_al_* names may carry the token.
+        self.assertNotIn("csplayer.c",
+                         self.notices.replace("audio_al_csplayer.c", ""))
         lus_license = (REPO.parent / "sssv-native" / "libultraship-nx-fork" /
                        "LICENSE")
         if lus_license.is_file():

@@ -37,6 +37,14 @@ class ReleaseMetadataTest(unittest.TestCase):
         self.assertIn('set(SSSVNX_NATIVE_NACP_AUTHOR "Hellsing")', self.cmake)
         self.assertIn('SSSVNX_DISPLAY_VERSION="${SSSVNX_NATIVE_NACP_VERSION}"',
                       self.cmake)
+        self.assertIn("-ffile-prefix-map=", self.cmake)
+        self.assertIn('_sssvnx_prefix_map("${CMAKE_BINARY_DIR}" "build")',
+                      self.cmake)
+        self.assertIn('_sssvnx_prefix_map("${SSSVNX_SSSV_SRC}" "mkst-sssv")',
+                      self.cmake)
+        self.assertIn(
+            '_sssvnx_prefix_map("${SSSVNX_LIBULTRASHIP_SRC}" "libultraship-nx")',
+            self.cmake)
         for cap_check in ("NACP title must be 1..511 bytes",
                           "NACP author must be 1..255 bytes",
                           "NACP display version must be 1..15 bytes"):

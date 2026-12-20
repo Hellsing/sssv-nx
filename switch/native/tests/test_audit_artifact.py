@@ -403,6 +403,8 @@ class AuditArtifactTest(unittest.TestCase):
              "full_native_old_path"),
             (dict(extra_nro=b"sssvnx-native.nro"), "full_native_old_nro"),
             (dict(extra_elf=b"SSSVRecomp-NX"), "full_native_old_brand"),
+            (dict(extra_nro=b"C:/Users/example/sssv"), "full_native_local_path"),
+            (dict(extra_elf=b"C:\\Users\\example\\sssv"), "full_native_local_path"),
         ]
         for kwargs, code in cases:
             with self.subTest(code=code, kwargs=kwargs):

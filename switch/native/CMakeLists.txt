@@ -28,6 +28,23 @@ set(SSSVNX_SSSV_SRC "${CMAKE_CURRENT_LIST_DIR}/../../../sssv-native/sssv" CACHE 
 set(SSSVNX_LIBULTRASHIP_SRC "${CMAKE_CURRENT_LIST_DIR}/../../../sssv-native/libultraship-nx-fork" CACHE PATH
     "Pinned Hellsing/libultraship-nx SDK fork checkout (out-of-tree)")
 
+# Normalize host paths embedded by __FILE__/debug info so release artifacts do
+# not expose local checkout or build-directory locations. CMake passes some
+# sources with forward slashes and some with backslashes on Windows, so map
+# both spellings.
+function(_sssvnx_prefix_map old_path new_path)
+    file(TO_CMAKE_PATH "${old_path}" _sssvnx_old_fwd)
+    add_compile_options("-ffile-prefix-map=${_sssvnx_old_fwd}=${new_path}")
+    string(REPLACE "/" "\\" _sssvnx_old_back "${_sssvnx_old_fwd}")
+    if(NOT _sssvnx_old_back STREQUAL _sssvnx_old_fwd)
+        add_compile_options("-ffile-prefix-map=${_sssvnx_old_back}=${new_path}")
+    endif()
+endfunction()
+_sssvnx_prefix_map("${CMAKE_BINARY_DIR}" "build")
+_sssvnx_prefix_map("${SSSVNX_SSSV_SRC}" "mkst-sssv")
+_sssvnx_prefix_map("${SSSVNX_LIBULTRASHIP_SRC}" "libultraship-nx")
+_sssvnx_prefix_map("${CMAKE_CURRENT_LIST_DIR}/../.." "sssv-nx")
+
 set(SSSVNX_NATIVE_LUS ON CACHE BOOL
     "Host the native route on libultraship-nx (Context, Fast3D/deko3d, ControlDeck, audio, config, ImGui)")
 set(SSSVNX_NATIVE_LINK_GAME OFF CACHE BOOL

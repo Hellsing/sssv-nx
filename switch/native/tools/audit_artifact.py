@@ -63,6 +63,9 @@ FULL_NATIVE_FORBIDDEN_STRINGS = (
     (b"sdmc:/switch/sssv/rom.z64", "full_native_old_path"),
     (b"sssvnx-native.nro", "full_native_old_nro"),
     (b"SSSVRecomp-NX", "full_native_old_brand"),
+    (b"C:/Users/", "full_native_local_path"),
+    (b"C:\\Users\\", "full_native_local_path"),
+    (b"/Users/", "full_native_local_path"),
 )
 FULL_NATIVE_CANONICAL_PATH = b"/switch/sssv-game"
 FULL_NATIVE_NACP_NAME = b"sssv-nx"

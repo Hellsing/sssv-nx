@@ -864,5 +864,12 @@ pop inactive, collision-grid guard, tail/trail matrix guards, fog/water/effect
 limits, level navigation and title termination. `THIRD_PARTY_NOTICES.txt` and
 `sssv_embedded_notices.h` carry the new pin. The audio-enabled linked native
 build passed link/UAM/payload/provenance audits and `audit_artifact.py
---profile full-native` with `nm -u` empty. SDK pin unchanged at
+--profile full-native` with `nm -u` empty. Final local development build
+`out/native/build-s63-pin` (`sssv-nx-dev-mods`): NRO 13,100,698 B SHA-256
+`C70F5544F3DC4F6CFFE438AED79E2EB26AD47EFC1FC3EA578EEC7CD39453C4D2`; link PASS
+`bytes=16129056`, UAM 13/0, payload 28/29/192/0/0, provenance issues=0,
+full-native PASS `errors=0 mapped=0x1374000 rela=645 relr=1188/39887`. Bounded
+non-restarting D-79 hardware run `nxlink-20261221-s63-mods-r1` passed
+startup/intro/title and R3 `cat=MODS` navigation on that exact NRO (console not
+restarted; no release/tag/push). SDK pin unchanged at
 `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`.

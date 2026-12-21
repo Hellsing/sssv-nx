@@ -250,6 +250,8 @@ python switch/native/tests/build_runtime_assets_host_test.py
 python switch/native/tests/build_filesystem_safety_host_test.py
 python switch/native/tests/build_config_persistence_host_test.py
 python switch/native/tests/build_gui_imguihost_test.py
+python switch/native/tests/build_mods_host_test.py
+python switch/native/tests/build_audio_bridge_ff_host_test.py
 python switch/native/tests/build_audio_al_host_test.py
 python switch/native/tests/build_audio_al_csplayer_host_test.py
 python switch/native/tests/build_audio_al_abi_compare_host_test.py

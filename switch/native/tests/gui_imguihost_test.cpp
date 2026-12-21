@@ -393,8 +393,10 @@ void Gui::InitForTest() {
     io.DisplaySize = ImVec2(1280.0f, 720.0f);
     io.DeltaTime = 1.0f / 60.0f;
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-    io.IniFilename = nullptr;
-    io.LogFilename = nullptr;
+    /* Non-null sentinels: production ssvv_gui_init must clear both so the
+       runtime checks cannot pass tautologically. */
+    io.IniFilename = "harness.ini";
+    io.LogFilename = "harness.log";
     /* Factory order matches the SDK: add the default font (FontAwesome is
        merged on-device but has no layout effect on the text-only menu), then
        apply the Switch 2x style + font scaling conditionally. */
@@ -885,6 +887,8 @@ static void RunFunctionalSuite() {
 
     /* Re-init and render startup progress / no-ROM / error screens. */
     NeutralFrames(1); /* shutdown release tick */
+    ImGui::GetIO().IniFilename = "harness-reinit.ini";
+    ImGui::GetIO().LogFilename = "harness-reinit.log";
     Check(sssv_gui_init() == 0, "sssv_gui_init succeeds after shutdown");
     Check(ImGui::GetIO().IniFilename == nullptr &&
               ImGui::GetIO().LogFilename == nullptr,

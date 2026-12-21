@@ -76,12 +76,37 @@ def load_stager():
 
 
 class Cmd61StagingTransform(unittest.TestCase):
+    _shared_stage_tmp = None
+    _shared_stage = None
+
     @classmethod
     def setUpClass(cls):
         cls.stager = load_stager()
         structs = PIN / "include" / "structs.h"
         cls.pinned_structs = (structs.read_text(encoding="utf-8")
                               if structs.is_file() else None)
+
+    @classmethod
+    def _get_shared_stage(cls):
+        """Stage the pinned tree once per test process; callers only read it."""
+        if cls._shared_stage is not None:
+            return cls._shared_stage
+        tests_dir = REPO / "out" / "native" / "tests"
+        tests_dir.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.TemporaryDirectory(prefix="cmd61_stage_", dir=tests_dir)
+        cls.addClassCleanup(tmp.cleanup)
+        stage = Path(tmp.name) / "stage"
+        proc = subprocess.run(
+            [sys.executable, str(TOOLS / "stage_game_sources.py"),
+             "--sssv", str(PIN), "--stage", str(stage),
+             "--pin", PIN_COMMIT, "--repo", str(REPO)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace")
+        if proc.returncode != 0:
+            raise AssertionError(proc.stdout)
+        cls._shared_stage_tmp = tmp
+        cls._shared_stage = stage
+        return stage
 
     def test_transform_exact_layout_and_neighbor_untouched(self):
         text = FIXTURE_HEADER
@@ -154,24 +179,14 @@ class Cmd61StagingTransform(unittest.TestCase):
     def test_stage_on_pinned_tree_has_fixed_cmd61(self):
         if not (PIN / "src.us").is_dir():
             self.skipTest("pinned checkout not present")
-        tests_dir = REPO / "out" / "native" / "tests"
-        tests_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="cmd61_stage_", dir=tests_dir) as tmp:
-            stage = Path(tmp) / "stage"
-            proc = subprocess.run(
-                [sys.executable, str(TOOLS / "stage_game_sources.py"),
-                 "--sssv", str(PIN), "--stage", str(stage),
-                 "--pin", PIN_COMMIT, "--repo", str(REPO)],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace")
-            self.assertEqual(proc.returncode, 0, proc.stdout)
-            staged = (stage / "include" / "structs.h").read_text(
-                encoding="utf-8")
-            self.assertEqual(staged.count(NEW_CMD61), 1)
-            self.assertNotIn(OLD_CMD61, staged)
-            self.assertEqual(staged.count("} CmdType61;"), 1)
-            manifest = (stage / "manifest.json").read_text(encoding="utf-8")
-            self.assertIn("include_files", manifest)
+        stage = self._get_shared_stage()
+        staged = (stage / "include" / "structs.h").read_text(
+            encoding="utf-8")
+        self.assertEqual(staged.count(NEW_CMD61), 1)
+        self.assertNotIn(OLD_CMD61, staged)
+        self.assertEqual(staged.count("} CmdType61;"), 1)
+        manifest = (stage / "manifest.json").read_text(encoding="utf-8")
+        self.assertIn("include_files", manifest)
 
     def test_target_compiler_bitfield_layout(self):
         if not (PIN / "src.us").is_dir():
@@ -184,19 +199,12 @@ class Cmd61StagingTransform(unittest.TestCase):
             if not found or not found_obj:
                 self.skipTest("devkitA64 target compiler not installed")
             cc, objcopy = Path(found), Path(found_obj)
+        stage = self._get_shared_stage()
+        header = (stage / "include" / "structs.h").read_text(encoding="utf-8")
         tests_dir = REPO / "out" / "native" / "tests"
         tests_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="cmd61_target_", dir=tests_dir) as tmp:
             root = Path(tmp)
-            stage = root / "stage"
-            proc = subprocess.run(
-                [sys.executable, str(TOOLS / "stage_game_sources.py"),
-                 "--sssv", str(PIN), "--stage", str(stage),
-                 "--pin", PIN_COMMIT, "--repo", str(REPO)],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace")
-            self.assertEqual(proc.returncode, 0, proc.stdout)
-            header = (stage / "include" / "structs.h").read_text(encoding="utf-8")
             ends = list(re.finditer(r"}\s*CmdType61\s*;", header))
             self.assertEqual(len(ends), 1)
             end = ends[0].end()

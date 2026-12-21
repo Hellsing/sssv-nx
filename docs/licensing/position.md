@@ -235,7 +235,7 @@ changes as follows; the ROM prohibition in §3 and the distribution position in
 
 | Component | Licence at pin | How it is used |
 |---|---|---|
-| `mkst/sssv` `1ed404c` | **CC0-1.0** (`LICENSE.md`) | Game source compiled locally for ARM64. The checkout stays **out-of-tree** and pinned; no game source is committed. The game itself remains copyrighted; CC0 covers the decompilation project's contribution |
+| `mkst/sssv` `2a51ff6` | **CC0-1.0** (`LICENSE.md`) | Game source compiled locally for ARM64. The checkout stays **out-of-tree** and pinned; no game source is committed. The game itself remains copyrighted; CC0 covers the decompilation project's contribution |
 | `MintCarasique/libultraship-nx` `90af8e5` | **MIT** | Switch host (Context, Fast3D/deko3d, ControlDeck, audio, config, ImGui). GPL-compatible and distributable with its notice |
 | `Hellsing/libultraship-nx` (`switch` fork; upstream base `90af8e5`) | **MIT** (inherited) | Active Switch SDK host fork consumed at the exact pin in `switch/native/pins.cmake`. Same MIT notice; fork commits published on `origin/switch` (Session 57 pin `43bca986`) |
 | `Shipwright-NX` `ac8b23a` | no root licence file found | **Reference only.** No code is copied; the staged-init pattern is re-implemented against the libultraship API |
@@ -283,7 +283,7 @@ the final local NRO is
 earlier release-preparation commits were `4483486`, `65426d1`, `2ca9175`,
 `e0e3058`, and the initial release-evidence docs commit was `f982071`; the
 final documentation commit follows). External pins stayed unchanged and clean:
-`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` and
+`mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` and
 `Hellsing/libultraship-nx` (`switch`)
 `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`.
 

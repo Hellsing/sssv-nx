@@ -14,7 +14,7 @@ blanket license is assigned to the project.
 RIGHTS STATUS (READ FIRST)
 --------------------------
 Provenance. The compiled NRO contains game code compiled from the pinned
-mkst/sssv decompilation (commit 1ed404c386dba09450502b96b631643e343b09e3).
+mkst/sssv decompilation (commit 2a51ff684623632a15e9282d8e977eb4584fee41).
 CC0-1.0 on that repository covers the decompilation project's contribution,
 not the original game: Space Station Silicon Valley was developed by DMA
 Design and published by Take-Two Interactive, and rights in the original game
@@ -120,7 +120,7 @@ into its objects). Pins are the actual source revisions used by the build.
   full below.
 - GCC 16.1.0 libgcc and libstdc++ runtime libraries:
   GPL-3.0 with the GCC Runtime Library Exception 3.1 (texts below).
-- Game source mkst/sssv @ 1ed404c386dba09450502b96b631643e343b09e3:
+- Game source mkst/sssv @ 2a51ff684623632a15e9282d8e977eb4584fee41:
   CC0-1.0 for the decompilation project's contribution (LICENSE.md); the
   original game remains copyrighted by its rights holders. 170
   libsssvnx_game.a members are linked: 144 staged game-source objects

@@ -33,7 +33,7 @@ authorization of the same scope for v1.0.1 (§12), is recorded in
 - **Pinned out-of-tree checkouts** beside this repository (relative to the
   repository root, i.e. `..\sssv-native\`):
   - `..\sssv-native\sssv` — `mkst/sssv` at
-    `1ed404c386dba09450502b96b631643e343b09e3`;
+    `2a51ff684623632a15e9282d8e977eb4584fee41`;
   - `..\sssv-native\libultraship-nx-fork` — `Hellsing/libultraship-nx`,
     branch `switch`, at `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (upstream
     base `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).

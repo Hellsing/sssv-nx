@@ -25,6 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pin_reader import sssv_pin
+
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
 TESTS = REPO / "switch" / "native" / "tests"
@@ -32,7 +34,7 @@ SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 PIN = REPO.parent / "sssv-native" / "sssv"
 LUS = REPO.parent / "sssv-native" / "libultraship-nx-fork"
-PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
+PIN_COMMIT = sssv_pin(REPO)
 def _read_lus_pin() -> str:
     text = (REPO / "switch" / "native" / "pins.cmake").read_text(encoding="utf-8")
     match = re.search(r'set\(SSSVNX_LUS_PIN "([0-9a-f]{40})"', text)

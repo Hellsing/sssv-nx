@@ -5,7 +5,7 @@
 # different revision. The checkouts are out-of-tree; nothing here is committed
 # or vendored into the public repository.
 
-set(SSSVNX_SSSV_PIN "1ed404c386dba09450502b96b631643e343b09e3" CACHE STRING "mkst/sssv source revision")
+set(SSSVNX_SSSV_PIN "2a51ff684623632a15e9282d8e977eb4584fee41" CACHE STRING "mkst/sssv source revision")
 # Hellsing/libultraship-nx SDK fork (branch switch), descendant of the
 # MintCarasique/libultraship-nx upstream base 90af8e5d52e0999048d5a24256c2d242e5a3a4bc.
 set(SSSVNX_LUS_PIN "43bca98634e93f7f4ef7eddec4be12f70d74f0a2" CACHE STRING "Hellsing/libultraship-nx SDK fork revision")

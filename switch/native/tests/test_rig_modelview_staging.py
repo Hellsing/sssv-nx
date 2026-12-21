@@ -129,10 +129,34 @@ class RigModelviewStagingTest(unittest.TestCase):
             "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"
         )
         self.assertEqual(body.count(tail), 1)
-        # Static path counts: variant-4 emits 4 pushes vs 3 base + 2 conditional
-        # pops; the non-variant-4 paths emit 3 pushes vs 3 pops.
+        # PR #169 adds a BUGFIX-only pop before the part-7 transform. The
+        # production build keeps BUGFIX off (AVOID_UB on), so the effective
+        # path retains the existing S47-V02 balance correction without stacking
+        # the two fixes. The raw staged body has seven pop statements; exactly
+        # one sits inside the inactive #ifdef BUGFIX block.
+        self.assertNotIn("-DBUGFIX", self.stager_text)
+        self.assertEqual(body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"), 7)
+        bugfix_pop = (
+            "#ifdef BUGFIX\n"
+            "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+            "#endif\n"
+        )
+        self.assertEqual(body.count(bugfix_pop), 1)
+        stripped = body.replace(bugfix_pop, "", 1)
+        self.assertEqual(
+            stripped.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"), 6)
+        # Static path counts: variant-4 emits 4 pushes vs 3 base + 1 conditional
+        # pop; the non-variant-4 paths emit 3 pushes vs 3 pops. arg7==2 skips
+        # the net-zero part-8 and part-10 push/pop pairs; arg7!=2 keeps both
+        # paired, so both remain balanced.
         self.assertEqual(body.count("if (idx == 4)"), 2)
-        self.assertEqual(body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"), 6)
+        self.assertIn(
+            "void render_rig_instance_xlu(", body)
+        cmake_text = CMAKE.read_text(encoding="utf-8")
+        defines = cmake_text[cmake_text.index("set(SSSVNX_GAME_DEFINES"):
+                              cmake_text.index("set(SSSVNX_GAME_INCLUDES")]
+        self.assertIn("AVOID_UB", defines)
+        self.assertNotIn("BUGFIX", defines)
         self.assertNotIn(
             "    gSPDisplayList(gXluDL++, gRigPartDisplayLists[idx][9]);\n"
             "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
@@ -250,8 +274,20 @@ class RigModelviewStagingTest(unittest.TestCase):
                 encoding="utf-8")
             self.assertIn("if (idx == 4) {", staged_dan)
             self.assertEqual(staged_dan.count("if (idx == 4) {"), 2)
+            staged_body = staged_dan[
+                staged_dan.index("void render_rig_instance_xlu("):]
+            bugfix_pop = (
+                "#ifdef BUGFIX\n"
+                "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
+                "#endif\n"
+            )
             self.assertEqual(
-                staged_dan.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"),
+                staged_body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"),
+                7)
+            self.assertEqual(staged_body.count(bugfix_pop), 1)
+            self.assertEqual(
+                staged_body.replace(bugfix_pop, "", 1).count(
+                    "gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"),
                 6)
             self.assertEqual(staged_frame.count(BARRIER), 4)
             self.assertEqual(staged_frame.count("world-state barrier"), 3)

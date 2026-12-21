@@ -12,9 +12,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pin_reader import sssv_pin
+
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
 PIN = REPO.parent / "sssv-native" / "sssv"
+PIN_COMMIT = sssv_pin(REPO)
 
 
 def load_tool(name: str, filename: str):
@@ -525,7 +528,7 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
                     [sys.executable,
                      str(TOOLS / "stage_game_sources.py"),
                      "--sssv", str(PIN), "--stage", str(stage),
-                     "--pin", "1ed404c386dba09450502b96b631643e343b09e3",
+                     "--pin", PIN_COMMIT,
                      "--repo", str(REPO), *extra],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                     timeout=300)

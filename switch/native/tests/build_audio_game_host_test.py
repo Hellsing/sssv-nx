@@ -21,13 +21,15 @@ import sys
 import wave
 from pathlib import Path
 
+from pin_reader import sssv_pin
+
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 TESTS = REPO / "switch" / "native" / "tests"
 TOOLS = REPO / "switch" / "native" / "tools"
 PIN = REPO.parent / "sssv-native" / "sssv"
-PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
+PIN_COMMIT = sssv_pin(REPO)
 ROOT = REPO / "out" / "native" / "tests" / "audio_game_host"
 EVIDENCE_AUDIO = REPO / "out" / "native" / "evidence" / "session55" / "audio"
 ROM_PATH = REPO / "rom" / "SpaceStation Silicon Valley (USA).z64"

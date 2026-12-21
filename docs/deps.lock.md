@@ -352,7 +352,7 @@ checkouts are **out-of-tree** and never committed.
 
 | Item | Value |
 |---|---|
-| Game source | `mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` (`master`), CC0-1.0 (`LICENSE.md`) |
+| Game source | `mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` (`master`, PR #169), CC0-1.0 (`LICENSE.md`); previously `1ed404c386dba09450502b96b631643e343b09e3` |
 | Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
 | Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (branch `switch`, Session 57, 2026-12-20), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
 | Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
@@ -849,3 +849,20 @@ JSON-shaped quarantine recovery, unrelated settings preserved); SDK
 **5 OK** (pin clean, direct consumption, no patches/staging); O2R SDK reader
 **11/0**; ControllerStick host **53/0**; GUI, controller, archive and config
 host proofs listed in `switch/native/tests/README.md` Session 57 note.
+
+### 10.3c mkst/sssv PR #169 pin update (2026-12-21)
+
+`mkst/sssv` advanced `1ed404c386dba09450502b96b631643e343b09e3` ->
+`2a51ff684623632a15e9282d8e977eb4584fee41` (direct child; PR #169 "Add more
+AVOID_UB guards", 10 files, +115/-4). The external checkout is clean at the
+target; `switch/native/pins.cmake` and the native build script pass current pin
+values explicitly so stale CMake cache entries cannot override updated defaults.
+Production defines keep `AVOID_UB` unconditional and `BUGFIX` off. Staging
+tests and the Cmd61/Dan/PR #169 safety host regressions pass, including the
+fresh-save script-slot endpoints, Dan MODELVIEW stack balance with the BUGFIX
+pop inactive, collision-grid guard, tail/trail matrix guards, fog/water/effect
+limits, level navigation and title termination. `THIRD_PARTY_NOTICES.txt` and
+`sssv_embedded_notices.h` carry the new pin. The audio-enabled linked native
+build passed link/UAM/payload/provenance audits and `audit_artifact.py
+--profile full-native` with `nm -u` empty. SDK pin unchanged at
+`43bca98634e93f7f4ef7eddec4be12f70d74f0a2`.

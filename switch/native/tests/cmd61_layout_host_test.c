@@ -262,6 +262,38 @@ int main(void) {
         CHECK(op00 == 7, "0x00: high op 0 copies 7");
     }
 
+    /* PR #169 AVOID_UB slot guards: both endpoints work, invalid reads are
+       zero and invalid writes leave storage unchanged. */
+    {
+        Entity e;
+        int i;
+        int unchanged = 1;
+        memset(&e, 0, sizeof(e));
+        for (i = 0; i < 32; ++i) D_803E4CA8[i] = 0x11110000 + i;
+        set_game_state(&e, (s16)0x7FBF, 0x12345678);
+        set_game_state(&e, (s16)0x7FDE, 0x0BADF00D);
+        CHECK(D_803E4CA8[0] == 0x12345678, "slot lower endpoint write");
+        CHECK(D_803E4CA8[31] == 0x0BADF00D, "slot upper endpoint write");
+        CHECK(get_game_state(&e, 0x7FBF) == 0x12345678, "slot lower endpoint read");
+        CHECK(get_game_state(&e, 0x7FDE) == 0x0BADF00D, "slot upper endpoint read");
+        set_game_state(&e, (s16)0x7FBE, 0x22222222);
+        set_game_state(&e, (s16)0x7FDF, 0x33333333);
+        for (i = 0; i < 32; ++i) {
+            if (i != 0 && i != 31 && D_803E4CA8[i] != 0x11110000 + i) unchanged = 0;
+        }
+        CHECK(unchanged, "invalid slot writes leave storage unchanged");
+        CHECK(D_803E4CA8[0] == 0x12345678 && D_803E4CA8[31] == 0x0BADF00D,
+              "invalid slot writes do not alias endpoints");
+        CHECK(get_game_state(&e, 0x7FBE) == 0, "invalid slot read below range is zero");
+        CHECK(get_game_state(&e, 0x7FDF) == 0, "invalid slot read above range is zero");
+        /* Valid non-slot dispatch is preserved. */
+        gLevelProgress = 7;
+        set_game_state(&e, ST_SET_LEVEL_PROGRESS, 42);
+        CHECK(gLevelProgress == 42, "non-slot progress write dispatch preserved");
+        CHECK(get_game_state(&e, ST_GET_LEVEL_PROGRESS) == 42,
+              "non-slot progress read dispatch preserved");
+    }
+
     /* The synthetic looping script from the independent CmdType61 probe. */
     {
         static const u8 script[42] = {

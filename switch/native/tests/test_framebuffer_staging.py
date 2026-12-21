@@ -17,13 +17,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pin_reader import sssv_pin
+
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
 SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 CMAKE = REPO / "switch" / "native" / "CMakeLists.txt"
 PIN = REPO.parent / "sssv-native" / "sssv"
-PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
+PIN_COMMIT = sssv_pin(REPO)
 
 
 def load_stager():

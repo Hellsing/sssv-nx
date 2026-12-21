@@ -18,12 +18,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pin_reader import sssv_pin
+
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
 TESTS = REPO / "switch" / "native" / "tests"
 PIN = REPO.parent / "sssv-native" / "sssv"
 ROM = REPO / "rom" / "SpaceStation Silicon Valley (USA).z64"
-PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
+PIN_COMMIT = sssv_pin(REPO)
 ROM_SHA256 = "B125BF0D761547BA878E44EF83F9E1EC3F400DA7C46CF9A404B6CAEE6F9BA473"
 VCVARS = os.environ.get(
     "SSSVNX_VCVARS",

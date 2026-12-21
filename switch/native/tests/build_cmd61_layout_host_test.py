@@ -26,13 +26,15 @@ import tempfile
 import time
 from pathlib import Path
 
+from pin_reader import sssv_pin
+
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
 TESTS = REPO / "switch" / "native" / "tests"
 SRC = REPO / "switch" / "native" / "src"
 COMPAT = REPO / "switch" / "native" / "compat"
 PIN = REPO.parent / "sssv-native" / "sssv"
-PIN_COMMIT = "1ed404c386dba09450502b96b631643e343b09e3"
+PIN_COMMIT = sssv_pin(REPO)
 VCVARS = os.environ.get(
     "SSSVNX_VCVARS",
     r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC"
@@ -164,6 +166,9 @@ def extract_fragments(sssv: Path, work: Path) -> None:
             overlay,
             "    default:\n"
             "        // ST_SAVE_VALUE_TO_SLOT\n"
+            "#ifdef AVOID_UB\n"
+            "        if (arg1 >= 0x7FBF && arg1 < 0x7FBF + 32)\n"
+            "#endif\n"
             "        D_803E4CA8[arg1 - 0x7FBF] = arg2;\n"
             "        break;\n",
             "set default slot case"),
@@ -185,7 +190,12 @@ def extract_fragments(sssv: Path, work: Path) -> None:
             overlay,
             "        default:\n"
             "            // ST_LOAD_VALUE_FROM_SLOT\n"
-            "            res = D_803E4CA8[arg1 - 0x7FBF];\n",
+            "#ifdef AVOID_UB\n"
+            "            res = (arg1 >= 0x7FBF && arg1 < 0x7FBF + 32) ? "
+            "D_803E4CA8[arg1 - 0x7FBF] : 0;\n"
+            "#else\n"
+            "            res = D_803E4CA8[arg1 - 0x7FBF];\n"
+            "#endif\n",
             "get default slot case"),
         "cond17.inc": exact_once(
             overlay,

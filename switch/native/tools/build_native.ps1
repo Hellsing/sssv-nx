@@ -177,6 +177,16 @@ $configureArgs += "-DSSSVNX_NATIVE_DIAGNOSTIC=$($(if ($Diagnostic) { 'ON' } else
 $configureArgs += "-DSSSVNX_NATIVE_EARLY_BOOT_DIAGNOSTIC=$($(if ($EarlyBootDiagnostic) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_AUDIO=$($(if ($NativeAudio) { 'ON' } else { 'OFF' }))"
 $configureArgs += "-DSSSVNX_NATIVE_RELEASE_VERSION=$ReleaseVersion"
+# Always pass the current pins.cmake values so a stale CMake cache entry from
+# an older build directory cannot override an updated pin default.
+$pinsText = Get-Content -Raw -Encoding utf8 (Join-Path $repo 'switch\native\pins.cmake')
+foreach ($pinVar in @('SSSVNX_SSSV_PIN', 'SSSVNX_LUS_PIN', 'SSSVNX_LUS_UPSTREAM_BASE')) {
+    if ($pinsText -match ('set\(' + $pinVar + ' "([0-9a-fA-F]{40})"')) {
+        $configureArgs += "-D$pinVar=$($Matches[1])"
+    } else {
+        throw "pin $pinVar missing from switch/native/pins.cmake"
+    }
+}
 if ($BuildId -and $BuildId -notmatch '\A[A-Za-z0-9._-]{1,64}\z') {
     throw "BuildId must match [A-Za-z0-9._-]{1,64} (got '$BuildId')"
 }

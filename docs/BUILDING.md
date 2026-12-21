@@ -12,7 +12,8 @@ fresh explicit owner instruction), the canonical `/switch/sssv-game/` layout and
 HIL automation are documented in [`HIL.md`](HIL.md). Installation/player
 instructions and credits are in the top-level [`README.md`](../README.md).
 Distribution/rights status, including the 2026-12-20 owner-confirmed
-clearance for the public v1.0.0 native release (§11), is recorded in
+clearance for the public v1.0.0 native release (§11) and the 2026-12-21
+authorization of the same scope for v1.0.1 (§12), is recorded in
 [`licensing/position.md`](licensing/position.md) and
 [`THIRD_PARTY_NOTICES.txt`](../THIRD_PARTY_NOTICES.txt).
 
@@ -105,17 +106,17 @@ pwsh switch/native/tools/build_native.ps1 -Fresh `
   -GameStageDir out/native/staged/sssv-sssv-nx
 ```
 
-The audio-enabled v1.0.0 release configuration adds `-NativeAudio`. The
+The audio-enabled v1.0.1 release configuration adds `-NativeAudio`. The
 narrow release-version option selects the NACP display version and the About
 screen version while keeping the separate build ID; it is valid only for a
 normal linked game build (not diagnostic/early-boot diagnostic builds):
 
 ```powershell
 pwsh switch/native/tools/build_native.ps1 -Fresh `
-  -BuildDir out/native/release-1.0.0 `
-  -GameStageDir out/native/staged/release-1.0.0 `
-  -BuildId sssv-nx-1.0.0 `
-  -ReleaseVersion 1.0.0 `
+  -BuildDir out/native/release-1.0.1 `
+  -GameStageDir out/native/staged/release-1.0.1 `
+  -BuildId sssv-nx-1.0.1 `
+  -ReleaseVersion 1.0.1 `
   -LinkGame -Overlay2Linked -NativeAudio
 ```
 
@@ -130,8 +131,14 @@ Key build facts:
   <= 15 bytes because its field is 16 bytes including NUL). Without
   `-ReleaseVersion`, diagnostic-aware identities remain `0.1.0-m04a`,
   `0.1.0-m04a-diag` and `0.1.0-m04a-bootdiag`.
-- NACP visible identity: title `sssv-nx`, author `Hellsing`; the 256x256 icon
-  is embedded from [`assets/logo/sssv-nx-icon.jpg`](../assets/logo/sssv-nx-icon.jpg).
+- NACP visible identity: title `sssv-nx`, author `Hellsing`; the approved
+  256x256 baseline 4:4:4 RGB JPEG icon is embedded from
+  [`assets/logo/sssv-nx-icon.jpg`](../assets/logo/sssv-nx-icon.jpg). It is
+  converted from the maintainer-supplied square source
+  `assets/logo/sssv-nx-icon-source.jpg` by `tools/brand/make_logo.py`; the
+  normal build uses the checked-in JPEG directly (no artwork tool required).
+  The icon is listed in the target's `LINK_DEPENDS`, so changing only the JPEG
+  relinks the target and regenerates the NRO.
 - Outputs in the build directory:
   - `sssv-nx.nro` — canonical game NRO (stable executable name);
   - `native/sssvnx-native.elf` — matching ELF with symbols;
@@ -148,15 +155,18 @@ Key build facts:
 ## Verify an artifact
 
 Run the full native audit with the exact build ID, NRO, ELF and map (add
-`--expect-nacp-version` to assert the packaged display version):
+`--expect-nacp-version` to assert the packaged display version, and
+`--expect-icon assets/logo/sssv-nx-icon.jpg` to assert the embedded ASET icon
+byte-for-byte against the approved JPEG):
 
 ```powershell
 python switch/native/tools/audit_artifact.py --profile full-native `
-  --expect-build-id sssv-nx-1.0.0 `
-  --expect-nacp-version 1.0.0 `
-  --nro out/native/release-1.0.0/sssv-nx.nro `
-  --elf out/native/release-1.0.0/native/sssvnx-native.elf `
-  --map out/native/release-1.0.0/sssvnx-native.map
+  --expect-build-id sssv-nx-1.0.1 `
+  --expect-nacp-version 1.0.1 `
+  --expect-icon assets/logo/sssv-nx-icon.jpg `
+  --nro out/native/release-1.0.1/sssv-nx.nro `
+  --elf out/native/release-1.0.1/native/sssvnx-native.elf `
+  --map out/native/release-1.0.1/sssvnx-native.map
 ```
 
 Check undefined symbols with the matching devkitA64 binutils (`nm -u` must be
@@ -164,7 +174,7 @@ empty):
 
 ```powershell
 & C:\devkitPro\devkitA64\bin\aarch64-none-elf-nm.exe -u `
-  out/native/release-1.0.0/native/sssvnx-native.elf
+  out/native/release-1.0.1/native/sssvnx-native.elf
 ```
 
 The build's automatic POST_BUILD audits are:
@@ -251,11 +261,12 @@ established non-restarting workflow and isolated save IDs for tests.
   `LICENSES/newlib-COPYING.NEWLIB.txt` is the verbatim `COPYING.NEWLIB` from
   the newlib-4.6.0.20260123 source release (also reproduced in
   `THIRD_PARTY_NOTICES.txt` and the embedded notices).
-- The public v1.0.0 release is published at
-  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0> under the
-  owner-confirmed clearance recorded in
-  [`licensing/position.md`](licensing/position.md) §11. Release staging
-  produces `sssv-nx.nro`, `sssv-nx-1.0.0.zip` (containing only
+- The public releases are published at
+  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0> and
+  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.1> under the
+  owner-confirmed clearances recorded in
+  [`licensing/position.md`](licensing/position.md) §11 and §12. Release staging
+  produces `sssv-nx.nro`, `sssv-nx-1.0.1.zip` (containing only
   `switch/sssv-game/sssv-nx.nro` so extraction to the microSD card root places
   the NRO in the canonical folder), `THIRD_PARTY_NOTICES.txt` and
   `SHA256SUMS`; never include ELF/map files, logs, saves, ROMs, generated

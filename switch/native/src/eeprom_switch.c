@@ -1,5 +1,5 @@
 /*
- * Horizon glue for the project-owned EEPROM store (N07/session 43).
+ * Horizon glue for the project-owned EEPROM store (N07).
  *
  * Exports the game's exact libultra 2.0I osEeprom* symbols against the
  * portable core (libultraship's copy is compile-time renamed to

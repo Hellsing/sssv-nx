@@ -25,7 +25,7 @@ extern "C" {
 #endif
 
 /* Binary manifest version 2 carries the SDK-compatible JSON manifest
- * (name/version strings) plus strict schema validation.  Session 56 version 1
+ * (name/version strings) plus strict schema validation.  Archive version 1
  * archives are treated as foreign/legacy and left untouched.
  *
  * Ownership rule for an existing file at the canonical primary path: a file is

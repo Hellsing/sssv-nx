@@ -6,42 +6,37 @@ Operational contract for any agent session working in this repository.
 
 **sssv-nx** — a native Nintendo Switch port of *Space Station Silicon Valley* (N64, US 1.0). Since ADR 0004 the production path compiles the original game C from the pinned `mkst/sssv` checkout for ARM64 Horizon OS and hosts it on the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultraship-nx`, consumed at an exact clean commit); the earlier Recompile artifact is retained as a frozen legacy target and regression oracle. Not an emulator. Not a Linux/Android port. Not a recompilation rewrite.
 
-**Current milestone, state, last task and the single next action live in
-[`docs/PROGRESS.md`](docs/PROGRESS.md).** Do not duplicate or infer state from this file. The former
-special session-handoff workflow is permanently retired: do not read, generate or update
-`docs/HANDOFF.md` as an active workflow step; it is preserved only as archived history. In short: M02 `DONE`, M03 `DONE` (owner accepted 2026-12-12), M04
-`ACTIVE` for the frozen legacy Recompile oracle, M04A `ACTIVE` for the native source route
-(production path per ADR 0004 / D-73), HIL `OPERATIONAL` with D-79 restart prohibition. The
-devkitPro toolchain is installed at `C:\devkitPro`; the US 1.0 ROM is verified locally at
-`rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64 `912a068aadb0d0c5`) and is gitignored —
-never commit it. No game code is committed in this tree; the native route compiles the pinned
-out-of-tree decomp checkout at build time. The public `sssv-nx` v1.0.0 native release
-was authorized by owner-confirmed clearance recorded in `docs/licensing/position.md` §11
-(2026-12-20); that scoped release does not include ROMs, extracted assets, SDK sources,
-personal files or the legacy target. Read `docs/m03/t06/persistence.md` and
-`docs/m03/t06/final-report.md` §22 before touching legacy saving; read
-`docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before touching
-the frozen legacy `switch/` target or its RT64 patch set.
+**Current milestone, state, last task and the current status live in
+[`docs/PROGRESS.md`](docs/PROGRESS.md).** Do not duplicate or infer state from this file. In short:
+M02 `DONE`, M03 `DONE` (owner accepted 2026-12-12), M04 `ACTIVE` for the frozen legacy Recompile
+oracle, M04A `ACTIVE` for the native source route (production path per ADR 0004 / D-73), HIL
+`OPERATIONAL` with D-79 restart prohibition. The devkitPro toolchain is installed at `C:\devkitPro`;
+the US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64
+`912a068aadb0d0c5`) and is gitignored — never commit it. No game code is committed in this tree; the
+native route compiles the pinned out-of-tree decomp checkout at build time. The public `sssv-nx`
+native releases (v1.0.0, 2026-12-20; v1.0.1, 2026-12-21) were authorized by owner-confirmed clearance
+recorded in `docs/licensing/position.md` §11 and §12; that scoped release does not include ROMs,
+extracted assets, SDK sources, personal files or the legacy target. Read
+`docs/m03/t06/persistence.md` and `docs/m03/t06/final-report.md` §22 before touching legacy saving;
+read `docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before
+touching the frozen legacy `switch/` target or its RT64 patch set.
 
 ## Read order when starting a session
 
-1. `docs/PROGRESS.md` — current milestone, current task, next action. **Start here.**
+1. `docs/PROGRESS.md` — current status and dated evidence. **Start here.**
 2. `docs/milestones/index.md` — the state table.
 3. The current milestone file in `docs/milestones/`.
 4. Only then load deeper docs (`MASTER_PLAN.md`, `RISKS.md`, ADRs) as the task requires.
 
-There is no dedicated session-handoff document or handoff template. Finish work with an ordinary
-development summary; do not create a next-session prompt or resume brief. See the retirement notice
-in `docs/HANDOFF.md` (archival only).
-
-Do not read the whole `docs/` tree by default. It is written to be loaded on demand.
+Do not read the whole `docs/` tree by default. It is written to be loaded on demand. Dated records
+and the archived `docs/HANDOFF.md` are history, not active instructions.
 
 ## Hard rules
 
 | Rule | Reason |
 |---|---|
 | **Never commit ROM data or ROM-derived files.** `*.z64`, `RecompiledFuncs/`, `RecompiledPatches/`, `patches.bin`, `patches.elf`, the out-of-tree `mkst/sssv` checkout, generated data segments and extracted assets | `docs/licensing/position.md` §3. Gitignored — do not override |
-| **Public repository, scoped v1.0.0 binary release** - `Hellsing/sssv-nx` is public by owner decision D-14. The only authorized binary distribution is the owner-confirmed v1.0.0 GitHub release (`sssv-nx.nro`, `sssv-nx-1.0.0.zip`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `docs/licensing/position.md` §11, 2026-12-20). Forbidden in Git and outside that release: ROM or ROM-derived files, binaries/ELF/map/logs/archives, SDK sources, personal files, `SSSV_Recomp` code, GLideN64, the legacy target and the unpublished preview candidate | `docs/licensing/position.md` §4, §11 |
+| **Public repository, scoped native binary releases** - `Hellsing/sssv-nx` is public by owner decision D-14. The only authorized binary distributions are the owner-confirmed v1.0.0 GitHub release (`sssv-nx.nro`, `sssv-nx-1.0.0.zip`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `docs/licensing/position.md` §11, 2026-12-20) and the v1.0.1 release with the same scope and asset set (`docs/licensing/position.md` §12, 2026-12-21). Forbidden in Git and outside those releases: ROM or ROM-derived files, binaries/ELF/map/logs/archives, SDK sources, personal files, `SSSV_Recomp` code, GLideN64, the legacy target and the unpublished preview candidate | `docs/licensing/position.md` §4, §11, §12 |
 | **No GLideN64 in any artifact** | GPL-2.0-only, incompatible with the GPL-3.0 runtime |
 | **No model or provider overrides** in any configuration | Project constraint |
 | **Do not modify global user config** (`~/.config/opencode`, `~/.claude`, ECC) | Out of scope for this repo |
@@ -91,9 +86,9 @@ Verified semantics (switch-tools `nxlink.c`, Sphaira `source/nxlink.cpp`):
 is parsed into NRO arguments. Do not assume semantics beyond the installed
 source. Never put credentials or sensitive data in launch arguments. `nxlink`
 writes the NRO to the card and Sphaira launches it, so the on-card artifact can
-and must be re-hashed after launch. The build embeds the original 256×256 icon
-and NACP identity name `sssv-nx`, author `Hellsing`; keep them in every native
-package.
+and must be re-hashed after launch. The build embeds the approved 256×256 icon
+(`assets/logo/sssv-nx-icon.jpg`) and NACP identity name `sssv-nx`, author `Hellsing`; keep them in
+every native package.
 
 **Netloader:** Sphaira's native NXLink network option is the primary netloader;
 the hbmenu netloader is the fallback. Sphaira is a netloader provider and
@@ -212,7 +207,7 @@ activate it or install another capture sysmodule during ordinary work.
 
 ## Search and working-directory discipline
 
-A login shell does not preserve the caller's directory. On this host `bash --login` starts in `/home/laris`, while a non-login `bash -c` keeps the caller's CWD. Every login-shell command must `cd` explicitly or use absolute paths.
+A login shell does not preserve the caller's directory. On this host `bash --login` starts in the user's home directory, while a non-login `bash -c` keeps the caller's CWD. Every login-shell command must `cd` explicitly or use absolute paths.
 
 - Establish and verify the working directory before recursive searches or builds (`pwd`).
 - Restrict repository searches to the repository root or explicitly named source directories.
@@ -240,14 +235,14 @@ Ask before:
 - deleting or rewriting files outside `docs/`
 - accepting an ADR or closing a milestone
 - sending anything off-machine (email, issue, upload), except the explicitly owner-authorized
-  `sssv-nx` v1.0.0 release assets on `Hellsing/sssv-nx`
+  `sssv-nx` release assets on `Hellsing/sssv-nx` (v1.0.0 and v1.0.1)
 
 ## Definition of done for a task
 
 1. The deliverable exists at the path the milestone file names.
 2. Its verification command has been run, and the output recorded in the milestone file or `PROGRESS.md`.
 3. `git status --short` is clean after committing.
-4. `docs/PROGRESS.md` points at exactly **one** next action.
+4. `docs/PROGRESS.md` carries the current `**As of:**` status and, if work remains, exactly **one** next action.
 
 ## Do not touch
 

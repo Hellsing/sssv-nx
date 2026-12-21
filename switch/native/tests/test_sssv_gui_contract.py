@@ -128,7 +128,7 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("GetDeadzonePercentage()", self.gui)
         self.assertNotIn("SetStickAxisThresholdPercentage", self.gui)
         self.assertIn("{kCvarDeadzone, 20, 0, 50}", self.gui)
-        self.assertIn("stick deadzone 20%", self.gui)
+        self.assertIn("Restore the stick deadzone to 20%", self.gui)
 
     def test_categories_and_real_settings_cover_required_surface(self):
         for category in ("AUDIO", "GRAPHICS", "CONTROLS", "INTERFACE",
@@ -142,7 +142,14 @@ class GuiContractTest(unittest.TestCase):
                       "Restore all settings to defaults",
                       "Restore control defaults", "Restore audio defaults", "R3 (right stick click)"):
             self.assertIn(label, self.gui)
-        self.assertIn("Speech has no independent bus", self.gui)
+        self.assertIn("Sound effects volume also controls voices.", self.gui)
+        self.assertIn("Audio playback is disabled in this build.", self.gui)
+        for stale in ("Speech has no independent bus", "Audio backend:",
+                      "SSSVNX_NATIVE_AUDIO=OFF", "32 kHz stereo S16"):
+            self.assertNotIn(stale, self.gui)
+        self.assertIn("Native / automatic is recommended", self.gui)
+        for stale in ("renderer shaders", "Fast3D option", "Aspect policy"):
+            self.assertNotIn(stale, self.gui)
         self.assertIn('kCvarLowResLegacy = "gLowResMode"', self.gui)
         self.assertIn("apply_graphics_now();", self.gui)
         self.assertIn("sssv_audio_set_output_gains(m,", self.gui)
@@ -287,16 +294,57 @@ class GuiContractTest(unittest.TestCase):
         # publishes only the single N64 gameplay stick and the C buttons.
         self.assertNotIn("Right stick: camera", self.gui)
         self.assertNotIn("Free Look", self.gui)
-        self.assertIn("Left stick: the N64 gameplay stick.", self.gui)
-        self.assertIn("Y/X = C-Left/C-Right", self.gui)
-        self.assertIn("L3 = C-Up", self.gui)
+        # Each controller mapping is shown once, with deadzone/navigation/save
+        # guidance kept brief.
+        controls = self.gui[self.gui.index('case 2: { /* CONTROLS */'):
+                            self.gui.index('case 3: { /* INTERFACE */')]
+        for mapping in (
+            "Left stick: Move",
+            "A / B: N64 A / B",
+            "X / Y: C-Right / C-Left",
+            "R: C-Down",
+            "L3 (left stick click): C-Up",
+            "L / ZL / ZR: N64 L / Z / R",
+            "+: Start",
+            "R3 (right stick click): Open or close settings",
+            "Hold Minus and ZR together: Exit the game",
+        ):
+            self.assertEqual(controls.count(mapping), 1, mapping)
+        self.assertIn("Stick deadzone sets how far the stick must move", controls)
+        self.assertIn("Navigate with the D-pad or left stick", controls)
+        self.assertIn("Changes save automatically.", controls)
+        self.assertIn("D-Pad: navigate", self.gui)
+        for stale in ("Controller layout", "Menu navigation",
+                      "Left stick: the N64 gameplay stick.",
+                      "Y/X = C-Left/C-Right", "L3 = C-Up",
+                      "N64 L; ZR/ZL"):
+            self.assertNotIn(stale, self.gui)
+        # Interface keeps only brief player guidance, not CVar/schema details.
+        draw_category = self.gui[self.gui.index("static void draw_category()"):]
+        self.assertNotIn("Config/CVar", draw_category)
+        self.assertNotIn("clamped to valid ranges", draw_category)
+        self.assertNotIn("Config/CVar", controls)
 
     def test_game_data_reports_distinct_archive_facts(self):
-        for label in ("Archive format version:", "SDK manifest:",
-                      "Asset descriptors:", "Total archive entries:",
-                      "Archive file size:", "Extracted payload size:",
-                      "Verified SHA-256:"):
-            self.assertIn(label, self.gui)
+        game_data = self.gui[self.gui.index('case 4: { /* GAME DATA */'):
+                             self.gui.index('case 5: { /* ABOUT')]
+        # Normal view shows useful ROM/cache status and the confirmed rebuild
+        # action; technical details stay behind optional diagnostics.
+        for label in ("ROM: %s", "Game data cache: %s",
+                      "Rebuild archive on next startup...",
+                      "Saves and settings are kept."):
+            self.assertIn(label, game_data)
+        for label in ("ROM path:", "ROM byte order:", "Verified SHA-256:",
+                      "Archive path:", "Archive format version:",
+                      "SDK manifest:", "Asset descriptors:",
+                      "Total archive entries:", "Archive file size:",
+                      "Extracted payload size:"):
+            self.assertIn(label, game_data)
+        diag_gate = game_data.index("if (diag) {")
+        self.assertLess(diag_gate, game_data.index("Archive format version:"))
+        self.assertIn(
+            "The game data cache needs to be rebuilt. Use Rebuild archive on next startup below.",
+            game_data)
         self.assertIn("SSSVNX_ARCHIVE_MANIFEST_NAME", self.gui)
         self.assertIn("SSSVNX_ARCHIVE_MANIFEST_VERSION", self.gui)
         self.assertIn("SSSVNX_ARCHIVE_MAGIC", self.gui)
@@ -362,6 +410,29 @@ class GuiContractTest(unittest.TestCase):
             "Details: %s",
         ):
             self.assertIn(needle, self.gui)
+
+    def test_about_removes_obsolete_rights_sentence_and_gates_pins(self):
+        about = self.gui[self.gui.index('case 5: { /* ABOUT'):
+                        self.gui.index('case 6: { /* SETTINGS')]
+        self.assertIn('draw_text_wrapped("Build: %s", SSSVNX_BUILD_ID);', about)
+        self.assertIn('draw_text_wrapped("Version: %s", SSSVNX_DISPLAY_VERSION);',
+                      about)
+        self.assertIn("Developed by DMA Design and published by Take-Two", about)
+        self.assertIn("mkst/sssv decompilation and libultraship-nx", about)
+        for stale in ("Rights in the compiled game code",
+                      "remaining SDK headers are unresolved",
+                      "unresolved"):
+            self.assertNotIn(stale, about)
+        # Dependency pins are diagnostics-only, not part of the default About.
+        pins = about.index("Pinned game source (mkst/sssv):")
+        gate = about.rindex("if (cvar_int(kCvarShowDiag, 0) != 0) {", 0, pins)
+        self.assertLess(gate, pins)
+        # Settings version is diagnostics-only too.
+        settings = self.gui[self.gui.index('case 6: { /* SETTINGS'):
+                            self.gui.index('default:\n                break;')]
+        self.assertIn('if (cvar_int(kCvarShowDiag, 0) != 0) {', settings)
+        self.assertLess(settings.index('if (cvar_int(kCvarShowDiag, 0) != 0) {'),
+                        settings.index('Settings version:'))
 
     def test_audio_gain_hook_has_unity_fast_path_and_clamps(self):
         synth = (SRC / "audio_al_synth.c").read_text(encoding="utf-8")

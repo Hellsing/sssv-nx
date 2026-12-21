@@ -541,9 +541,10 @@ audio-enabled ELF includes only-build csplayer functions (`alCSPNew`,
 `func_801352E8`, object text 6104/bss 12); the audio-disabled fallback ELF
 contains none of them. No permissively licensed 2.0I ALCSPlayer drop-in was
 found; audio-enabled candidates are local-only/not distributable until
-clean-room replacement or written SGI permission. Icon/logo assets are
-original deterministic project artwork (`tools/brand/make_logo.py`,
-`test_brand_assets.py` 3 OK; NACP hash `DDAD6FCA...5ED88`).
+clean-room replacement or written SGI permission. The icon/logo assets at
+that time were original deterministic project artwork (`tools/brand/make_logo.py`,
+`test_brand_assets.py` 3 OK; NACP hash `DDAD6FCA...5ED88`); they were replaced
+for v1.0.1 by maintainer-supplied artwork (see `docs/licensing/position.md` §12).
 
 ### 9.4 Verification, candidates and hardware
 

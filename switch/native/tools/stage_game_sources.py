@@ -42,7 +42,6 @@ What it does
      * sssv/animals/sheep.c
                           decodes the big-endian gfxanim sheep template and
                           stores the morphed target coordinates big-endian
-                          (Session 48 S47-V04)
 4. Copies every generated data/*.c and replaces address-position symbol
    operands with the original 32-bit N64 token. The pinned headers, the
    extracted asset fragments and all Vtx/Mtx/texture arrays are untouched.
@@ -387,7 +386,7 @@ def transform_intro_trademark_fade(text):
         "gAsinDegreesQ8Table[D_80299E08_63D4A8 + 233];\n"
     )
     new = (
-        "                        /* sssv-nx session 42: the free N64 layout places\n"
+        "                        /* sssv-nx: the free N64 layout places\n"
         "                           gAsinDegreesQ8Table (0x208) + D_80152248 (0x108)\n"
         "                           before gSineTable, so index counter + 233 resolves\n"
         "                           to gSineTable[counter - 159]. The native layout is\n"
@@ -2153,7 +2152,7 @@ SHEEP_MORPH_ORIGINAL = (
 )
 
 SHEEP_MORPH_TRANSFORMED = (
-    "/* sssv-nx Session 48 S47-V04: gfxanim holds raw big-endian cartridge\n"
+    "/* sssv-nx: gfxanim holds raw big-endian cartridge\n"
     "   vertices and stays registered as a big-endian range for the display-list\n"
     "   translator. Read template coordinates from big-endian bytes and encode\n"
     "   the target coordinates back to big-endian bytes before applying the\n"
@@ -2430,7 +2429,7 @@ def transform_overlay2_6ae5a0_kseg_pointers(text):
     ``img_D_0103ECB0_78580_i8__png`` instead of using the staged
     OS_PHYSICAL_TO_K0 identity macro used by the neighboring statements. The
     bogus 36-bit value was interned by the token registry and later dereferenced
-    by Fast3D's OTR signature guard (Session 45 job 8295 stall). Mirror the
+    by Fast3D's OTR signature guard. Mirror the
     neighboring style so the full-width host pointer is tokenized correctly.
     Require the exact pinned statement once and no surviving 0x80000000.
     """
@@ -3131,8 +3130,8 @@ def transform_world_cell_pass_diag(text):
 def transform_overlay2_frame_diag(text):
     """Inject diagnostics-only frame/reload markers into the Overlay 2 callee.
 
-    Session 24 bracketed only the first callee entry/init return. Session 28
-    additionally brackets the exact reload branch (pinned lines 295-304:
+    Earlier instrumentation bracketed only the first callee entry/init return;
+    this version additionally brackets the exact reload branch (pinned lines 295-304:
     load_data_section -> load_level_texture_data -> load_water_texture ->
     state clear -> optional set_tv_mode_widescreen), re-arms the overlay-2 GFX
     job tracker at reload entry, and adds a frame ordinal/exit marker. Every
@@ -3598,9 +3597,9 @@ def transform_scene_observe_overlay1(text):
 def transform_scene_observe_overlay2(text):
     """Read-only production scene snapshot at overlay2 frame entry.
 
-    Session 43 adds the source-backed menu/bank, level-load, guarded player
-    and input fields. Session 50 adds read-only fade, camera visibility/cell,
-    translucent world-cell queue, particle ID masks and ID35 color summaries.
+    Includes source-backed menu/bank, level-load, guarded player and input
+    fields, plus read-only fade, camera visibility/cell, translucent world-cell
+    queue, particle ID masks and ID35 color summaries.
     Every inserted assignment targets a function-local sssvObs* variable; no
     original game state is written.
     """
@@ -3828,7 +3827,7 @@ def transform_scene_observe_overlay2(text):
         "        sssvObsP35EnvBad);\n"
     )
     text = _replace_count(text, old, new, 1, "overlay2 scene observe call")
-    # Session 53: bracket the level-frame starfield dispatcher with read-only
+    # Bracket the level-frame starfield dispatcher with read-only
     # per-frame projection counters and capture the full camera visibility
     # word/background mode after setup_world_perspective updated it. Existing
     # observe_overlay2 arguments and legacy cam_mask semantics stay unchanged.
@@ -3857,7 +3856,7 @@ def transform_scene_observe_overlay2(text):
 
 
 def transform_starfield_observe(text):
-    """Session 53 read-only camera/starfield projection instrumentation.
+    """Read-only camera/starfield projection instrumentation.
 
     Inserts only observer calls into pinned sssv/starfield.c; no game state is
     written and no original line is modified. Exact unique anchors fail closed
@@ -4580,7 +4579,7 @@ def transform_audio_native_audiomgr(text):
     Only applied when --native-audio is selected. The original game logic is
     preserved; the raw ROM seqfile is decoded into a native ALSeqFile and the
     loaded compact sequence bytes are registered with their exact length for
-    the bounds-checked CSeq parser. Session 55 also inserts bounded read-only
+    the bounds-checked CSeq parser. Also inserts bounded read-only
     SFX diagnostics hooks (request/allocation/rejection/expiry counters and
     capped markers) that never change game state, queue ordering, volume,
     pitch, or playback arguments.
@@ -4616,7 +4615,7 @@ def transform_audio_native_audiomgr(text):
         "    sssv_audio_register_sequence(D_80286314[destIndex], (u32)length);\n",
         "native sequence buffer bounds registration",
     )
-    # Session 55: read-only SFX event diagnostics (never alter game state or
+    # Read-only SFX event diagnostics (never alter game state or
     # playback arguments; the runtime caps every marker line and only counts).
     text = replace_unique(
         text,
@@ -5524,7 +5523,7 @@ def main():
     ])
 
     # N64 KSEG physical-address masks (`& 0x1FFFFFFF`) strip the high bits
-    # of a native host pointer. Session 29 localized the overlay-2 stall to
+    # of a native host pointer. Localize the overlay-2 stall to
     # the masked LookAt operand emitted by sssv/hilites.c; stage that fix and
     # the two other same-class masked pointer sites so every generated-list
     # operand passes the full host pointer to the compat token macros.
@@ -5533,12 +5532,12 @@ def main():
     stage_transformed("sssv/animals/tortoise.c", transform_tortoise_kseg_pointers)
     # overlay2_6AE5A0.c render_dynamic_texture_billboards hard-codes a KSEG0
     # +0x80000000 bias on the LP64 host image symbol instead of the staged
-    # OS_PHYSICAL_TO_K0 identity macro used by its neighbors. Session 45
-    # localized the job 8295 G_SETIMG stall to that bogus pointer.
+    # OS_PHYSICAL_TO_K0 identity macro used by its neighbors. The bogus
+    # pointer caused a G_SETIMG stall.
     stage_transformed("overlay2_6AE5A0.c", transform_overlay2_6ae5a0_kseg_pointers)
     stage_transformed("sssv/collision.c",
                       transform_collision_deleted_entity_guard)
-    # Session 48 S47-V04: the sheep wool morph mutates raw big-endian gfxanim
+    # The sheep wool morph mutates raw big-endian gfxanim
     # target vertices in place. Keep the target big-endian on disk and let the
     # existing G_VTX translator perform the single host conversion.
     stage_transformed("sssv/animals/sheep.c", transform_sheep_morph_big_endian)

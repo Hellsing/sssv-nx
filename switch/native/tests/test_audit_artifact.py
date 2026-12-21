@@ -334,13 +334,16 @@ class AuditArtifactTest(unittest.TestCase):
 
     def full_fixture(self, *, name=b"sssv-nx", author=b"Hellsing",
                      version=b"0.1.0-m04a", icon_dims=(256, 256, 3),
-                     include_icon=True, include_nacp=True,
+                     icon_bytes=None, include_icon=True, include_nacp=True,
                      include_path=True, extra_nro=b"", extra_elf=b""):
         width, height, components = icon_dims
         body = (b"\x08" + struct.pack(">HHB", height, width, components)
                 + bytes(range(1, 1 + components * 3)))
-        icon = (b"\xff\xd8\xff\xc0" + struct.pack(">H", len(body) + 2) + body
-                + b"\xff\xd9") if include_icon else b""
+        if icon_bytes is not None:
+            icon = icon_bytes if include_icon else b""
+        else:
+            icon = (b"\xff\xd8\xff\xc0" + struct.pack(">H", len(body) + 2) + body
+                    + b"\xff\xd9") if include_icon else b""
         nacp = bytearray(0x4000)
         nacp[0:len(name)] = name
         nacp[0x200:0x200 + len(author)] = author
@@ -364,11 +367,12 @@ class AuditArtifactTest(unittest.TestCase):
             "\n .text 0x0 0x0 native/libultraship.a(x.o)\n")
         return bytes(elf), bytes(nro), map_text
 
-    def run_full_validation(self, expect_nacp_version=None, **kwargs):
+    def run_full_validation(self, expect_nacp_version=None, expect_icon=None, **kwargs):
         elf, nro, map_text = self.full_fixture(**kwargs)
         return self.run_validation(elf=elf, nro=nro, map_text=map_text,
                                    profile="full-native",
-                                   expect_nacp_version=expect_nacp_version)
+                                   expect_nacp_version=expect_nacp_version,
+                                   expect_icon=pathlib.Path(expect_icon) if expect_icon else None)
 
     def test_full_native_identity_icon_and_canonical_path(self):
         valid = self.run_full_validation()
@@ -410,6 +414,21 @@ class AuditArtifactTest(unittest.TestCase):
             with self.subTest(code=code, kwargs=kwargs):
                 result = self.run_full_validation(**kwargs)
                 self.assert_error(result, code)
+
+    def test_full_native_icon_identity_rejects_old_correctly_sized_jpeg(self):
+        repo = pathlib.Path(__file__).resolve().parents[3]
+        approved = repo / "assets" / "logo" / "sssv-nx-icon.jpg"
+        source = repo / "assets" / "logo" / "sssv-nx-icon-source.jpg"
+        self.assertTrue(approved.is_file())
+        self.assertTrue(source.is_file())
+        # The supplied source is another valid 256x256 3-component JPEG; the
+        # retired procedural icon would fail this same byte-identity check.
+        old_like = self.run_full_validation(
+            icon_bytes=source.read_bytes(), expect_icon=approved)
+        self.assert_error(old_like, "full_native_icon_identity")
+        good = self.run_full_validation(
+            icon_bytes=approved.read_bytes(), expect_icon=approved)
+        self.assertTrue(good["ok"], good["errors"])
 
     def test_control_profile_requires_weak_libnx_appinit(self):
         elf = bytearray(self.elf)

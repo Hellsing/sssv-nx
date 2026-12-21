@@ -1157,6 +1157,10 @@ if(NOT EXISTS "${SSSVNX_NATIVE_ICON}")
         "native icon missing: ${SSSVNX_NATIVE_ICON}. "
         "Generate it with tools/brand/make_logo.py.")
 endif()
+# The NRO is produced by a POST_BUILD command; without this dependency a
+# rebuild that changes only the approved JPEG would reuse the old NRO.
+set_property(TARGET sssvnx-native APPEND PROPERTY
+    LINK_DEPENDS "${SSSVNX_NATIVE_ICON}")
 # One canonical output NRO. Every test and production deployment overwrites
 # /switch/sssv-game/sssv-nx.nro on the console (see tools/hil policy).
 add_custom_command(TARGET sssvnx-native POST_BUILD

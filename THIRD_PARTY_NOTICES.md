@@ -11,9 +11,9 @@ This repository publishes **original project material**, **five source patches**
 isolated MIT-licensed Vulkan test harness**. It contains no third-party game source tree. Nothing
 is copied from `SSSV_Recomp`, and no binary is published.
 
-> **Update 2026-12-20:** this document is the historical notice record. The owner-confirmed public
-> `sssv-nx` v1.0.0 native release (including its NRO/ZIP assets) is authorized in
-> [`docs/licensing/position.md`](docs/licensing/position.md) §11 and ships the current
+> **Update 2026-12-21:** this document is the historical notice record. The owner-confirmed public
+> `sssv-nx` native releases (v1.0.0, 2026-12-20; v1.0.1, 2026-12-21) are authorized in
+> [`docs/licensing/position.md`](docs/licensing/position.md) §11 and §12 and ship the current
 > [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt); see §5 below. The "no binary is published"
 > sentence above described the repository when this historical record was created (2026-12-10).
 
@@ -235,10 +235,10 @@ stay with their copyright holders.
 
 ---
 
-## 5. Native binary notice addendum (2026-12-20)
+## 5. Native binary notice addendum (updated 2026-12-21)
 
-This section records the current native `sssv-nx.nro` notice set without
-rewriting the historical records above.
+This section records the native `sssv-nx.nro` notice set for the public
+v1.0.0 and v1.0.1 releases without rewriting the historical records above.
 
 - [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) is the current
   companion notice file for the native NRO. It is embedded in the NRO (available
@@ -269,6 +269,12 @@ rewriting the historical records above.
   `RecompFrontend`, `SSSVRecompSyms`, `N64ModernRuntime`, RT64, plume,
   NVK/Vulkan, GLideN64 or MIPS `libultra_rom.a` is linked). See
   [`docs/licensing/position.md`](docs/licensing/position.md) §11.
+- **Owner-authorized v1.0.1 release (2026-12-21).** The project owner
+  authorized the same native distribution scope for the `sssv-nx` v1.0.1
+  release, with updated maintainer-supplied artwork under `assets/logo/` and
+  presentation changes, keeping the existing code, dependency and data
+  boundaries. The v1.0.0 record is preserved. See
+  [`docs/licensing/position.md`](docs/licensing/position.md) §12.
 - No blanket license is assigned to project material; `THIRD_PARTY_NOTICES.txt`
-  ships with the v1.0.0 release and its complete license texts are embedded in
-  the NRO.
+  ships with the v1.0.0 and v1.0.1 releases and its complete license texts are
+  embedded in the NRO.

@@ -1,6 +1,6 @@
 /*
- * Production read-only scene observation for sssv-nx (M04A N08, session 37;
- * overlay2 menu/gameplay detail + progress telemetry session 43; session 50
+ * Production read-only scene observation for sssv-nx (M04A N08;
+ * overlay2 menu/gameplay detail + progress telemetry;
  * intro fade/camera/cell/translucent-queue and particle ID/color summaries).
  *
  * The staged game code snapshots the original scene state on thread 7 at the
@@ -13,7 +13,7 @@
  * values. Particle ID bitmasks cover IDs 0..127 (four 32-bit words); IDs
  * 128..255 remain counted in particles_active/particles_other.
  *
- *   Session 53 adds read-only camera/background-mode and starfield projection
+ *   Read-only camera/background-mode and starfield projection
  *   counters. The new marker is emitted only for overlay2 levels 1..32 after
  *   the starfield dispatcher ran; the legacy markers and fields are unchanged.
  *
@@ -70,7 +70,7 @@ typedef struct {
     uint32_t guard020;             /* D_8029A020_63D6C0 at guard time */
     uint32_t transition_pending;   /* gIntroTransitionPending at frame tail */
 
-    /* Session 43 overlay2 menu / level-load / player / input fields. */
+    /* overlay2 menu / level-load / player / input fields. */
     uint32_t menu_flow;            /* gOverlayMenuState.unk29 (0 menu, 1 pause) */
     int32_t menu_screen;           /* gOverlayMenuState.unk18 (3 BANK, 4 ZONE, 10 BRIEF) */
     int32_t menu_anim;             /* gOverlayMenuState.unk1A */
@@ -101,11 +101,11 @@ typedef struct {
     uint32_t tasks;                /* gTasksCompleted */
     uint32_t powercells;           /* gGameState.powercells */
 
-    /* Session 47 overlay2 DMA intro observation fields. */
+    /* overlay2 DMA intro observation fields. */
     uint32_t objects_used;         /* D_801E9EB8.used active spawn slots */
     uint32_t particles_active;     /* D_803D6120 active particle count */
 
-    /* Session 50 read-only intro diagnostics: fade timing, camera/cell
+    /* Read-only intro diagnostics: fade timing, camera/cell
        visibility and particle ID/color summaries. */
     uint32_t fade_state;           /* gScreenTransition.unk0 */
     int32_t fade_id;               /* gScreenTransition.transitionId */
@@ -133,7 +133,7 @@ typedef struct {
     uint32_t id35_other_color;     /* id35 primary color other */
     uint32_t id35_env_mismatch;    /* id35 envColor != primaryColor */
 
-    /* Session 53 read-only camera/background + starfield diagnostics.
+    /* Read-only camera/background + starfield diagnostics.
        Existing fields above remain unchanged and compatible. The camera
        fields below are captured at the starfield dispatch boundary; the
        legacy cam_mask stays the frame-entry 24-bit cell mask. */
@@ -262,7 +262,7 @@ void sssv_native_scene_observe_overlay2(
     unsigned int id35_other_color,
     unsigned int id35_env_mismatch);
 
-/* Session 53 read-only starfield/camera telemetry. Staged guest code calls
+/* Read-only starfield/camera telemetry. Staged guest code calls
    these on thread 7; they only update host-owned observer counters/slots and
    never write game state. sssv_native_scene_observe_starfield updates the
    already-allocated slot for the current framebuffer (a missing slot is left

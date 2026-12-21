@@ -1,5 +1,5 @@
 /*
- * Production read-only scene observation (M04A N08, session 37; session 43
+ * Production read-only scene observation (M04A N08;
  * overlay2 menu/gameplay detail + bounded progress telemetry).
  *
  * Owns only host-side snapshot slots keyed by FrameContext framebuffer

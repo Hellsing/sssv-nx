@@ -106,28 +106,30 @@ class ReleaseMetadataTest(unittest.TestCase):
         self.assertIn("Copyright (c) 2022 kenix3 kenixwhisperwind@gmail.com",
                       self.notices)
 
-    def test_public_v100_readme_and_owner_clearance_contract(self):
+    def test_public_v101_readme_and_owner_clearance_contract(self):
         readme = (REPO / "README.md").read_text(encoding="utf-8")
-        self.assertIn("# Space Station Silicon Valley", readme)
+        self.assertIn(
+            '<h1 align="center">', readme)
+        self.assertIn(
+            '<img src="assets/logo/sssv-nx-banner.jpg" width="100%" '
+            'alt="Space Station Silicon Valley">', readme)
+        self.assertIn("## Installation", readme)
         self.assertIn(
             "[![Listed on PlayPorted](https://playported.com/badge.svg)]"
             "(https://playported.com/ports/4133-space-station-silicon-valley/)",
             readme)
         for target in (
-            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/"
-            "sssv-nx-1.0.0.zip",
-            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/"
+            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.1/"
+            "sssv-nx-1.0.1.zip",
+            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.1/"
             "sssv-nx.nro",
-            "https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0",
-            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.0/"
+            "https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.1",
+            "https://github.com/Hellsing/sssv-nx/releases/download/v1.0.1/"
             "SHA256SUMS",
-            "https://github.com/Hellsing/sssv-nx/releases",
         ):
             self.assertIn(target, readme)
         for rel in (
-            "assets/logo/sssv-nx-icon.jpg",
-            "assets/screenshots/sssv-nx-menu-audio.jpg",
-            "assets/screenshots/sssv-nx-menu-graphics.jpg",
+            "assets/logo/sssv-nx-banner.jpg",
             "docs/BUILDING.md",
             "THIRD_PARTY_NOTICES.txt",
             "docs/licensing/position.md",
@@ -136,14 +138,38 @@ class ReleaseMetadataTest(unittest.TestCase):
             self.assertIn(rel, readme)
         self.assertNotIn("source-only", readme.lower())
         self.assertNotIn("v0.1.0-preview.1", readme)
-        self.assertIn("Owner-confirmed clearance (2026-12-20).", self.notices)
+        self.assertNotIn("releases/download/v1.0.0/", readme)
+        self.assertNotIn("releases/tag/v1.0.0", readme)
+        for required in (
+            "| 48,497 | 17,841,055,937 | $133.01 |",
+            "$2.74 per 1,000 API requests",
+            "Between 22 November and 21 December 2026",
+            "100% on DeepSeek",
+            "## Controls",
+            "## Updating",
+            "## How I built the port",
+            "## Credits",
+        ):
+            self.assertIn(required, readme)
+        # Authentic updated Audio/Graphics captures are included.
+        for rel in (
+            "assets/screenshots/sssv-nx-menu-audio.jpg",
+            "assets/screenshots/sssv-nx-menu-graphics.jpg",
+        ):
+            self.assertTrue((REPO / rel).is_file(), rel)
+            self.assertIn(rel, readme)
+        self.assertIn("Owner-confirmed clearance.", self.notices)
         self.assertIn(
             "owner-confirmed clearance record, not a license grant or legal "
             "advice", self.notices)
+        self.assertIn("On 2026-12-21", self.notices)
+        self.assertIn("same native distribution scope for the sssv-nx\nv1.0.1 release", self.notices)
+        self.assertIn("supplied\n  by the project maintainer", self.notices)
         for stale in (
             "No SGI permission is on",
             "Distribution review remains required",
             "No license or permission from those rights holders",
+            "Owner-confirmed clearance for the public v1.0.0 release",
         ):
             self.assertNotIn(stale, self.notices)
         position = (REPO / "docs" / "licensing" / "position.md").read_text(
@@ -151,18 +177,35 @@ class ReleaseMetadataTest(unittest.TestCase):
         self.assertIn(
             "## 11. Owner-confirmed clearance for the public v1.0.0 release "
             "(2026-12-20)", position)
+        self.assertIn(
+            "## 12. Owner-authorized v1.0.1 patch release (2026-12-21)",
+            position)
+        self.assertIn("Release outcome (2026-12-20)", position)
+        self.assertIn("maintainer supplied two project", position)
         building = (REPO / "docs" / "BUILDING.md").read_text(encoding="utf-8")
         for value in (
-            "out/native/release-1.0.0",
-            "out/native/staged/release-1.0.0",
-            "sssv-nx-1.0.0",
-            "-ReleaseVersion 1.0.0",
-            "sssv-nx-1.0.0.zip",
+            "out/native/release-1.0.1",
+            "out/native/staged/release-1.0.1",
+            "sssv-nx-1.0.1",
+            "-ReleaseVersion 1.0.1",
+            "sssv-nx-1.0.1.zip",
+            "LINK_DEPENDS",
         ):
             self.assertIn(value, building)
         agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("scoped v1.0.0 binary release", agents)
+        self.assertIn("scoped native binary releases", agents)
+        self.assertIn("2026-12-21", agents)
         self.assertNotIn("Public source, no shipping", agents)
+        self.assertNotIn("special session-handoff workflow", agents)
+        third_md = (REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertIn("historical notice record", third_md)
+        self.assertIn("v1.0.1", third_md)
+        # Retired artwork names/claims must not describe the current build.
+        self.assertNotIn("sssv-nx-logo.svg", readme)
+        self.assertNotIn("sssv-nx-logo.png", readme)
+        self.assertNotIn("two-chevron", building)
+        self.assertNotIn("sssv-nx-logo.svg", building)
+        self.assertNotIn("sssv-nx-logo.png", building)
 
     def test_audio_time_boundary_helper_contract(self):
         csplayer = (SRC / "audio_al_csplayer.c").read_text(encoding="utf-8")

@@ -13,6 +13,7 @@ It never modifies the artifacts it inspects and uses no third-party parsers.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import pathlib
 import re
 import struct
@@ -696,7 +697,8 @@ def _jpeg_sof_dims(data: bytes) -> tuple[int, int, int] | None:
 
 def _validate_full_native_identity(nro_data: bytes, elf_data: bytes, nro: dict,
                                    errors: list[dict],
-                                   expect_nacp_version: str | None = None) -> dict[str, Any]:
+                                   expect_nacp_version: str | None = None,
+                                   expect_icon_bytes: bytes | None = None) -> dict[str, Any]:
     header_size = nro.get("header_size", 0)
     tail = nro_data[header_size:]
     assets = {a["name"]: a for a in nro.get("assets", [])}
@@ -714,6 +716,12 @@ def _validate_full_native_identity(nro_data: bytes, elf_data: bytes, nro: dict,
             if dims != (256, 256, 3):
                 _err(errors, "full_native_icon_format",
                      f"icon must be a 256x256 3-component JPEG, got {dims}")
+            elif expect_icon_bytes is not None and blob != expect_icon_bytes:
+                _err(errors, "full_native_icon_identity",
+                     "NRO icon bytes differ from the approved JPEG "
+                     f"(embedded {len(blob)} B sha256 {hashlib.sha256(blob).hexdigest()}, "
+                     f"expected {len(expect_icon_bytes)} B sha256 "
+                     f"{hashlib.sha256(expect_icon_bytes).hexdigest()})")
         else:
             if len(blob) < 0x3070:
                 _err(errors, "full_native_nacp_format",
@@ -763,7 +771,8 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
                       map_path: pathlib.Path | None = None, *,
                       profile: str = "generic",
                       expect_build_id: str | None = None,
-                      expect_nacp_version: str | None = None) -> dict[str, Any]:
+                      expect_nacp_version: str | None = None,
+                      expect_icon: pathlib.Path | None = None) -> dict[str, Any]:
     errors: list[dict] = []
     warnings: list[dict] = []
     nro_data = nro_path.read_bytes()
@@ -846,12 +855,17 @@ def validate_artifact(nro_path: pathlib.Path, elf_path: pathlib.Path,
             _err(errors, "full_native_missing_game", "map lacks libsssvnx_game.a")
         if "libultraship" not in lowered_map:
             _err(errors, "full_native_missing_lus", "map lacks libultraship")
+        expected_icon = expect_icon.read_bytes() if expect_icon is not None else None
         nacp_report = _validate_full_native_identity(
             nro_data, elf_data, nro, errors,
-            expect_nacp_version=expect_nacp_version)
+            expect_nacp_version=expect_nacp_version,
+            expect_icon_bytes=expected_icon)
     elif expect_nacp_version is not None:
         _err(errors, "nacp_version_profile",
              "--expect-nacp-version requires --profile full-native")
+    elif expect_icon is not None:
+        _err(errors, "icon_identity_profile",
+             "--expect-icon requires --profile full-native")
 
     if expect_build_id and profile != "control-c0":
         if expect_build_id.encode() not in nro_data:
@@ -914,13 +928,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expect-build-id")
     parser.add_argument("--expect-nacp-version",
                         help="Require the full-native NACP display version to equal this value")
+    parser.add_argument("--expect-icon",
+                        help="Require the full-native ASET icon to match this JPEG byte-for-byte")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     result = validate_artifact(
         pathlib.Path(args.nro), pathlib.Path(args.elf),
         pathlib.Path(args.map) if args.map else None,
         profile=args.profile, expect_build_id=args.expect_build_id,
-        expect_nacp_version=args.expect_nacp_version)
+        expect_nacp_version=args.expect_nacp_version,
+        expect_icon=pathlib.Path(args.expect_icon) if args.expect_icon else None)
     if args.json:
         import json
         print(json.dumps(result, indent=2, sort_keys=True))

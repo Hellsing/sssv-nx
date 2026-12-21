@@ -596,7 +596,7 @@ void register_and_validate_settings() {
     bool repaired = false;
     const int version = c->GetInteger(kCvarVersion, 0);
     if (version == 1) {
-        /* Migrate Session 56 configs: unchanged old 25% default becomes the
+        /* Migrate v1 configs: unchanged old 25% default becomes the
            SDK default 20%; explicit user values are preserved. */
         if (c->GetInteger(kCvarDeadzone, 25) == 25) {
             c->SetInteger(kCvarDeadzone, 20);
@@ -962,8 +962,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 confirm_label = "Restore defaults";
                 break;
             case CONFIRM_RESTORE_CONTROLS:
-                body = "Restore control defaults (stick deadzone 20%)?\n"
-                       "Controller mappings and menu/C-Up roles are unchanged.";
+                body = "Restore the stick deadzone to 20%?\n"
+                       "Controller mappings and saves are unchanged.";
                 confirm_label = "Restore controls";
                 break;
             case CONFIRM_RESTORE_AUDIO:
@@ -1502,13 +1502,9 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                draw_text_wrapped("Speech has no independent bus in the original 2.0I AL audio "
-                                   "runtime: newscaster/character speech is mixed through the "
-                                   "Sound effects path, so use Sound effects volume for it.");
-#if defined(SSSVNX_NATIVE_AUDIO) && SSSVNX_NATIVE_AUDIO
-                draw_text_wrapped("Audio backend: original 2.0I AL runtime, 32 kHz stereo S16.");
-#else
-                draw_text_wrapped("Audio backend: disabled in this build (SSSVNX_NATIVE_AUDIO=OFF).");
+                draw_text_wrapped("Sound effects volume also controls voices.");
+#if !defined(SSSVNX_NATIVE_AUDIO) || !SSSVNX_NATIVE_AUDIO
+                draw_text_wrapped("Audio playback is disabled in this build.");
 #endif
                 break;
             }
@@ -1558,9 +1554,10 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                draw_text_wrapped("The render resolution mode is the existing Fast3D option and "
-                                   "applies immediately to the next frame. Aspect policy and "
-                                   "renderer shaders are unchanged.");
+                draw_text_wrapped("Internal resolution sets how many pixels the game renders "
+                                   "before scaling to the display. Native / automatic is recommended; "
+                                   "lower modes can run faster but look softer. "
+                                   "Changes apply immediately.");
                 break;
             }
             case 2: { /* CONTROLS */
@@ -1585,19 +1582,19 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                draw_text_wrapped("Controller layout");
-                draw_text_wrapped("A/B/X/Y: N64 A/B + C-right/C-left; R: C-down; L: N64 L; "
-                                   "ZR/ZL: N64 R/Z; Plus: Start; Minus+ZR: exit application.");
-                draw_text_wrapped("Left stick: the N64 gameplay stick. C buttons: Y/X = C-Left/C-Right, "
-                                   "R = C-Down, L3 = C-Up (the N64 game uses the C buttons for camera/actions).");
-                draw_text_wrapped("R3 (right stick click): open/close this menu (held presses toggle once). "
-                                   "L3 (left stick click): C-Up, replacing the R3 C-Up mapping so the "
-                                   "menu button never leaks into gameplay.");
+                draw_text_wrapped("Left stick: Move");
+                draw_text_wrapped("A / B: N64 A / B");
+                draw_text_wrapped("X / Y: C-Right / C-Left");
+                draw_text_wrapped("R: C-Down");
+                draw_text_wrapped("L3 (left stick click): C-Up");
+                draw_text_wrapped("L / ZL / ZR: N64 L / Z / R");
+                draw_text_wrapped("+: Start");
+                draw_text_wrapped("R3 (right stick click): Open or close settings");
+                draw_text_wrapped("Hold Minus and ZR together: Exit the game");
                 ImGui::Spacing();
-                draw_text_wrapped("Menu navigation");
-                draw_text_wrapped("D-Pad or Left Stick moves focus; A activates/toggles; Left/Right "
-                                   "adjusts sliders and choices; B returns to the sidebar/closes dialogs; "
-                                   "R3 closes the menu safely (including cancelling a pending dialog).");
+                draw_text_wrapped("Stick deadzone sets how far the stick must move before it "
+                                   "registers. Navigate with the D-pad or left stick; A selects, "
+                                   "left/right adjusts and B goes back. Changes save automatically.");
                 ImGui::Spacing();
                 {
                     const bool focused = content_focused(1);
@@ -1668,49 +1665,71 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                draw_text_wrapped("Menu scale and opacity apply immediately. Settings are stored "
-                                   "in sssv-native.json through libultraship Config/CVar; values "
-                                   "are clamped to valid ranges and persisted only when changed or "
-                                   "committed.");
+                draw_text_wrapped("Menu scale and opacity apply immediately. Changes save "
+                                   "automatically to sssv-native.json.");
                 break;
             }
             case 4: { /* GAME DATA */
                 draw_section_heading("GAME DATA");
+                const bool diag = cvar_int(kCvarShowDiag, 0) != 0;
+                const bool converted =
+                    g_ui.data.rom_order[0] &&
+                    std::strcmp(g_ui.data.rom_order, "z64") != 0;
                 draw_text_wrapped("ROM: %s",
-                                   g_ui.data.rom_path[0] ? g_ui.data.rom_path : "(unknown)");
-                draw_text_wrapped("Revision: US 1.0 (8 MiB), byte order %s",
-                                   g_ui.data.rom_order[0] ? g_ui.data.rom_order
-                                                          : "canonical z64");
-                draw_text_wrapped("Verified SHA-256:\n%s",
-                                   g_ui.data.rom_sha[0] ? g_ui.data.rom_sha
-                                                        : "(unavailable)");
-                ImGui::Spacing();
-                draw_text_wrapped("Archive: %s",
-                                   g_ui.data.archive_path[0] ? g_ui.data.archive_path
-                                                             : "(unavailable)");
-                draw_text_wrapped("Archive format version: %u (binary manifest %s)",
-                                   (unsigned)g_ui.data.archive_version,
-                                   SSSVNX_ARCHIVE_MAGIC);
-                draw_text_wrapped("SDK manifest: %s (version %s)",
-                                   SSSVNX_ARCHIVE_MANIFEST_NAME,
-                                   SSSVNX_ARCHIVE_MANIFEST_VERSION);
-                draw_text_wrapped("Asset descriptors: %u",
-                                   (unsigned)g_ui.data.asset_count);
-                draw_text_wrapped("Total archive entries: %u (assets + 2 manifests)",
-                                   (unsigned)g_ui.data.archive_entry_count);
-                draw_text_wrapped("Archive file size: %llu bytes (%.2f MiB)",
-                                   (unsigned long long)g_ui.data.archive_file_size,
-                                   (double)g_ui.data.archive_file_size / (1024.0 * 1024.0));
-                draw_text_wrapped("Extracted payload size: %llu bytes (%.2f MiB)",
-                                   (unsigned long long)g_ui.data.payload_bytes,
-                                   (double)g_ui.data.payload_bytes / (1024.0 * 1024.0));
-                draw_text_wrapped("Validation: %s%s%s",
-                                   g_ui.data.archive_valid
-                                       ? "valid (CRC + manifest + ROM identity)"
-                                       : "not validated",
-                                   g_ui.data.rebuilt ? " | rebuilt from ROM this launch"
-                                                     : " | loaded from archive",
-                                   g_ui.data.recovered_backup ? " | backup restored" : "");
+                                   g_ui.data.rom_sha[0]
+                                       ? (converted
+                                              ? "verified US 1.0 (8 MiB, byte order converted in memory)"
+                                              : "verified US 1.0 (8 MiB)")
+                                       : "not verified");
+                const char* cache_status = !g_ui.data.archive_valid
+                    ? "not validated"
+                    : (g_ui.data.rebuilt
+                           ? "ready (rebuilt from ROM this launch)"
+                           : (g_ui.data.recovered_backup
+                                  ? "ready (recovered from backup)"
+                                  : "ready (loaded from cache)"));
+                draw_text_wrapped("Game data cache: %s", cache_status);
+                if (!g_ui.data.archive_valid) {
+                    draw_text_wrapped("The game data cache needs to be rebuilt. Use Rebuild archive on next startup below.");
+                }
+                if (diag) {
+                    ImGui::Spacing();
+                    draw_text_wrapped("ROM path: %s",
+                                       g_ui.data.rom_path[0] ? g_ui.data.rom_path
+                                                             : "(unknown)");
+                    draw_text_wrapped("ROM byte order: %s",
+                                       g_ui.data.rom_order[0] ? g_ui.data.rom_order
+                                                              : "canonical z64");
+                    draw_text_wrapped("Verified SHA-256:\n%s",
+                                       g_ui.data.rom_sha[0] ? g_ui.data.rom_sha
+                                                            : "(unavailable)");
+                    draw_text_wrapped("Archive path: %s",
+                                       g_ui.data.archive_path[0] ? g_ui.data.archive_path
+                                                                 : "(unavailable)");
+                    draw_text_wrapped("Archive format version: %u (binary manifest %s)",
+                                       (unsigned)g_ui.data.archive_version,
+                                       SSSVNX_ARCHIVE_MAGIC);
+                    draw_text_wrapped("SDK manifest: %s (version %s)",
+                                       SSSVNX_ARCHIVE_MANIFEST_NAME,
+                                       SSSVNX_ARCHIVE_MANIFEST_VERSION);
+                    draw_text_wrapped("Asset descriptors: %u",
+                                       (unsigned)g_ui.data.asset_count);
+                    draw_text_wrapped("Total archive entries: %u (assets + 2 manifests)",
+                                       (unsigned)g_ui.data.archive_entry_count);
+                    draw_text_wrapped("Archive file size: %llu bytes (%.2f MiB)",
+                                       (unsigned long long)g_ui.data.archive_file_size,
+                                       (double)g_ui.data.archive_file_size / (1024.0 * 1024.0));
+                    draw_text_wrapped("Extracted payload size: %llu bytes (%.2f MiB)",
+                                       (unsigned long long)g_ui.data.payload_bytes,
+                                       (double)g_ui.data.payload_bytes / (1024.0 * 1024.0));
+                    draw_text_wrapped("Validation: %s%s%s",
+                                       g_ui.data.archive_valid
+                                           ? "valid (CRC + manifest + ROM identity)"
+                                           : "not validated",
+                                       g_ui.data.rebuilt ? " | rebuilt from ROM this launch"
+                                                         : " | loaded from archive",
+                                       g_ui.data.recovered_backup ? " | backup restored" : "");
+                }
                 ImGui::Spacing();
                 const int scheduled = cvar_int(kCvarRebuild, 0);
                 if (scheduled) {
@@ -1726,9 +1745,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                draw_text_wrapped("Rebuild extracts the original data from the verified ROM again "
-                                   "and replaces the local O2R archive transactionally (unique temp "
-                                   "file -> verify -> backup/promote -> decode). Save files are never touched.");
+                draw_text_wrapped("Rebuilding recreates the game data from your verified ROM "
+                                   "on the next launch. Saves and settings are kept.");
                 break;
             }
             case 5: { /* ABOUT (read-only; content focus scrolls/pages) */
@@ -1739,19 +1757,17 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 draw_text_wrapped("Space Station Silicon Valley - native Nintendo Switch port");
                 draw_text_wrapped("Build: %s", SSSVNX_BUILD_ID);
                 draw_text_wrapped("Version: %s", SSSVNX_DISPLAY_VERSION);
-                draw_text_wrapped("Pinned game source (mkst/sssv): %s", SSSVNX_SSSV_PIN);
-                draw_text_wrapped("Pinned SDK (Hellsing/libultraship-nx): %s", SSSVNX_LUS_PIN);
                 ImGui::Spacing();
-                draw_text_wrapped("Credits: Space Station Silicon Valley was developed by DMA Design "
-                                   "and published by Take-Two Interactive. This port compiles the "
-                                   "community decompilation (mkst/sssv), hosts it on libultraship-nx "
-                                   "(Fast3D/deko3d, ImGui, ControlDeck, audio/config), and uses the "
-                                   "original US 1.0 ROM supplied by the player for game data.");
-                draw_text_wrapped("No ROM image or extracted asset payload is embedded; a locally "
-                                   "generated O2R archive caches extracted data. Rights in the "
-                                   "compiled game code and remaining SDK headers are unresolved; "
-                                   "see the third-party notices below (a copy also ships as "
-                                   "THIRD_PARTY_NOTICES.txt).");
+                draw_text_wrapped("Developed by DMA Design and published by Take-Two "
+                                   "Interactive. Native port by Hellsing, built on the "
+                                   "mkst/sssv decompilation and libultraship-nx.");
+                draw_text_wrapped("This port includes no ROM or extracted game assets and "
+                                   "uses your own US 1.0 ROM for game data.");
+                if (cvar_int(kCvarShowDiag, 0) != 0) {
+                    draw_text_wrapped("Pinned game source (mkst/sssv): %s", SSSVNX_SSSV_PIN);
+                    draw_text_wrapped("Pinned SDK (Hellsing/libultraship-nx): %s",
+                                       SSSVNX_LUS_PIN);
+                }
                 ImGui::Spacing();
                 const std::vector<NoticePage>& pages = notice_pages();
                 int page = clamp_int(g_ui.notices_page, 0, (int)pages.size() - 1);
@@ -1768,8 +1784,9 @@ class SssvMenuWindow final : public Ship::GuiWindow {
             }
             case 6: { /* SETTINGS */
                 draw_section_heading("SETTINGS");
-                draw_text_wrapped("Settings version: %d", c->GetInteger(kCvarVersion, 1));
-                ImGui::Spacing();
+                if (cvar_int(kCvarShowDiag, 0) != 0) {
+                    draw_text_wrapped("Settings version: %d", c->GetInteger(kCvarVersion, 1));
+                }
                 {
                     const bool focused = content_focused(0);
                     const bool clicked = draw_content_button(
@@ -1780,14 +1797,13 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                draw_text_wrapped("Restart notes");
-                draw_text_wrapped("- Audio, controls (deadzone), interface scale/opacity and render "
-                                   "resolution apply immediately.");
-                draw_text_wrapped("- Archive rebuild is scheduled for the next startup; the current "
-                                   "session keeps using the already loaded data.");
-                draw_text_wrapped("- Restoring defaults cancels a pending rebuild and resets all "
-                                   "SSSV-NX menu settings; save files and controller mappings are "
-                                   "not modified.");
+                draw_text_wrapped("Audio, controls (deadzone), interface scale/opacity and "
+                                   "render resolution apply immediately. Archive rebuild runs "
+                                   "on the next startup; the current session keeps using the "
+                                   "already loaded data.");
+                draw_text_wrapped("Restoring defaults cancels a pending rebuild and resets "
+                                   "all menu settings. Saves and controller mappings are not "
+                                   "changed.");
                 break;
             }
             default:

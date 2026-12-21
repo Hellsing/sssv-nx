@@ -51,7 +51,7 @@ CSPLAYER_TOKEN_RE = re.compile(r"(?i)[A-Za-z0-9_.-]*csplayer[A-Za-z0-9_.-]*")
 CLEANROOM_MARKER = b"SSSV_NATIVE_ALCSPLAYER_CLEANROOM_V1"
 
 # Symbols present only in the pinned proprietary implementation (recorded in
-# the Session 57 licensing audit). Used to detect stale objects/archives/maps/
+# the earlier licensing audit). Used to detect stale objects/archives/maps/
 # ELFs even when debug source paths are absent.
 FORBIDDEN_LEGACY_SYMBOL_RE = re.compile(
     r"__(?:CSPHandleMIDIMsg|CSPHandleNextSeqEvent|CSPVoiceHandler|"

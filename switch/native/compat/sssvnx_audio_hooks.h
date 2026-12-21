@@ -1,5 +1,5 @@
 /*
- * SSSV-NX native audio runtime public hooks (Session 54).
+ * SSSV-NX native audio runtime public hooks.
  *
  * Shared by the staged game audio manager (big-endian/N64-idx helpers) and
  * the native platform glue. Original project code; no ROM-derived data.
@@ -64,7 +64,7 @@ typedef struct {
     uint32_t heap_used;
     uint32_t heap_peak;
     uint32_t failures;
-    /* Session 55 bounded source diagnostics. In SSSV the original game uses
+    /* Bounded source diagnostics. In SSSV the original game uses
        ALSndPlayer exclusively for SFX and ALCSPlayer exclusively for music;
        these counters separate the two without changing mixing behavior.
        RMS values are computed over total generated frames (including
@@ -131,7 +131,7 @@ void sssv_audio_set_output_gains(float master, float music, float sfx);
 void sssv_audio_fail(const char* reason);
 void sssv_audio_note_task(void);
 
-/* Session 55 bounded original-SFX diagnostics (read-only counters + capped
+/* Bounded original-SFX diagnostics (read-only counters + capped
    markers; no gameplay/audio state is changed). */
 void sssv_audio_note_sfx_request(int32_t id, int32_t volume, float pitch, int32_t pan);
 void sssv_audio_note_sfx_allocated(int32_t id, int32_t volume, float pitch);

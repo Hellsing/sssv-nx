@@ -2,7 +2,7 @@
 
 - **Status:** M0-3 record. **Blocking gate for M8.**
 - **Date:** 2026-12-10
-- **Update 2026-12-20:** §11 records the owner-confirmed clearance for the public `sssv-nx` v1.0.0 native release. Sections 1–10 are preserved as the historical record for the earlier gates and the unpublished Session 60 preview candidate.
+- **Update 2026-12-20:** §11 records the owner-confirmed clearance for the public `sssv-nx` v1.0.0 native release. **Update 2026-12-21:** §12 records the owner authorization of the same native distribution scope for the `sssv-nx` v1.0.1 release with the maintainer-supplied artwork and presentation changes. Sections 1–10 are preserved as the historical record for the earlier gates and the unpublished Session 60 preview candidate.
 
 This document records the license facts as found, the resulting distribution policy, and the permission request that must be filed before any public artifact exists.
 
@@ -244,7 +244,7 @@ changes as follows; the ROM prohibition in §3 and the distribution position in
 | `mkst/sssv` `lib/libultra_rom.a` | MIPS binary from the SDK | **Not linked** on ARM64. Not distributed |
 | `mkst/sssv` `src.us/libultra/audio/csplayer.c` | **SGI proprietary** 1995 notice ("may not be disclosed to third parties, copied or duplicated in any form ... without prior written permission") | **Not compiled, staged or copied by any build/test path in this repository (Session 59); not used to author the replacement.** The out-of-tree pinned checkout still physically carries the file (pin unchanged), but CMake excludes the entire pinned `src.us/libultra/audio/` source directory before classification/staging, rejects a staged `csplayer.c` fail-closed, and the POST_BUILD `audit_audio_provenance.py` audit rejects reintroduction via sources/globs/staging/stale objects/archives/map/ELF/NRO. The earlier Session 57 candidates that compiled it are historical local-only evidence and were not redistributed. |
 | `switch/native/src/audio_al_csplayer.c`, `audio_al_seq_common.c`, `audio_al_music_bridge.c`, `compat/sssvnx_al_audio.h` | **MIT** (SPDX-License-Identifier: MIT) | Independently authored project clean-room ALCSPlayer/helper/bridge/narrow AL ABI header implemented in Session 59 from public 2.0I API behavior and black-box host/hardware traces; no SGI source, comments, code or ROM data copied. Source is committed; no binary is released |
-| `assets/logo/sssv-nx-{logo.svg,logo.png,icon.jpg}` | Original project artwork generated deterministically by `tools/brand/make_logo.py` | No Nintendo marks, game sprites or extracted artwork; part of the project's own material |
+| `assets/logo/sssv-nx-{logo.svg,logo.png,icon.jpg}` (historical; replaced 2026-12-21 — see §12) | Original procedural project artwork generated deterministically by the former `tools/brand/make_logo.py` | No Nintendo marks, game sprites or extracted artwork; retained here as the dated attribution. The current 2026-12-21 artwork is maintainer-supplied (`sssv-nx-banner.jpg`, `sssv-nx-icon-source.jpg`, and converted `sssv-nx-icon.jpg`; `tools/brand/make_logo.py` now only converts the supplied square source) |
 
 The GPL-3.0 obligations of §4.2 no longer attach to the production executable
 (no GPL runtime is linked there). The legacy Recompile target still links the
@@ -256,7 +256,7 @@ MIT notice before any binary is distributed.
 
 **Dependency/header boundary (Session 59).** The old shared runtime header `audio_al_internal.h` pulled pinned `ultra64.h`, `PR/libaudio.h`, `seqp.h` and `cseq.h` with SGI notices; the native runtime/tests now use the project-owned narrow `compat/sssvnx_al_audio.h` plus the width-fixed `compat/PR/ultratypes.h`. `tests/audio_al_abi_compare_host_test.c` compiles both headers separately and compares 316 size/offset/constant entries with zero differences. This is a host LP64/target-compiler layout check, not a legal clearance. The audit's repository-artifact scan uses tracked files (or walks the repo while excluding gitignored `out/` and `rom/`); `out/` holds local-only build/probe/evidence artifacts and is not part of the committed tree. **Remaining open scope, not cleared:** game translation units still include the pinned `include/2.0I` SDK headers (`ultra64.h`, `PR/os.h`, `PR/sched.h`, etc.) and the out-of-tree game source/ROM remain subject to the project position; `switch/native/src/audio_task.c` still includes `<ultra64.h>`/`<PR/sched.h>` for the OScTask M_AUDTASK ABI check (reported by the provenance audit as remaining open scope); `audio_game_host_test.c` compiles the staged original `audiomgr.c` against the pinned public headers, and the SFX coverage host tests include the pinned game `src.us/core/pitch.h` table. The public SGI headers and `libultra_rom.a` are still present in the out-of-tree pinned checkout and are not copied into this repository. The anchored SGI source is no longer in any compilation unit, but this does **not** constitute complete NRO legal clearance: distribution remains prohibited pending the §4/§5 gates, review of the remaining SDK/game header boundary, and named-human review.
 
-**Alternative research (Session 59):** no drop-in permissively licensed 2.0I ALCSPlayer was found: libdragon audio is Unlicense but has a different API and no 2.0I ALCSPlayer; TinySoundFont is MIT but implements a SoundFont API, not 2.0I AL; Shipwright/other N64 projects lack a permissive root license or are incompatible; libultraship-nx is MIT but provides the SDL audio bridge only. Independent implementation was therefore the bounded route. Original project artwork/icon notes are unchanged (`tools/brand/make_logo.py`, brand tests 3 OK).
+**Alternative research (Session 59):** no drop-in permissively licensed 2.0I ALCSPlayer was found: libdragon audio is Unlicense but has a different API and no 2.0I ALCSPlayer; TinySoundFont is MIT but implements a SoundFont API, not 2.0I AL; Shipwright/other N64 projects lack a permissive root license or are incompatible; libultraship-nx is MIT but provides the SDL audio bridge only. Independent implementation was therefore the bounded route. The historical original project artwork/icon note is preserved above; current artwork provenance is recorded in §12.
 
 **ROM-derived data.** The 637 generated data segments, extracted textures and
 any `.inc.c` output remain local and gitignored. The decomp checkout's own
@@ -527,4 +527,42 @@ assets (`sssv-nx.nro` SHA-256
 The build audits, host checks, bounded non-restarting Switch validation and
 anonymous public download/page verification are recorded in
 [`docs/PROGRESS.md`](../PROGRESS.md); no ROM, extracted assets, SDK sources,
-personal files or legacy target were published.
+personal files or legacy target were published. The v1.0.0 tag, release notes,
+assets and record are preserved unchanged.
+
+---
+
+## 12. Owner-authorized v1.0.1 patch release (2026-12-21)
+
+On 2026-12-21 the project owner authorized the same native distribution scope
+for the `sssv-nx` v1.0.1 patch release from `Hellsing/sssv-nx`, including the
+repository documentation and artwork edits, commits, push to the existing
+origin, annotated `v1.0.1` tag, and public GitHub release with the same four
+asset names/types (`sssv-nx.nro`, `sssv-nx-1.0.1.zip`,
+`THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`). This is the same scoped clearance
+recorded for v1.0.0 in §11, not a new license grant, not legal advice, and no
+independent legal review or approving entity/endorsement is claimed or
+implied.
+
+The v1.0.1 scope keeps the existing code, dependency and data boundaries:
+original ROM, extracted game assets, SDK sources, personal files and the legacy
+Recompile target remain excluded and are not published; `v0.1.0-preview.1`
+remains unpublished; `v1.0.0` and its tag, notes, assets and dated records are
+preserved intact.
+
+**Artwork provenance (2026-12-21).** The maintainer supplied two project
+artwork attachments: a full banner with the title and the dog and sheep, and a
+square dog portrait for the Switch application icon. The transport re-encoded
+the attachments to JPEG (banner 2000x667, square source 256x256); the received
+bytes are preserved under `assets/logo/` as `sssv-nx-banner.jpg` and
+`sssv-nx-icon-source.jpg` and the actual art/dimensions were verified manually.
+The approved application icon `assets/logo/sssv-nx-icon.jpg` is a 256x256
+baseline three-component 4:4:4 sRGB JPEG converted once from the supplied
+square source by `tools/brand/make_logo.py`; the NRO build embeds it directly
+and tracks it as a link dependency. The former procedural chevron logo assets
+were retired. The artwork is project material supplied by the maintainer; no
+license is granted to the original game or to sssv-nx project material, and no
+blanket license is assigned.
+
+Release verification and artifact identities are recorded in
+[`docs/PROGRESS.md`](../PROGRESS.md) and [`docs/RISKS.md`](../RISKS.md).

@@ -1,5 +1,5 @@
 /*
- * Project-owned EEPROM store for the native route (N07/session 43).
+ * Project-owned EEPROM store for the native route (N07).
  *
  * Replaces libultraship's os_eeprom.cpp implementation (the SDK copy is
  * renamed to lus_osEeprom* at compile time) so the same verified 512-byte

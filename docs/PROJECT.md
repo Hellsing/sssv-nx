@@ -29,7 +29,7 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
 | A new recompilation framework or rewrite of the game | Production route compiles the original game C; legacy recompile output is frozen |
 | Anything requiring a proprietary SDK | Constraint from the brief |
 | Mod support (`.rtz`, sljit JIT) | Requires runtime codegen; unsupported on Horizon |
-| Distribution outside the scoped v1.0.0 release | Public source under D-14; the only authorized binary distribution is the owner-confirmed v1.0.0 GitHub release (`licensing/position.md` §11, 2026-12-20). ROMs, extracted assets, SDK sources, personal files and the legacy target remain excluded |
+| Distribution outside the scoped native releases | Public source under D-14; the only authorized binary distributions are the owner-confirmed v1.0.0 GitHub release (`licensing/position.md` §11, 2026-12-20) and the v1.0.1 release with the same scope (`licensing/position.md` §12, 2026-12-21). ROMs, extracted assets, SDK sources, personal files and the legacy target remain excluded |
 
 ## Hard constraints
 
@@ -42,9 +42,11 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
 5. **No model overrides.** DeepSeek stays the model.
 6. **Scoped binary/artifact publication only.** The owner-confirmed clearance of 2026-12-20
    authorizes the public `sssv-nx` v1.0.0 GitHub release from `Hellsing/sssv-nx` (NRO, SD-ready
-   ZIP, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `licensing/position.md` §11). No other release,
-   binary or ROM-derived artifact may be published; pushing source commits to existing remotes
-   is pre-authorized by owner standing instruction (2026-12-17).
+   ZIP, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `licensing/position.md` §11); the owner
+   authorization of 2026-12-21 extends the same scope to v1.0.1 with updated artwork and
+   presentation changes (`licensing/position.md` §12). No other release, binary or ROM-derived
+   artifact may be published; pushing source commits to existing remotes is pre-authorized by
+   owner standing instruction (2026-12-17).
 7. **D-79:** never restart the console without a fresh explicit owner instruction. Automatic
    readiness/recovery/restoration paths fail closed.
 8. **One canonical game NRO path:** `/switch/sssv-game/sssv-nx.nro`, overwritten by every test and
@@ -59,7 +61,7 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
 - Performance documented with real frame-time data, not impressions.
 - Every milestone gate has human-executed hardware evidence attached.
 - Owner-confirmed clearance and complete third-party notices on file before any artifact leaves
-  the machine; no legal clearance beyond the scoped v1.0.0 decision is claimed.
+  the machine; no legal clearance beyond the scoped v1.0.0/v1.0.1 decisions is claimed.
 
 ## Architecture summary
 

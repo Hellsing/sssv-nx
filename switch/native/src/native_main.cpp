@@ -217,7 +217,7 @@ int main(int argc, char** argv) {
     }
     fflush(stdout);
 
-    /* Save isolation (N07/session 43): the canonical /switch/sssv-game/
+    /* Save isolation (N07): the canonical /switch/sssv-game/
        default.sav is owner data. --save-id selects a strictly validated
        disposable save under /switch/sssv-game/saves/m04-*; any selection or
        preparation failure fails the run closed before game boot and never

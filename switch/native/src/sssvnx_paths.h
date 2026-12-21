@@ -14,7 +14,7 @@
 #define SSSVNX_GAME_ASSET_DIR "sdmc:/switch/sssv-game/data"
 /* Application-owned cache directory: runtime archive/backups/temp files live
  * here, separate from user-supplied ROM/log/config/save paths in the game
- * folder.  The Session 56 location is kept only as a read/migrate source. */
+ * folder.  The legacy location above is kept only as a read/migrate source. */
 #define SSSVNX_GAME_CACHE_DIR "sdmc:/switch/sssv-game/cache"
 #define SSSVNX_GAME_ARCHIVE_PATH "sdmc:/switch/sssv-game/cache/sssv-assets.o2r"
 #define SSSVNX_GAME_LEGACY_ARCHIVE_PATH "sdmc:/switch/sssv-game/sssv-assets.o2r"

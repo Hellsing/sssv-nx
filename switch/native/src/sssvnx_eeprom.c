@@ -1,5 +1,5 @@
 /*
- * Portable project-owned EEPROM store (N07/session 43).
+ * Portable project-owned EEPROM store (N07).
  *
  * Mirrors the pinned libultraship-nx fork ebc73baf src/libultraship/libultra/
  * os_eeprom.cpp contract byte-for-byte for the default ./default.sav path:

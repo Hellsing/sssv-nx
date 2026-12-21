@@ -1,4 +1,4 @@
-/* Thin native SDK audio bridge for SSSV-NX (Session 54). */
+/* Thin native SDK audio bridge for SSSV-NX. */
 #pragma once
 
 #include <stdint.h>

@@ -18,7 +18,8 @@ class RepoReferenceHygieneTest(unittest.TestCase):
 
     def test_active_documentation_links_resolve(self):
         self.assertTrue((REPO / "README.md").is_file())
-        self.assertTrue((REPO / "assets" / "logo" / "sssv-nx-logo.png").is_file())
+        self.assertTrue((REPO / "assets" / "logo" / "sssv-nx-banner.jpg").is_file())
+        self.assertTrue((REPO / "assets" / "logo" / "sssv-nx-icon.jpg").is_file())
         self.assertEqual(hygiene.check_links(REPO), [])
 
     def test_scanner_flags_active_files_but_allows_history(self):

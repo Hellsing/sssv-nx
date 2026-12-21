@@ -1,6 +1,6 @@
 /*
  * Core state, locking, heap/list/event-queue and AL math for the native
- * 2.0I audio runtime (original project code, Session 54).
+ * 2.0I audio runtime (original project code).
  */
 #ifndef __SWITCH__
 #define _GNU_SOURCE
@@ -93,7 +93,7 @@ void sssv_audio_note_task(void) {
     sssv_al_unlock();
 }
 
-/* ---- Session 55 bounded SFX diagnostics --------------------------------- */
+/* ---- Bounded SFX diagnostics ------------------------------------------- */
 
 static int32_t pitch_to_milli(float pitch) {
     if (!(pitch > 0.0f) || pitch > 1000.0f) {

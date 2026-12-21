@@ -1,6 +1,6 @@
 /*
  * Big-endian ALBankFile/ALSeqFile materialization into the bounded native
- * arena (original project code, Session 54).
+ * arena (original project code).
  *
  * The pinned game DMAs big-endian N64 data into the audio heap and calls
  * alBnkfNew/alSeqFileNew. On LP64 the pointer-bearing structures cannot be

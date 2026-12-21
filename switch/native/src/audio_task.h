@@ -1,4 +1,4 @@
-/* Native M_AUDTASK executor/validator (SSSV-NX Session 54). */
+/* Native M_AUDTASK executor/validator (SSSV-NX). */
 #pragma once
 
 #ifdef __cplusplus

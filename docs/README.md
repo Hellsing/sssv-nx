@@ -5,9 +5,9 @@ The production path (ADR 0004) compiles original game C from the pinned `mkst/ss
 ARM64 Horizon OS and hosts it on the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultraship-nx`). The earlier Recompile artifact
 is retained as a frozen legacy target and regression oracle.
 
-**For current state, start with [PROGRESS.md](PROGRESS.md).** The former special session-handoff
-workflow is permanently retired; `docs/HANDOFF.md` is retained only as archived historical
-evidence. This index is a map, not a second status report.
+**For current state, start with [PROGRESS.md](PROGRESS.md).** This index is a map, not a second
+status report. Dated records and the archived `docs/HANDOFF.md` are history, not active
+instructions.
 
 ---
 
@@ -21,8 +21,8 @@ evidence. This index is a map, not a second status report.
 | [HIL.md](HIL.md) | Console harness, safety model, canonical `/switch/sssv-game/` contract and migration runbook |
 | [BUILDING.md](BUILDING.md) | Current developer build, private asset preparation, verification and release-metadata instructions |
 | [deps.lock.md](deps.lock.md) | Pinned commits, patch identities and §6 re-verification recipe |
-| [licensing/position.md](licensing/position.md) | Licensing findings, distribution policy, native release assessment and v1.0.0 owner-confirmed clearance (§11) |
-| [../README.md](../README.md) | Player overview, v1.0.0 downloads, setup, controls, credits and legal links |
+| [licensing/position.md](licensing/position.md) | Licensing findings, distribution policy, native release assessment and owner-confirmed clearances for v1.0.0 (§11, 2026-12-20) and v1.0.1 (§12, 2026-12-21) |
+| [../README.md](../README.md) | Player overview, v1.0.1 downloads, setup, controls, credits and legal links |
 | [../THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) | Current native NRO third-party notices and rights status (embedded in the binary) |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Historical third-party material and modification notices (plus native addendum) |
 
@@ -51,7 +51,7 @@ exceptions.
 
 | Record | Contents |
 |---|---|
-| [HANDOFF.md](HANDOFF.md) | **RETIRED / ARCHIVAL ONLY (2026-12-19).** Former session resume brief; no longer maintained or part of the workflow |
+| [HANDOFF.md](HANDOFF.md) | **ARCHIVED HISTORY (2026-12-19).** Former session resume brief; not maintained and not part of the active workflow |
 | [adr/0001-target-architecture.md](adr/0001-target-architecture.md), [adr/0002-plume-interface-strategy.md](adr/0002-plume-interface-strategy.md), [adr/0003a-rt64-vulkan-route.md](adr/0003a-rt64-vulkan-route.md), [adr/0003b-nvk-driver-production.md](adr/0003b-nvk-driver-production.md), [adr/0004-native-source-port.md](adr/0004-native-source-port.md) | Architecture decisions (legacy RT64 route and the accepted native source route) |
 | [MASTER_PLAN.md](MASTER_PLAN.md), [RISKS.md](RISKS.md) | M00–M11 roadmap and risk register |
 | [milestones/M00-bootstrap.md](milestones/M00-bootstrap.md), [M01-toolchain-smoke.md](milestones/M01-toolchain-smoke.md), [M02-desktop-baseline.md](milestones/M02-desktop-baseline.md), [M03-arm64-stub.md](milestones/M03-arm64-stub.md), [M04-runtime-bringup.md](milestones/M04-runtime-bringup.md) | Earlier milestone records |
@@ -79,4 +79,4 @@ exceptions.
 | Canonical game folder | `/switch/sssv-game/` |
 | Canonical game NRO | `/switch/sssv-game/sssv-nx.nro` |
 | ROM path | `sdmc:/switch/sssv-game/rom.z64` |
-| Visible NACP identity | name `sssv-nx`, author `Hellsing`, embedded 256×256 icon |
+| Visible NACP identity | name `sssv-nx`, author `Hellsing`, embedded 256×256 icon (`assets/logo/sssv-nx-icon.jpg`) |

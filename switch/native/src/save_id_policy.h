@@ -1,5 +1,5 @@
 /*
- * Shared strict save-isolation identifier policy (N07/session 43).
+ * Shared strict save-isolation identifier policy (N07).
  *
  * An isolated disposable save lives under
  * /switch/sssv-game/saves/<id>/default.sav. The identifier must start with

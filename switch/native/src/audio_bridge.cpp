@@ -1,6 +1,6 @@
 /*
  * Thin bridge between the SSSV-NX native audio runtime and the existing MIT
- * libultraship-nx AudioPlayerPlayFrame/SDLAudioPlayer path (Session 54).
+ * libultraship-nx AudioPlayerPlayFrame/SDLAudioPlayer path.
  *
  * The SDK device is configured at 32000 Hz stereo signed 16-bit by
  * lus_platform.cpp. This bridge binds the AI timing hooks, submits completed

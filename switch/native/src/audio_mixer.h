@@ -1,7 +1,7 @@
 /*
  * Portable audio sample primitives for the SSSV native audio runtime.
  *
- * Original project code (Session 54). No SGI or third-party source was copied.
+ * Original project code. No SGI or third-party source was copied.
  * The VADPCM decoder implements the codec equations documented by the VADPCM
  * format description: predictor order K, 8-sample vectors, 9-byte frames with
  * a scale/predictor control byte and 16 signed 4-bit residuals.

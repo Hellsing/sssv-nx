@@ -38,9 +38,9 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("gui->SetMenu(g_menu);", self.gui)
         self.assertIn("gui->AddGuiWindow(g_hud);", self.gui)
         self.assertIn("Show FPS counter", self.gui)
-        # ImGui implicit ini/log writes are disabled to protect user filenames.
-        self.assertIn("io.IniFilename = nullptr;", self.gui)
-        self.assertIn("io.LogFilename = nullptr;", self.gui)
+        # ImGui ini/log writes are verified at runtime by the actual-ImGui
+        # harness (build_gui_imguihost_test.py checks both pointers after init
+        # and re-init), so no source-text duplicate is kept here.
 
     def test_r3_edge_toggle_and_safe_modal_dismissal(self):
         self.assertIn("bool g_prevR3[4];", self.ctrl)

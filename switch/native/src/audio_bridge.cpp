@@ -16,6 +16,7 @@
 #include "audio_ai.h"
 #include "audio_bridge.h"
 #include "sssvnx_audio_hooks.h"
+#include "sssvnx_mods.h"
 
 namespace {
 
@@ -26,6 +27,7 @@ uint64_t g_accepted_frames = 0;
 uint64_t g_rejected_frames = 0;
 uint64_t g_skipped_frames = 0;
 uint64_t g_skipped_buffers = 0;
+uint64_t g_ff_discarded_frames = 0;
 uint64_t g_errors = 0;
 int32_t g_queue_last = 0;
 int32_t g_queue_min = 0;
@@ -72,6 +74,20 @@ int bridge_submit(void* /*user*/, const int16_t* pcm, uint32_t frames,
         g_queue_max = buffered_before;
     }
     g_queue_seen = 1;
+    if (sssv_native_mods_fast_forward_speed() > 1) {
+        /* Temporary fast-forward audio policy: accept and discard the game's
+           PCM while accelerated so the 6000-frame SDK queue never backs up.
+           The SDK queue drains naturally; normal audio and user volumes
+           resume immediately at 1x. */
+        g_submit_frames += frames;
+        g_ff_discarded_frames += frames;
+        g_accepted_frames += frames;
+        g_queue_last = buffered_before;
+        if (accepted_frames != nullptr) {
+            *accepted_frames = frames;
+        }
+        return 0;
+    }
     /* SDLAudioPlayer::DoPlay silently discards any buffer when Buffered() >=
        6000 frames. Diagnose that gate instead of counting it as submitted. */
     if (buffered_before >= 6000) {
@@ -114,6 +130,7 @@ extern "C" void sssv_native_audio_bridge_init(void) {
     g_rejected_frames = 0;
     g_skipped_frames = 0;
     g_skipped_buffers = 0;
+    g_ff_discarded_frames = 0;
     g_errors = 0;
     g_queue_last = 0;
     g_queue_min = 0;
@@ -151,7 +168,8 @@ extern "C" void sssv_native_audio_bridge_report(void) {
     std::printf("SSSV_NATIVE_AUDIO_BRIDGE_REPORT enabled=%d submit_calls=%llu "
                 "submit_frames=%llu accepted_frames=%llu rejected_frames=%llu "
                 "skipped_buffers=%llu skipped_frames=%llu errors=%llu "
-                "queue_last=%d queue_min=%d queue_max=%d desired=%d channels=%d\n",
+                "queue_last=%d queue_min=%d queue_max=%d desired=%d channels=%d "
+                "ff_discarded_frames=%llu\n",
                 g_bridge_enabled,
                 (unsigned long long)g_submit_calls,
                 (unsigned long long)g_submit_frames,
@@ -161,6 +179,7 @@ extern "C" void sssv_native_audio_bridge_report(void) {
                 (unsigned long long)g_skipped_frames,
                 (unsigned long long)g_errors,
                 (int)buffered, (int)g_queue_min, (int)g_queue_max,
-                (int)g_desired_last, (int)g_channels_last);
+                (int)g_desired_last, (int)g_channels_last,
+                (unsigned long long)g_ff_discarded_frames);
     std::fflush(stdout);
 }

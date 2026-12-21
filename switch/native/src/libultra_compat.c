@@ -31,6 +31,7 @@
 #include "sched_audio_route.h"
 #include "sched_core.h"
 #include "sssvnx_gfx_token.h"
+#include "sssvnx_mods.h"
 #ifdef SSSVNX_NATIVE_AUDIO
 #include "audio_task.h"
 #endif
@@ -319,7 +320,14 @@ static void scheduler_retrace_thread(void* arg) {
                           SSSV_SNAP_STAGE_SCHED_RETRACE_SLEEP,
                           SSSV_SNAP_PHASE_ENTER, NULL);
 #endif
-        svcSleepThread(16666666ULL);
+        {
+            u64 retrace_ns = 16666666ULL;
+            const int ff_speed = sssv_native_mods_fast_forward_speed();
+            if (ff_speed > 1) {
+                retrace_ns /= (u64)ff_speed;
+            }
+            svcSleepThread(retrace_ns);
+        }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
         sssv_snap_publish(SSSV_SNAP_OWNER_SCHED_RETRACE,
                           SSSV_SNAP_STAGE_SCHED_RETRACE_SLEEP,

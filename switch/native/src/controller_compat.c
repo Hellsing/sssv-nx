@@ -10,6 +10,7 @@
 #include <ultra64.h>
 
 #include "controller_bridge.h"
+#include "sssvnx_mods.h"
 
 int32_t osContInit(OSMesgQueue* mq, u8* controllerBits, OSContStatus* status) {
     (void)mq;
@@ -53,7 +54,8 @@ void osContGetReadData(OSContPad* pad) {
         pad[i].stick_y = 0;
         pad[i].errno = 0;
         if ((connected & (1 << i)) != 0) {
-            pad[i].button = snapshot[i].button;
+            pad[i].button = (u16)sssv_native_mods_filter_buttons(
+                (uint32_t)i, (uint32_t)snapshot[i].button);
             pad[i].stick_x = snapshot[i].stick_x;
             pad[i].stick_y = snapshot[i].stick_y;
             pad[i].errno = snapshot[i].err;

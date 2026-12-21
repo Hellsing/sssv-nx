@@ -34,6 +34,7 @@
 #include "sssvnx_paths.h"
 #include "sssvnx_audio_hooks.h"
 #include "sssvnx_archive.h"
+#include "sssvnx_mods.h"
 #include "sssv_embedded_notices.h"
 
 #ifndef SSSVNX_BUILD_ID
@@ -65,6 +66,12 @@ constexpr const char* kCvarMenuOpacity = "sssv.interface.menuOpacity";
 constexpr const char* kCvarShowDiag = "sssv.interface.showDiagnostics";
 constexpr const char* kCvarRebuild = "sssv.gameData.rebuildNextStartup";
 constexpr const char* kCvarLowResLegacy = "gLowResMode";
+constexpr const char* kCvarModTitleButtons = "sssv.mods.titleScreenButtons";
+constexpr const char* kCvarModSkipStartup = "sssv.mods.skipStartup";
+constexpr const char* kCvarModAnimalDetail = "sssv.mods.animalDetail";
+constexpr const char* kCvarModFastForward = "sssv.mods.fastForward";
+constexpr const char* kCvarModFastForwardMode = "sssv.mods.fastForwardMode";
+constexpr const char* kCvarModFastForwardBinding = "sssv.mods.fastForwardBinding";
 
 enum UiMode {
     UI_HIDDEN = 0,
@@ -83,8 +90,9 @@ enum ConfirmAction {
 
 const char* const kCategories[] = {
     "AUDIO", "GRAPHICS", "CONTROLS", "INTERFACE", "GAME DATA", "ABOUT", "SETTINGS",
+    "MODS",
 };
-constexpr int kCategoryCount = 7;
+constexpr int kCategoryCount = 8;
 
 struct GameDataView {
     char rom_path[512] = "";
@@ -141,6 +149,7 @@ struct UiState {
 
 constexpr const char* kConfirmPopupId = "Confirm##sssv_confirm";
 constexpr int kCategoryAbout = 5;
+constexpr int kCategoryMods = 7;
 constexpr size_t kNoticesPageChars = 1500;
 
 struct NoticePage {
@@ -175,7 +184,7 @@ const std::vector<NoticePage>& notice_pages() {
 }
 
 int content_item_count(int category) {
-    static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 1, 1 };
+    static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 1, 1, 6 };
     if (category < 0 || category >= kCategoryCount) return 0;
     return kCounts[category];
 }
@@ -473,7 +482,7 @@ void set_cvar_int(const char* name, int value) {
 const char* category_token(int category) {
     static const char* const kTokens[kCategoryCount] = {
         "AUDIO", "GRAPHICS", "CONTROLS", "INTERFACE",
-        "GAMEDATA", "ABOUT", "SETTINGS",
+        "GAMEDATA", "ABOUT", "SETTINGS", "MODS",
     };
     if (category < 0 || category >= kCategoryCount) return "UNKNOWN";
     return kTokens[category];
@@ -569,6 +578,26 @@ void apply_graphics_now() {
     }
 }
 
+void apply_mods_now() {
+    SssvModsSnapshot snapshot{};
+    snapshot.title_buttons = (uint8_t)clamp_int(
+        cvar_int(kCvarModTitleButtons, SSSV_MODS_TITLE_PLUS_ONLY), 0, 1);
+    snapshot.startup_skip = (uint8_t)clamp_int(
+        cvar_int(kCvarModSkipStartup, SSSV_MODS_SKIP_ORIGINAL), 0, 2);
+    snapshot.skip_cutscene = 0;
+    snapshot.animal_detail = (uint8_t)clamp_int(
+        cvar_int(kCvarModAnimalDetail, SSSV_MODS_DETAIL_ORIGINAL), 0, 1);
+    const int ff_choice = clamp_int(cvar_int(kCvarModFastForward, 0), 0, 2);
+    snapshot.fast_forward_rate = ff_choice == 1
+        ? SSSV_MODS_FF_2X
+        : (ff_choice == 2 ? SSSV_MODS_FF_4X : SSSV_MODS_FF_OFF);
+    snapshot.fast_forward_mode = (uint8_t)clamp_int(
+        cvar_int(kCvarModFastForwardMode, SSSV_MODS_FF_MODE_HELD), 0, 1);
+    snapshot.fast_forward_binding = (uint8_t)clamp_int(
+        cvar_int(kCvarModFastForwardBinding, SSSV_MODS_FF_BIND_NONE), 0, 1);
+    sssv_native_mods_set_snapshot(&snapshot);
+}
+
 struct SettingSpec {
     const char* name;
     int def;
@@ -588,6 +617,12 @@ const SettingSpec kSpecs[] = {
     {kCvarMenuOpacity, 92, 50, 100},
     {kCvarShowDiag, 0, 0, 1},
     {kCvarRebuild, 0, 0, 1},
+    {kCvarModTitleButtons, 0, 0, 1},
+    {kCvarModSkipStartup, 0, 0, 2},
+    {kCvarModAnimalDetail, 0, 0, 1},
+    {kCvarModFastForward, 0, 0, 2},
+    {kCvarModFastForwardMode, 0, 0, 1},
+    {kCvarModFastForwardBinding, 0, 0, 1},
 };
 
 void register_and_validate_settings() {
@@ -615,7 +650,10 @@ void register_and_validate_settings() {
         const int value = c->GetInteger(s.name, s.def);
         const int clamped = clamp_int(value, s.lo, s.hi);
         if (clamped != value) {
-            c->SetInteger(s.name, clamped);
+            /* Optional mod settings fall back to the current-behavior default
+               when out of range, never to a more invasive boundary value. */
+            const bool is_mod = std::strncmp(s.name, "sssv.mods.", 10) == 0;
+            c->SetInteger(s.name, is_mod ? s.def : clamped);
             repaired = true;
         }
     }
@@ -630,6 +668,7 @@ void register_and_validate_settings() {
     apply_audio_gains_now();
     apply_deadzone_now();
     apply_graphics_now();
+    apply_mods_now();
     if (repaired) {
         /* Single startup write only when migrating/clamping invalid values. */
         c->Save();
@@ -650,19 +689,33 @@ class SssvHudWindow final : public Ship::GuiWindow {
     }
     void Draw() override {
         if (!g_ui.game_started || g_ui.mode != UI_HIDDEN) return;
-        if (cvar_int(kCvarShowFps, 0) == 0) return;
-        ImGuiIO& io = ImGui::GetIO();
-        ImGui::SetNextWindowPos(ImVec2(14.0f, 14.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.45f);
-        if (ImGui::Begin("SSSV FPS", nullptr,
-                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
-                             ImGuiWindowFlags_NoFocusOnAppearing |
-                             ImGuiWindowFlags_NoBringToFrontOnFocus |
-                             ImGuiWindowFlags_AlwaysAutoResize)) {
+        const bool show_fps = cvar_int(kCvarShowFps, 0) != 0;
+        const int ff_speed = sssv_native_mods_fast_forward_speed();
+        const bool show_ff = ff_speed > 1;
+        if (!show_fps && !show_ff) return;
+        const ImGuiWindowFlags flags =
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+            ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_NoBringToFrontOnFocus |
+            ImGuiWindowFlags_AlwaysAutoResize;
+        float y = 14.0f;
+        if (show_fps) {
+            ImGuiIO& io = ImGui::GetIO();
+            ImGui::SetNextWindowPos(ImVec2(14.0f, y), ImGuiCond_Always);
+            ImGui::SetNextWindowBgAlpha(0.45f);
+            ImGui::Begin("SSSV FPS", nullptr, flags);
             ImGui::Text("FPS: %.1f", io.Framerate);
+            y = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y + 6.0f;
+            ImGui::End();
         }
-        ImGui::End();
+        if (show_ff) {
+            ImGui::SetNextWindowPos(ImVec2(14.0f, y), ImGuiCond_Always);
+            ImGui::SetNextWindowBgAlpha(0.45f);
+            ImGui::Begin("SSSV FF", nullptr, flags);
+            ImGui::Text("FF %dx", ff_speed);
+            ImGui::End();
+        }
     }
 
   protected:
@@ -910,6 +963,7 @@ class SssvMenuWindow final : public Ship::GuiWindow {
             apply_audio_gains_now();
             apply_deadzone_now();
             apply_graphics_now();
+            apply_mods_now();
             g_ui.category = 0;
             g_ui.focus_region = 0;
             mark_saved();
@@ -1797,13 +1851,99 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     finish_content_item(focused);
                 }
                 ImGui::Spacing();
-                draw_text_wrapped("Audio, controls (deadzone), interface scale/opacity and "
-                                   "render resolution apply immediately. Archive rebuild runs "
+                draw_text_wrapped("Audio, controls (deadzone), interface scale/opacity, mods "
+                                   "and render resolution apply immediately. Archive rebuild runs "
                                    "on the next startup; the current session keeps using the "
                                    "already loaded data.");
                 draw_text_wrapped("Restoring defaults cancels a pending rebuild and resets "
                                    "all menu settings. Saves and controller mappings are not "
                                    "changed.");
+                break;
+            }
+            case 7: { /* MODS */
+                draw_section_heading("MODS");
+                const SssvModsSnapshot mods_now = [&]() {
+                    SssvModsSnapshot s{};
+                    s.title_buttons = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModTitleButtons, 0), 0, 1);
+                    s.startup_skip = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModSkipStartup, 0), 0, 2);
+                    s.animal_detail = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModAnimalDetail, 0), 0, 1);
+                    const int ff = clamp_int(c->GetInteger(kCvarModFastForward, 0), 0, 2);
+                    s.fast_forward_rate = ff == 1 ? 2 : (ff == 2 ? 4 : 0);
+                    s.fast_forward_mode = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModFastForwardMode, 0), 0, 1);
+                    s.fast_forward_binding = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModFastForwardBinding, 0), 0, 1);
+                    return s;
+                }();
+                auto draw_choice = [&](int item, const char* label, const char* id,
+                                       const char* cvar, const char* const* choices,
+                                       int count, int current) {
+                    const bool focused = content_focused(item);
+                    int value = current;
+                    if (focused && take_left()) value = (value + count - 1) % count;
+                    if (focused && take_right()) value = (value + 1) % count;
+                    char line[160];
+                    std::snprintf(line, sizeof(line), "%s: %s", label, choices[value]);
+                    const bool clicked = draw_content_button(line, id);
+                    if (clicked || (focused && take_accept())) {
+                        value = (value + 1) % count;
+                    }
+                    if (value != current) {
+                        c->SetInteger(cvar, value);
+                        apply_mods_now();
+                        mark_saved();
+                    }
+                    finish_content_item(focused);
+                };
+                {
+                    static const char* const kTitle[] = { "+ only", "+, A or B" };
+                    draw_choice(0, "Title screen buttons", "mod_title",
+                                kCvarModTitleButtons, kTitle, 2,
+                                mods_now.title_buttons);
+                }
+                {
+                    static const char* const kSkip[] = { "Original", "+", "+ or A" };
+                    draw_choice(1, "Skip startup sequences", "mod_skip",
+                                kCvarModSkipStartup, kSkip, 3,
+                                mods_now.startup_skip);
+                }
+                {
+                    static const char* const kDetail[] = { "Original", "Extended" };
+                    draw_choice(2, "Animal detail distance", "mod_detail",
+                                kCvarModAnimalDetail, kDetail, 2,
+                                mods_now.animal_detail);
+                }
+                {
+                    static const char* const kFF[] = { "Off", "2x", "4x" };
+                    const int ff_choice = mods_now.fast_forward_rate == 2 ? 1
+                        : (mods_now.fast_forward_rate == 4 ? 2 : 0);
+                    draw_choice(3, "Fast forward", "mod_ff",
+                                kCvarModFastForward, kFF, 3, ff_choice);
+                }
+                {
+                    static const char* const kMode[] = { "Hold", "Toggle" };
+                    draw_choice(4, "Fast forward activation", "mod_ff_mode",
+                                kCvarModFastForwardMode, kMode, 2,
+                                mods_now.fast_forward_mode);
+                }
+                {
+                    static const char* const kBind[] = { "Unbound", "Minus" };
+                    draw_choice(5, "Fast forward shortcut", "mod_ff_bind",
+                                kCvarModFastForwardBinding, kBind, 2,
+                                mods_now.fast_forward_binding);
+                }
+                ImGui::Spacing();
+                draw_text_wrapped("Title screen buttons and startup skip apply the next time "
+                                   "those screens appear. Animal detail distance and fast forward "
+                                   "apply immediately.");
+                draw_text_wrapped("Fast forward temporarily mutes game audio while active; normal "
+                                   "audio and your volume settings return at 1x. Its shortcut is "
+                                   "unbound by default; Minus is the only offered binding because "
+                                   "other buttons are already mapped, and it is ignored during the "
+                                   "Minus+ZR exit chord.");
                 break;
             }
             default:
@@ -1927,11 +2067,13 @@ extern "C" int sssv_gui_init(void) {
     g_ui.settings_markers = 0;
     g_ui.state_markers = 0;
     g_ui.last_state[0] = '\0';
+    sssv_native_mods_fast_forward_reset();
     g_initialized = true;
     return 0;
 }
 
 extern "C" void sssv_gui_shutdown(void) {
+    sssv_native_mods_fast_forward_reset();
     if (!g_initialized) return;
     Ship::Context* c = ctx();
     if ((g_ui.dirty || g_ui.save_pending) && c != nullptr &&
@@ -2024,6 +2166,7 @@ extern "C" void sssv_gui_begin_gameplay(void) {
     apply_audio_gains_now();
     apply_deadzone_now();
     apply_graphics_now();
+    apply_mods_now();
     emit_gui_state();
 }
 

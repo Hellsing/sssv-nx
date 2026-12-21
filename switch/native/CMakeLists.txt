@@ -855,6 +855,7 @@ add_library(sssvnx_libultra_compat STATIC
     src/sssvnx_sha256.c
     src/sssvnx_assets.c
     src/sssvnx_fs.c
+    src/mods.c
     src/sssvnx_archive.c
     src/gfx_bridge.c
     src/controller_compat.c

@@ -3594,6 +3594,120 @@ def transform_scene_observe_overlay1(text):
     return text
 
 
+def transform_mods_intro_input(text):
+    """Route title/startup button policy through the shared native snapshot.
+
+    The only controller-button reads in overlay1_6384F0.c are the four guard
+    expressions below. They are replaced with one local effective-button value
+    computed by sssv_native_mods_intro_input(), which preserves the original
+    behavior at defaults and adds opt-in title A/B and fresh-save skip modes.
+    The existing transition guards, fades, audio shutdown, readiness flags,
+    attract-mode handling and observer markers stay untouched. Exact anchors
+    fail closed on drift and the transform is idempotent-rejected.
+    """
+    ensure("sssv_native_mods_intro_input(" not in text and
+           "sssvIntroButtons" not in text,
+           "overlay1 mods input policy is already transformed")
+    text = _replace_count(
+        text,
+        '#include "sssvnx_scene_observe.h"\n',
+        '#include "sssvnx_scene_observe.h"\n'
+        '#include "sssvnx_mods.h"\n',
+        1,
+        "overlay1 mods header",
+    )
+    anchor = "    gControllerInput = &gControllerPads[D_801D9ED0];\n"
+    injection = (
+        "    unsigned int sssvIntroButtons = 0u;\n"
+        "    unsigned int sssvIntroSkipBypass = 0u;\n"
+        "    sssv_native_mods_intro_input(\n"
+        "        (unsigned int)gControllerInput->button,\n"
+        "        (unsigned int)gIntroSceneState,\n"
+        "        (unsigned int)D_80299E04_63D4A4,\n"
+        "        (unsigned int)D_80299E08_63D4A8,\n"
+        "        (unsigned int)D_8029A020_63D6C0,\n"
+        "        (unsigned int)D_8029A00C_63D6AC,\n"
+        "        (unsigned int)D_80299E1C_63D4BC,\n"
+        "        (unsigned int)(gEepromGlobal.unk8 & 1),\n"
+        "        &sssvIntroButtons,\n"
+        "        &sssvIntroSkipBypass);\n"
+    )
+    text = _replace_count(text, anchor, anchor + injection, 1,
+                          "overlay1 mods input policy call")
+    text = _replace_count(
+        text,
+        "    if ((gControllerInput->button & START_BUTTON) &&\n"
+        "        (gIntroSceneState == 3) &&\n",
+        "    if ((sssvIntroButtons & START_BUTTON) &&\n"
+        "        (gIntroSceneState == 3) &&\n",
+        1,
+        "overlay1 title start guard buttons",
+    )
+    text = _replace_count(
+        text,
+        "        if (((gControllerInput->button & START_BUTTON) == 0) &&\n"
+        "            ((gControllerInput->button & A_BUTTON) == 0)) {\n",
+        "        if (((sssvIntroButtons & START_BUTTON) == 0) &&\n"
+        "            ((sssvIntroButtons & A_BUTTON) == 0)) {\n",
+        1,
+        "overlay1 hold-guard buttons",
+    )
+    text = _replace_count(
+        text,
+        "    if (gControllerInput->button & START_BUTTON) {\n",
+        "    if (sssvIntroButtons & START_BUTTON) {\n",
+        1,
+        "overlay1 startup start guard buttons",
+    )
+    text = _replace_count(
+        text,
+        "                    if (((gIntroSceneState == 0) || (gIntroSceneState == 1) || (gIntroSceneState == 2) || (gIntroSceneState == 9)) && ((gEepromGlobal.unk8 & 1) == 1)) {\n",
+        "                    if (((gIntroSceneState == 0) || (gIntroSceneState == 1) || (gIntroSceneState == 2) || (gIntroSceneState == 9)) && ((gEepromGlobal.unk8 & 1) == 1) && (sssvIntroSkipBypass == 0u)) {\n",
+        1,
+        "overlay1 fresh-save startup skip guard",
+    )
+    ensure(text.count("gControllerInput->button &") == 0 and
+           text.count("gControllerInput->button") == 2,
+           "overlay1 still reads raw buttons in title guards")
+    return text
+
+
+def transform_visibility_detail_distance(text):
+    """Extend the animal model-to-sprite transition through the shared snapshot.
+
+    The two gLodDetailState thresholds in visibility.c are squared-distance
+    tests. With Extended selected (and while the modelview matrix pool has
+    headroom) the threshold is multiplied by four (2x distance); the visibility
+    cutoffs, collision, simulation and world streaming stay untouched. Exact
+    anchors fail closed on source drift.
+    """
+    ensure("sssv_native_mods_lod_threshold(" not in text,
+           "visibility detail distance is already transformed")
+    text = replace_once(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_mods.h"\n',
+        "visibility mods header",
+    )
+    text = _replace_count(
+        text,
+        "            if (fov < 0x31000) {\n",
+        "            if (fov < sssv_native_mods_lod_threshold(0x31000u, "
+        "(uint32_t)gDisplayListContext->usedModelViewMtxs)) {\n",
+        1,
+        "visibility fov lod threshold",
+    )
+    text = _replace_count(
+        text,
+        "                if ((fov < 49 * 4096)) {\n",
+        "                if ((fov < sssv_native_mods_lod_threshold(49u * 4096u, "
+        "(uint32_t)gDisplayListContext->usedModelViewMtxs))) {\n",
+        1,
+        "visibility simple lod threshold",
+    )
+    return text
+
+
 def transform_scene_observe_overlay2(text):
     """Read-only production scene snapshot at overlay2 frame entry.
 
@@ -4936,7 +5050,7 @@ def main():
     # quoted includes from common.h and the patched files find it.
     for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h",
                  "sssvnx_text.h", "sssvnx_level.h", "sssvnx_scene_observe.h",
-                 "sssvnx_framebuffer.h"):
+                 "sssvnx_framebuffer.h", "sssvnx_mods.h"):
         src = os.path.join(args.repo, "switch", "native", "compat", name)
         ensure(os.path.exists(src), "missing project header " + src)
         shutil.copyfile(src, os.path.join(stage, "include", name))
@@ -5183,6 +5297,7 @@ def main():
         "overlay1_6384F0.c",
         lambda text: transform_text_callers("src.us/overlay1_6384F0.c", text))
     patch_staged_text("overlay1_6384F0.c", transform_scene_observe_overlay1)
+    patch_staged_text("overlay1_6384F0.c", transform_mods_intro_input)
     patch_staged_text("overlay1_6384F0.c", transform_intro_trademark_fade)
     patch_staged_text("overlay1_6384F0.c",
                       transform_intro_news_image_cache_invalidation)
@@ -5537,6 +5652,8 @@ def main():
     stage_transformed("overlay2_6AE5A0.c", transform_overlay2_6ae5a0_kseg_pointers)
     stage_transformed("sssv/collision.c",
                       transform_collision_deleted_entity_guard)
+    stage_transformed("sssv/visibility.c",
+                      transform_visibility_detail_distance)
     # The sheep wool morph mutates raw big-endian gfxanim
     # target vertices in place. Keep the target big-endian on disk and let the
     # existing G_VTX translator perform the single host conversion.
@@ -5839,6 +5956,7 @@ def main():
             "src.us/sssv/animals/tortoise.c",
             "src.us/overlay2_6AE5A0.c",
             "src.us/sssv/collision.c",
+            "src.us/sssv/visibility.c",
             "src.us/sssv/animals/sheep.c",
         ] + overlay2_code_files)),
         "dan_header": "src.us/sssv/dan.h",

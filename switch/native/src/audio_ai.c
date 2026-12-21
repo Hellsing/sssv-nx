@@ -28,6 +28,25 @@ typedef struct {
 
 static SssvAiState g_ai;
 
+/* Optional fast-forward hook. The host tests compile audio_ai.c without the
+   mods snapshot; the weak reference keeps them standalone, while production
+   links the strong sssv_native_mods_fast_forward_speed implementation. */
+#if defined(__GNUC__) || defined(__clang__)
+extern int sssv_native_mods_fast_forward_speed(void) __attribute__((weak));
+#endif
+
+static uint64_t fast_forward_speed(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    if (sssv_native_mods_fast_forward_speed != NULL) {
+        const int speed = sssv_native_mods_fast_forward_speed();
+        if (speed == 2 || speed == 4) {
+            return (uint64_t)speed;
+        }
+    }
+#endif
+    return 1u;
+}
+
 static uint64_t now_from_hook(void) {
     if (g_ai.hooks.now_ns == NULL) {
         return g_ai.last_ns;
@@ -53,13 +72,18 @@ static void ai_advance_to(uint64_t now_ns) {
         g_ai.last_ns = now_ns > g_ai.last_ns ? now_ns : g_ai.last_ns;
         return;
     }
-    const uint64_t elapsed = now_ns - g_ai.last_ns;
+    uint64_t elapsed = now_ns - g_ai.last_ns;
     g_ai.last_ns = now_ns;
     ++g_ai.metrics.clock_events;
     if (!g_ai.ever_started) {
         /* Audio has not begun: just keep the clock current. */
         g_ai.ns_remainder = 0;
         return;
+    }
+    const uint64_t speed = fast_forward_speed();
+    if (speed > 1u) {
+        const uint64_t max_elapsed = (~(uint64_t)0) / speed;
+        elapsed = elapsed > max_elapsed ? max_elapsed : elapsed * speed;
     }
     uint64_t numerator = elapsed * (uint64_t)g_ai.rate + g_ai.ns_remainder;
     uint64_t samples = numerator / SSSV_AI_NS_PER_SECOND;

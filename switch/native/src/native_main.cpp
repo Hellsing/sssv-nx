@@ -23,6 +23,7 @@
 #include "run_verdict.h"
 #include "sssvnx_eeprom.h"
 #include "sssvnx_rom.h"
+#include "sssvnx_mods.h"
 #if defined(SSSVNX_WITH_LIBULTRASHIP)
 #include "sssv_gui.h"
 #endif
@@ -444,7 +445,17 @@ int main(int argc, char** argv) {
             sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_SLEEP,
                               SSSV_SNAP_PHASE_ENTER, nullptr);
 #endif
-            svcSleepThread(8000000ULL);
+            {
+                uint64_t pump_sleep_ns = 8000000ULL;
+                const int ff_speed = sssv_native_mods_fast_forward_speed();
+                if (ff_speed > 1) {
+                    pump_sleep_ns /= (uint64_t)ff_speed;
+                }
+                if (pump_sleep_ns < 1000000ULL) {
+                    pump_sleep_ns = 1000000ULL;
+                }
+                svcSleepThread(pump_sleep_ns);
+            }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
             sssv_snap_publish(SSSV_SNAP_OWNER_MAIN, SSSV_SNAP_STAGE_MAIN_SLEEP,
                               SSSV_SNAP_PHASE_RETURN, nullptr);

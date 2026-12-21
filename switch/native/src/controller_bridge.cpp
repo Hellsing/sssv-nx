@@ -16,6 +16,7 @@
 #include <SDL2/SDL.h>
 
 #include "sssv_gui.h"
+#include "sssvnx_mods.h"
 
 namespace {
 
@@ -66,6 +67,7 @@ uint8_t ConnectedMask(const std::shared_ptr<LUS::ControlDeck>& deck) {
 struct PortRawButtons {
     bool r3 = false;
     bool l3 = false;
+    bool minus = false;
 };
 
 uint64_t MixSignature(uint64_t hash, uint64_t value) {
@@ -116,6 +118,9 @@ void ReadRawMenuButtons(const std::shared_ptr<LUS::ControlDeck>& deck,
             if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK)) {
                 raw[port].l3 = true;
             }
+            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK)) {
+                raw[port].minus = true;
+            }
         }
         sig = MixSignature(sig, ((uint64_t)port << 32) | (uint64_t)count);
     }
@@ -128,6 +133,7 @@ void ResetInputOwnershipState() {
     std::memset(g_latchedStickY, 0, sizeof(g_latchedStickY));
     std::memset(g_prevR3, 0, sizeof(g_prevR3));
     g_wasInputAllowed = false;
+    sssv_native_mods_fast_forward_reset();
 }
 
 void Publish(const OSContPad* pads, uint8_t connected) {
@@ -193,6 +199,7 @@ extern "C" int sssv_native_input_preinit(void) {
     }
     g_sdkInputBlocked = false;
     ResetInputOwnershipState();
+    sssv_native_mods_reset_consumed();
     g_haveDeviceSignature = false;
     std::printf("SSSV_NATIVE_INPUT preinit=ok owner=main connected=0x%02X\n",
                 (unsigned)connected);
@@ -237,7 +244,9 @@ extern "C" void sssv_native_input_pump(void) {
     PortRawButtons raw[4];
     uint64_t signature = 0;
     ReadRawMenuButtons(deck, raw, &signature);
-    if (!g_haveDeviceSignature || signature != g_deviceSignature) {
+    const bool device_changed =
+        !g_haveDeviceSignature || signature != g_deviceSignature;
+    if (device_changed) {
         /* Controller disconnect/reconnect (or first device observation): reset
            ownership/latch and edge state so stale presses cannot fire. */
         ResetInputOwnershipState();
@@ -260,6 +269,11 @@ extern "C" void sssv_native_input_pump(void) {
     }
 
     const bool allowed = sssv_gui_game_input_allowed() != 0;
+    const bool focus_lost = SDL_GetKeyboardFocus() == nullptr;
+    const bool exit_chord = sssv_native_platform_exit_combo_held() != 0;
+    sssv_native_mods_fast_forward_input(
+        (raw[0].minus && !exit_chord) ? 1 : 0,
+        (!allowed || device_changed || focus_lost || exit_chord) ? 1 : 0);
     if (!allowed && !g_sdkInputBlocked) {
         deck->BlockGameInput(kGameInputBlockId);
         g_sdkInputBlocked = true;

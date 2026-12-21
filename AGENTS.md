@@ -45,7 +45,7 @@ and the archived `docs/HANDOFF.md` are history, not active instructions.
 
 ## Verification selection
 
-Use the change-to-check table in [`docs/BUILDING.md`](docs/BUILDING.md#change-to-check-selection) by default: run the smallest relevant test module and matching behavior test for a focused change, expand only along real dependencies, and keep the full release verification path for releases and relevant integration changes. Assign each check to one runner; reviewers read the recorded results instead of repeating passed checks. A skipped case, zero-test run or exit code 77 is not a pass. Reuse one stable development build/stage pair per compatible configuration (omit `-Fresh` for matching incremental rebuilds, never `-NoConfigure` to bypass staging) and remove only task-owned scratch outputs under `out/` with exact paths when the task ends; nothing is deleted automatically on startup.
+Use the change-to-check table in [`docs/BUILDING.md`](docs/BUILDING.md#change-to-check-selection) by default: run the smallest relevant test module and matching behavior test for a focused change, expand only along real dependencies, and keep the full release verification path for releases and relevant integration changes. Assign each check to one runner; reviewers read the recorded results instead of repeating passed checks. A skipped case, zero-test run or exit code 77 is not a pass. Reuse one stable development build/stage pair per compatible configuration (omit `-Fresh` for matching incremental rebuilds, never `-NoConfigure` to bypass staging) and remove only task-owned scratch outputs under `out/` with exact paths when the task ends; no tooling sweeps `out/`, scratch deletion is explicit.
 
 ## Native Switch tooling policy (owner-mandated, 2026-12-11)
 

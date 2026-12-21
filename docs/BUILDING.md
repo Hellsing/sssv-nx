@@ -106,18 +106,20 @@ pwsh switch/native/tools/build_native.ps1 `
   -GameStageDir out/native/staged/sssv-sssv-nx
 ```
 
-Routine development reuses this stable pair (`out/native/build-sssv-nx` +
-`out/native/staged/sssv-sssv-nx`) incrementally: omit `-Fresh` while pins,
-toolchain, flags and generated inputs match, and keep a separate stable pair
-for an incompatible configuration instead of mixing flags in one tree. `-Fresh`
-deletes the specified build directory and configuring regenerates the entire
-stage; reserve it for intentional clean rebuilds and isolated release or
-clean-build trees such as the release example below, and never use
-`-NoConfigure` to bypass required staging or regeneration. Keep published
-release trees immutable. Name task-owned scratch build/stage directories for
-the task and remove only those exact paths when the task ends after confirming
-no build or test uses them; keep the stable pair, fixtures, releases, evidence
-and HIL state. No scratch output is deleted automatically on startup.
+Routine development reuses the stable build tree `out/native/build-sssv-nx`
+incrementally with the paired stage `out/native/staged/sssv-sssv-nx`: omit
+`-Fresh` while pins, toolchain, flags and generated inputs match (configuring
+still regenerates the stage from the pinned sources), and keep a separate
+stable pair for an incompatible configuration instead of mixing flags in one
+tree. `-Fresh` deletes the specified build directory and configuring
+regenerates the entire stage; reserve it for intentional clean rebuilds and
+isolated release or clean-build trees such as the release example below, and
+never use `-NoConfigure` to bypass required staging or regeneration. Keep
+published release trees immutable. Name task-owned scratch build/stage
+directories for the task and remove only those exact paths when the task ends
+after confirming no build or test uses them; keep the stable pair, fixtures,
+releases, evidence and HIL state. No tooling sweeps `out/`; scratch deletion is
+explicit.
 
 The audio-enabled v1.0.1 release configuration adds `-NativeAudio`. The
 narrow release-version option selects the NACP display version and the About

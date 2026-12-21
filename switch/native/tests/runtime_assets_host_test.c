@@ -137,6 +137,43 @@ static int check_bindings(void) {
     return 1;
 }
 
+static const SssvnxAssetDescriptor* find_asset(const char* name) {
+    for (uint32_t i = 0; i < g_sssvnx_asset_count; ++i) {
+        if (strcmp(g_sssvnx_assets[i].name, name) == 0) {
+            return &g_sssvnx_assets[i];
+        }
+    }
+    return NULL;
+}
+
+static int check_image_bank_layout(void) {
+    /* Wreck/Evo metal slots are addressed as base + slot * 0x800.  Host link
+       addresses must match that original contiguous layout even with generated
+       BSS sections; both dest pointers and bytes are validated independently
+       by the ROM digest above. */
+    static const char* const symbols[8] = {
+        "img_D_0102F010_688E0_rgba16__png",
+        "img_gold_rgba16__png",
+        "img_bronze_rgba16__png",
+        "img_silver_rgba16__png",
+        "img_D_01031010_6A8E0_rgba16__png",
+        "img_6B0E0_rgba16__png",
+        "img_6B8E0_rgba16__png",
+        "img_6C0E0_rgba16__png",
+    };
+    const SssvnxAssetDescriptor* base = find_asset(symbols[0]);
+    if (base == NULL || base->dest == NULL) return 0;
+    const uintptr_t start = (uintptr_t)base->dest;
+    for (int i = 1; i < 8; ++i) {
+        const SssvnxAssetDescriptor* slot = find_asset(symbols[i]);
+        if (slot == NULL || slot->dest == NULL) return 0;
+        if ((uintptr_t)slot->dest != start + (uintptr_t)i * 0x800u) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int g_progress_calls = 0;
 static void progress_cb(void* user, const SssvnxArchiveProgress* p) {
     (void)user;
@@ -219,6 +256,7 @@ int main(int argc, char** argv) {
         printf("DIGEST got=%s expected=%s reason=%s\n", digest, expected, reason);
     }
     check(check_bindings(), "objectdata-bindings-rom");
+    check(check_image_bank_layout(), "image-bank-slot-addresses");
 
     char archive_path[512], corrupt_path[512], bad_path[512];
     char tmp_path[512], bak_path[512];

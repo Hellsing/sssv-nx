@@ -630,6 +630,128 @@ def build_typed_recipes(el_kind, dims, elem_size, rom_offset):
     }
 
 
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def plan_image_banks(entries):
+    """Plan contiguous BSS banks for image arrays in original layout order.
+
+    The game accesses some image arrays through interior offsets
+    (``img_D_0102F010 + slot * 0x800`` for wreck/Evo metal variants).  If each
+    symbol becomes an independent C array, ``-fdata-sections`` plus linker
+    section ordering can place them in any order, breaking those relative
+    offsets.  Group images that are contiguous in both ROM gap layout and
+    original VRAM into one backing bank and expose each original symbol as an
+    alias at its exact VMA offset.  Entries without a fixed VMA, or runs that
+    reuse a VMA from a different ROM region (overlay levels), stay separate.
+
+    ``entries`` items contain symbol, capacity (slot bytes), bytes, rom_start
+    and vma (int or None).  Raises ValueError on any inconsistent input.
+    """
+    banks = []
+    current = None
+    seen = set()
+    for entry in entries:
+        symbol = entry.get("symbol")
+        if not isinstance(symbol, str) or not re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]*", symbol):
+            fail(f"unsafe image symbol {symbol!r}")
+        if symbol in seen:
+            fail(f"duplicate image symbol {symbol}")
+        seen.add(symbol)
+        capacity = entry.get("capacity")
+        if not _is_int(capacity) or capacity <= 0:
+            fail(f"{symbol}: invalid image slot capacity {capacity!r}")
+        bytes_ = entry.get("bytes", capacity)
+        if not _is_int(bytes_) or bytes_ < 0 or bytes_ > capacity:
+            fail(f"{symbol}: image bytes {bytes_!r} outside slot "
+                 f"capacity 0x{capacity:X}")
+        rom_start = entry.get("rom_start")
+        if not _is_int(rom_start) or rom_start < 0:
+            fail(f"{symbol}: invalid image ROM start {rom_start!r}")
+        vma = entry.get("vma")
+        if vma is not None and (not _is_int(vma) or vma < 0):
+            fail(f"{symbol}: invalid image VMA {vma!r}")
+
+        if vma is None:
+            current = None
+            banks.append({
+                "bank": f"sssvnx_image_bank_{len(banks) + 1:04d}",
+                "size": capacity,
+                "vma": None,
+                "rom_start": rom_start,
+                "members": [{
+                    "symbol": symbol, "offset": 0,
+                    "capacity": capacity, "vma": None,
+                }],
+            })
+            continue
+
+        if current is not None:
+            prev = current["members"][-1]
+            expected_offset = prev["offset"] + prev["capacity"]
+            if (vma == current["vma"] + expected_offset and
+                    rom_start == prev["rom_end"]):
+                current["members"].append({
+                    "symbol": symbol, "offset": expected_offset,
+                    "capacity": capacity, "vma": vma,
+                    "rom_end": rom_start + capacity,
+                })
+                current["size"] = expected_offset + capacity
+                continue
+        current = {
+            "bank": f"sssvnx_image_bank_{len(banks) + 1:04d}",
+            "size": capacity,
+            "vma": vma,
+            "rom_start": rom_start,
+            "members": [{
+                "symbol": symbol, "offset": 0,
+                "capacity": capacity, "vma": vma,
+                "rom_end": rom_start + capacity,
+            }],
+        }
+        banks.append(current)
+    validate_image_banks(banks)
+    return banks
+
+
+def validate_image_banks(banks):
+    """Fail closed unless every bank member is non-overlapping and in bounds."""
+    seen = set()
+    for bank in banks:
+        name = bank.get("bank")
+        if not isinstance(name, str) or not re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]*", name):
+            fail(f"invalid image bank name {name!r}")
+        size = bank.get("size")
+        if not _is_int(size) or size <= 0:
+            fail(f"{name}: invalid image bank size {size!r}")
+        members = bank.get("members")
+        if not isinstance(members, list) or not members:
+            fail(f"{name}: image bank has no members")
+        cursor = 0
+        for member in members:
+            symbol = member.get("symbol")
+            if (not isinstance(symbol, str) or symbol in seen or
+                    not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", symbol)):
+                fail(f"{name}: invalid or duplicate member {symbol!r}")
+            seen.add(symbol)
+            offset = member.get("offset")
+            capacity = member.get("capacity")
+            if not _is_int(offset) or offset < 0:
+                fail(f"{symbol}: invalid image bank offset {offset!r}")
+            if not _is_int(capacity) or capacity <= 0:
+                fail(f"{symbol}: invalid image bank capacity {capacity!r}")
+            if offset < cursor:
+                fail(f"{name}: member {symbol} overlaps the previous slot")
+            if offset + capacity > size:
+                fail(f"{name}: member {symbol} extends past bank end")
+            cursor = offset + capacity
+        if cursor != size:
+            fail(f"{name}: image bank has trailing unassigned capacity")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sssv", required=True)
@@ -801,6 +923,7 @@ def main(argv=None) -> int:
         "",
     ]
     img_counts = {"raw": 0, "rnc": 0, "palette": 0, "bin": 0}
+    image_entries = []
     for record in assets_manifest.get("assets", []):
         symbol = record["symbol"]
         if symbol not in rom_asset_by_symbol:
@@ -832,8 +955,39 @@ def main(argv=None) -> int:
                      record["bytes"], 0, K_IMAGE_RAW)
         else:
             fail(f"{symbol}: unknown image kind {kind_n}")
+        image_entries.append({
+            "symbol": symbol,
+            "capacity": capacity,
+            "bytes": rbytes,
+            "rom_start": rstart,
+            "vma": record.get("vma"),
+        })
+    image_banks = plan_image_banks(image_entries)
+    for bank in image_banks:
+        members = bank["members"]
+        if len(members) == 1:
+            member = members[0]
+            image_skeleton.append(
+                "__attribute__((used, aligned(16))) unsigned char "
+                f"{member['symbol']}[{member['capacity']}];")
+            continue
+        bank_name = bank["bank"]
         image_skeleton.append(
-            f"__attribute__((used, aligned(16))) unsigned char {symbol}[{capacity}];")
+            "/* Contiguous original image run; aliases keep relative slot "
+            "addressing valid under linker section reordering. */")
+        image_skeleton.append(
+            "__attribute__((used, aligned(16))) unsigned char "
+            f"{bank_name}[0x{bank['size']:X}];")
+        asm = ["__asm__("]
+        for member in members:
+            sym = member["symbol"]
+            asm.append(f'    ".globl {sym}\\n"')
+            asm.append(
+                f'    ".set {sym}, {bank_name} + 0x{member["offset"]:X}\\n"')
+            asm.append(f'    ".type {sym}, %object\\n"')
+            asm.append(f'    ".size {sym}, 0x{member["capacity"]:X}\\n"')
+        asm.append(");")
+        image_skeleton.extend(asm)
     pending_writes[asset_dir / "sssvnx_game_assets.c"] = (
         "\n".join(image_skeleton).rstrip() + "\n")
 
@@ -1237,11 +1391,23 @@ def main(argv=None) -> int:
         "schema": 1,
         "rom_sha256": sha256_hex(rom_bytes),
         "count": len(descriptors),
+        "image_banks": [
+            {
+                "bank": bank["bank"], "size": bank["size"],
+                "members": [
+                    {"symbol": m["symbol"], "offset": m["offset"],
+                     "capacity": m["capacity"]} for m in bank["members"]
+                ],
+            }
+            for bank in image_banks if len(bank["members"]) > 1
+        ],
         "counts": {
             "data_symbols": len(idents),
             "pointer_arrays": len(pointer_arrays),
             "images": len(assets_manifest.get("assets", [])),
             "image_kinds": img_counts,
+            "image_banks": sum(1 for bank in image_banks
+                               if len(bank["members"]) > 1),
             "overlay2_symbols": ov_counts["symbols"],
             "overlay2_pads": ov_counts["pads"],
             "typed_recipes": len(typed_recipes),

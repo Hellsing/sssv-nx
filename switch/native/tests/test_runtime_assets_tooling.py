@@ -14,12 +14,14 @@ TOOLS = REPO / "switch" / "native" / "tools"
 PIN = REPO.parent / "sssv-native" / "sssv"
 ROM = REPO / "rom" / "SpaceStation Silicon Valley (USA).z64"
 STAGES = [
+    REPO / "out" / "native" / "staged" / "s63-pin",
     REPO / "out" / "native" / "staged" / "sssv-s56",
     REPO / "out" / "native" / "staged" / "sssv-s56-audio",
 ]
 STAGE = next((p for p in STAGES
               if (p / "assets" / "sssvnx_asset_table.json").is_file()), STAGES[0])
 BUILDS = [
+    REPO / "out" / "native" / "build-s63-pin",
     REPO / "out" / "native" / "build-m04a-s56-base",
     REPO / "out" / "native" / "build-m04a-s56-audio",
 ]
@@ -27,6 +29,7 @@ BUILD = next((p for p in BUILDS if (p / "sssv-nx.nro").is_file()), BUILDS[0])
 OLD_BUILD = REPO / "out" / "native" / "build-m04a-s55-audio"
 sys.path.insert(0, str(TOOLS))
 import audit_runtime_payload as audit  # noqa: E402
+import gen_runtime_assets as runtime_assets  # noqa: E402
 
 
 def minimal_elf_with_sections(sections):
@@ -314,6 +317,91 @@ class AuditInputValidationTest(unittest.TestCase):
                              len(audit.REQUIRED_OBJECT_NAMES))
 
 
+class ImageBankPlanTest(unittest.TestCase):
+    def _entry(self, symbol, vma, capacity=0x100, rom_start=0, bytes_=None):
+        return {
+            "symbol": symbol, "vma": vma, "capacity": capacity,
+            "rom_start": rom_start,
+            "bytes": capacity if bytes_ is None else bytes_,
+        }
+
+    def test_contiguous_slots_preserve_original_offsets(self):
+        entries = [
+            self._entry("base", 0x1000, 0x800, 0x100, 0x800),
+            self._entry("gold", 0x1800, 0x800, 0x900, 0x800),
+            self._entry("silver", 0x2000, 0x200, 0x1100, 150),
+        ]
+        banks = runtime_assets.plan_image_banks(entries)
+        self.assertEqual(len(banks), 1)
+        bank = banks[0]
+        self.assertEqual(bank["size"], 0x1200)
+        self.assertEqual([(m["symbol"], m["offset"], m["capacity"])
+                          for m in bank["members"]],
+                         [("base", 0x0, 0x800), ("gold", 0x800, 0x800),
+                          ("silver", 0x1000, 0x200)])
+
+    def test_vma_or_rom_discontinuity_starts_new_bank(self):
+        entries = [
+            self._entry("first", 0x1000, 0x800, 0x100),
+            self._entry("second", 0x1800, 0x800, 0x900),
+            # A different ROM region reuses the same VRAM (overlay levels).
+            self._entry("overlay", 0x1000, 0x800, 0x5000),
+            self._entry("plain", None, 0x200, 0x5800),
+            self._entry("after_plain", 0x1800, 0x800, 0x5A00),
+        ]
+        banks = runtime_assets.plan_image_banks(entries)
+        self.assertEqual([[m["symbol"] for m in b["members"]]
+                          for b in banks],
+                         [["first", "second"], ["overlay"],
+                          ["plain"], ["after_plain"]])
+        self.assertEqual([m["offset"] for m in banks[0]["members"]],
+                         [0, 0x800])
+
+    def test_invalid_capacity_and_bounds_fail_closed(self):
+        with self.assertRaises(ValueError):
+            runtime_assets.plan_image_banks([
+                self._entry("zero", 0x1000, 0, 0, 0)])
+        with self.assertRaises(ValueError):
+            runtime_assets.plan_image_banks([
+                self._entry("truncated", 0x1000, 0x100, 0, 0x101)])
+        with self.assertRaises(ValueError):
+            runtime_assets.plan_image_banks([
+                self._entry("dup", 0x1000, 0x100, 0),
+                self._entry("dup", 0x1100, 0x100, 0x100)])
+        banks = runtime_assets.plan_image_banks([
+            self._entry("base", 0x1000, 0x800, 0x100),
+            self._entry("slot", 0x1800, 0x800, 0x900)])
+        banks[0]["members"][1]["offset"] = 0x700  # overlapping member
+        with self.assertRaises(ValueError):
+            runtime_assets.validate_image_banks(banks)
+        banks = runtime_assets.plan_image_banks([
+            self._entry("base", 0x1000, 0x800, 0x100),
+            self._entry("slot", 0x1800, 0x800, 0x900)])
+        banks[0]["size"] = 0xF00  # member extends past bank end
+        with self.assertRaises(ValueError):
+            runtime_assets.validate_image_banks(banks)
+        banks[0]["size"] = 0x1000  # trailing unassigned capacity
+        del banks[0]["members"][1]
+        with self.assertRaises(ValueError):
+            runtime_assets.validate_image_banks(banks)
+        # Single-condition discontinuities: contiguous VMA but ROM gap, and
+        # contiguous ROM but VMA gap, must each break the bank.
+        rom_gap = runtime_assets.plan_image_banks([
+            self._entry("one", 0x1000, 0x100, 0x100),
+            self._entry("two", 0x1100, 0x100, 0x300)])
+        self.assertEqual([[m["symbol"] for m in b["members"]]
+                          for b in rom_gap], [["one"], ["two"]])
+        vma_gap = runtime_assets.plan_image_banks([
+            self._entry("one", 0x1000, 0x100, 0x100),
+            self._entry("two", 0x1200, 0x100, 0x200)])
+        self.assertEqual([[m["symbol"] for m in b["members"]]
+                          for b in vma_gap], [["one"], ["two"]])
+        for bad_symbol in ("bad-name", "9start", "x y", "x/../y"):
+            with self.assertRaises(ValueError):
+                runtime_assets.plan_image_banks([
+                    self._entry(bad_symbol, 0x1000, 0x100, 0)])
+
+
 @unittest.skipUnless(ROM.is_file() and (STAGE / "assets" / "sssvnx_asset_table.json").is_file(),
                      "verified ROM or generated asset stage missing")
 class RuntimeAssetGenerationTest(unittest.TestCase):
@@ -362,9 +450,46 @@ class RuntimeAssetGenerationTest(unittest.TestCase):
             desc_names = {d["name"] for d in meta["descriptors"]}
             self.assertTrue({"sssvnx_pad_0002", "sssvnx_pad_0006",
                              "sssvnx_pad_0009", "sssvnx_pad_000D"} <= desc_names)
+            # The 15-image contiguous ROM block (wreck/Evo slot array) must be
+            # one bank with aliases at the exact original VMA offsets so
+            # linker section ordering cannot scramble adjacent slots.
+            assets_text = (stage / "assets" / "sssvnx_game_assets.c").read_text()
+            bank = next(b for b in meta["image_banks"]
+                        if any(m["symbol"].startswith("img_D_0102F010_688E0_")
+                               for m in b["members"]))
+            self.assertEqual(bank["size"], 0x9240)
+            self.assertIn(
+                f"unsigned char {bank['bank']}[0x{bank['size']:X}];",
+                assets_text)
+            expected_slots = {
+                "D_01029DD0_636A0": 0x0,
+                "D_0102F010_688E0": 0x5240,
+                "gold": 0x5A40,
+                "bronze": 0x6240,
+                "silver": 0x6A40,
+                "D_01031010_6A8E0": 0x7240,
+                "6B0E0": 0x7A40,
+                "6B8E0": 0x8240,
+                "6C0E0": 0x8A40,
+            }
+            seen_slots = set()
+            for member in bank["members"]:
+                sym = member["symbol"]
+                key = next((k for k in expected_slots
+                            if (f"img_{k}_" in sym or sym.startswith(f"img_{k}_"))),
+                           None)
+                if key is not None:
+                    seen_slots.add(key)
+                    self.assertEqual(member["offset"], expected_slots[key], sym)
+                self.assertIn(
+                    f".set {sym}, {bank['bank']} + 0x{member['offset']:X}",
+                    assets_text)
+            self.assertEqual(seen_slots, set(expected_slots),
+                             "all expected contiguous image slots present")
             # Deterministic regeneration matches the staged generated outputs.
             for rel in ("assets/sssvnx_asset_table.c",
                         "assets/sssvnx_asset_table.json",
+                        "assets/sssvnx_game_assets.c",
                         "src/sssvnx_terminal_data_7C79C0.c",
                         "src/sssvnx_runtime_data.c"):
                 self.assertEqual((stage / rel).read_bytes(),

@@ -25,6 +25,7 @@ TESTS = REPO / "switch" / "native" / "tests"
 ROM = REPO / "rom" / "SpaceStation Silicon Valley (USA).z64"
 ROOT = REPO / "out" / "native" / "tests" / "runtime_assets"
 STAGES = [
+    REPO / "out" / "native" / "staged" / "s63-pin",
     REPO / "out" / "native" / "staged" / "sssv-s56",
     REPO / "out" / "native" / "staged" / "sssv-s56-audio",
     REPO / "out" / "native" / "staged" / "sssv",
@@ -261,6 +262,7 @@ def main() -> int:
     # Regenerated deterministic outputs must match the staged generated files.
     for rel in ("assets/sssvnx_asset_table.c",
                 "assets/sssvnx_asset_table.json",
+                "assets/sssvnx_game_assets.c",
                 "src/sssvnx_terminal_data_7C79C0.c",
                 "src/sssvnx_runtime_data.c"):
         src_file = stage / rel
@@ -269,7 +271,20 @@ def main() -> int:
             print(f"FAIL: regenerated output differs from stage: {rel}", file=sys.stderr)
             return 1
 
-    # Host BSS stub symbols for every extern referenced by the table.
+    # Use the generated image bank/alias definitions in the linked host test so
+    # relative image-slot addressing is exercised with real symbol addresses.
+    game_assets_c = stage_dir / "assets" / "sssvnx_game_assets.c"
+    game_assets_text = game_assets_c.read_text(encoding="utf-8")
+    image_defined = set(re.findall(
+        r"unsigned char ([A-Za-z_]\w*)\[", game_assets_text))
+    image_defined |= set(re.findall(
+        r"\.set ([A-Za-z_]\w*),", game_assets_text))
+    if "img_D_0102F010_688E0_rgba16__png" not in image_defined:
+        print("FAIL: generated image bank missing wreck/Evo base symbol",
+              file=sys.stderr)
+        return 1
+
+    # Host BSS stub symbols for every non-image extern referenced by the table.
     text = table_c.read_text(encoding="utf-8")
     externs = re.findall(r"^extern unsigned char ([A-Za-z_]\w*)\[\];$", text, re.M)
     if not externs:
@@ -279,6 +294,8 @@ def main() -> int:
     stub = ["/* Generated host BSS stubs for runtime asset host test. */",
             "#include <stddef.h>", "#include <stdint.h>", ""]
     for name in externs:
+        if name in image_defined:
+            continue
         if name in caps:
             stub.append(f"unsigned char {name}[{max(1, caps[name])}];")
         else:
@@ -293,10 +310,10 @@ def main() -> int:
         "gcc -std=c17 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation "
         "-DSSSVNX_ARCHIVE_TEST_HOOK=1 "
         "-fsanitize=address,undefined -fno-sanitize-recover=undefined "
-        "-fno-omit-frame-pointer -I%s %s %s %s %s %s %s -o %s && %s %s %s %s"
+        "-fno-omit-frame-pointer -I%s %s %s %s %s %s %s %s -o %s && %s %s %s %s"
         % (
             q(SRC), q(SRC / "sssvnx_assets.c"), q(SRC / "sssvnx_fs.c"),
-            q(SRC / "sssvnx_archive.c"),
+            q(SRC / "sssvnx_archive.c"), q(game_assets_c),
             q(stub_path), q(table_c), q(TESTS / "runtime_assets_host_test.c"),
             q(exe), q(exe), q(ROM), q(ROOT / "work"), quote_arg(expected),
         )

@@ -99,12 +99,25 @@ invokes the pinned decomp
 From the repository root, the default build (audio disabled) is:
 
 ```powershell
-pwsh switch/native/tools/build_native.ps1 -Fresh `
+pwsh switch/native/tools/build_native.ps1 `
   -BuildDir out/native/build-sssv-nx `
   -BuildId sssv-nx-20261216 `
   -LinkGame -Overlay2Linked `
   -GameStageDir out/native/staged/sssv-sssv-nx
 ```
+
+Routine development reuses this stable pair (`out/native/build-sssv-nx` +
+`out/native/staged/sssv-sssv-nx`) incrementally: omit `-Fresh` while pins,
+toolchain, flags and generated inputs match, and keep a separate stable pair
+for an incompatible configuration instead of mixing flags in one tree. `-Fresh`
+deletes the specified build directory and configuring regenerates the entire
+stage; reserve it for intentional clean rebuilds and isolated release or
+clean-build trees such as the release example below, and never use
+`-NoConfigure` to bypass required staging or regeneration. Keep published
+release trees immutable. Name task-owned scratch build/stage directories for
+the task and remove only those exact paths when the task ends after confirming
+no build or test uses them; keep the stable pair, fixtures, releases, evidence
+and HIL state. No scratch output is deleted automatically on startup.
 
 The audio-enabled v1.0.1 release configuration adds `-NativeAudio`. The
 narrow release-version option selects the NACP display version and the About
@@ -201,6 +214,29 @@ python tools/hil/switch_hil.py self-check
 python tools/hygiene/check_references.py
 python switch/native/tools/gen_embedded_notices.py --check
 ```
+
+#### Change-to-check selection
+
+Use the smallest check that covers the change and expand only along real
+dependencies. Assign each check to one runner; reviewers read the recorded
+results instead of repeating passed commands. A skipped case, a zero-test
+invocation or exit code 77 is not a pass. Keep the full release verification
+path above and the release build/audit path in this guide for releases and
+relevant integration changes; retain all mandatory binary, provenance,
+isolation, save and data-safety checks and respect CMake POST_BUILD audits.
+
+| Change | Default check (reuse existing commands) |
+|---|---|
+| Prose, README, links, notices, metadata, branding | `git diff --check` plus `python -m unittest discover -s switch\native\tests -p "test_repo_references.py"` (hygiene scanner and active-doc links); `python -m unittest discover -s switch\native\tests -p "test_release_metadata.py"` for README, notice-rendering/branding and release-metadata contracts (it already checks embedded-notice sync, so do not run `gen_embedded_notices.py --check` again on unchanged inputs). |
+| Focused Python tooling or staging transform | Run only the smallest affected test module under `switch/native/tests`, for example `python -m unittest discover -s switch\native\tests -p "test_cmd61_staging.py"` or `python -m unittest discover -s switch\native\tests -p "test_pos_staging.py"`, plus its matching behavior test. Keep standalone entry points such as `python switch/native/tests/test_dispatch_logging_gap.py` explicit for relevant changes. |
+| GUI contract, menu, startup or config behavior | `python -m unittest discover -s switch\native\tests -p "test_sssv_gui_contract.py"` plus `python switch/native/tests/build_gui_imguihost_test.py` (actual ImGui behavior) and, for SDK persistence/relaunch changes, `python switch/native/tests/build_config_persistence_host_test.py`. |
+| Native audit, provenance, payload, UAM or runtime-assets tooling | Matching gate/behavior tests: `test_uam_isolation.py` for UAM fixtures, `test_runtime_assets_tooling.py` plus `python switch/native/tests/build_runtime_assets_host_test.py`, `test_audio_provenance.py` for audio provenance. A built target also runs its CMake POST_BUILD audits. |
+| HIL offline automation, observers, markers or device contracts | Only the affected module(s) under `tools/hil`, for example `python -m unittest discover -s tools\hil -p "test_interactive_menu.py"`; add `python tools/hil/switch_hil.py self-check` only when its CLI/self-check contract changed. Use the full offline HIL suite for release or relevant integration changes. |
+| Release, cross-cutting or integration change | Full Host checks block above plus the release build/audit/verification path in this guide. |
+
+Do not run a blanket audio, graphics, save, asset, GUI or hardware sweep for a
+focused change. Repeat a passed check only when its inputs changed, a failure
+needs diagnosis or repeatability is itself the requirement.
 
 The buildable host regressions are listed in
 [`switch/native/tests/README.md`](../switch/native/tests/README.md). The

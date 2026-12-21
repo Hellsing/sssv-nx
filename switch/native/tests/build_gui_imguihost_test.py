@@ -94,6 +94,7 @@ def main() -> int:
     exe = ROOT / "gui_imguihost_test"
     sources = [
         SRC / "sssv_gui.cpp",
+        SRC / "mods.c",
         imgui / "imgui.cpp",
         imgui / "imgui_draw.cpp",
         imgui / "imgui_tables.cpp",

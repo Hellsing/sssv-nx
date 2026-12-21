@@ -1,4 +1,5 @@
 #include "../src/controller_bridge.h"
+#include "sssvnx_mods.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -45,7 +46,9 @@ void ResetButtonState() {
         g_fake.port_err[i] = 0;
         g_fake.port_right_stick[i] = 0;
         g_fake.port_left_stick[i] = 0;
+        g_fake.port_back[i] = 0;
     }
+    g_fake.keyboard_focus = 1;
     g_fake.pad_button = 0;
     g_fake.pad_stick_x = 0;
     g_fake.pad_stick_y = 0;
@@ -61,6 +64,10 @@ void SetRaw(int port, int r3, int l3) {
         g_fake.raw_right_stick = r3;
         g_fake.raw_left_stick = l3;
     }
+}
+
+void SetRawBack(int port, int back) {
+    g_fake.port_back[port] = back;
 }
 
 void SetGlobalPad(uint16_t button, int8_t x, int8_t y, uint8_t err = 0) {
@@ -130,7 +137,16 @@ extern "C" uint8_t SDL_GameControllerGetButton(SDL_GameController* gamecontrolle
     if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
         return static_cast<uint8_t>(g_fake.port_left_stick[port] != 0);
     }
+    if (button == SDL_CONTROLLER_BUTTON_BACK) {
+        return static_cast<uint8_t>(g_fake.port_back[port] != 0);
+    }
     return 0;
+}
+
+extern "C" SDL_Window* SDL_GetKeyboardFocus(void) {
+    return g_fake.keyboard_focus != 0
+        ? reinterpret_cast<SDL_Window*>(static_cast<uintptr_t>(1))
+        : nullptr;
 }
 
 /* Model the real GUI ownership transition: R3 toggles visibility only when
@@ -579,6 +595,82 @@ int main() {
     Check(g_menu_visible == 0, "R3 after reconnect toggles once");
     SetRaw(0, 0, 0);
     Pump();
+
+    /* Optional fast-forward shortcut: Minus is initially unbound; when bound,
+       held activation cancels immediately on menu, focus loss and disconnect,
+       and requires release before reactivating. */
+    {
+        SssvModsSnapshot mods{};
+        mods.title_buttons = SSSV_MODS_TITLE_PLUS_ONLY;
+        mods.startup_skip = SSSV_MODS_SKIP_ORIGINAL;
+        mods.animal_detail = SSSV_MODS_DETAIL_ORIGINAL;
+        mods.fast_forward_rate = SSSV_MODS_FF_2X;
+        mods.fast_forward_mode = SSSV_MODS_FF_MODE_HELD;
+        mods.fast_forward_binding = SSSV_MODS_FF_BIND_NONE;
+        sssv_native_mods_reset_consumed();
+        sssv_native_mods_fast_forward_reset();
+        ResetButtonState();
+        SetGlobalPad(0, 0, 0, 0);
+        SetRaw(0, 0, 0);
+        Pump();
+        SetRawBack(0, 1);
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 1,
+              "unbound Minus shortcut remains 1x");
+        mods.fast_forward_binding = SSSV_MODS_FF_BIND_MINUS;
+        sssv_native_mods_set_snapshot(&mods);
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 1,
+              "binding change requires shortcut release");
+        SetRawBack(0, 0);
+        Pump();
+        SetRawBack(0, 1);
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 2,
+              "bound Minus shortcut activates 2x in gameplay");
+        g_fake.keyboard_focus = 0;
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 1,
+              "focus loss cancels fast forward immediately");
+        g_fake.keyboard_focus = 1;
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 1,
+              "held shortcut stays cancelled after focus returns");
+        SetRawBack(0, 0);
+        Pump();
+        SetRawBack(0, 1);
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 2,
+              "released shortcut can activate again");
+        SetRaw(0, 1, 0); /* R3 opens menu while shortcut held */
+        Pump();
+        Check(g_menu_visible == 1 &&
+                  sssv_native_mods_fast_forward_speed() == 1,
+              "R3 menu entry cancels fast forward immediately");
+        SetRaw(0, 0, 0);
+        Pump();
+        SetRaw(0, 1, 0);
+        Pump(); /* close menu, shortcut still held */
+        Check(g_menu_visible == 0 &&
+                  sssv_native_mods_fast_forward_speed() == 1,
+              "held shortcut does not reactivate across menu close");
+        SetRaw(0, 0, 0);
+        SetRawBack(0, 0);
+        Pump();
+        SetRawBack(0, 1);
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 2,
+              "fast forward resumes after release");
+        g_fake.gamepad_mask = 0x00; /* disconnect */
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 1,
+              "controller disconnect cancels fast forward");
+        g_fake.gamepad_mask = 0x0F;
+        SetRawBack(0, 0);
+        Pump();
+        sssv_native_mods_fast_forward_reset();
+        sssv_native_mods_set_snapshot(nullptr);
+    }
 
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);

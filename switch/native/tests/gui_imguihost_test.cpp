@@ -19,6 +19,7 @@
 #include "fast/Fast3dWindow.h"
 #include "sssv_gui.h"
 #include "sssvnx_paths.h"
+#include "sssvnx_mods.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -349,7 +350,7 @@ struct MenuDriver {
     void ToCategory(int target) {
         while (category != target) {
             Tap(ImGuiKey_GamepadDpadDown);
-            category = (category + 1) % 7;
+            category = (category + 1) % 8;
         }
         NeutralFrames(1);
     }
@@ -681,7 +682,7 @@ static void RunFunctionalSuite() {
     /* Render every category with long game-data text at multiple scales. */
     SetLongGameData();
     /* Restore-all put focus back on sidebar AUDIO. */
-    for (int cat = 0; cat < 7; ++cat) {
+    for (int cat = 0; cat < 8; ++cat) {
         if (cat > 0) Tap(ImGuiKey_GamepadDpadDown);
         if (cat != 5) {
             Tap(ImGuiKey_GamepadDpadRight);
@@ -691,10 +692,71 @@ static void RunFunctionalSuite() {
         Check(sssv_gui_menu_visible() == 1,
               "every category renders without closing menu");
     }
+    /* MODS: every option cycles through bounded choices, saves once per
+       change, updates the validated snapshot, and the HUD indicator appears
+       only while fast forward is active. State after the category tour:
+       menu open on MODS (7), focus in sidebar. */
+    {
+        Tap(ImGuiKey_GamepadDpadRight); /* enter MODS content item 0 */
+        NeutralFrames(1);
+        Tap(ImGuiKey_GamepadDpadRight); /* title buttons +only -> +, A or B */
+        Tap(ImGuiKey_GamepadDpadDown);  /* skip startup */
+        Tap(ImGuiKey_GamepadDpadRight); /* Original -> + */
+        Tap(ImGuiKey_GamepadDpadRight); /* + -> + or A */
+        Tap(ImGuiKey_GamepadDpadDown);  /* animal detail */
+        Tap(ImGuiKey_GamepadDpadRight); /* Original -> Extended */
+        Tap(ImGuiKey_GamepadDpadDown);  /* fast forward */
+        Tap(ImGuiKey_GamepadDpadRight); /* Off -> 2x */
+        Tap(ImGuiKey_GamepadDpadRight); /* 2x -> 4x */
+        Tap(ImGuiKey_GamepadDpadDown);  /* activation */
+        Tap(ImGuiKey_GamepadDpadRight); /* Hold -> Toggle */
+        Tap(ImGuiKey_GamepadDpadDown);  /* shortcut */
+        Tap(ImGuiKey_GamepadDpadRight); /* Unbound -> Minus */
+        NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) == 1 &&
+                  g_cvars->GetInteger("sssv.mods.skipStartup", -1) == 2 &&
+                  g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 1 &&
+                  g_cvars->GetInteger("sssv.mods.fastForward", -1) == 2 &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 1 &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1,
+              "MODS menu cycles all six options to non-default bounded values");
+        SssvModsSnapshot snap{};
+        sssv_native_mods_get_snapshot(&snap);
+        Check(snap.title_buttons == SSSV_MODS_TITLE_PLUS_A_B &&
+                  snap.startup_skip == SSSV_MODS_SKIP_PLUS_A &&
+                  snap.animal_detail == SSSV_MODS_DETAIL_EXTENDED &&
+                  snap.fast_forward_rate == SSSV_MODS_FF_4X &&
+                  snap.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE &&
+                  snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS,
+              "MODS menu publishes validated snapshot to native boundary");
+        Tap(ImGuiKey_GamepadDpadLeft); /* Minus -> Unbound (clearable) */
+        NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0,
+              "MODS shortcut can be cleared back to Unbound");
+        Tap(ImGuiKey_GamepadDpadRight); /* bind Minus again */
+        NeutralFrames(1);
+        /* Activate toggle-mode fast forward via the bound shortcut edge.
+           Rebinding requires a neutral frame before the edge can fire. */
+        sssv_native_mods_fast_forward_input(0, 0);
+        sssv_native_mods_fast_forward_input(1, 0);
+        NeutralFrames(1);
+        ImGuiWindow* ff_window = ImGui::FindWindowByName("SSSV FF");
+        Check(sssv_native_mods_fast_forward_speed() == 4 &&
+                  ff_window != nullptr && ff_window->Active,
+              "active fast forward shows the small HUD indicator");
+        sssv_native_mods_fast_forward_input(0, 1);
+        NeutralFrames(1);
+        ff_window = ImGui::FindWindowByName("SSSV FF");
+        Check(sssv_native_mods_fast_forward_speed() == 1 &&
+                  (ff_window == nullptr || !ff_window->Active),
+              "inactive fast forward hides the HUD indicator");
+        Tap(ImGuiKey_GamepadFaceRight); /* content -> sidebar */
+        NeutralFrames(1);
+    }
     /* Additional confirmation coverage through real ImGui execution:
        Restore audio defaults, Rebuild archive (with held-open guard), and
        Restore all cancellation.  State at this point: menu open, category
-       SETTINGS (6), focus in sidebar. */
+       MODS (7), focus in sidebar. */
     {
         /* -> AUDIO (0) */
         Tap(ImGuiKey_GamepadDpadDown);
@@ -802,7 +864,13 @@ static void RunFunctionalSuite() {
         Tap(ImGuiKey_GamepadFaceDown);
         NeutralFrames(1);
         Check(!PopupOpen() && g_cvars->GetInteger("sssv.audio.master", 0) == 100 &&
-                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 0,
+                  g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.skipStartup", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.fastForward", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0,
               "confirmed Restore all resets defaults and clears pending rebuild");
     }
 
@@ -1090,7 +1158,7 @@ static void RunLayoutSuite() {
     const int scales[] = { 75, 100, 125, 150 };
     const int diags[] = { 0, 1 };
     const char* cats[] = { "AUDIO", "GRAPHICS", "CONTROLS", "INTERFACE",
-                           "GAMEDATA", "ABOUT", "SETTINGS" };
+                           "GAMEDATA", "ABOUT", "SETTINGS", "MODS" };
     MenuDriver drv;
 
     for (const ImVec2& vp : viewports) {
@@ -1108,7 +1176,7 @@ static void RunLayoutSuite() {
                 sssv_gui_request_toggle();
                 drv.visible = true;
                 NeutralFrames(2);
-                for (int cat = 0; cat < 7; ++cat) {
+                for (int cat = 0; cat < 8; ++cat) {
                     drv.ToCategory(cat);
                     char tag[128];
                     std::snprintf(tag, sizeof(tag), "layout %s vp=%.0fx%.0f scale=%d diag=%d",
@@ -1122,7 +1190,7 @@ static void RunLayoutSuite() {
                     }
                     drv.category = cat;
                 }
-                drv.category = 6;
+                drv.category = 7;
             }
         }
     }

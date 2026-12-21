@@ -11,6 +11,13 @@
 
 #include "audio_ai.h"
 
+/* Test-controlled fast-forward speed hook (strong definition overrides the
+   weak reference in audio_ai.c, which is standalone in host builds). */
+static int g_ff_speed = 1;
+int sssv_native_mods_fast_forward_speed(void) {
+    return g_ff_speed;
+}
+
 static int g_checks;
 static int g_failures;
 
@@ -66,6 +73,7 @@ static int sink_submit(void* user, const int16_t* pcm, uint32_t frames, uint32_t
 }
 
 static void reset_all(uint32_t rate) {
+    g_ff_speed = 1;
     SssvAudioAiHooks hooks;
     hooks.now_ns = now_ns;
     hooks.submit = sink_submit;
@@ -214,6 +222,61 @@ static void test_long_duration_clock(void) {
     expect_int("long buffers completed > 1000", m.buffers_completed > 1000, 1);
 }
 
+static void test_fast_forward_clock_and_clean_return(void) {
+    int16_t pcm[1200];
+    reset_all(32000);
+    g_ff_speed = 2;
+    submit_buffer(pcm, 320); /* 10 ms at 1x, drains in 5 ms at 2x */
+    g_now_ns = 5000000ULL;
+    expect_int("ff2x drains buffer at doubled clock", osAiGetLength(), 0);
+    submit_buffer(pcm, 320);
+    g_now_ns = 7500000ULL; /* 2.5 ms * 2x = 160 frames consumed */
+    expect_int("ff2x half buffer remains", osAiGetLength(), 160 * 4);
+    g_ff_speed = 4;
+    g_now_ns = 8750000ULL; /* 1.25 ms * 4x = 160 frames consumed */
+    expect_int("ff4x drains remaining buffer", osAiGetLength(), 0);
+    g_ff_speed = 1;
+    submit_buffer(pcm, 320);
+    g_now_ns = 11250000ULL; /* 2.5 ms at 1x = 80 frames consumed */
+    expect_int("return to 1x consumes normal rate", osAiGetLength(),
+               (320 - 80) * 4);
+    SssvAudioAiMetrics m;
+    sssv_audio_ai_get_metrics(&m);
+    expect_int("ff no submit errors", m.submit_errors, 0);
+    expect_int("ff no dropped frames", m.dropped_frames, 0);
+    expect_int("ff no overruns", m.overrun_buffers, 0);
+
+    /* 4x wall-clock cadence with game-rate submissions stays bounded. */
+    reset_all(32000);
+    g_ff_speed = 4;
+    const uint64_t tick_ns = 1000000000ULL / (60ULL * 4ULL);
+    for (int tick = 0; tick < 600; ++tick) {
+        g_now_ns = tick_ns * (uint64_t)tick;
+        const uint32_t frames = (tick % 3 == 0) ? 544 : 528;
+        submit_buffer(pcm, frames);
+        const uint32_t len = osAiGetLength();
+        if (len == 0 || len > 4u * 544u) {
+            char label[64];
+            snprintf(label, sizeof(label), "ff4x queue len at tick %d", tick);
+            expect_int(label, len, 0);
+            break;
+        }
+    }
+    sssv_audio_ai_get_metrics(&m);
+    expect_int("ff4x no overruns", m.overrun_buffers, 0);
+    expect_int("ff4x no submit errors", m.submit_errors, 0);
+    expect_int("ff4x no underruns", m.underrun_frames, 0);
+    expect_int("ff4x pending bounded", m.pending_buffers <= 1, 1);
+    {
+        const uint32_t before_len = osAiGetLength();
+        g_ff_speed = 1;
+        g_now_ns += 1000000000ULL / 60ULL;
+        const uint32_t after_len = osAiGetLength();
+        expect_int("ff4x clean return to 1x does not grow queue",
+                   after_len <= before_len, 1);
+    }
+}
+
 int main(void) {
     test_validation_and_rate();
     test_current_buffer_and_double_buffering();
@@ -221,6 +284,7 @@ int main(void) {
     test_submit_failure_diagnostics();
     test_rate_change();
     test_long_duration_clock();
+    test_fast_forward_clock_and_clean_return();
     printf("RESULT: %s checks=%d failures=%d\n",
            g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 typedef struct SDL_GameController SDL_GameController;
+typedef struct SDL_Window SDL_Window;
 typedef enum {
     SDL_CONTROLLER_BUTTON_INVALID = -1,
     SDL_CONTROLLER_BUTTON_A = 0,
@@ -22,6 +23,7 @@ typedef enum {
 } SDL_GameControllerButton;
 void SDL_PumpEvents(void);
 uint8_t SDL_GameControllerGetButton(SDL_GameController* gamecontroller, int button);
+SDL_Window* SDL_GetKeyboardFocus(void);
 #ifdef __cplusplus
 }
 #endif

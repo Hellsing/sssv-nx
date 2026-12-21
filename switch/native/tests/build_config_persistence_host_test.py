@@ -186,6 +186,7 @@ def main() -> int:
     exe = ROOT / "config_relaunch_host_test"
     sources = [
         SRC / "sssv_gui.cpp",
+        SRC / "mods.c",
         sdk / "src" / "ship" / "config" / "Config.cpp",
         sdk / "src" / "ship" / "config" / "ConsoleVariable.cpp",
         imgui / "imgui.cpp",
@@ -303,6 +304,32 @@ def main() -> int:
     (d / "sssv-native.json.bak.1.1").write_text("NOT-A-VALID-BACKUP-SENTINEL",
                                                 encoding="utf-8")
     run(["invalid-backup", wsl_path(d)])
+
+    # 6. Out-of-range mod values fall back to current-behavior defaults while
+    #    valid existing user settings remain untouched and persist.
+    d = work / "clamp_invalid"
+    d.mkdir(parents=True)
+    cfg = make_config(version=2, deadzone=33, master=88, render_mode=2,
+                      menu_scale=120)
+    cfg["CVars"]["sssv"]["mods"] = {
+        "titleScreenButtons": 99,
+        "skipStartup": -4,
+        "animalDetail": 7,
+        "fastForward": 3,
+        "fastForwardMode": 9,
+        "fastForwardBinding": 5,
+    }
+    (d / "sssv-native.json").write_text(json.dumps(cfg, indent=2),
+                                        encoding="utf-8")
+    run(["clamp-invalid", wsl_path(d)])
+    data = json.loads((d / "sssv-native.json").read_text(encoding="utf-8"))
+    mods = data["CVars"]["sssv"]["mods"]
+    ok = (all(v == 0 for v in mods.values()) and
+          data["CVars"]["sssv"]["audio"]["master"] == 88 and
+          data["CVars"]["sssv"]["controls"]["deadzone"] == 33)
+    print(f"{'PASS' if ok else 'FAIL'}: clamp-invalid disk values")
+    if not ok:
+        failures += 1
 
     print(f"CONFIG_RELAUNCH: {'PASS' if failures == 0 else 'FAIL'} "
           f"failed_processes={failures}")

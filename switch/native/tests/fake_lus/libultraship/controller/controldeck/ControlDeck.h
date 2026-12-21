@@ -37,6 +37,8 @@ struct FakeLusState {
     int raw_left_stick = 0;
     int port_right_stick[4] = { 0, 0, 0, 0 };
     int port_left_stick[4] = { 0, 0, 0, 0 };
+    int port_back[4] = { 0, 0, 0, 0 };
+    int keyboard_focus = 1;
     int stick_threshold = 0;
     int deadzone[4][2] = { { 20, 20 }, { 20, 20 }, { 20, 20 }, { 20, 20 } };
 };

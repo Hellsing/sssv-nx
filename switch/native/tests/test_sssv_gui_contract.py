@@ -133,7 +133,7 @@ class GuiContractTest(unittest.TestCase):
 
     def test_categories_and_real_settings_cover_required_surface(self):
         for category in ("AUDIO", "GRAPHICS", "CONTROLS", "INTERFACE",
-                         "GAME DATA", "ABOUT", "SETTINGS"):
+                         "GAME DATA", "ABOUT", "SETTINGS", "MODS"):
             self.assertIn(f'"{category}"', self.gui)
         for label in ("Master volume", "Music volume", "Sound effects volume",
                       "Mute all audio", "Show FPS counter",
@@ -141,7 +141,10 @@ class GuiContractTest(unittest.TestCase):
                       "Menu scale", "Panel opacity", "Show diagnostics footer",
                       "Rebuild archive on next startup",
                       "Restore all settings to defaults",
-                      "Restore control defaults", "Restore audio defaults", "R3 (right stick click)"):
+                      "Restore control defaults", "Restore audio defaults", "R3 (right stick click)",
+                      "Title screen buttons", "Skip startup sequences",
+                      "Animal detail distance", "Fast forward",
+                      "Fast forward activation", "Fast forward shortcut"):
             self.assertIn(label, self.gui)
         self.assertIn("Sound effects volume also controls voices.", self.gui)
         self.assertIn("Audio playback is disabled in this build.", self.gui)
@@ -162,7 +165,13 @@ class GuiContractTest(unittest.TestCase):
                      "sssv.controls.deadzone", "sssv.interface.menuScale",
                      "sssv.interface.menuOpacity",
                      "sssv.interface.showDiagnostics",
-                     "sssv.gameData.rebuildNextStartup"):
+                     "sssv.gameData.rebuildNextStartup",
+                     "sssv.mods.titleScreenButtons",
+                     "sssv.mods.skipStartup",
+                     "sssv.mods.animalDetail",
+                     "sssv.mods.fastForward",
+                     "sssv.mods.fastForwardMode",
+                     "sssv.mods.fastForwardBinding"):
             self.assertIn(f'"{cvar}"', self.gui)
         for spec in ("{kCvarAudioMaster, 100, 0, 100}",
                      "{kCvarAudioMusic, 100, 0, 100}",
@@ -170,7 +179,13 @@ class GuiContractTest(unittest.TestCase):
                      "{kCvarDeadzone, 20, 0, 50}",
                      "{kCvarMenuScale, 100, 75, 150}",
                      "{kCvarMenuOpacity, 92, 50, 100}",
-                     "{kCvarRenderMode, 0, 0, 3}"):
+                     "{kCvarRenderMode, 0, 0, 3}",
+                     "{kCvarModTitleButtons, 0, 0, 1}",
+                     "{kCvarModSkipStartup, 0, 0, 2}",
+                     "{kCvarModAnimalDetail, 0, 0, 1}",
+                     "{kCvarModFastForward, 0, 0, 2}",
+                     "{kCvarModFastForwardMode, 0, 0, 1}",
+                     "{kCvarModFastForwardBinding, 0, 0, 1}"):
             self.assertIn(spec, self.gui)
         self.assertIn("->SaveConsoleVariablesNextFrame();", self.gui)
         self.assertIn("mark_dirty();", self.gui)
@@ -276,8 +291,9 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("draw_text_wrapped(", start_choice)
         # ABOUT has a controller-scrollable read-only focus mode with paginated
         # embedded third-party notices.
-        self.assertIn("constexpr int kCategoryCount = 7;", self.gui)
-        self.assertIn("{ 5, 5, 2, 3, 1, 1, 1 }", self.gui)
+        self.assertIn("constexpr int kCategoryCount = 8;", self.gui)
+        self.assertIn("{ 5, 5, 2, 3, 1, 1, 1, 6 }", self.gui)
+        self.assertIn("constexpr int kCategoryMods = 7;", self.gui)
         self.assertIn("ABOUT (read-only; content focus scrolls/pages)", self.gui)
         self.assertIn("Read-only panel: D-Pad Up/Down scrolls", self.gui)
         self.assertIn("g_ui.content_scroll_reset", self.gui)
@@ -396,6 +412,33 @@ class GuiContractTest(unittest.TestCase):
         wrap = self.gui[self.gui.index("void draw_text_wrapped("):]
         wrap = wrap[:wrap.index("void draw_section_heading(")]
         self.assertIn("if (needed < 0)", wrap)
+
+    def test_mods_category_is_reversible_bounded_and_reset_with_defaults(self):
+        self.assertIn("constexpr int kCategoryMods = 7;", self.gui)
+        self.assertIn("\"MODS\",", self.gui)
+        self.assertIn("apply_mods_now();", self.gui)
+        mods = self.gui[self.gui.index("case 7: { /* MODS */"):
+                        self.gui.index("default:\n                break;")]
+        for label in ("+ only", "+, A or B", "Original", "+ or A",
+                      "Extended", "2x", "4x", "Hold", "Toggle",
+                      "Unbound", "Minus",
+                      "temporarily mutes game audio"):
+            self.assertIn(label, mods)
+        # Defaults remain current behavior; every option is registered and reset.
+        for spec in ("{kCvarModTitleButtons, 0, 0, 1}",
+                     "{kCvarModSkipStartup, 0, 0, 2}",
+                     "{kCvarModAnimalDetail, 0, 0, 1}",
+                     "{kCvarModFastForward, 0, 0, 2}",
+                     "{kCvarModFastForwardMode, 0, 0, 1}",
+                     "{kCvarModFastForwardBinding, 0, 0, 1}"):
+            self.assertIn(spec, self.gui)
+        self.assertIn("for (const SettingSpec& s : kSpecs) set_cvar_int(s.name, s.def);", self.gui)
+        self.assertIn("sssv_native_mods_set_snapshot(&snapshot);", self.gui)
+        self.assertIn("sssv_native_mods_fast_forward_reset();", self.gui)
+        self.assertIn("SSSV_NATIVE_GUI_SETTINGS version=%d", self.gui)
+        self.assertIn("kSettingsVersion = 2", self.gui)
+        self.assertNotIn("sssv.graphics.aspect", self.gui)
+        self.assertNotIn("Mirror Mode", self.gui)
 
     def test_startup_user_facing_problem_explanations(self):
         for needle in (

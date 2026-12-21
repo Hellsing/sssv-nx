@@ -37,6 +37,9 @@ anything.
 |---|---|
 | [milestones/M04A-native-source-route.md](milestones/M04A-native-source-route.md) | Active native source route tasks (N03–N08) and evidence pointers |
 | [m04a/native-source-route.md](m04a/native-source-route.md) | Native source route design, build pipeline and closure records |
+| [m04a/hd-textures.md](m04a/hd-textures.md) | Optional HD texture pack format, install/conversion procedure, runtime design and limits |
+| [m04a/rendering-investigation.md](m04a/rendering-investigation.md) | Session 64 dark-metal root cause/asset-bank fix, LookAt/light analysis and open blue-ground investigation |
+| [m04a/pcport-build-7.2-audit.md](m04a/pcport-build-7.2-audit.md) | Feature audit of native sssv-nx against the ThreeToucans PC port Build 7.2 |
 | [m04a/startup-diagnostics.md](m04a/startup-diagnostics.md), [m04a/startup-isolation.md](m04a/startup-isolation.md) | Diagnostic channels, boot isolation and hardware-run records |
 | [env-setup.md](env-setup.md) | Windows host/toolchain setup (historical recommendations marked superseded) |
 
@@ -72,7 +75,7 @@ exceptions.
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
 | Graphics path | Native: F3DEX/Sprite2D translation to Fast3D/deko3d. Legacy: RT64 HLE (frozen) |
-| Native game pin | `mkst/sssv` `1ed404c` |
+| Native game pin | `mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` (see `switch/native/pins.cmake`) |
 | Native host pin | `Hellsing/libultraship-nx` fork (`switch`) at exact pin in `switch/native/pins.cmake`; upstream base `90af8e5` |
 | Legacy upstream pin | `a4dbfe4` |
 | Legacy RT64 pin | `9166076` (fork, not upstream; frozen) |

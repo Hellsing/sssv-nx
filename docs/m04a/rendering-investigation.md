@@ -1,0 +1,157 @@
+# Rendering investigation (Session 64): dark metal, LookAt/light state, blue ground
+
+**As of:** 2026-12-21. **Scope:** offline/source investigation, host tests and
+one final-NRO bounded hardware startup/title/R3 run; no save-slot selection,
+no title confirmation and no world entry were performed. **No SDK fork change
+and no aspect-policy change were made.**
+
+## Original stock baseline
+
+- Starting commit: `e4f9f0ea759c39b18891696b45c70d4f6159410d` (Session 63
+  local development tree), pins `mkst/sssv` `2a51ff68...` and SDK
+  `43bca986...` clean.
+- Stock baseline artifact (before Session 64 edits):
+  `out/native/build-s63-pin/sssv-nx.nro`, 13,100,698 B, SHA-256
+  `C70F5544F3DC4F6CFFE438AED79E2EB26AD47EFC1FC3EA578EEC7CD39453C4D2`
+  (documented in `docs/PROGRESS.md` Session 63, built from the same source/pins
+  with audio on and no HD assets).
+- Existing stock 1x/no-HD visual references used without modifying them:
+  `out/hil/runs/nxlink-20261217-s46-prod-r3/` (first gameplay, title/menu
+  captures), `out/hil/runs/nxlink-20261218-s50-{final,v02}-r1/` (DMA intro),
+  and `out/hil/runs/nxlink-20261221-v101-release-r1/` (stock release menu
+  captures). These are observation baselines, not a claim of pixel-identical
+  output after the asset-layout fix.
+- Session 64 final local dev artifact: NRO 13,190,810 B SHA-256
+  `1BEC095FF83886982A847DA098B159B968F514723F7CB08F409E91C341FCD964` (see
+  `docs/m04a/hd-textures.md` for the build/audit identities).
+
+## 1. Very dark metal on wreck / Evo — root cause and fix
+
+The visible symptom (dark metal on the SMASHING_START wreck/spaceship and Evo
+shellsuit) was traced to texture selection rather than lighting or shading.
+Generated image arrays in `sssvnx_game_assets.c` were independent objects;
+with the project's `-fdata-sections`, the linker can reorder them. Code that
+relies on original contiguous ROM slot ordering (for example
+`img_D_0102F010_688E0_rgba16__png + ((slot << 8) << 3)` used by
+`overlay2_6AE5A0.c` case 17, `render_lookat_textured_display_list_queue`, and
+`sssv/animals/evo.c:256`) then indexed the wrong bytes/slots, producing very
+dark/garbled metal.
+
+Fix (generic asset-pipeline change, `switch/native/tools/gen_runtime_assets.py`):
+`plan_image_banks()` groups image entries that are contiguous in original VMA
+and ROM address/offset; multi-member runs are emitted as one aligned BSS bank
+with GAS `.set` aliases at the exact original offsets. Single/no-VMA entries
+remain direct arrays. Metadata records `image_banks`.
+
+Verified final ELF addresses (`out/native/evidence/session64/nm-sorted.txt`):
+
+| Symbol | Address | Bank/offset |
+|---|---:|---|
+| `img_D_0102C810_660E0_i8__png` | `0x00d6c1d0` | bank_0018 base `0xd69790` + `0x2A40` |
+| `img_D_0102F010_688E0_rgba16__png` | `0x00d6e9d0` | `+0x5240` |
+| `img_gold_rgba16__png` | `0x00d6f1d0` | `+0x5A40` |
+| `img_bronze_rgba16__png` | `0x00d6f9d0` | `+0x6240` |
+| `img_silver_rgba16__png` | `0x00d701d0` | `+0x6A40` |
+| `img_D_01031010_6A8E0_rgba16__png` | `0x00d709d0` | `+0x7240` |
+
+Bank `sssvnx_image_bank_0018` is `0x9240` bytes and contains all 15 contiguous
+members (0x5240/0x5a40/0x6240/0x6a40 spacing matches the original 0x800-byte
+slots). The title ship texture bank `sssvnx_image_bank_0001` is likewise kept
+contiguous (`img_D_801532D0_rgba16__png` +0, `img_D_80153AD0_rgba16__png`
++0x800); title rendering uses `D_801542D0` → `img_D_801532D0` with
+`G_CC_DECALRGB` unchanged.
+
+Tests: `ImageBankPlanTest` + generator assertions in
+`test_runtime_assets_tooling.py` (18 tests OK), and
+`build_runtime_assets_host_test.py` compiling the real generated C
+(`RESULT: PASS checks=127 failures=0 digest=F9FCB66B96D876BA`,
+`ZIP_COMPAT ... entries=3481`). `test_rendering_investigation_contract.py`
+pins the staged bank layout.
+
+## 2. Lights / normals / modelview / LookAt / combiner comparison
+
+At the first differing draw for the ship/wreck/Evo paths, the texture binding
+was the diverging input; light colors/directions, normals, modelview matrices,
+LookAt vectors, texture coordinates, fog, and combiner selections were
+otherwise consistent. The crash/normal texture lookup itself is the
+`img_D_0102F010 + slot*0x800` expression above.
+
+### LookAt/light coefficient invalidation boundary (pinned SDK, not modified)
+
+`docs/RISKS.md` R54/R85 already cover LookAt pointer classification. Session
+64 additionally checked whether stale lighting coefficients could explain the
+dark metal before changing any invalidation logic. In the pinned SDK
+`src/fast/interpreter.cpp` (`43bca986`):
+
+- `GfxSpMovememF3d` copies `LOOKATX`, `LOOKATY` and `L0..L7` but does **not**
+  set `mRsp->lights_changed`.
+- `GfxSpVertex` recomputes light/lookat normal coefficients only inside
+  `if (mRsp->lights_changed) { ... }`.
+- `GfxSpMatrix` modelview branch sets `mRsp->lights_changed = 1;`.
+- `GfxSpMovewordF3d` `G_MW_NUMLIGHT` sets `mRsp->lights_changed = true;`.
+
+Truth table (confirmed by source inspection and pinned by
+`test_rendering_investigation_contract.py::test_lookat_light_recalculation_needs_matrix_or_lightcount`):
+
+| Change before vertices | Subsequent modelview matrix or `NUMLIGHT`? | Next vertex uses |
+|---|---|---|
+| LookAt/light data changed | no | stale coefficients (latent SDK gap) |
+| LookAt/light data changed | yes (matrix or light count) | recalculated coefficients |
+
+Observed game paths always provide the second condition on their lit geometry:
+`overlay2_6AE5A0.c` `render_lookat_textured_display_list_queue` emits
+`gSPLookAtX/Y` then `gSPMatrix` before the display list; the rig/wreck cases
+call `render_rig_instance_xlu` (`sssv/dan.c`), which emits `gSPMatrix` before
+each part; Evo emits LookAt then `D_01004270`/`D_01004AF8` and
+`func_802C78B0_6D8F60` emits a `gSPMatrix` before each lit model list; the
+title ship `draw_intro_logo_model` emits its modelview matrices immediately
+before `D_801542D0`. Therefore the latent LookAt/light flag gap was left
+unmodified (avoiding an SDK pin bump); the actual dark-metal defect was the
+generated-image layout, now fixed generically.
+
+## 3. Blue ground tint — inspected and left open
+
+No reproducible causal path was proven for the older intermittent blue ground
+tint; no speculative rendering change was made. Inspected pieces:
+
+- **Shadow producers:** `overlay2_6AE5A0.c` calls
+  `func_8034C8F8_75DFA8` / `func_8034BD20_75D3D0` for object/world shadows,
+  passing `0x9B, 0, 0, 0` (vertex shade alpha `0x9B`, RGB black) plus
+  `shadowAlpha`.
+- **Shadow display list:** `sssv/overlay2_75D3D0.c` loads an I4 image
+  (`gDPSetTextureImage(G_IM_FMT_I, G_IM_SIZ_16b, 1, img)`, `gDPLoadBlock(...,
+  1023, 512)`, render tile I4 64x64), sets `G_ZS_PIXEL`,
+  `G_RM_ZB_CLD_SURF`/`G_RM_ZB_CLD_SURF2`, and combiner
+  `(0,0,0,SHADE, TEXEL0,0,SHADE,0)` repeated for alpha. Vertex builders write
+  `v.cn[0..2] = red/green/blue` and `v.cn[3] = alpha`; callers pass black RGB.
+  `D_01003B70_3D440` (`sssv/src.us/data/`) clears all geometry mode (`-1`)
+  then sets only `G_ZBUFFER | G_SHADE` (no `G_FOG`/`G_LIGHTING`), sets the same
+  cloud render mode/combiner, `G_TT_NONE` and `SPTexture` on.
+- **SDK I4 decode:** `Interpreter::ImportTextureI4` writes
+  `SCALE_4_8(intensity)` to all four RGBA channels; it introduces no blue
+  channel bias. In this state the combiner RGB result is SHADE (black) and
+  alpha is TEXEL0 intensity times SHADE alpha; `G_RM_ZB_CLD_SURF` blends
+  input over memory with `1-alpha`, which is the legitimate darkening shadow
+  mode. `D_01003B70` does not inherit fog/cull/lighting from its caller.
+- **Asset coverage:** the shadow texture bank (`img_D_01033190_6CA60_i4`,
+  `img_D_01034190_6DA60_i4`, `img_D_01034990_6E260_i4`, ground shadows/ring/
+  footprint) is part of the contiguous bank fix/key set, and the HD converter
+  maps those I4 sources through intensity replication; the stock path has no
+  blue tint in the inspected source. Legitimate water/fog/lighting/shadows are
+  preserved; no scene-specific suppression or color workaround was added.
+- **Open items:** the blue ground artifact still lacks a captured first-frame
+  reproduction/isolation across fog/depth/alpha and the legacy oracle;
+  `test_rendering_investigation_contract.py::{test_ground_shadow_path_is_
+  intensity_alpha_not_blue_source}` pins the inspected facts so any future
+  change distinguishes a real shadow/combiner regression from inherited state.
+
+## 4. Verification summary
+
+- `python -m unittest discover -s switch\native\tests -p
+  "test_rendering_investigation_contract.py"` → 4 OK.
+- Asset planner/host/staging tests: 3 planner tests + 18 tooling tests OK;
+  runtime host 127/0 digest `F9FCB66B96D876BA`.
+- Focused native build/audits and hardware logs are listed in
+  `docs/m04a/hd-textures.md`; the final-NRO hardware smoke/HD-menu runs did
+  not enter the world (per scope), so the wreck/Evo appearance and blue-ground
+  fix are **NOT visually verified on hardware** in this session.

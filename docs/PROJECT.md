@@ -16,6 +16,9 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
   handling, rendering submission and durable diagnostics on Horizon OS.
 - F3DEX and Sprite2D translation to the production graphics path, scene observation and
   deterministic artifact/build audits.
+- The curated optional Mods menu (startup/title/detail/fast-forward and validated HD texture
+  categories), with validated user-supplied HD packs under `/switch/sssv-game/Textures/` and
+  strict stock fallback when absent/invalid.
 - Save compatibility where practical, with the native save kept separate from legacy owner data.
 - The frozen legacy Recompile target (`switch/game/`, `switch/experiments/`, `tools/m02-m04/`)
   only as an ADR-0004 regression oracle and evidence record; it is not the production route.
@@ -28,7 +31,7 @@ the `Hellsing/libultraship-nx` SDK fork (descended from `MintCarasique/libultras
 | A Linux/Android port | Different OS surface entirely |
 | A new recompilation framework or rewrite of the game | Production route compiles the original game C; legacy recompile output is frozen |
 | Anything requiring a proprietary SDK | Constraint from the brief |
-| Mod support (`.rtz`, sljit JIT) | Requires runtime codegen; unsupported on Horizon |
+| Arbitrary external mods (`.rtz`, sljit JIT, arbitrary code/shader packs) | Requires runtime codegen/RT64-specific hooks; unsupported on Horizon. The curated built-in Mods rows and validated data-only HD texture packs are supported; PC-specific general fixes/pack transforms are not claimed complete (see `docs/m04a/pcport-build-7.2-audit.md`) |
 | Distribution outside the scoped native releases | Public source under D-14; the only authorized binary distributions are the owner-confirmed v1.0.0 GitHub release (`licensing/position.md` §11, 2026-12-20) and the v1.0.1 release with the same scope (`licensing/position.md` §12, 2026-12-21). ROMs, extracted assets, SDK sources, personal files and the legacy target remain excluded |
 
 ## Hard constraints
@@ -90,7 +93,7 @@ See `docs/adr/0004-native-source-port.md` and `docs/m04a/native-source-route.md`
 | Save type | `Eep4k` |
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
-| Native game pin | `mkst/sssv` `1ed404c` |
-| Native host pin | `Hellsing/libultraship-nx` `switch` fork at exact pin in `switch/native/pins.cmake` (upstream base `90af8e5`) |
+| Native game pin | `mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` |
+| Native host pin | `Hellsing/libultraship-nx` `switch` fork at exact pin in `switch/native/pins.cmake` (`43bca98634e93f7f4ef7eddec4be12f70d74f0a2`; upstream base `90af8e5`) |
 | Legacy upstream pin | `a4dbfe4` |
 | Legacy RT64 pin | `9166076` (Cellenseres fork, **not** upstream; frozen) |

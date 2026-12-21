@@ -232,6 +232,8 @@ isolation, save and data-safety checks and respect CMake POST_BUILD audits.
 | Prose, README, links, notices, metadata, branding | `git diff --check` plus `python -m unittest discover -s switch\native\tests -p "test_repo_references.py"` (hygiene scanner and active-doc links); `python -m unittest discover -s switch\native\tests -p "test_release_metadata.py"` for README, notice-rendering/branding and release-metadata contracts (it already checks embedded-notice sync, so do not run `gen_embedded_notices.py --check` again on unchanged inputs). |
 | Focused Python tooling or staging transform | Run only the smallest affected test module under `switch/native/tests`, for example `python -m unittest discover -s switch\native\tests -p "test_cmd61_staging.py"` or `python -m unittest discover -s switch\native\tests -p "test_pos_staging.py"`, plus its matching behavior test. Keep standalone entry points such as `python switch/native/tests/test_dispatch_logging_gap.py` explicit for relevant changes. |
 | GUI contract, menu, startup or config behavior | `python -m unittest discover -s switch\native\tests -p "test_sssv_gui_contract.py"` plus `python switch/native/tests/build_gui_imguihost_test.py` (actual ImGui behavior) and, for SDK persistence/relaunch changes, `python switch/native/tests/build_config_persistence_host_test.py`. |
+| Optional HD texture pack core/adapter/converter or Mods rows | `python switch/native/tests/build_hd_texture_host_test.py`, `python switch/native/tests/build_hd_texture_pack_host_test.py` (returns 77 if the local converted pack is absent), `python -m unittest discover -s switch\native\tests -p "test_hd_*.py"`, and `python switch/native/tests/build_mods_host_test.py`; see [`m04a/hd-textures.md`](m04a/hd-textures.md) for the converter command. |
+| Rendered asset layout or lighting/shadow investigation | `python -m unittest discover -s switch\native\tests -p "test_rendering_investigation_contract.py"`, `python -m unittest discover -s switch\native\tests -p "test_runtime_assets_tooling.py"` plus `python switch/native/tests/build_runtime_assets_host_test.py`; details in [`m04a/rendering-investigation.md`](m04a/rendering-investigation.md). |
 | Native audit, provenance, payload, UAM or runtime-assets tooling | Matching gate/behavior tests: `test_uam_isolation.py` for UAM fixtures, `test_runtime_assets_tooling.py` plus `python switch/native/tests/build_runtime_assets_host_test.py`, `test_audio_provenance.py` for audio provenance. A built target also runs its CMake POST_BUILD audits. |
 | HIL offline automation, observers, markers or device contracts | Only the affected module(s) under `tools/hil`, for example `python -m unittest discover -s tools\hil -p "test_interactive_menu.py"`; add `python tools/hil/switch_hil.py self-check` only when its CLI/self-check contract changed. Use the full offline HIL suite for release or relevant integration changes. |
 | Release, cross-cutting or integration change | Full Host checks block above plus the release build/audit/verification path in this guide. |
@@ -251,6 +253,8 @@ python switch/native/tests/build_filesystem_safety_host_test.py
 python switch/native/tests/build_config_persistence_host_test.py
 python switch/native/tests/build_gui_imguihost_test.py
 python switch/native/tests/build_mods_host_test.py
+python switch/native/tests/build_hd_texture_host_test.py
+python switch/native/tests/build_hd_texture_pack_host_test.py
 python switch/native/tests/build_audio_bridge_ff_host_test.py
 python switch/native/tests/build_audio_al_host_test.py
 python switch/native/tests/build_audio_al_csplayer_host_test.py
@@ -281,6 +285,7 @@ On the console the canonical game folder is `/switch/sssv-game/`:
 | `/switch/sssv-game/cache/sssv-assets.o2r` | game data archive generated from the verified ROM on first launch (rebuilt transactionally when requested/corrupt) |
 | `/switch/sssv-game/native-{diag,boot,snapshot}.log` | owned durable diagnostic logs (boot/snapshot only for diagnostic builds) |
 | `/switch/sssv-game/saves/<save-id>/default.sav` | isolated disposable saves for HIL runs (`--save-id=m04-*`) |
+| `/switch/sssv-game/Textures/` | optional user-supplied HD texture pack (`manifest.json` + category PNGs); never required and never part of the base archive or release |
 
 The NRO embeds no ROM image or extracted asset payload and needs only the NRO
 plus the player's ROM for a fresh install. Runtime settings and saves are

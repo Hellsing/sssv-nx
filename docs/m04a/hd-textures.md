@@ -1,0 +1,274 @@
+# Optional HD texture packs (native Switch route)
+
+**As of:** 2026-12-21 (Session 64, local unreleased development build).
+**Scope:** optional, user-supplied Replacement art for the native source route.
+Stock rendering remains the default and the only path when no pack is present.
+No ROM data, extracted assets, pack artwork or generated packs are committed or
+included in the NRO/archive. The pinned `mkst/sssv` and libultraship-nx
+checkouts are unchanged (pins `2a51ff68...` and `43bca986...`).
+
+## Install layout
+
+Copy the pack to the console so the manifest sits at:
+
+```text
+/switch/sssv-game/Textures/
+  manifest.json
+  hd-world/*.png
+  hd-hud/*.png
+  hd-menu/*.png
+  hd-title/*.png
+  hd-font/*.png
+```
+
+Open R3 → `MODS`, then set `HD world textures`, `HD HUD, menu & title` or
+`HD text` to `On`. All three are `Off` by default. Changing a row only queues
+the new category mask; the pack is loaded at the next safe frame boundary
+outside the draw callback (`sssv_native_hd_sync_renderer()` before the render
+draw, or after `gui->EndDraw()` in the GUI-only startup tick). That transition
+reads/decodes/hashes the requested categories on the main thread, then the next
+draw clears the interpreter texture cache once. There is no disk I/O in draw
+callbacks. A missing directory, a missing/malformed manifest or a malformed
+category falls back to stock art; it never prevents startup or the game from
+running. With a category off, its files/manifest are not read or decoded.
+
+Failed/partial configurations are not cached, so the next apply of the same
+mask retries after the pack is fixed; successful unchanged configurations are
+cached. Toggling the affected row Off and On also retries. There is no runtime
+pack hot-reload or per-draw disk access.
+
+## Manifest format
+
+`manifest.json` (max 1 MiB) is a JSON object:
+
+```json
+{
+  "format": "sssvnx-hd-textures",
+  "version": 1,
+  "entries": [
+    {
+      "category": "hd-title",
+      "asset": "D_80302E88",
+      "offset": 327680,
+      "format": "rgba16",
+      "source_width": 256,
+      "source_height": 128,
+      "width": 1024,
+      "height": 512,
+      "file": "hd-title/logo.png",
+      "sha256": "<64 hex chars of the PNG bytes>",
+      "source_probe": "<64 hex chars: first 32 source bytes of the shared buffer image>"
+    }
+  ]
+}
+```
+
+- `category` is one of `hd-world`, `hd-hud`, `hd-menu`, `hd-title`, `hd-font`.
+- `asset` is a game symbol (or the fixed runtime buffers `fontbuffer` /
+  `D_80302E88`); `offset` is the byte offset inside that source buffer.
+- `format` is the original N64 texture format (`rgba16`, `rgba32`, `i4`, `i8`,
+  `ia4`, `ia8`, `ia16`, `ci4`, `ci8`). It must match the format bits of the
+  runtime `G_SETIMG` command, so a replacement is unambiguous.
+- `source_width/source_height` are the original dimensions; `width/height` are
+  the replacement PNG dimensions. Only integer scales 1..64 are accepted;
+  both source and HD dimensions are capped at 2048. `file` must be a simple
+  relative path under the entry's category directory ending in `.png`.
+- `source_probe` is an optional 32..64 hex-char string (16..32 bytes) naming
+  the expected first bytes of the source image. It is required for the shared
+  scratch buffer `D_80302E88` (title logo/menu trademark) because that buffer
+  is reused by overlapping intro images; a live content mismatch falls back to
+  the stock texture. Static asset symbols and `fontbuffer` may omit it.
+- At most 256 entries, max 8 MiB per PNG and max 64 MiB of decoded RGBA bytes
+  across loaded entries. Duplicate source identities, duplicate files or
+  duplicate content+dimension resource identities are rejected.
+
+Validation is fail-closed: manifest structural errors (missing/wrong header or
+JSON field types, invalid entry, traversal path, duplicate identity/file/
+resource, too many entries) fail all requested categories; a bad file/hash/
+PNG/dimension/format/source-bounds or budget failure rejects only that category
+and unregisters any resources it had already registered, while a valid
+category in the same request can still load. Requested categories with no
+manifest entries are not counted active; an entirely empty request result
+reports `no-entries`/`!ok` and renders stock.
+
+## Runtime design
+
+- `switch/native/src/hd_texture_core.{h,cpp}` is the portable core: JSON
+  manifest validation, bounded file reads, one-shot SHA-256, PNG decode/
+  register callbacks, source address + GBI format + optional content-probe
+  lookup, stable resource identities, revision counter and category-atomic
+  configuration. Draw-time `resolve()` is in-memory only under a mutex; it
+  compares the exact source pointer, GBI format bits and (when present) the
+  source probe, and never touches disk. Path-string generations are bounded to
+  current + previous so in-flight translated pointers stay valid across
+  toggles. `configure()` is exception-safe for malformed JSON types and only
+  caches successful configurations; invalid masks/missing callbacks route
+  through the same fail-all cleanup/revision path.
+- `switch/native/src/hd_textures.cpp` is the production adapter. It resolves
+  asset symbols through `g_sssvnx_assets` (allowed raw/image kinds) plus weak
+  game-linked buffers `fontbuffer[57008]` and `D_80302E88[0xad578]`, decodes
+  PNG through the pinned SDK's `stb_image` (`stbi_info_from_memory` first,
+  dimension check, then `stbi_load_from_memory`), and registers a
+  `Fast::Texture` (`RGBA32bpp`, `TEX_FLAG_LOAD_AS_IMG`) through
+  `ResourceManager::CacheExternalResource`. Old resources are unloaded via
+  `ResourceManager::UnloadResource` on transitions and shutdown. GUI changes
+  call the non-blocking `sssv_native_hd_request(mask)`; the actual
+  `sssv_native_hd_process_pending()` runs only at a frame boundary before draw
+  or after a GUI-only frame.
+- The translator (`gfx_translate.cpp`) gives the optional callback the
+  resolved source image pointer and `G_SETIMG w0` for both regular F3DEX
+  `G_SETIMG` packets and Sprite2D-emitted `G_SETIMG` (`EmitTextureImage`, used
+  by the title logo/trademark sprites). On a hit it substitutes the stable
+  operand string `__OTR__hdtex/<sha256>_<w>x<h>` (the stock operand is kept
+  when the callback returns null or is absent). The existing SDK
+  `gfx_set_timg_handler_rdp` path resolves that cached texture and uploads the
+  RGBA image; no SDK fork change or duplicate renderer/RT64 code is used.
+- `HByteScale = (hd_width/source_width) * (4/source_bytes_per_pixel)` and
+  `VPixelScale = hd_height/source_height` so the existing N64 TMEM/UV sizing
+  code addresses the full HD upload while keeping the original UV geometry.
+- `gfx_submit.cpp` installs the resolver callback and calls
+  `sssv_native_hd_sync_renderer()` before each draw; that function pumps any
+  queued mask change first, then clears the interpreter texture/resolved-
+  resource cache once when the revision changes. `sssv_gui_tick()` pumps
+  pending changes after `gui->EndDraw()` during startup GUI-only frames;
+  `lus_platform.cpp` calls `sssv_native_hd_shutdown()` after the GUI shuts
+  down.
+- `sssv_gui.cpp` appends three rows after the six existing Mods rows
+  (`kCounts` becomes `{5,5,2,3,1,1,1,9}`; existing indices 0-5 unchanged):
+  item 6 `HD world textures` (`sssv.mods.hdWorld`), item 7
+  `HD HUD, menu & title` (`sssv.mods.hdInterface`), item 8 `HD text`
+  (`sssv.mods.hdText`). `sssvnx_mods.h`/`mods.c` pack the validated legacy
+  fields in the low 32 bits and the three HD bits in the high 32 bits of one
+  atomic 64-bit snapshot word; invalid values clamp to Off. Restore-all resets
+  all nine mod rows.
+- Pack source identity is asset symbol + offset + `G_SETIMG` format bits (+
+  source content probe for `D_80302E88`), not path or picture similarity.
+  Runtime-buffer sprites (title logo, menu trademark) and the Comic Sans glyph
+  tile atlas map to fixed offsets (`D_80302E88 + 0x50000` / `+0x74050`;
+  `fontbuffer` tile `(0x110 + code) * 128`). The shared `D_80302E88` buffer
+  is reused by overlapping intro images; the source probe ensures only the
+  intended image is replaced and all other pointer collisions render stock.
+
+## Pack conversion and limits
+
+`switch/native/tools/convert_hd_pack.py` converts the local PC-port HD pack
+(`..\sssv-native\pcport\Textures`, read-only user content, never committed)
+into the native layout. It hashes each staged native image using the same
+TMEM v5 identity as the PC pack, verifies the game source bounds, converts
+I4/I8 art to RGBA intensity (glyph PNGs keep white+alpha coverage), adds
+32-byte source probes for shared runtime-buffer entries, crops the square SV
+test card into its top/bottom 64x32 sources, resizes the title logo to
+1024x512, and skips entries whose aspect/UV transform would change alignment
+(particle atlases, trails, paired alpha, 3:1 title starfield, unmatched menu
+art). Third-party pack paths are contained under the pack root (no absolute/
+drive/traversal paths, symlinks or components escaping the category), input
+PNGs are header-checked against a dimension/pixel cap before decoding, output
+category directories are cleaned before writing, and `--sssv` imports
+`tools/rncu.py` only from a clean checkout matching the `mkst/sssv` pin. Run
+with the project venv that has `xxhash`:
+
+```powershell
+& out\native\tools\venv-splat310\Scripts\python.exe switch\native\tools\convert_hd_pack.py `
+   --pack ..\sssv-native\pcport\Textures `
+   --stage out\native\staged\s63-pin `
+   --table out\native\staged\s63-pin\rom\rom_assets.json `
+   --out out\native\evidence\session64\hd-pack
+```
+
+The local converted pack contains **91 entries** (`hd-font: 70`,
+`hd-hud: 5`, `hd-menu: 3`, `hd-title: 1`, `hd-world: 12`), **42.31 MiB**
+decoded (`44,367,872` bytes), manifest SHA-256
+`8E6EE95BA80E1290CA475A34E466DE56CE07ECEB529FA91BF9B68134E96C8102`, and
+skips 6 pack sources for aspect/transform reasons. The title logo and menu
+trademark entries carry 32-byte source probes. It is verified by
+`test_hd_pack_tool.py` (manifest/files/hash/dim/bounds/probes/no orphan PNGs)
+and `build_hd_texture_pack_host_test.py` (real PNG decode with pinned stb, 91
+entries registered/resolved incl. probe collision fallback/off→on→off, 381
+checks).
+
+Known limits / non-goals:
+
+- The native route intentionally implements a validated full-canvas
+  replacement subset, not the PC pack's arbitrary RT64 `artworks.json` UV
+  rectangles, paired colour/opacity shader pairs, dynamic starfield panorama
+  or custom texture-name metadata. Unsupported entries fall back to stock.
+- Pack load is synchronous at the frame boundary before draw (outside the
+  draw callback); keep packs within the documented limits. There is no
+  background streaming; a hostile/oversized pack is bounded by the size/
+  dimension/budget limits and fails closed to stock.
+- HD replacements preserve original texture dimensions/UVs/alpha/combiner and
+  font metrics; no new font layout, textless frames, 16:9 panorama or aspect
+  policy change is included (R65 remains deferred; current output aspect
+  default is unchanged).
+- Hardware verification (below) exercised the default-off path and missing-
+  pack fallback on the final NRO. Pack artwork download/installation onto the
+  console was not performed; actual HD visual rendering remains host-verified
+  (real converted pack through the core + real stb) and **NOT observed on
+  hardware**.
+
+## Verification (Session 64)
+
+- `switch/native/tests/build_hd_texture_host_test.py`: `RESULT: PASS
+  checks=56 failures=0` — off performs no callbacks/I/O, valid pack scaling
+  (`HByteScale`/`VPixelScale` including I4 bpp conversion), exact address +
+  format lookup, source-bounds/probe checks, SHA-256 known vectors, malformed
+  JSON field types/versions, oversized manifest/file, duplicate identity/file/
+  resource, empty category/manifest, malformed/traversal/hash/budget failures,
+  category isolation, register failure rollback, retry after failure, invalid
+  mask cleanup, same-mask different-root reload, off→on→off unregister/
+  re-register and unchanged-config cache.
+- `switch/native/tests/build_hd_texture_pack_host_test.py`: `RESULT: PASS
+  checks=381 failures=0 entries=91 decoded_bytes=44367872` against the local
+  converted pack with pinned stb (including source-probe collision checks).
+- `python -m unittest discover -s switch\native\tests -p "test_hd_*"`
+  (12 tests OK; 1 skipped only in the system interpreter because `xxhash` is
+  absent; project venv runs all 5 converter tests OK) and
+  `test_rendering_investigation_contract.py` (4 OK).
+- `build_runtime_assets_host_test.py`: `RESULT: PASS checks=127 failures=0
+  digest=F9FCB66B96D876BA`, `ZIP_COMPAT ... entries=3481`; full native Python
+  discovery on the final tree: **301 tests OK** (1 skipped in the system
+  interpreter, covered by project venv).
+- Native build `out/native/build-s63-pin` (`sssv-nx-dev-mods`, AUDIO ON,
+  LINK_GAME/OVERLAY2_LINKED ON): NRO `13,190,810 B` SHA-256
+  `1BEC095FF83886982A847DA098B159B968F514723F7CB08F409E91C341FCD964`; ELF
+  `38,231,344 B` `E068E6B6C842E0FE762DC364D0229F8957337F5DF218F99A442AE08E3C2B3CF5`;
+  map `16,427,405 B` `7C8CF3CD12047A0418E68DE96B5ADF2BC081B91EC20B9E93E36D868FBAF5A855`;
+  full-native artifact audit PASS `errors=0 mapped=0x138a000 rela=645
+  relr_entries=1192 relr_targets=39929`; link audit PASS `bytes=16238485`;
+  UAM 13/0; payload PASS; audio provenance `issues=0`; `nm -u` count 0. ELF
+  symbols: `sssv_native_hd_request=0x47160`, `sssv_native_hd_apply=0x471b0`,
+  `sssv_native_hd_process_pending=0x472e0`,
+  `sssv_native_hd_resolve_texture=0x47350`,
+  `sssv_native_hd_shutdown=0x47380`,
+  `_Z28sssv_native_hd_sync_rendererPN4Fast11InterpreterE=0x474a0`,
+  `D_80302E88=0x101fc50`, `fontbuffer=0x1339f70`.
+- Other focused host checks on the final tree: `gfx_translate_test.cpp`
+  WSL ASan/UBSan **191/0** (incl. Sprite2D replacement), `build_mods_host_test.py`
+  **83/0**, `test_mods_staging.py` **3 OK**, `test_sssv_gui_contract.py`
+  **14 OK**, `build_gui_imguihost_test.py` functional **138/0 x2** + layout
+  **4598/0 x2** (markers bad=0), `build_config_persistence_host_test.py`
+  **CONFIG_RELAUNCH: PASS failed_processes=0**, `build_lookat_pointer_host_test.py`
+  **48/0**, `test_sdk_consumer.py` **5 OK**, `build_audio_bridge_ff_host_test.py`
+  **51/0** (2x/4x silence intentional; immediate 1x audio/volume recovery).
+- Hardware (D-79 non-restarting; exact final NRO on card, canonical path,
+  isolated saves, no save-slot selection/load, no title confirm, no world
+  entry):
+  - `nxlink-20261221-s64-smoke-r2`: **PASS** 121,897.09 ms, on-card SHA
+    matched, `SSSV_NATIVE_HD configured mask=0x0 active=0x0 entries=0 failed=0
+    rev=1 ok=1 reason=-`, 6,077 presented frames, `RESULT: PASS`,
+    `APP_EXIT=clean`, restore netloader-ready/home, console not restarted.
+  - `nxlink-20261221-s64-hd-r3`: **PASS** 121,634.18 ms, 12/12 inputs,
+    R3 menu → MODS → item 6 (`HD world textures`) toggled On then Off. Logs:
+    startup `mask=0x0 ... rev=1 ok=1`; On
+    `mask=0x1 active=0x0 entries=0 failed=1 rev=2 ok=0 reason=open-failed`
+    (pack absent on console, stock fallback); Off `mask=0x0 ... failed=0 rev=3
+    ok=1`; menu closed; 6,068 presented frames; `RESULT: PASS`,
+    `APP_EXIT=clean`; restore netloader-ready/home, `inputCleared=true`,
+    `restartAuthorized=false`, controller detached, uptime 16,131 s continuous,
+    console **not restarted**.
+  - Earlier pre-review NRO exploratory runs (`smoke-r1`/`hd-r2`, plus cold-pad
+    `hd-r1` which hit the console system controller screen and was recovered
+    non-restartingly) remain archived under `out/hil/runs/` but are not
+    evidence for the final NRO.
+- Raw final runs: `out/hil/runs/nxlink-20261221-s64-{smoke-r2,hd-r3}/`; local
+  pack/host evidence under `out/native/evidence/session64/`.

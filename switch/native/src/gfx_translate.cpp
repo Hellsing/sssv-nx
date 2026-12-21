@@ -663,11 +663,16 @@ bool ExpandSprite(Context& ctx, std::vector<uint64_t>& out, int16_t px, int16_t 
     const uint32_t image_w0 = (kGbi1SetTextureImage << 24) |
                               ((uint32_t)fmt << 21) | ((uint32_t)siz << 19) |
                               (uint32_t)(stride - 1);
-    /* The SDK uploads an HD replacement as one full texture. Only a
-       full-image sprite descriptor can use it safely: a subimage, flip or
-       crop descriptor would need UV-scaled single-rect handling, so fail
-       closed to the stock tiled path instead of uploading shifted copies. */
-    const bool full_image = image_x == 0 && image_y == 0 && width == stride;
+    /* The SDK uploads an HD replacement as one full texture. Only an
+       unflipped, full-width sprite descriptor can use it safely: a subimage,
+       flip or crop descriptor would need UV-scaled single-rect handling, so
+       fail closed to the stock tiled path instead of uploading shifted copies.
+       A height-only crop from a taller source cannot be distinguished from a
+       full image by the uSprite fields alone (only stride/width/offset and the
+       drawn height are present); the pack resolver keys on the full source
+       image and stride, so manifests must map complete images. */
+    const bool full_image =
+        image_x == 0 && image_y == 0 && width == stride && !flip_x && !flip_y;
     const char* replacement = nullptr;
     if (full_image && ctx.resolver.texture_replacement != nullptr) {
         replacement = ctx.resolver.texture_replacement(

@@ -528,6 +528,53 @@ int main() {
               "non-full-image HD Sprite2D does not query or emit replacement");
         g_replacement_ctx = nullptr;
     }
+    {
+        /* A flipped full-width descriptor must also fail closed: the HD
+           texture is one full image, while stock flip UVs select a mirrored
+           crop that would not match the full replacement. */
+        *reinterpret_cast<int16_t*>(descriptor + 16) = 256; /* stride */
+        *reinterpret_cast<int16_t*>(descriptor + 18) = 256; /* width */
+        *reinterpret_cast<int16_t*>(descriptor + 20) = 128; /* height */
+        *reinterpret_cast<int16_t*>(descriptor + 24) = 0;   /* offset_s */
+        *reinterpret_cast<int16_t*>(descriptor + 26) = 0;   /* offset_t */
+        const char* sprite_replacement = "__OTR__hdtex/flipped";
+        const uint32_t flips[2] = {0xBE000100u, 0xBE000001u}; /* flip_x, flip_y */
+        const char* names[2] = {
+            "flipped-X HD Sprite2D falls back to stock TMEM bands",
+            "flipped-Y HD Sprite2D falls back to stock TMEM bands",
+        };
+        const char* no_query_names[2] = {
+            "flipped-X HD Sprite2D does not query or emit replacement",
+            "flipped-Y HD Sprite2D does not query or emit replacement",
+        };
+        for (int i = 0; i < 2; ++i) {
+            WritePacket(bankA + 0x148, flips[i], (1024u << 16) | 1024u);
+            ReplacementContext flip_ctx{nullptr, 0, sprite_replacement, 0};
+            g_replacement_ctx = &flip_ctx;
+            TokenResolver hd = fixture.Resolver();
+            hd.texture_replacement = &ReplacementCallback;
+            arena_used = 0;
+            std::memset(&diag, 0, sizeof(diag));
+            std::memset(&translated, 0, sizeof(translated));
+            ok = TranslateList(bankA + 0x130, 0x30, hd, arena,
+                               sizeof(arena) / sizeof(arena[0]), &arena_used,
+                               &translated, Microcode::F3DEX, &diag);
+            bool sawFlipReplacement = false;
+            if (ok) {
+                for (size_t w = 0; w + 1 < translated.word_count; ++w) {
+                    if (translated.words[w + 1] ==
+                        reinterpret_cast<uintptr_t>(sprite_replacement)) {
+                        sawFlipReplacement = true;
+                    }
+                }
+            }
+            Check(ok && translated.sprite_rectangles > 1, names[i]);
+            Check(ok && flip_ctx.calls == 0 && !sawFlipReplacement,
+                  no_query_names[i]);
+            g_replacement_ctx = nullptr;
+        }
+        WritePacket(bankA + 0x148, 0xBE000000u, (1024u << 16) | 1024u);
+    }
     fixture.sprite2d_text = nullptr;
 
     // --- 10. nested cycle fails closed --------------------------------------

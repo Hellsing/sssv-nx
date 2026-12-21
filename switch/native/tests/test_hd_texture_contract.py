@@ -125,7 +125,7 @@ class HdTextureContractTest(unittest.TestCase):
         # Full-image HD Sprite2D replacements must expand to one rectangle:
         # the SDK uploads the full HD image, not per-band TMEM subregions.
         self.assertIn("single_rect_replacement", self.translate)
-        self.assertIn("const bool full_image = image_x == 0 && image_y == 0 && width == stride;",
+        self.assertIn("const bool full_image =\n        image_x == 0 && image_y == 0 && width == stride && !flip_x && !flip_y;",
                       self.translate)
         self.assertIn("source_offset, true, replacement))", self.translate)
         self.assertIn("tile_height = single_rect_replacement ? height : max_load_rows - guard_budget;",

@@ -171,11 +171,11 @@ fields are written in a second seqlock update after the main overlay snapshot,
 and water primitive/environment colors plus level lighting colors are not yet
 emitted.
 
-Hardware run `nxlink-20261221-s65-gameplay-r3` (final NRO `78C8E2C8...36A5`,
-D-79 non-restarting, isolated `m04-s65-gameplay-r3`, HD off at 1x for stock
-captures) reached SMASHING START, automatically dismissed the in-level Mission
-Brief once, and captured dry-patch rest, crossing, after-move, camera-only
-changes (`C-Right`/`C-Left`/`C-Down`) and cell-boundary steps:
+Hardware run `nxlink-20261221-s65-gameplay-r3` (pre-flip artifact
+`78C8E2C8...36A5`, D-79 non-restarting, isolated `m04-s65-gameplay-r3`, HD off
+at 1x for stock captures) reached SMASHING START, automatically dismissed the
+in-level Mission Brief once, and captured dry-patch rest, crossing, after-move,
+camera-only changes (`C-Right`/`C-Left`/`C-Down`) and cell-boundary steps:
 
 - 904 `SSSV_NATIVE_TERRAIN_STATE` and 904 gameplay progress lines; stock
   captures `gp_rest_0/1/2`, `gp_cross_1/2`, `gp_away_1/2`,
@@ -190,12 +190,22 @@ changes (`C-Right`/`C-Left`/`C-Down`) and cell-boundary steps:
   `tilez 31..33`, `cellx=2 cellz=1` with camera `cellIndex` 0/2 and no terrain
   disappearance or color flip observed.
 - HD-on final phase summary: `loaded=91 hits_world=212 hits_interface=530
-  hits_text=0` (translation-resolution hits). Matched-pose HUD and Mission
-  Brief in-game text off/on/off crops verify interface/text replacement and
-  stock restoration (`6806` changed HUD pixels / `99.94%` restored; `53296`
-  changed Mission Brief text pixels / `99.23%` restored; title logo
-  `135377/320582` static pixels changed, `PRESS START` text-only `4273` vs
-  interface-only control `0`).
+  hits_text=0` (translation-resolution hits). Same-run r3 HUD bars
+  off/on/off (`gp_off_1`/`gp_on_0`/`gp_off2_0`, ROI `228,548,295,112` scale 2):
+  raw `changedOn=6806` incl. 4 animated, static changed `6802/32210` all
+  restored within tolerance, mean abs diff `55.383`/channel, off-pair diff on
+  changed `0.255`. Mission Brief HD text off/on/off came from separate run
+  `nxlink-20261221-s65-gameplay-r2` (Mission Brief overlay, **not live world
+  gameplay**; same-run panels `gp_rest_1`/`gp_on_0`/`gp_off2_0`, ROI
+  `200,50,900,500`: raw `changedOn=53296` incl. 409 animated, static changed
+  `52887/449217` all restored, raw `99.23%` restored, mean abs diff
+  `136.462`/channel). r2 exited HD-off and has no shutdown summary, so its
+  terrain marker zeros (`fogb=0` etc.) are overlay-screen state, not world
+  state, and numeric in-game text hit count is **NOT VERIFIED**; title/menu
+  text hits are confirmed (`hits_text=530`, `40644`, `40714`). Title logo ROI
+  `240,80,800,440`: raw changedOn 162109 incl. 26732 animated, static changed
+  `135377/320582` (`42.2%`) all restored; title `PRESS START` text ROI
+  `460,580,360,70` scale 2 static changed `4273` vs interface-only control `0`.
 
 Blue-ground hypothesis assessment (independent cpp-reviewer, source-backed):
 
@@ -214,8 +224,9 @@ Blue-ground hypothesis assessment (independent cpp-reviewer, source-backed):
   captured blue frame exists to correlate. A future reproduction should capture
   the actual blue frame plus terrain state, verify water RGB/light fields, and
   compare the first divergent draw against the legacy oracle before any fix.
+  **Causal diagnosis is NOT VERIFIED (instrumentation-only); no rendering
+  behavior change was made for blue ground.**
 
-`test_rendering_investigation_contract.py` remains 4 OK; no rendering behavior
-change was made for blue ground. The world category visible-asset gap (shadow
-maps subtle, signpost not reached) is recorded in `hd-textures.md` and
-`PROGRESS.md`.
+`test_rendering_investigation_contract.py` remains 4 OK. The world category
+visible-asset gap (shadow maps subtle, signpost not reached) is recorded as
+**NOT VERIFIED** in `hd-textures.md` and `PROGRESS.md`.

@@ -290,10 +290,17 @@ Runtime fixes found/validated on hardware:
   texture, while the stock Sprite2D expansion split large images into TMEM
   bands. Large HD replacements (title logo and other full-image sprites) are now
   emitted as a single rectangle, fixing the shifted/garbled striped title logo;
-  callback resolution still runs once per full-image sprite draw. Subimage /
-  cropped / offset descriptors now fail closed to the stock tiled path instead
-  of uploading shifted copies (`gfx_translate_test.cpp` 197/0 including new
-  subimage checks).
+  callback resolution still runs once per full-image sprite draw. Full-image
+  use now additionally requires
+  `offset_s == 0 && offset_t == 0 && width == stride && !flip_x && !flip_y`:
+  subimage, offset, cropped-width and
+  flipped-X/Y descriptors fail closed to the stock tiled path without querying
+  or emitting a replacement (`gfx_translate_test.cpp` **201/0** MSVC and WSL
+  ASan/UBSan, including subimage and flipped-X/Y checks). A height-only crop
+  from a taller source cannot be distinguished from a full image by the
+  `uSprite` fields alone (only stride/width/offset and drawn height are
+  present); the resolver keys on full source image and stride, so manifests must
+  map complete images.
 - **Discrete MODS choice repeat fix:** enabling HD decodes textures at the next
   frame boundary and can stall a frame beyond ImGui's key-repeat delay; a held
   Right press could therefore toggle a binary row On and immediately back Off.
@@ -309,56 +316,83 @@ Runtime fixes found/validated on hardware:
   string, nav edge flags reset alongside existing nav state, `sssvnx_scene_observe.h`
   comments updated.
 
-Final dev build `out/native/build-s63-pin` (`sssv-nx-dev-s65`): NRO
-`13,203,098 B` SHA-256
-`78C8E2C8D5FD284BB1FE19506072D83892F4D668D9B5B1017AC70CBC4A8C36A5`,
-ELF `38,303,432 B`
-`FCC34775941A1D884580E0C2A994D1B1283FC687A9020AA8D302C74FE7BFDB02`,
-map `16,428,850 B`
-`857DF87A9F2EE08A223D7EBE727B60DD24D06260D85D93998407C32970677DF1`;
-native link audit PASS `bytes=16239894`, UAM 13/0, payload PASS
-`28/29/192/0/0`, audio provenance issues=0; matching NRO/ELF/map copies in
-`out/native/evidence/s65/final-artifact/`.
+Final source build `out/native/build-s63-pin` (`sssv-nx-dev-s65`, built after the
+verification-review flip guard): NRO `13,203,098 B` SHA-256
+`FE78FA3E7DB9C0000BC1CA05D20C1E7893E438070DBE55B949D21207DE3B3FA6`,
+ELF `38,302,616 B`
+`89476CA3F528602053A8C74F89A56F00DFBAC83983E3C7118876E5049C4415CC`,
+map `16,428,802 B`
+`66C6F0AAB7E9454CC0C4569BFF036182F4D6C653A7BBBEB6E672730BFC4FD953`;
+native link audit PASS `bytes=16239847`, UAM 13/0, payload PASS
+`28/29/192/0/0`, audio provenance issues=0 (`out/native/evidence/s65/build-final2.log`);
+matching copies in `out/native/evidence/s65/final-artifact/`. The pre-flip build
+used for the longer masks/gameplay runs is preserved in
+`out/native/evidence/s65/pre-flip-artifact/` (NRO
+`78C8E2C8D5FD284BB1FE19506072D83892F4D668D9B5B1017AC70CBC4A8C36A5`; differs
+only by the flip fail-closed guard).
 
-Hardware validation (D-79 non-restarting, exact final NRO, canonical path,
-isolated `--save-id=m04-*`; owner settings backed up exactly and restored by
-FTP read-back with SHA-256 `917BAAE620C021F8E307AE968BF24731AA6FE3974C6B1432B675FBC8500320ED`;
-pack left installed):
+Hardware validation (D-79 non-restarting, canonical path, isolated
+`--save-id=m04-*`; pack left installed; owner config backup `13,183 B` SHA-256
+`917BAAE620C021F8E307AE968BF24731AA6FE3974C6B1432B675FBC8500320ED` was
+restored after staged runs and FTP read-back matched the backup byte-for-byte,
+and read-back after the final persistence re-run also matched byte-for-byte;
+the final persistence re-run used the restored all-on owner config without
+staging/writing settings). All run summaries record
+`restorePerformed=false, restoreRequired=true`; final console restoration was
+done separately with the non-restarting `switch_ready`/manual HOME close path,
+not claimed as automatic per-run restore.
 
-- `nxlink-20261221-s65-hd-masks-r3` **PASS** completed: masks `0x00`, `0x0E`
-  (9 entries), `0x01` (12), `0x10` (70), `0x1F` (91) plus transitions all
-  reported `failed=0 ok=1 reason=-`; shutdown summary requested/active `0x1F`,
-  loaded `91`, hits_world `0`, hits_interface `53`, hits_text `530`. Captures:
-  `title_off_0`, `r3_interface_on`, `title_interface_on`, `r3_world_on`,
-  `r3_text_only`, `title_text_only`, `r3_all_on`, `r3_all_status`,
-  `title_all_on`, `r3_all_off_final`, `title_all_off_2`; on-screen R3 status
-  example shows world `12/12`, interface `9/9`, text `70/70` loaded with
-  live draw-hit counts.
-- `nxlink-20261221-s65-hd-persist-r3` **PASS** with no menu input: startup
-  `SSSV_NATIVE_HD configured mask=0x1F active=0x1F entries=91 failed=0 rev=1
-  ok=1 reason=-`; capture `title_persist_on`; shutdown `loaded=91
-  hits_world=1738 hits_interface=354 hits_text=40644`.
-- `nxlink-20261221-s65-gameplay-r3` **PASS**: 30/30 terrain captures + 78/78
-  HD toggle steps, isolated save clean, on-card SHA matched; gameplay masks
-  `0x01`, `0x0F`, `0x1F`, back to `0x00`, and all-on final summary
-  `requested=0x1F active=0x1F loaded=91 hits_world=212 hits_interface=530
-  hits_text=0`. Matched-pose HUD bars off/on/off: `6806` changed static pixels,
-  mean abs diff `55.38`/channel, `6802/6806 (99.94%)` restored within tolerance.
-- `nxlink-20261221-s65-gameplay-r2` **PASS** (readable in-game Mission Brief):
-  off/on/off static text ROI `200,50,900,500` changed `53296` pixels, mean abs
-  diff `136.46`/channel, off-pair diff on changed `0.686`, `52887/53296`
-  (`99.23%`) restored.
-- Title logo ROI `240,80,800,440`: static-pixel change `135377/320582`
-  (`42.2%`), mean abs diff `78.33`/channel; title `PRESS START` text-only
-  static change `4273` pixels vs interface-only control `0`; off/on/off
-  crops in `out/native/evidence/s65/final-crops/title_{logo,text}_off_on_off.png`.
+- `nxlink-20261221-s65-hd-persist-r4` **PASS** on final NRO `FE78...`, no menu
+  input: startup `SSSV_NATIVE_HD configured mask=0x1F active=0x1F entries=91
+  failed=0 rev=1 ok=1 reason=-`; capture `title_persist_on`; shutdown
+  `requested=0x1F active=0x1F loaded=91 hits_world=1738 hits_interface=361
+  hits_text=40714`; on-card SHA matched, clean exit, input cleared.
+- `nxlink-20261221-s65-hd-masks-r3` **PASS** (pre-flip artifact `78C8...`):
+  masks `0x00`, `0x0E` (9 entries), `0x01` (12), `0x10` (70), `0x1F` (91)
+  plus transitions all reported `failed=0 ok=1 reason=-`; shutdown summary
+  requested/active `0x1F`, loaded `91`, hits_world `0`, hits_interface `53`,
+  hits_text `530`. Captures include `title_off_0`, `r3_interface_on`,
+  `title_interface_on`, `r3_world_on`, `r3_text_only`, `title_text_only`,
+  `r3_all_on`, `r3_all_status`, `title_all_on`, `r3_all_off_final`,
+  `title_all_off_2`; on-screen R3 status shows world `12/12`, interface `9/9`,
+  text `70/70` loaded with live draw-hit counts.
+- `nxlink-20261221-s65-hd-persist-r3` **PASS** (pre-flip artifact `78C8...`)
+  with no menu input: startup `mask=0x1F active=0x1F entries=91 rev=1 ok=1`;
+  capture `title_persist_on`; shutdown `loaded=91 hits_world=1738
+  hits_interface=354 hits_text=40644`.
+- `nxlink-20261221-s65-gameplay-r3` **PASS** (pre-flip artifact `78C8...`):
+  30/30 terrain captures + 78/78 HD toggle steps, isolated save clean, on-card
+  SHA matched; live level 1 with brief dismissed; masks `0x01`, `0x0F`,
+  `0x1F`, back to `0x00`, final all-on summary `requested=0x1F active=0x1F
+  loaded=91 hits_world=212 hits_interface=530 hits_text=0`. HUD ROI
+  `228,548,295,112` scale 2, panels `gp_off_1`/`gp_on_0`/`gp_off2_0`:
+  raw `changedOn=6806` incl. 4 animated, static changed `6802/32210` all
+  restored, mean abs diff `55.383`/channel, off-pair diff `0.255`.
+- `nxlink-20261221-s65-gameplay-r2` **PASS** (pre-flip artifact `78C8...`,
+  Mission Brief overlay screen, **not live world gameplay**): same-run
+  off/on/off panels `gp_rest_1`/`gp_on_0`/`gp_off2_0`, ROI
+  `200,50,900,500`: raw `changedOn=53296` incl. 409 animated, static changed
+  `52887/449217` (11.8%) all restored, raw restoration `99.23%`, mean abs diff
+  `136.462`/channel. r2 exited HD-off so no shutdown summary; numeric in-game
+  text hit count is therefore **NOT VERIFIED** (visible HD Mission Brief text
+  and stock restoration are verified; title/menu text hits are confirmed by
+  `hits_text=530`, `40644`, `40714`).
+- Title crops (pixel-matched source panels): logo ROI `240,80,800,440` scale 1
+  (`title_off_0`/`title_interface_on`/`title_all_off_2`): raw `changedOn=162109`
+  incl. 26732 animated, static changed `135377/320582` (`42.2%`) all restored,
+  mean abs diff `78.334`/channel; text ROI `460,580,360,70` scale 2
+  (`title_off_0`/`title_text_only`/`title_all_off_2`): static changed `4273`
+  vs interface-only control static changed `0`. Background/spacecraft
+  animation differs between title captures; the off-pair mask excludes animated
+  pixels, so only static-pixel change/restoration is claimed. Crops in
+  `out/native/evidence/s65/final-crops/`.
 
-**Visible world-asset limitation:** the pack's `hd-world` category contains 10
-I4 shadow-bank textures and 2 Smashing Start signpost RGBA16 textures
-(`img_levels_SMASHING_START_{silicon_valley,earth}_sign_*`, object 137 at
-`x=3360 z=5830 y=1402`). `loaded=12/12` and `hits_world=212` verify mapped
-world replacement resolution during gameplay, but no visible paired
-off/on/off crop of a mapped world asset was obtained in the bounded run: shadow
-map changes were below visual/JPEG separation at this render scale and the
-distant signpost was not reached. This is recorded as **NOT VERIFIED** rather
+**Visible world-asset limitation (NOT VERIFIED):** the pack's `hd-world`
+category contains 10 I4 shadow-bank textures and 2 Smashing Start signpost
+RGBA16 textures (`img_levels_SMASHING_START_{silicon_valley,earth}_sign_*`,
+object 137 at `x=3360 z=5830 y=1402`). `loaded=12/12` and `hits_world=212`
+verify mapped world replacement resolution during gameplay, but no visible
+paired off/on/off crop of a mapped world asset was obtained in the bounded run:
+shadow-map changes were below visual/JPEG separation at this render scale and
+the distant signpost was not reached. This is recorded as **NOT VERIFIED** rather
 than claimed as visible world rendering.

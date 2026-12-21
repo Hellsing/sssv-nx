@@ -73,7 +73,8 @@ class HdTextureContractTest(unittest.TestCase):
         self.assertIn("return fail_all(\"invalid-category-mask\", 1u)", self.core_cpp)
         self.assertIn("return fail_all(\"missing-callback\", 1u)", self.core_cpp)
         self.assertIn("last_result_.ok", self.core_cpp)
-        self.assertIn("if (cat_entries.empty()) continue;", self.core_cpp)
+        self.assertIn("if (cat_entries.empty()) {", self.core_cpp)
+        self.assertIn('"no-entries"', self.core_cpp)
         # Category isolation: per-category registered paths are released when
         # any entry in that category fails.
         self.assertIn("for (const std::string& reg : cat_registered)", self.core_cpp)
@@ -121,6 +122,14 @@ class HdTextureContractTest(unittest.TestCase):
                                      self.translate.index("bool EmitSetTile(")]
         self.assertIn("ctx.resolver.texture_replacement(", sprite_emit)
         self.assertIn("static_cast<const void*>(replacement)", sprite_emit)
+        # Full-image HD Sprite2D replacements must expand to one rectangle:
+        # the SDK uploads the full HD image, not per-band TMEM subregions.
+        self.assertIn("single_rect_replacement", self.translate)
+        self.assertIn("const bool full_image = image_x == 0 && image_y == 0 && width == stride;",
+                      self.translate)
+        self.assertIn("source_offset, true, replacement))", self.translate)
+        self.assertIn("tile_height = single_rect_replacement ? height : max_load_rows - guard_budget;",
+                      self.translate)
         self.assertIn("resolver.texture_replacement = &ResolveTextureReplacement;",
                       self.gfx_submit)
         self.assertIn("return sssv_native_hd_resolve_texture(image, w0);",
@@ -201,6 +210,35 @@ class HdTextureContractTest(unittest.TestCase):
         self.assertIn("pack_hd(&local)", self.mods)
         self.assertIn("((uint64_t)hd_packed << 32) | (uint64_t)packed", self.mods)
         self.assertIn("mods_atomic_load64(&g_snapshot_packed)", self.mods)
+
+    def test_r3_and_log_expose_per_group_status_and_draw_hits(self):
+        self.assertIn("StatusSnapshot Manager::status() const", self.core_cpp)
+        self.assertIn("status()", self.core_h)
+        self.assertIn("manifest_entries", self.core_h)
+        self.assertIn("loaded_entries", self.core_h)
+        self.assertIn("category_hits_[slot]", self.core_cpp)
+        self.assertIn("category_bit = cat", self.core_cpp)
+        status = self.core_cpp[self.core_cpp.index("StatusSnapshot Manager::status"):
+                               self.core_cpp.index("const char* Manager::resolve")]
+        for io in ("fopen", "ifstream", "read_file_bounded", "fread"):
+            self.assertNotIn(io, status)
+        self.assertIn("void sssv_native_hd_status(SssvHdStatus* out)", self.adapter)
+        self.assertIn("sssv_native_hd_status", self.adapter_h)
+        self.assertIn("SSSV_NATIVE_HD group=", self.adapter)
+        self.assertIn("SSSV_NATIVE_HD summary", self.adapter)
+        self.assertIn("hits_world", self.adapter)
+        self.assertIn("sssv_native_hd_status(&hd_status)", self.gui)
+        for needle in ("OK %u/%u loaded", "Off (0 draw hits)",
+                       "PARTIAL %u/%u loaded", "FAIL %s", "draw hits"):
+            self.assertIn(needle, self.gui)
+        # Status lookup must stay in memory and outside draw callbacks.
+        status_fn = self.adapter[self.adapter.index(
+            'extern "C" void sssv_native_hd_status'):]
+        status_fn = status_fn[:status_fn.index("extern \"C\" void sssv_native_hd_request")]
+        for io in ("fopen", "read_file_bounded", "configure(", "decode_png"):
+            self.assertNotIn(io, status_fn)
+        self.assertNotIn("sssv_native_hd_status", self.translate)
+        self.assertNotIn("SSSV_NATIVE_HD", self.translate)
 
     def test_build_includes_hd_sources(self):
         self.assertIn("src/hd_texture_core.cpp src/hd_textures.cpp", self.cmake)

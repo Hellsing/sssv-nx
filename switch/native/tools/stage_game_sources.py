@@ -3802,6 +3802,22 @@ def transform_scene_observe_overlay2(text):
         "    unsigned int sssvObsColorB = 0u;\n"
         "    int sssvObsCellX = 0;\n"
         "    int sssvObsCellZ = 0;\n"
+        "    int sssvObsWaterTileX = (int)D_803F2D50.waterTileX;\n"
+        "    int sssvObsWaterTileZ = (int)D_803F2D50.waterTileZ;\n"
+        "    int sssvObsWaterTileW = (int)D_803F2D50.waterTileWidth;\n"
+        "    int sssvObsWaterTileD = (int)D_803F2D50.waterTileDepth;\n"
+        "    int sssvObsWaterMode = (int)D_803F2D50.waterMode;\n"
+        "    int sssvObsWaterFrame = (int)gWaterAnimState.textureFrame;\n"
+        "    int sssvObsWaterBlend = (int)gWaterAnimState.textureBlend;\n"
+        "    int sssvObsWaterPhase = (int)gWaterAnimState.unk204;\n"
+        "    int sssvObsWaterScroll = (int)gWaterAnimState.unk20C;\n"
+        "    int sssvObsWaterTick = (int)gWaterAnimState.unk20F;\n"
+        "    unsigned int sssvObsWaterVisible = (unsigned int)((gCameraVisibilityMask[0] & 0x20) != 0);\n"
+        "    int sssvObsFogMin = (int)gFogState.min;\n"
+        "    int sssvObsFogMax = (int)gFogState.max;\n"
+        "    int sssvObsFogR = (int)gFogState.r;\n"
+        "    int sssvObsFogG = (int)gFogState.g;\n"
+        "    int sssvObsFogB = (int)gFogState.b;\n"
         "    if ((gCameraId >= 0) && (gCameraId < 2)) {\n"
         "        sssvObsCamMode = (int)gCameras[gCameraId].cameraMode;\n"
         "        sssvObsCamArea = (int)gCameras[gCameraId].useAreaVisibility;\n"
@@ -3941,6 +3957,54 @@ def transform_scene_observe_overlay2(text):
         "        sssvObsP35EnvBad);\n"
     )
     text = _replace_count(text, old, new, 1, "overlay2 scene observe call")
+    # Capture water/fog state after the same-frame transition and animation
+    # updates that the renderer consumes, not from the function-entry snapshot.
+    post_update_old = (
+        "        if (gWaterAnimState.unk20F == 0) {\n"
+        "            // process collision map\n"
+        "            func_8029726C_6A891C(D_803C0740);\n"
+        "            func_80296C8C_6A833C(D_803C0740);\n"
+        "        }\n"
+    )
+    post_update_new = (
+        post_update_old +
+        "        sssvObsWaterTileX = (int)D_803F2D50.waterTileX;\n"
+        "        sssvObsWaterTileZ = (int)D_803F2D50.waterTileZ;\n"
+        "        sssvObsWaterTileW = (int)D_803F2D50.waterTileWidth;\n"
+        "        sssvObsWaterTileD = (int)D_803F2D50.waterTileDepth;\n"
+        "        sssvObsWaterMode = (int)D_803F2D50.waterMode;\n"
+        "        sssvObsWaterFrame = (int)gWaterAnimState.textureFrame;\n"
+        "        sssvObsWaterBlend = (int)gWaterAnimState.textureBlend;\n"
+        "        sssvObsWaterPhase = (int)gWaterAnimState.unk204;\n"
+        "        sssvObsWaterScroll = (int)gWaterAnimState.unk20C;\n"
+        "        sssvObsWaterTick = (int)gWaterAnimState.unk20F;\n"
+        "        sssvObsWaterVisible = (unsigned int)((gCameraVisibilityMask[0] & 0x20) != 0);\n"
+        "        sssvObsFogMin = (int)gFogState.min;\n"
+        "        sssvObsFogMax = (int)gFogState.max;\n"
+        "        sssvObsFogR = (int)gFogState.r;\n"
+        "        sssvObsFogG = (int)gFogState.g;\n"
+        "        sssvObsFogB = (int)gFogState.b;\n"
+        "        sssv_native_scene_observe_water(\n"
+        "            (const void *)gFrameContextPtr->framebuffer,\n"
+        "            sssvObsWaterTileX,\n"
+        "            sssvObsWaterTileZ,\n"
+        "            sssvObsWaterTileW,\n"
+        "            sssvObsWaterTileD,\n"
+        "            sssvObsWaterMode,\n"
+        "            sssvObsWaterFrame,\n"
+        "            sssvObsWaterBlend,\n"
+        "            sssvObsWaterPhase,\n"
+        "            sssvObsWaterScroll,\n"
+        "            sssvObsWaterTick,\n"
+        "            sssvObsWaterVisible,\n"
+        "            sssvObsFogMin,\n"
+        "            sssvObsFogMax,\n"
+        "            sssvObsFogR,\n"
+        "            sssvObsFogG,\n"
+        "            sssvObsFogB);\n"
+    )
+    text = _replace_count(text, post_update_old, post_update_new, 1,
+                          "overlay2 post-update water observe")
     # Bracket the level-frame starfield dispatcher with read-only
     # per-frame projection counters and capture the full camera visibility
     # word/background mode after setup_world_perspective updated it. Existing

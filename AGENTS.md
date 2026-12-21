@@ -229,6 +229,20 @@ A milestone is **not** passed because it compiles or because an agent says so.
 - Hardware checks: require a named human test with logs or screenshots attached.
 - If a check could not run, record it as `NOT PERFORMED` with the blocking dependency. Never as "should work".
 
+## Owner standing permission for local HD texture installation and gameplay testing (2026-12-21)
+
+The owner authorizes installing the optional converted HD texture pack on the
+local Switch through the approved non-NRO bulk transfer route (Sphaira FTP via
+the standalone helper using the project device lock and verified HIL
+configuration; NXLink remains the NRO route). The owner also authorizes
+selecting slots, loading isolated `--save-id=m04-*` test saves and playing as
+far as useful in any level for development/testing; the former intro-only
+boundary is lifted. This permission does not relax D-79 (never restart the
+console without a fresh explicit owner instruction for that restart), existing
+recovery safeguards, isolated `--save-id` behavior, or protection of
+production saves, ROM, archive and settings. It does not authorize public
+pushes, releases, artwork uploads or new handoff files.
+
 ## Approval gates
 
 Ask before:

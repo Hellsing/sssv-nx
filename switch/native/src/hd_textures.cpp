@@ -188,7 +188,113 @@ sssv_hd::Callbacks MakeCallbacks() {
     return callbacks;
 }
 
+struct GroupDefinition {
+    const char* name;
+    uint32_t mask;
+};
+
+constexpr GroupDefinition kGroups[] = {
+    {"world", SSSV_HD_CAT_WORLD},
+    {"interface", SSSV_HD_CAT_HUD | SSSV_HD_CAT_MENU | SSSV_HD_CAT_TITLE},
+    {"text", SSSV_HD_CAT_FONT},
+};
+
+struct GroupSummary {
+    uint32_t requested = 0;
+    uint32_t active = 0;
+    uint32_t loaded = 0;
+    uint32_t expected = 0;
+    uint64_t hits = 0;
+    const char* status = "off";
+    char reason[160] = "";
+};
+
+GroupSummary SummarizeGroup(const sssv_hd::StatusSnapshot& snapshot,
+                            uint32_t mask) {
+    GroupSummary summary;
+    bool requested_any = false;
+    bool requested_missing = false;
+    for (int i = 0; i < 5; ++i) {
+        const uint32_t bit = 1u << i;
+        if ((mask & bit) == 0u) continue;
+        const sssv_hd::CategoryStatus& category = snapshot.categories[i];
+        summary.hits += category.hits;
+        if (!category.requested) continue;
+        requested_any = true;
+        summary.expected += category.manifest_entries;
+        summary.loaded += category.loaded_entries;
+        if (!category.active) requested_missing = true;
+        if (summary.reason[0] == '\0' && category.reason[0] != '\0') {
+            std::snprintf(summary.reason, sizeof(summary.reason), "%s",
+                          category.reason);
+        }
+    }
+    if (!requested_any) {
+        summary.status = "off";
+        return summary;
+    }
+    summary.requested = 1;
+    summary.active = requested_missing ? 0u : 1u;
+    if (requested_missing && summary.loaded == 0) {
+        summary.status = "fail";
+    } else if (requested_missing) {
+        summary.status = "partial";
+    } else if (summary.expected == 0) {
+        summary.status = "missing";
+    } else if (summary.loaded == summary.expected) {
+        summary.status = "ok";
+    } else {
+        summary.status = "partial";
+    }
+    if (summary.reason[0] == '\0' &&
+        (requested_missing || summary.expected == 0)) {
+        std::snprintf(summary.reason, sizeof(summary.reason), "no-entries");
+    }
+    return summary;
+}
+
+void LogGroupStatus(const sssv_hd::StatusSnapshot& snapshot) {
+    for (const GroupDefinition& group : kGroups) {
+        const GroupSummary summary = SummarizeGroup(snapshot, group.mask);
+        std::printf("SSSV_NATIVE_HD group=%s requested=%u active=%u "
+                    "entries=%u/%u hits=%llu status=%s reason=%s\n",
+                    group.name, (unsigned)summary.requested,
+                    (unsigned)summary.active, (unsigned)summary.loaded,
+                    (unsigned)summary.expected,
+                    (unsigned long long)summary.hits, summary.status,
+                    summary.reason[0] != '\0' ? summary.reason : "-");
+    }
+    std::fflush(stdout);
+}
+
+void FillStatus(SssvHdStatus* out, const sssv_hd::StatusSnapshot& snapshot) {
+    std::memset(out, 0, sizeof(*out));
+    out->requested_mask = snapshot.requested_categories;
+    out->active_mask = snapshot.active_categories;
+    out->revision = snapshot.revision;
+    out->loaded_entries = snapshot.loaded_entries;
+    out->failed_categories = snapshot.failed_categories;
+    out->ok = snapshot.ok ? 1u : 0u;
+    std::snprintf(out->reason, sizeof(out->reason), "%s", snapshot.reason);
+    for (int i = 0; i < 5; ++i) {
+        const sssv_hd::CategoryStatus& category = snapshot.categories[i];
+        out->categories[i].requested = category.requested ? 1u : 0u;
+        out->categories[i].active = category.active ? 1u : 0u;
+        out->categories[i].manifest_entries = category.manifest_entries;
+        out->categories[i].loaded_entries = category.loaded_entries;
+        out->categories[i].hits = category.hits;
+        std::snprintf(out->categories[i].reason,
+                      sizeof(out->categories[i].reason), "%s",
+                      category.reason);
+    }
+}
+
 }  // namespace
+
+extern "C" void sssv_native_hd_status(SssvHdStatus* out) {
+    if (out == nullptr) return;
+    FillStatus(out, sssv_hd::instance().status());
+}
 
 extern "C" void sssv_native_hd_request(uint32_t categories) {
     std::lock_guard<std::mutex> lock(g_request_mutex);
@@ -222,7 +328,7 @@ extern "C" void sssv_native_hd_apply(uint32_t categories) {
                     (unsigned)result.failed_categories, (unsigned)result.revision,
                     result.ok ? 1 : 0,
                     result.reason[0] != '\0' ? result.reason : "-");
-        std::fflush(stdout);
+        LogGroupStatus(sssv_hd::instance().status());
     }
 }
 
@@ -239,6 +345,25 @@ extern "C" void sssv_native_hd_shutdown(void) {
         std::lock_guard<std::mutex> lock(g_request_mutex);
         g_request_pending = false;
         g_requested_mask = 0;
+    }
+    const sssv_hd::StatusSnapshot final_status = sssv_hd::instance().status();
+    if (final_status.requested_categories != 0u ||
+        final_status.loaded_entries != 0u) {
+        const GroupSummary world = SummarizeGroup(final_status, SSSV_HD_CAT_WORLD);
+        const GroupSummary ui = SummarizeGroup(
+            final_status,
+            SSSV_HD_CAT_HUD | SSSV_HD_CAT_MENU | SSSV_HD_CAT_TITLE);
+        const GroupSummary text = SummarizeGroup(final_status, SSSV_HD_CAT_FONT);
+        std::printf("SSSV_NATIVE_HD summary requested=0x%X active=0x%X "
+                    "loaded=%u hits_world=%llu hits_interface=%llu "
+                    "hits_text=%llu\n",
+                    (unsigned)final_status.requested_categories,
+                    (unsigned)final_status.active_categories,
+                    (unsigned)final_status.loaded_entries,
+                    (unsigned long long)world.hits,
+                    (unsigned long long)ui.hits,
+                    (unsigned long long)text.hits);
+        std::fflush(stdout);
     }
     /* Release cached SDK resources through the same unregister path as an
        Off transition before dropping the in-memory entries. */

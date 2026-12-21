@@ -41,6 +41,7 @@ int g_failures = 0;
 int g_pump_calls = 0;
 bool g_switch_scale = false;
 bool g_layout_suite = false;
+float g_delta_time = 1.0f / 60.0f;
 
 void Check(bool condition, const char* what) {
     ++g_checks;
@@ -458,7 +459,7 @@ void Gui::StartDraw() {
     } else {
         io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
     }
-    io.DeltaTime = 1.0f / 60.0f;
+    io.DeltaTime = g_delta_time;
     ImGui::NewFrame();
     if (menu) {
         menu->Update();
@@ -751,6 +752,29 @@ static void RunFunctionalSuite() {
                       snap.hd_text == SSSV_MODS_HD_ON,
                   "MODS menu publishes validated nine-option snapshot to native boundary");
         }
+        /* A discrete MODS choice must act on the initial Right press only.
+           If a frame stalls long enough (for example the first HD texture
+           load) while Right is still held, ImGui's repeat flag must not
+           toggle the binary choice back to its previous value. */
+        Tap(ImGuiKey_GamepadDpadUp); /* HD text -> HD HUD, menu & title */
+        NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 1,
+              "MODS choice test starts with HD interface On");
+        KeyDown(ImGuiKey_GamepadDpadRight);
+        Tick(); /* initial press: On -> Off once */
+        Check(g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 0,
+              "MODS choice initial Right press toggles once");
+        g_delta_time = 0.5f;
+        Tick(); /* long stalled frame, Right still held: must not repeat */
+        g_delta_time = 1.0f / 60.0f;
+        KeyUp(ImGuiKey_GamepadDpadRight);
+        NeutralFrames(2);
+        Check(g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 0,
+              "MODS choice ignores Right key repeat across a long frame");
+        Tap(ImGuiKey_GamepadDpadRight); /* new edge: Off -> On */
+        NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 1,
+              "MODS choice second Right edge toggles back On");
         /* Activate toggle-mode fast forward via the bound shortcut edge.
            Rebinding requires a neutral frame before the edge can fire. */
         sssv_native_mods_fast_forward_input(0, 0);

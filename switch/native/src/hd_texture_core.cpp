@@ -19,6 +19,21 @@ namespace {
 
 constexpr const char* kManifestName = "manifest.json";
 constexpr const char* kFormatName = "sssvnx-hd-textures";
+constexpr uint32_t kCategoryOrder[5] = {kWorld, kHud, kMenu, kTitle, kFont};
+
+int category_slot(uint32_t category) {
+    for (int i = 0; i < 5; ++i) {
+        if (kCategoryOrder[i] == category) return i;
+    }
+    return -1;
+}
+
+void clear_category_statuses(CategoryStatus statuses[5]) {
+    for (int i = 0; i < 5; ++i) {
+        statuses[i] = CategoryStatus{};
+        statuses[i].category = kCategoryOrder[i];
+    }
+}
 
 void set_reason(char* out, size_t cap, const char* text) {
     if (out == nullptr || cap == 0) return;
@@ -398,6 +413,23 @@ size_t Manager::loaded_entry_count() const {
     return entries_.size();
 }
 
+StatusSnapshot Manager::status() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    StatusSnapshot snapshot;
+    snapshot.requested_categories = requested_categories_;
+    snapshot.active_categories = active_categories_;
+    snapshot.revision = revision_;
+    snapshot.loaded_entries = static_cast<uint32_t>(entries_.size());
+    snapshot.failed_categories = failed_categories_;
+    snapshot.ok = last_ok_;
+    set_reason(snapshot.reason, sizeof(snapshot.reason), last_reason_);
+    for (int i = 0; i < 5; ++i) {
+        snapshot.categories[i] = category_status_[i];
+        snapshot.categories[i].hits = category_hits_[i];
+    }
+    return snapshot;
+}
+
 const char* Manager::resolve(const void* addr, uint32_t w0) const {
     if (addr == nullptr) return nullptr;
     const uint32_t gbi_fmt = (w0 >> 21) & 7u;
@@ -415,6 +447,8 @@ const char* Manager::resolve(const void* addr, uint32_t w0) const {
         std::memcmp(addr, it->source_probe.data(), it->source_probe_len) != 0) {
         return nullptr;
     }
+    const int slot = category_slot(it->category_bit);
+    if (slot >= 0) ++category_hits_[slot];
     return it->emit_path;
 }
 
@@ -429,6 +463,11 @@ void Manager::shutdown() {
     path_pool_.clear();
     previous_path_pool_.clear();
     last_result_ = ConfigResult{};
+    clear_category_statuses(category_status_);
+    for (uint64_t& hits : category_hits_) hits = 0;
+    failed_categories_ = 0;
+    last_ok_ = false;
+    last_reason_[0] = '\0';
 }
 
 ConfigResult Manager::configure(uint32_t categories, const std::string& root,
@@ -441,6 +480,9 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
         previous_path_pool_ = std::move(path_pool_);
         path_pool_.clear();
     };
+    auto reset_hits = [&]() {
+        for (uint64_t& hits : category_hits_) hits = 0;
+    };
     auto fail_all = [&](const char* text, uint32_t failed_categories) -> ConfigResult {
         if (!registered_paths_.empty() && callbacks.unregister_texture != nullptr) {
             for (const std::string& old : registered_paths_) {
@@ -449,6 +491,7 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
         }
         registered_paths_.clear();
         entries_.clear();
+        reset_hits();
         active_categories_ = 0u;
         requested_categories_ = categories;
         requested_root_ = root;
@@ -460,6 +503,17 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
         result.loaded_entries = 0u;
         result.failed_categories = failed_categories;
         set_reason(result.reason, sizeof(result.reason), text);
+        clear_category_statuses(category_status_);
+        for (int i = 0; i < 5; ++i) {
+            const bool requested = (categories & kCategoryOrder[i]) != 0u;
+            category_status_[i].requested = requested;
+            if (requested) set_reason(category_status_[i].reason,
+                                      sizeof(category_status_[i].reason), text);
+            result.categories[i] = category_status_[i];
+        }
+        failed_categories_ = failed_categories;
+        last_ok_ = false;
+        set_reason(last_reason_, sizeof(last_reason_), text);
         last_result_ = result;
         return result;
     };
@@ -477,6 +531,7 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
         entries_.clear();
         registered_paths_.clear();
         retire_path_pool();
+        reset_hits();
         active_categories_ = 0u;
         requested_categories_ = 0u;
         requested_root_ = root;
@@ -486,6 +541,11 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
         result.revision = revision_;
         result.active_categories = 0u;
         result.loaded_entries = 0u;
+        clear_category_statuses(category_status_);
+        for (int i = 0; i < 5; ++i) result.categories[i] = category_status_[i];
+        failed_categories_ = 0;
+        last_ok_ = true;
+        last_reason_[0] = '\0';
         last_result_ = result;
         return result;
     }
@@ -573,6 +633,17 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
         return fail_all("manifest-invalid", 1u);
     }
 
+    CategoryStatus statuses[5];
+    clear_category_statuses(statuses);
+    for (const ManifestEntry& entry : manifest) {
+        const int slot = category_slot(entry.category_bit);
+        if (slot >= 0) ++statuses[slot].manifest_entries;
+    }
+    for (int i = 0; i < 5; ++i) {
+        statuses[i].requested = (categories & kCategoryOrder[i]) != 0u;
+    }
+    reset_hits();
+
     /* Unregister old resources before registering the new configuration.
        Validation below is already complete for the manifest structure; pack
        data validation is per-category and fails back to stock. */
@@ -592,14 +663,22 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
     const uint32_t order[] = {kWorld, kHud, kMenu, kTitle, kFont};
     for (uint32_t cat : order) {
         if ((categories & cat) == 0u) continue;
+        const int cat_slot = category_slot(cat);
         const char* dir = category_directory(cat);
         const std::string manifest_dir = dir != nullptr ? dir : "?";
         std::vector<const ManifestEntry*> cat_entries;
         for (const ManifestEntry& e : manifest) {
             if (e.category_bit == cat) cat_entries.push_back(&e);
         }
-        if (cat_entries.empty()) continue;
+        if (cat_entries.empty()) {
+            if (cat_slot >= 0) {
+                set_reason(statuses[cat_slot].reason,
+                           sizeof(statuses[cat_slot].reason), "no-entries");
+            }
+            continue;
+        }
         bool cat_ok = true;
+        std::string cat_error;
         size_t cat_decoded_bytes = 0;
         std::vector<std::unique_ptr<std::string>> cat_paths;
         std::vector<std::unique_ptr<std::string>> cat_emit_paths;
@@ -669,6 +748,7 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
             }
             if (!cat_ok) {
                 if (first_error.empty()) first_error = err;
+                if (cat_error.empty()) cat_error = err;
                 /* Validate all entries in the category so an invalid category
                    fails closed as a whole; stop decoding after first error. */
                 break;
@@ -693,6 +773,7 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
                 h_byte_scale > 512.0f || v_pixel_scale > 512.0f) {
                 set_reasonf(err, sizeof(err), "scale:%s", e->asset.c_str());
                 if (first_error.empty()) first_error = err;
+                if (cat_error.empty()) cat_error = err;
                 cat_ok = false;
                 break;
             }
@@ -715,6 +796,7 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
                                             sizeof(reg_err))) {
                 set_reasonf(err, sizeof(err), "register:%s", reg_err[0] ? reg_err : e->asset.c_str());
                 if (first_error.empty()) first_error = err;
+                if (cat_error.empty()) cat_error = err;
                 cat_ok = false;
                 break;
             }
@@ -725,6 +807,7 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
             entry.source_address =
                 static_cast<const uint8_t*>(base) + e->offset;
             entry.gbi_fmt = fmt->gbi_fmt;
+            entry.category_bit = cat;
             entry.emit_path = emit_ptr;
             entry.resource_path = resource_ptr;
             entry.source_probe = e->source_probe;
@@ -742,11 +825,21 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
             cat_emit_paths.clear();
             cat_new_entries.clear();
             first_error = first_error.empty() ? "category" : first_error;
+            if (cat_slot >= 0) {
+                set_reason(statuses[cat_slot].reason,
+                           sizeof(statuses[cat_slot].reason),
+                           cat_error.empty() ? "category" : cat_error.c_str());
+            }
             ++failed;
             continue;
         }
         decoded_total += cat_decoded_bytes;
         loaded_categories |= cat;
+        if (cat_slot >= 0) {
+            statuses[cat_slot].active = true;
+            statuses[cat_slot].loaded_entries =
+                static_cast<uint32_t>(cat_new_entries.size());
+        }
         for (auto& p : cat_paths) path_pool_.push_back(std::move(p));
         for (auto& p : cat_emit_paths) path_pool_.push_back(std::move(p));
         for (Entry& entry : cat_new_entries) new_entries.push_back(entry);
@@ -777,6 +870,13 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
     } else if (loaded_categories == 0u) {
         set_reason(result.reason, sizeof(result.reason), "no-entries");
     }
+    for (int i = 0; i < 5; ++i) {
+        category_status_[i] = statuses[i];
+        result.categories[i] = statuses[i];
+    }
+    failed_categories_ = failed;
+    last_ok_ = result.ok;
+    set_reason(last_reason_, sizeof(last_reason_), result.reason);
     last_result_ = result;
     return result;
 }

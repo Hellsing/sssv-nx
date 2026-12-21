@@ -435,6 +435,99 @@ int main() {
               "Sprite2D-emitted G_SETIMG uses the HD replacement operand");
         g_replacement_ctx = nullptr;
     }
+    {
+        /* Full 256x128 title logo descriptor: the stock path needs TMEM
+           bands, but an HD replacement uploads one full texture in the SDK,
+           so it must expand as one rectangle (no shifted band copies). */
+        *reinterpret_cast<int16_t*>(descriptor + 16) = 256; /* stride */
+        *reinterpret_cast<int16_t*>(descriptor + 18) = 256; /* width */
+        *reinterpret_cast<int16_t*>(descriptor + 20) = 128; /* height */
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(bankA + 0x130, 0x30, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.sprite_rectangles > 1,
+              "stock full title-logo Sprite2D still splits into TMEM bands");
+        const char* sprite_replacement = "__OTR__hdtex/title_full";
+        ReplacementContext title_ctx{nullptr, 0, sprite_replacement, 0};
+        g_replacement_ctx = &title_ctx;
+        TokenResolver hd = fixture.Resolver();
+        hd.texture_replacement = &ReplacementCallback;
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(bankA + 0x130, 0x30, hd, arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.sprite_rectangles == 1,
+              "full-image HD Sprite2D replacement collapses to one rectangle");
+        Check(ok && title_ctx.calls == 1 && title_ctx.image == spriteImage &&
+                  title_ctx.w0 ==
+                      ((kGbiSetTImg << 24) | (2u << 19) | 255u),
+              "full-image HD Sprite2D callback runs once with full stride w0");
+        bool sawReplacement = false;
+        bool sawFullSetTile = false;
+        bool sawFullLoadTile = false;
+        if (ok) {
+            for (size_t i = 0; i + 1 < translated.word_count; i += 2) {
+                const uint32_t w0 =
+                    static_cast<uint32_t>(translated.words[i]);
+                const uint32_t w1 =
+                    static_cast<uint32_t>(translated.words[i + 1]);
+                if (translated.words[i + 1] ==
+                    reinterpret_cast<uintptr_t>(sprite_replacement)) {
+                    sawReplacement = true;
+                }
+                if ((w0 >> 24) == 0xF5u &&
+                    (((w0 >> 9) & 0x1FFu) == 64u)) {
+                    sawFullSetTile = true;
+                }
+                if ((w0 >> 24) == 0xF4u && w0 == (0xF4u << 24) &&
+                    w1 == ((7u << 24) | (1020u << 12) | 508u)) {
+                    sawFullLoadTile = true;
+                }
+            }
+        }
+        Check(sawReplacement && sawFullSetTile && sawFullLoadTile,
+              "single HD title rectangle loads the full 256x128 source once");
+        g_replacement_ctx = nullptr;
+    }
+    {
+        /* A subimage/cropped descriptor must not use the full-image HD
+           single-rectangle path: fail closed to the stock tiled path and do
+           not query an HD replacement that could upload shifted copies. */
+        *reinterpret_cast<int16_t*>(descriptor + 16) = 256; /* stride */
+        *reinterpret_cast<int16_t*>(descriptor + 18) = 128; /* width < stride */
+        *reinterpret_cast<int16_t*>(descriptor + 20) = 128; /* height */
+        *reinterpret_cast<int16_t*>(descriptor + 24) = 16;  /* offset_s */
+        const char* sprite_replacement = "__OTR__hdtex/subimage";
+        ReplacementContext sub_ctx{nullptr, 0, sprite_replacement, 0};
+        g_replacement_ctx = &sub_ctx;
+        TokenResolver hd = fixture.Resolver();
+        hd.texture_replacement = &ReplacementCallback;
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(bankA + 0x130, 0x30, hd, arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        bool sawSubReplacement = false;
+        if (ok) {
+            for (size_t i = 0; i + 1 < translated.word_count; ++i) {
+                if (translated.words[i + 1] ==
+                    reinterpret_cast<uintptr_t>(sprite_replacement)) {
+                    sawSubReplacement = true;
+                }
+            }
+        }
+        Check(ok && translated.sprite_rectangles > 1,
+              "non-full-image HD Sprite2D falls back to stock TMEM bands");
+        Check(ok && sub_ctx.calls == 0 && !sawSubReplacement,
+              "non-full-image HD Sprite2D does not query or emit replacement");
+        g_replacement_ctx = nullptr;
+    }
     fixture.sprite2d_text = nullptr;
 
     // --- 10. nested cycle fails closed --------------------------------------

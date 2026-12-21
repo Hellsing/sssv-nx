@@ -71,6 +71,16 @@ struct Callbacks {
     void (*unregister_texture)(void* user, const char* resource_path) = nullptr;
 };
 
+struct CategoryStatus {
+    uint32_t category = 0;
+    bool requested = false;
+    bool active = false;
+    uint32_t manifest_entries = 0;
+    uint32_t loaded_entries = 0;
+    uint64_t hits = 0;
+    char reason[160] = "";
+};
+
 struct ConfigResult {
     bool ok = false;
     uint32_t revision = 0;
@@ -78,6 +88,18 @@ struct ConfigResult {
     uint32_t loaded_entries = 0;
     uint32_t failed_categories = 0;
     char reason[192] = "";
+    CategoryStatus categories[5];
+};
+
+struct StatusSnapshot {
+    uint32_t requested_categories = 0;
+    uint32_t active_categories = 0;
+    uint32_t revision = 0;
+    uint32_t loaded_entries = 0;
+    uint32_t failed_categories = 0;
+    bool ok = false;
+    char reason[192] = "";
+    CategoryStatus categories[5];
 };
 
 class Manager {
@@ -90,6 +112,9 @@ class Manager {
     uint32_t revision() const;
     uint32_t active_categories() const;
     size_t loaded_entry_count() const;
+    /* In-memory status only: per-category requested/active/loaded/reason and
+       draw-time resolution hit counts since the last configuration change. */
+    StatusSnapshot status() const;
     void shutdown();
 
   private:
@@ -101,6 +126,7 @@ class Manager {
     struct Entry {
         const void* source_address = nullptr;
         uint32_t gbi_fmt = 0;
+        uint32_t category_bit = 0;
         const char* emit_path = nullptr;
         const char* resource_path = nullptr;
         /* Optional source-content probe for shared scratch buffers. */
@@ -114,6 +140,11 @@ class Manager {
     std::string requested_root_;
     bool configured_ = false;
     ConfigResult last_result_;
+    CategoryStatus category_status_[5];
+    mutable uint64_t category_hits_[5] = {0, 0, 0, 0, 0};
+    uint32_t failed_categories_ = 0;
+    bool last_ok_ = false;
+    char last_reason_[192] = "";
     std::vector<Entry> entries_;
     std::vector<std::string> registered_paths_;
     /* Current and previous generations of stable path strings. Two

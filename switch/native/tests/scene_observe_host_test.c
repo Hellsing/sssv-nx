@@ -548,6 +548,7 @@ int main(void) {
         SssvSceneSnapshot play;
         char detail[768];
         char progress_line[768];
+        char terrain_line[768];
         char captured[4096];
 
         memset(&menu, 0, sizeof(menu));
@@ -651,6 +652,50 @@ int main(void) {
         check(strstr(progress_line,
                      "gtick=500 tasks=1 pow=2") != NULL,
               "gameplay progress counters");
+        play.cam_id = 0;
+        play.cam_mode = 13;
+        play.cam_area = 1;
+        play.cam_cell = 2;
+        play.cam_x = 3200;
+        play.cam_y = 700;
+        play.cam_z = 4100;
+        play.cam_mask = 0x12345u;
+        play.xlu_enabled = 0x00F00u;
+        play.xlu_dl = 0xFFFFFFu;
+        play.water_tile_x = 12;
+        play.water_tile_z = 20;
+        play.water_tile_w = 4;
+        play.water_tile_d = 5;
+        play.water_mode = 2;
+        play.water_frame = 7;
+        play.water_blend = 128;
+        play.water_phase = 33;
+        play.water_scroll = 11;
+        play.water_tick = 4;
+        play.water_visible = 1u;
+        play.fog_min = 900;
+        play.fog_max = 1000;
+        play.fog_r = 10;
+        play.fog_g = 20;
+        play.fog_b = 30;
+        check(sssv_native_scene_format_terrain_state(
+                  &play, 20u, 21u, terrain_line, sizeof(terrain_line)) == 1,
+              "terrain state formats");
+        check(strstr(terrain_line,
+                     "SSSV_NATIVE_TERRAIN_STATE frame=21 seq=20 level=1") != NULL,
+              "terrain state header");
+        check(strstr(terrain_line,
+                     "px=100 py=20 pz=-50 tilex=1 tilez=-1 cellx=-1 cellz=-1") != NULL,
+              "terrain state player and cell coordinates");
+        check(strstr(terrain_line,
+                     "camid=0 cmode=13 carea=1 ccell=2 camx=3200 camy=700 "
+                     "camz=4100 cmask=74565 xluen=3840 xludl=16777215") != NULL,
+              "terrain state camera and world-cell masks");
+        check(strstr(terrain_line,
+                     "wtx=12 wtz=20 wtw=4 wtd=5 wmode=2 wframe=7 wblend=128 "
+                     "wphase=33 wscroll=11 wtick=4 wvis=1 "
+                     "fogmin=900 fogmax=1000 fogr=10 fogg=20 fogb=30") != NULL,
+              "terrain state water and fog fields");
         {
             SssvSceneSnapshot neg = play;
             neg.level = 36u;

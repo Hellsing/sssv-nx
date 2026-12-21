@@ -159,6 +159,26 @@ typedef struct {
     uint32_t star_reject_phi;      /* failed positive phi gate */
     uint32_t star_reject_rect;     /* failed extent-validity gate */
     uint32_t star_reject_bounds;   /* failed screen-bounds gate */
+
+    /* Read-only terrain/water state for the blue-ground investigation.
+       Captured on thread 7 after the same-frame fog/water/lighting/animation
+       updates that the renderer consumes. */
+    int32_t water_tile_x;          /* D_803F2D50.waterTileX */
+    int32_t water_tile_z;          /* D_803F2D50.waterTileZ */
+    int32_t water_tile_w;          /* D_803F2D50.waterTileWidth */
+    int32_t water_tile_d;          /* D_803F2D50.waterTileDepth */
+    int32_t water_mode;            /* D_803F2D50.waterMode */
+    int32_t water_frame;           /* gWaterAnimState.textureFrame */
+    int32_t water_blend;           /* gWaterAnimState.textureBlend */
+    int32_t water_phase;           /* gWaterAnimState.unk204 */
+    int32_t water_scroll;          /* gWaterAnimState.unk20C */
+    int32_t water_tick;            /* gWaterAnimState.unk20F */
+    uint32_t water_visible;        /* gCameraVisibilityMask[0] & 0x20 */
+    int32_t fog_min;               /* gFogState.min */
+    int32_t fog_max;               /* gFogState.max */
+    int32_t fog_r;                 /* gFogState.r */
+    int32_t fog_g;                 /* gFogState.g */
+    int32_t fog_b;                 /* gFogState.b */
 } SssvSceneSnapshot;
 
 /* Starfield projection gates passed to sssv_native_scene_starfield_gate(). */
@@ -262,6 +282,28 @@ void sssv_native_scene_observe_overlay2(
     unsigned int id35_other_color,
     unsigned int id35_env_mismatch);
 
+/* Read-only terrain/water/lighting state for the blue-ground investigation.
+   Updates the current frame slot after same-frame updates; no game state is
+   written. */
+void sssv_native_scene_observe_water(
+    const void* framebuffer,
+    int water_tile_x,
+    int water_tile_z,
+    int water_tile_w,
+    int water_tile_d,
+    int water_mode,
+    int water_frame,
+    int water_blend,
+    int water_phase,
+    int water_scroll,
+    int water_tick,
+    unsigned int water_visible,
+    int fog_min,
+    int fog_max,
+    int fog_r,
+    int fog_g,
+    int fog_b);
+
 /* Read-only starfield/camera telemetry. Staged guest code calls
    these on thread 7; they only update host-owned observer counters/slots and
    never write game state. sssv_native_scene_observe_starfield updates the
@@ -308,6 +350,10 @@ int sssv_native_scene_format_gameplay_progress(const SssvSceneSnapshot* snapshot
                                                uint32_t task_seq,
                                                uint64_t game_frame,
                                                char* out, size_t out_len);
+int sssv_native_scene_format_terrain_state(const SssvSceneSnapshot* snapshot,
+                                           uint32_t task_seq,
+                                           uint64_t game_frame,
+                                           char* out, size_t out_len);
 int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
                                      uint32_t task_seq, uint64_t game_frame);
 void sssv_native_scene_reset_emitter(void);

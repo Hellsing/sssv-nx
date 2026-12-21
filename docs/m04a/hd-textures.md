@@ -272,3 +272,93 @@ Known limits / non-goals:
     evidence for the final NRO.
 - Raw final runs: `out/hil/runs/nxlink-20261221-s64-{smoke-r2,hd-r3}/`; local
   pack/host evidence under `out/native/evidence/session64/`.
+
+
+## Session 65 hardware rendering and UI fixes (2026-12-21, local unreleased)
+
+The locally converted Session 64 pack was verified locally (`91` PNGs,
+`44,367,872` decoded bytes, manifest SHA-256
+`8E6EE95BA80E1290CA475A34E466DE56CE07ECEB529FA91BF9B68134E96C8102`),
+installed on the console through the owner-supplied helper kept outside the
+tracked tree (`/switch/sssv-game/Textures/manifest.json` + category folders,
+`92` files verified/read back; later `--verify` reported `ALREADY INSTALLED 92
+verified files no writes`), and left installed.
+
+Runtime fixes found/validated on hardware:
+
+- **HD Sprite2D full-image fix:** the SDK uploads an HD replacement as one
+  texture, while the stock Sprite2D expansion split large images into TMEM
+  bands. Large HD replacements (title logo and other full-image sprites) are now
+  emitted as a single rectangle, fixing the shifted/garbled striped title logo;
+  callback resolution still runs once per full-image sprite draw. Subimage /
+  cropped / offset descriptors now fail closed to the stock tiled path instead
+  of uploading shifted copies (`gfx_translate_test.cpp` 197/0 including new
+  subimage checks).
+- **Discrete MODS choice repeat fix:** enabling HD decodes textures at the next
+  frame boundary and can stall a frame beyond ImGui's key-repeat delay; a held
+  Right press could therefore toggle a binary row On and immediately back Off.
+  Discrete choice rows now consume edge-only Left/Right press flags (the repeat
+  path remains for sliders), with a real-ImGui long-frame regression
+  (`build_gui_imguihost_test.py` functional 142/0 x2, layout 4598/0 x2).
+- **R3 status and counters:** MODS shows per-group `HD world`, `HD interface`,
+  `HD text` `OK/PARTIAL/FAIL/Off` with loaded/expected entries and translation
+  resolution hit counts; the adapter logs `SSSV_NATIVE_HD configured`,
+  `group=...` lines and a bounded shutdown summary. Counters count
+  translation-resolution hits (not presented-frame proof by themselves).
+- **Safety/format fixes:** `draw_text_wrapped("%s", ...)` for the runtime status
+  string, nav edge flags reset alongside existing nav state, `sssvnx_scene_observe.h`
+  comments updated.
+
+Final dev build `out/native/build-s63-pin` (`sssv-nx-dev-s65`): NRO
+`13,203,098 B` SHA-256
+`78C8E2C8D5FD284BB1FE19506072D83892F4D668D9B5B1017AC70CBC4A8C36A5`,
+ELF `38,303,432 B`
+`FCC34775941A1D884580E0C2A994D1B1283FC687A9020AA8D302C74FE7BFDB02`,
+map `16,428,850 B`
+`857DF87A9F2EE08A223D7EBE727B60DD24D06260D85D93998407C32970677DF1`;
+native link audit PASS `bytes=16239894`, UAM 13/0, payload PASS
+`28/29/192/0/0`, audio provenance issues=0; matching NRO/ELF/map copies in
+`out/native/evidence/s65/final-artifact/`.
+
+Hardware validation (D-79 non-restarting, exact final NRO, canonical path,
+isolated `--save-id=m04-*`; owner settings backed up exactly and restored by
+FTP read-back with SHA-256 `917BAAE620C021F8E307AE968BF24731AA6FE3974C6B1432B675FBC8500320ED`;
+pack left installed):
+
+- `nxlink-20261221-s65-hd-masks-r3` **PASS** completed: masks `0x00`, `0x0E`
+  (9 entries), `0x01` (12), `0x10` (70), `0x1F` (91) plus transitions all
+  reported `failed=0 ok=1 reason=-`; shutdown summary requested/active `0x1F`,
+  loaded `91`, hits_world `0`, hits_interface `53`, hits_text `530`. Captures:
+  `title_off_0`, `r3_interface_on`, `title_interface_on`, `r3_world_on`,
+  `r3_text_only`, `title_text_only`, `r3_all_on`, `r3_all_status`,
+  `title_all_on`, `r3_all_off_final`, `title_all_off_2`; on-screen R3 status
+  example shows world `12/12`, interface `9/9`, text `70/70` loaded with
+  live draw-hit counts.
+- `nxlink-20261221-s65-hd-persist-r3` **PASS** with no menu input: startup
+  `SSSV_NATIVE_HD configured mask=0x1F active=0x1F entries=91 failed=0 rev=1
+  ok=1 reason=-`; capture `title_persist_on`; shutdown `loaded=91
+  hits_world=1738 hits_interface=354 hits_text=40644`.
+- `nxlink-20261221-s65-gameplay-r3` **PASS**: 30/30 terrain captures + 78/78
+  HD toggle steps, isolated save clean, on-card SHA matched; gameplay masks
+  `0x01`, `0x0F`, `0x1F`, back to `0x00`, and all-on final summary
+  `requested=0x1F active=0x1F loaded=91 hits_world=212 hits_interface=530
+  hits_text=0`. Matched-pose HUD bars off/on/off: `6806` changed static pixels,
+  mean abs diff `55.38`/channel, `6802/6806 (99.94%)` restored within tolerance.
+- `nxlink-20261221-s65-gameplay-r2` **PASS** (readable in-game Mission Brief):
+  off/on/off static text ROI `200,50,900,500` changed `53296` pixels, mean abs
+  diff `136.46`/channel, off-pair diff on changed `0.686`, `52887/53296`
+  (`99.23%`) restored.
+- Title logo ROI `240,80,800,440`: static-pixel change `135377/320582`
+  (`42.2%`), mean abs diff `78.33`/channel; title `PRESS START` text-only
+  static change `4273` pixels vs interface-only control `0`; off/on/off
+  crops in `out/native/evidence/s65/final-crops/title_{logo,text}_off_on_off.png`.
+
+**Visible world-asset limitation:** the pack's `hd-world` category contains 10
+I4 shadow-bank textures and 2 Smashing Start signpost RGBA16 textures
+(`img_levels_SMASHING_START_{silicon_valley,earth}_sign_*`, object 137 at
+`x=3360 z=5830 y=1402`). `loaded=12/12` and `hits_world=212` verify mapped
+world replacement resolution during gameplay, but no visible paired
+off/on/off crop of a mapped world asset was obtained in the bounded run: shadow
+map changes were below visual/JPEG separation at this render scale and the
+distant signpost was not reached. This is recorded as **NOT VERIFIED** rather
+than claimed as visible world rendering.

@@ -226,6 +226,22 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     SSSV_SCENE_STORE_FIELD(star_reject_phi);
     SSSV_SCENE_STORE_FIELD(star_reject_rect);
     SSSV_SCENE_STORE_FIELD(star_reject_bounds);
+    SSSV_SCENE_STORE_FIELD(water_tile_x);
+    SSSV_SCENE_STORE_FIELD(water_tile_z);
+    SSSV_SCENE_STORE_FIELD(water_tile_w);
+    SSSV_SCENE_STORE_FIELD(water_tile_d);
+    SSSV_SCENE_STORE_FIELD(water_mode);
+    SSSV_SCENE_STORE_FIELD(water_frame);
+    SSSV_SCENE_STORE_FIELD(water_blend);
+    SSSV_SCENE_STORE_FIELD(water_phase);
+    SSSV_SCENE_STORE_FIELD(water_scroll);
+    SSSV_SCENE_STORE_FIELD(water_tick);
+    SSSV_SCENE_STORE_FIELD(water_visible);
+    SSSV_SCENE_STORE_FIELD(fog_min);
+    SSSV_SCENE_STORE_FIELD(fog_max);
+    SSSV_SCENE_STORE_FIELD(fog_r);
+    SSSV_SCENE_STORE_FIELD(fog_g);
+    SSSV_SCENE_STORE_FIELD(fog_b);
 #undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
@@ -439,6 +455,75 @@ void sssv_native_scene_observe_overlay2(
     snapshot.id35_other_color = id35_other_color;
     snapshot.id35_env_mismatch = id35_env_mismatch;
     write_slot(slot, framebuffer, &snapshot);
+}
+
+void sssv_native_scene_observe_water(
+    const void* framebuffer,
+    int water_tile_x,
+    int water_tile_z,
+    int water_tile_w,
+    int water_tile_d,
+    int water_mode,
+    int water_frame,
+    int water_blend,
+    int water_phase,
+    int water_scroll,
+    int water_tick,
+    unsigned int water_visible,
+    int fog_min,
+    int fog_max,
+    int fog_r,
+    int fog_g,
+    int fog_b) {
+    SssvSceneSlot* slot;
+    uint32_t seq;
+    if (framebuffer == NULL) {
+        return;
+    }
+    slot = find_slot(framebuffer);
+    if (slot == NULL) {
+        return;
+    }
+    seq = __atomic_load_n(&slot->seq, __ATOMIC_RELAXED);
+    if (seq == 0u) {
+        return;
+    }
+    if ((seq & 1u) != 0u) {
+        seq += 1u;
+    }
+    __atomic_store_n(&slot->seq, seq + 1u, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&slot->value.water_tile_x, (int32_t)water_tile_x,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_tile_z, (int32_t)water_tile_z,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_tile_w, (int32_t)water_tile_w,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_tile_d, (int32_t)water_tile_d,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_mode, (int32_t)water_mode,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_frame, (int32_t)water_frame,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_blend, (int32_t)water_blend,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_phase, (int32_t)water_phase,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_scroll, (int32_t)water_scroll,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_tick, (int32_t)water_tick,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.water_visible, water_visible & 1u,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.fog_min, (int32_t)fog_min,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.fog_max, (int32_t)fog_max,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.fog_r, (int32_t)fog_r, __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.fog_g, (int32_t)fog_g, __ATOMIC_RELAXED);
+    __atomic_store_n(&slot->value.fog_b, (int32_t)fog_b, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
 }
 
 void sssv_native_scene_starfield_init(void) {
@@ -707,6 +792,22 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(star_reject_phi);
             SSSV_SCENE_LOAD_FIELD(star_reject_rect);
             SSSV_SCENE_LOAD_FIELD(star_reject_bounds);
+            SSSV_SCENE_LOAD_FIELD(water_tile_x);
+            SSSV_SCENE_LOAD_FIELD(water_tile_z);
+            SSSV_SCENE_LOAD_FIELD(water_tile_w);
+            SSSV_SCENE_LOAD_FIELD(water_tile_d);
+            SSSV_SCENE_LOAD_FIELD(water_mode);
+            SSSV_SCENE_LOAD_FIELD(water_frame);
+            SSSV_SCENE_LOAD_FIELD(water_blend);
+            SSSV_SCENE_LOAD_FIELD(water_phase);
+            SSSV_SCENE_LOAD_FIELD(water_scroll);
+            SSSV_SCENE_LOAD_FIELD(water_tick);
+            SSSV_SCENE_LOAD_FIELD(water_visible);
+            SSSV_SCENE_LOAD_FIELD(fog_min);
+            SSSV_SCENE_LOAD_FIELD(fog_max);
+            SSSV_SCENE_LOAD_FIELD(fog_r);
+            SSSV_SCENE_LOAD_FIELD(fog_g);
+            SSSV_SCENE_LOAD_FIELD(fog_b);
 #undef SSSV_SCENE_LOAD_FIELD
             /* Full sequential-consistency fence between the payload loads
                and the closing seq load so the closing check observes every
@@ -1170,6 +1271,55 @@ int sssv_native_scene_format_gameplay_progress(
     return 1;
 }
 
+int sssv_native_scene_format_terrain_state(
+    const SssvSceneSnapshot* snapshot, uint32_t task_seq, uint64_t game_frame,
+    char* out, size_t out_len) {
+    char temp[768];
+    int written;
+    size_t length;
+    int tile_x;
+    int tile_z;
+    if (snapshot == NULL || out == NULL || out_len == 0u) {
+        return 0;
+    }
+    tile_x = snapshot->player_x >> 6;
+    tile_z = snapshot->player_z >> 6;
+    written = snprintf(
+        temp, sizeof(temp),
+        "SSSV_NATIVE_TERRAIN_STATE frame=%llu seq=%u level=%u "
+        "px=%d py=%d pz=%d tilex=%d tilez=%d cellx=%d cellz=%d "
+        "camid=%d cmode=%d carea=%d ccell=%d camx=%d camy=%d camz=%d "
+        "cmask=%u xluen=%u xludl=%u "
+        "wtx=%d wtz=%d wtw=%d wtd=%d wmode=%d wframe=%d wblend=%d "
+        "wphase=%d wscroll=%d wtick=%d wvis=%u "
+        "fogmin=%d fogmax=%d fogr=%d fogg=%d fogb=%d",
+        (unsigned long long)game_frame, (unsigned)task_seq,
+        (unsigned)snapshot->level, (int)snapshot->player_x,
+        (int)snapshot->player_y, (int)snapshot->player_z, tile_x, tile_z,
+        (tile_x - 4) >> 4, (tile_z - 8) >> 4, (int)snapshot->cam_id,
+        (int)snapshot->cam_mode, (int)snapshot->cam_area,
+        (int)snapshot->cam_cell, (int)snapshot->cam_x, (int)snapshot->cam_y,
+        (int)snapshot->cam_z, (unsigned)snapshot->cam_mask,
+        (unsigned)snapshot->xlu_enabled, (unsigned)snapshot->xlu_dl,
+        (int)snapshot->water_tile_x, (int)snapshot->water_tile_z,
+        (int)snapshot->water_tile_w, (int)snapshot->water_tile_d,
+        (int)snapshot->water_mode, (int)snapshot->water_frame,
+        (int)snapshot->water_blend, (int)snapshot->water_phase,
+        (int)snapshot->water_scroll, (int)snapshot->water_tick,
+        (unsigned)snapshot->water_visible, (int)snapshot->fog_min,
+        (int)snapshot->fog_max, (int)snapshot->fog_r, (int)snapshot->fog_g,
+        (int)snapshot->fog_b);
+    if (written < 0 || (size_t)written >= sizeof(temp)) {
+        return 0;
+    }
+    length = (size_t)written;
+    if (out_len <= length) {
+        return 0;
+    }
+    memcpy(out, temp, length + 1u);
+    return 1;
+}
+
 static int progress_input_changed(const SssvSceneSnapshot* s) {
     const SssvSceneSnapshot* p = &g_last_progress;
     return s->pad != p->pad || s->game_a != p->game_a ||
@@ -1285,6 +1435,13 @@ int sssv_native_scene_emit_presented(const SssvSceneSnapshot* snapshot,
                 g_last_progress_frame = game_frame;
                 g_progress_count++;
                 g_have_progress = 1;
+                emitted = 1;
+            }
+        }
+        if (sssv_native_scene_format_terrain_state(
+                snapshot, task_seq, game_frame, line, sizeof(line))) {
+            if (printf("%s\n", line) >= 0) {
+                fflush(stdout);
                 emitted = 1;
             }
         }

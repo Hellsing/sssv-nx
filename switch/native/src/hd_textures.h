@@ -13,6 +13,33 @@ extern "C" {
 #define SSSV_HD_CAT_TITLE (1u << 3)
 #define SSSV_HD_CAT_FONT (1u << 4)
 
+/* In-memory category status, indexed by category bit index (0 world, 1 HUD,
+   2 menu, 3 title, 4 font). No disk I/O; safe from the GUI frame tick. */
+typedef struct SssvHdCategoryStatus {
+    uint32_t requested;
+    uint32_t active;
+    uint32_t manifest_entries;
+    uint32_t loaded_entries;
+    uint64_t hits;
+    char reason[160];
+} SssvHdCategoryStatus;
+
+typedef struct SssvHdStatus {
+    uint32_t requested_mask;
+    uint32_t active_mask;
+    uint32_t revision;
+    uint32_t loaded_entries;
+    uint32_t failed_categories;
+    uint32_t ok;
+    char reason[192];
+    SssvHdCategoryStatus categories[5];
+} SssvHdStatus;
+
+/* Snapshot the last applied configuration and draw-time resolution hits.
+   loaded_entries counts registered textures; hits counts actual resolver
+   matches returned to F3DEX/Sprite2D translation since the last change. */
+void sssv_native_hd_status(SssvHdStatus* out);
+
 /* Queue a category-mask change from a GUI callback. Performs no disk I/O. */
 void sssv_native_hd_request(uint32_t categories);
 

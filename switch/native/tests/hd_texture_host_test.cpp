@@ -722,11 +722,127 @@ void TestMalformedAndFallback() {
     }
 }
 
+void TestStatusAndHits() {
+    {
+        auto root = MakeRoot("status_valid");
+        Context ctx = MakeContext();
+        Manager manager;
+        Callbacks cb = ctx.CallbacksFor();
+        BuildManifest(root, {
+            {"hd-world", "asset_a", 0, "rgba16", 32, 32, 64, 64,
+             "hd-world/a.png", 1},
+            {"hd-world", "asset_a", 2048, "i4", 64, 64, 256, 256,
+             "hd-world/b.png", 2},
+            {"hd-hud", "asset_hud", 0, "rgba16", 16, 16, 32, 32,
+             "hd-hud/h.png", 3},
+            {"hd-font", "fontbuffer", (0x110u + 65u) * 128u, "i4", 16, 16,
+             256, 256, "hd-font/g.png", 4},
+        });
+        ConfigResult on = manager.configure(kWorld | kHud, root.string(), cb);
+        Check(on.ok && on.loaded_entries == 3 &&
+                  on.categories[0].active && on.categories[0].loaded_entries == 2 &&
+                  on.categories[0].manifest_entries == 2 &&
+                  on.categories[1].active && on.categories[1].loaded_entries == 1 &&
+                  on.categories[4].requested == false &&
+                  on.categories[4].manifest_entries == 1,
+              "configure status reports per-category requested/active/loaded counts");
+        StatusSnapshot st = manager.status();
+        Check(st.requested_categories == (kWorld | kHud) &&
+                  st.active_categories == (kWorld | kHud) && st.ok &&
+                  st.loaded_entries == 3 && st.failed_categories == 0 &&
+                  st.categories[0].loaded_entries == 2 &&
+                  st.categories[0].hits == 0 && st.categories[1].hits == 0,
+              "status snapshot starts with zero hit counts");
+        auto* base_a = ctx.assets["asset_a"].storage.data();
+        auto* base_hud = ctx.assets["asset_hud"].storage.data();
+        const uint32_t rgba16_w0 = (0xFDu << 24);
+        const uint32_t i4_w0 = (0xFD0u << 20) | (4u << 21);
+        Check(manager.resolve(base_a, rgba16_w0) != nullptr,
+              "world hit 1 resolves");
+        Check(manager.resolve(base_a + 2048, i4_w0) != nullptr,
+              "world hit 2 resolves");
+        Check(manager.resolve(base_hud, rgba16_w0) != nullptr,
+              "hud hit resolves");
+        Check(manager.resolve(base_a + 16, rgba16_w0) == nullptr,
+              "non-matching resolve does not count as a hit");
+        st = manager.status();
+        Check(st.categories[0].hits == 2 && st.categories[1].hits == 1 &&
+                  st.categories[4].hits == 0,
+              "status distinguishes registered entries from actual draw hits");
+        ConfigResult cached = manager.configure(kWorld | kHud, root.string(), cb);
+        Check(cached.ok && manager.status().categories[0].hits == 2,
+              "cached configuration preserves hit counters");
+        ConfigResult off = manager.configure(0, root.string(), cb);
+        st = manager.status();
+        Check(off.ok && st.requested_categories == 0 && st.active_categories == 0 &&
+                  st.loaded_entries == 0 && st.categories[0].hits == 0 &&
+                  st.categories[1].hits == 0 && !st.categories[0].requested &&
+                  !st.categories[0].active,
+              "Off clears per-category status and hit counters");
+        manager.configure(kWorld, root.string(), cb);
+        manager.resolve(base_a, rgba16_w0);
+        manager.shutdown();
+        st = manager.status();
+        Check(st.requested_categories == 0 && st.loaded_entries == 0 &&
+                  st.categories[0].hits == 0 && st.categories[0].loaded_entries == 0,
+              "shutdown clears status and hit counters");
+    }
+    {
+        auto root = MakeRoot("status_partial");
+        Context ctx = MakeContext();
+        Manager manager;
+        BuildManifest(root, {
+            {"hd-hud", "asset_hud", 0, "rgba16", 16, 16, 32, 32,
+             "hd-hud/h.png", 1},
+        });
+        ConfigResult r = manager.configure(kWorld | kHud, root.string(),
+                                           ctx.CallbacksFor());
+        StatusSnapshot st = manager.status();
+        Check(r.ok && st.active_categories == kHud &&
+                  st.categories[0].requested && !st.categories[0].active &&
+                  st.categories[0].manifest_entries == 0 &&
+                  std::strcmp(st.categories[0].reason, "no-entries") == 0,
+              "requested category missing from manifest is visible in status");
+    }
+    {
+        auto root = MakeRoot("status_failed");
+        Context ctx = MakeContext();
+        EntrySpec bad{"hd-world", "asset_a", 0, "rgba16", 32, 32, 64, 64,
+                      "hd-world/a.png", 1};
+        bad.corrupt_sha = true;
+        BuildManifest(root, {bad});
+        Manager manager;
+        ConfigResult r = manager.configure(kWorld, root.string(),
+                                           ctx.CallbacksFor());
+        StatusSnapshot st = manager.status();
+        Check(!r.ok && st.categories[0].requested &&
+                  !st.categories[0].active &&
+                  st.categories[0].loaded_entries == 0 &&
+                  std::strncmp(st.categories[0].reason, "sha256:", 7) == 0 &&
+                  st.categories[0].hits == 0,
+              "failed category keeps its own failure reason in status");
+    }
+    {
+        auto root = MakeRoot("status_missing_manifest");
+        Context ctx = MakeContext();
+        Manager manager;
+        ConfigResult r = manager.configure(kWorld | kFont, root.string(),
+                                           ctx.CallbacksFor());
+        StatusSnapshot st = manager.status();
+        Check(!r.ok && st.categories[0].requested && !st.categories[0].active &&
+                  st.categories[4].requested && !st.categories[4].active &&
+                  std::strcmp(st.categories[0].reason, "open-failed") == 0 &&
+                  std::strcmp(st.categories[4].reason, "open-failed") == 0,
+              "missing manifest reports open-failed for every requested category");
+    }
+}
+
 }  // namespace
 
 int main() {
     TestOffAndValidPack();
     TestMalformedAndFallback();
+    TestStatusAndHits();
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

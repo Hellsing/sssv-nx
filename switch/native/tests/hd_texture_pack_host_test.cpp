@@ -195,6 +195,22 @@ int main(int argc, char** argv) {
     Check(on.active_categories == all, "all five categories active");
     Check(on.loaded_entries > 80 && on.loaded_entries <= kMaxEntries,
           "converted entry count within bounds");
+    {
+        const StatusSnapshot st = manager.status();
+        const uint32_t expected[5] = {12, 5, 3, 1, 70};
+        bool counts_ok = st.ok && st.requested_categories == all &&
+                         st.active_categories == all &&
+                         st.loaded_entries == 91 && st.failed_categories == 0;
+        for (int i = 0; i < 5; ++i) {
+            counts_ok = counts_ok && st.categories[i].requested &&
+                        st.categories[i].active &&
+                        st.categories[i].manifest_entries == expected[i] &&
+                        st.categories[i].loaded_entries == expected[i] &&
+                        st.categories[i].hits == 0;
+        }
+        Check(counts_ok,
+              "status exposes 12/5/3/1/70 loaded entries with zero hits before draw");
+    }
     Check(ctx.decode_calls == static_cast<int>(on.loaded_entries) &&
               ctx.decode_failures == 0,
           "every converted PNG decoded through stb_image");
@@ -288,10 +304,26 @@ int main(int argc, char** argv) {
               expected_probes.size() >= 2,
           "every probed runtime-buffer entry resolves and rejects mismatched content");
 
+    {
+        const StatusSnapshot st = manager.status();
+        uint64_t total_hits = 0;
+        for (int i = 0; i < 5; ++i) total_hits += st.categories[i].hits;
+        Check(total_hits >= static_cast<uint64_t>(resolved) &&
+                  st.categories[0].hits >= 12 && st.categories[4].hits >= 70,
+              "status counts actual draw hits per category after resolution");
+    }
     ConfigResult off2 = manager.configure(0, root, cb);
     Check(off2.ok && ctx.registered.empty() && ctx.decode_calls ==
               static_cast<int>(on.loaded_entries),
           "turning HD off unregisters resources without re-reading pack");
+    {
+        const StatusSnapshot st = manager.status();
+        uint64_t total_hits = 0;
+        for (int i = 0; i < 5; ++i) total_hits += st.categories[i].hits;
+        Check(st.requested_categories == 0 && st.active_categories == 0 &&
+                  st.loaded_entries == 0 && total_hits == 0,
+              "Off clears real-pack status and hit counters");
+    }
     ConfigResult on2 = manager.configure(all, root, cb);
     Check(on2.ok && on2.loaded_entries == on.loaded_entries &&
               ctx.registered.size() == on.loaded_entries &&

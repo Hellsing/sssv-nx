@@ -497,7 +497,8 @@ bool ClampS16(int32_t value, int16_t* out) {
 
 bool EmitTextureImage(Context& ctx, std::vector<uint64_t>& out, uint8_t fmt, uint8_t siz,
                       int32_t stride, const void* image, const void* list,
-                      size_t source_offset) {
+                      size_t source_offset, bool replacement_queried = false,
+                      const char* known_replacement = nullptr) {
     if (stride < 1 || stride > 4096) {
         return Fail(ctx, list, source_offset, kGbiSprite2DDraw, 0,
                     "sprite image stride %d cannot be encoded", stride);
@@ -505,7 +506,9 @@ bool EmitTextureImage(Context& ctx, std::vector<uint64_t>& out, uint8_t fmt, uin
     const uint32_t w0 = (kGbi1SetTextureImage << 24) | ((uint32_t)fmt << 21) |
                         ((uint32_t)siz << 19) | (uint32_t)(stride - 1);
     const char* replacement = nullptr;
-    if (ctx.resolver.texture_replacement != nullptr) {
+    if (replacement_queried) {
+        replacement = known_replacement;
+    } else if (ctx.resolver.texture_replacement != nullptr) {
         replacement = ctx.resolver.texture_replacement(
             ctx.resolver.user, image, w0);
     }
@@ -653,8 +656,29 @@ bool ExpandSprite(Context& ctx, std::vector<uint64_t>& out, int16_t px, int16_t 
 
     const bool needs_y_filter = (sy != 1024) || ((py & 3) != 0);
 
+    /* Query the optional HD resolver once per sprite draw. The SDK uploads
+       an HD replacement as one texture, so a full-image HD sprite must be
+       emitted as a single rectangle instead of TMEM-sized bands: banded
+       LoadTile offsets would upload shifted copies of the full HD image. */
+    const uint32_t image_w0 = (kGbi1SetTextureImage << 24) |
+                              ((uint32_t)fmt << 21) | ((uint32_t)siz << 19) |
+                              (uint32_t)(stride - 1);
+    /* The SDK uploads an HD replacement as one full texture. Only a
+       full-image sprite descriptor can use it safely: a subimage, flip or
+       crop descriptor would need UV-scaled single-rect handling, so fail
+       closed to the stock tiled path instead of uploading shifted copies. */
+    const bool full_image = image_x == 0 && image_y == 0 && width == stride;
+    const char* replacement = nullptr;
+    if (full_image && ctx.resolver.texture_replacement != nullptr) {
+        replacement = ctx.resolver.texture_replacement(
+            ctx.resolver.user, descriptor.source_image, image_w0);
+    }
+    const bool single_rect_replacement = replacement != nullptr;
+
     int32_t tile_width = width;
-    if (LineWords(siz, tile_width) * 8 > kTmemBytes) {
+    if (single_rect_replacement) {
+        /* Keep the full image in one rectangle; see single_rect_replacement. */
+    } else if (LineWords(siz, tile_width) * 8 > kTmemBytes) {
         tile_width = width < (siz == kImSiz16b ? kSpriteTileWidthRgba16
                                                : kSpriteTileWidthI8)
                          ? width
@@ -670,12 +694,12 @@ bool ExpandSprite(Context& ctx, std::vector<uint64_t>& out, int16_t px, int16_t 
             ? kTmemBytes / (line_words * 8 > 0 ? line_words * 8 : 1)
             : 1;
     const int32_t guard_budget = needs_y_filter ? 2 : 0;
-    int32_t tile_height = max_load_rows - guard_budget;
+    int32_t tile_height = single_rect_replacement ? height : max_load_rows - guard_budget;
     if (tile_height < 1) {
         tile_height = 1;
     }
     const int32_t texture_bytes = width * height * bpp;
-    if (texture_bytes > kTmemBytes && tile_width < width) {
+    if (!single_rect_replacement && texture_bytes > kTmemBytes && tile_width < width) {
         const int32_t tile_cap =
             (siz == kImSiz16b ? kSpriteTileHeightRgba16 : kSpriteTileHeightI8) -
             guard_budget;
@@ -747,7 +771,7 @@ bool ExpandSprite(Context& ctx, std::vector<uint64_t>& out, int16_t px, int16_t 
             }
 
             if (!EmitTextureImage(ctx, out, fmt, siz, stride, descriptor.source_image, list,
-                                  source_offset)) {
+                                  source_offset, true, replacement)) {
                 return false;
             }
             if (!EmitSetTile(ctx, out, fmt, siz, LineWords(siz, piece_w), 7u, list,

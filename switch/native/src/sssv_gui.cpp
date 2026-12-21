@@ -135,6 +135,11 @@ struct UiState {
     bool nav_left = false;
     bool nav_right = false;
     bool nav_accept = false;
+    /* Edge-only Left/Right for discrete choice rows: holding a direction
+       across a long frame (e.g. first HD texture load) must not repeat-toggle
+       a binary choice back to its previous value. */
+    bool nav_left_edge = false;
+    bool nav_right_edge = false;
     bool scroll_to_focus = false;
     bool content_scroll_reset = false;
     bool suppress_content_input = false;
@@ -1176,6 +1181,18 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         return value;
     }
 
+    static bool take_left_edge() {
+        bool value = g_ui.nav_left_edge;
+        g_ui.nav_left_edge = false;
+        return value;
+    }
+
+    static bool take_right_edge() {
+        bool value = g_ui.nav_right_edge;
+        g_ui.nav_right_edge = false;
+        return value;
+    }
+
     static void handle_sidebar_navigation() {
         if (g_ui.confirm != CONFIRM_NONE || g_ui.open_confirm) return;
         if (g_ui.focus_region != 0) return;
@@ -1234,6 +1251,12 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                                              ImGuiKey_GamepadLStickLeft);
         const bool right = key_pressed_repeat(ImGuiKey_GamepadDpadRight,
                                               ImGuiKey_GamepadLStickRight);
+        const bool left_edge =
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft, false);
+        const bool right_edge =
+            ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight, false);
         const bool accept = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
         const bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                           ImGui::IsKeyPressed(ImGuiKey_Escape, false);
@@ -1284,6 +1307,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
             }
             if (left) g_ui.nav_left = true;
             if (right) g_ui.nav_right = true;
+            if (left_edge) g_ui.nav_left_edge = true;
+            if (right_edge) g_ui.nav_right_edge = true;
             if (accept) g_ui.nav_accept = true;
         }
         if (back) {
@@ -1301,6 +1326,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
         g_ui.nav_left = false;
         g_ui.nav_right = false;
         g_ui.nav_accept = false;
+        g_ui.nav_left_edge = false;
+        g_ui.nav_right_edge = false;
         handle_sidebar_navigation();
         const ImGuiStyle base = ImGui::GetStyle();
         const float frame_scale = scale;
@@ -1910,8 +1937,8 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                                        int count, int current) {
                     const bool focused = content_focused(item);
                     int value = current;
-                    if (focused && take_left()) value = (value + count - 1) % count;
-                    if (focused && take_right()) value = (value + 1) % count;
+                    if (focused && take_left_edge()) value = (value + count - 1) % count;
+                    if (focused && take_right_edge()) value = (value + 1) % count;
                     char line[160];
                     std::snprintf(line, sizeof(line), "%s: %s", label, choices[value]);
                     const bool clicked = draw_content_button(line, id);
@@ -1972,6 +1999,60 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                     draw_choice(8, "HD text", "mod_hd_text",
                                 kCvarModHdText, kOnOff, 2, mods_now.hd_text);
                 }
+#if defined(SSSVNX_WITH_LIBULTRASHIP) && SSSVNX_WITH_LIBULTRASHIP
+                {
+                    SssvHdStatus hd_status{};
+                    sssv_native_hd_status(&hd_status);
+                    auto hd_group_line = [&](const char* label, uint32_t mask) {
+                        bool requested = false;
+                        bool missing = false;
+                        uint32_t loaded = 0;
+                        uint32_t expected = 0;
+                        uint64_t hits = 0;
+                        char reason[96] = "";
+                        for (int i = 0; i < 5; ++i) {
+                            if ((mask & (1u << i)) == 0u) continue;
+                            const SssvHdCategoryStatus& cat = hd_status.categories[i];
+                            hits += cat.hits;
+                            if (!cat.requested) continue;
+                            requested = true;
+                            loaded += cat.loaded_entries;
+                            expected += cat.manifest_entries;
+                            if (!cat.active) missing = true;
+                            if (reason[0] == '\0' && cat.reason[0] != '\0') {
+                                std::snprintf(reason, sizeof(reason), "%s", cat.reason);
+                            }
+                        }
+                        char line[224];
+                        if (!requested) {
+                            std::snprintf(line, sizeof(line), "%s: Off (0 draw hits)", label);
+                        } else if (!missing && expected > 0 && loaded == expected) {
+                            std::snprintf(line, sizeof(line),
+                                          "%s: OK %u/%u loaded, %llu draw hits", label,
+                                          (unsigned)loaded, (unsigned)expected,
+                                          (unsigned long long)hits);
+                        } else if (loaded > 0) {
+                            std::snprintf(line, sizeof(line),
+                                          "%s: PARTIAL %u/%u loaded, %llu draw hits (%s)",
+                                          label, (unsigned)loaded, (unsigned)expected,
+                                          (unsigned long long)hits,
+                                          reason[0] != '\0' ? reason : "failed");
+                        } else {
+                            std::snprintf(line, sizeof(line), "%s: FAIL %s (%llu draw hits)",
+                                          label, reason[0] != '\0' ? reason : "no-entries",
+                                          (unsigned long long)hits);
+                        }
+                        return std::string(line);
+                    };
+                    const std::string status_text =
+                        hd_group_line("HD world", SSSV_HD_CAT_WORLD) + "\n" +
+                        hd_group_line("HD interface",
+                                      SSSV_HD_CAT_HUD | SSSV_HD_CAT_MENU |
+                                          SSSV_HD_CAT_TITLE) +
+                        "\n" + hd_group_line("HD text", SSSV_HD_CAT_FONT);
+                    draw_text_wrapped("%s", status_text.c_str());
+                }
+#endif
                 ImGui::Spacing();
                 draw_text_wrapped("Title screen buttons and startup skip apply the next time "
                                    "those screens appear. Animal detail distance and fast forward "
@@ -2043,6 +2124,8 @@ void CloseMenuSafely() {
     g_ui.nav_left = false;
     g_ui.nav_right = false;
     g_ui.nav_accept = false;
+    g_ui.nav_left_edge = false;
+    g_ui.nav_right_edge = false;
     g_ui.scroll_to_focus = false;
     if (g_ui.dirty) mark_saved();
     if (g_menu) g_menu->ForceVisible(false);
@@ -2088,6 +2171,8 @@ extern "C" int sssv_gui_init(void) {
     g_ui.nav_left = false;
     g_ui.nav_right = false;
     g_ui.nav_accept = false;
+    g_ui.nav_left_edge = false;
+    g_ui.nav_right_edge = false;
     g_ui.scroll_to_focus = false;
     g_ui.content_scroll_reset = true;
     g_ui.suppress_content_input = false;
@@ -2201,6 +2286,8 @@ extern "C" void sssv_gui_begin_gameplay(void) {
     g_ui.nav_left = false;
     g_ui.nav_right = false;
     g_ui.nav_accept = false;
+    g_ui.nav_left_edge = false;
+    g_ui.nav_right_edge = false;
     g_ui.scroll_to_focus = false;
     g_ui.content_scroll_reset = true;
     g_ui.suppress_content_input = false;
@@ -2263,6 +2350,8 @@ extern "C" int sssv_gui_request_toggle(void) {
     g_ui.modal_vertical = false;
     g_menu->ForceVisible(true);
     g_ui.focus_region = 0;
+    g_ui.nav_left_edge = false;
+    g_ui.nav_right_edge = false;
     g_ui.scroll_to_focus = true;
     g_ui.content_scroll_reset = true;
     g_ui.suppress_content_input = false;

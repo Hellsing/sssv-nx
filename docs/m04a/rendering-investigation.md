@@ -155,3 +155,67 @@ tint; no speculative rendering change was made. Inspected pieces:
   `docs/m04a/hd-textures.md`; the final-NRO hardware smoke/HD-menu runs did
   not enter the world (per scope), so the wreck/Evo appearance and blue-ground
   fix are **NOT visually verified on hardware** in this session.
+
+
+## 5. Session 65 gameplay evidence and telemetry update
+
+The read-only `SSSV_NATIVE_TERRAIN_STATE` marker was added (bounded alongside
+the gameplay progress stream) with player tile/cell, camera eye/mode/area/cell,
+visibility/translucent masks, water tile/mode/frame/blend/phase/scroll/tick/
+visibility and fog min/max/RGB. The staged overlay2 observer now samples
+water/fog state after the same-frame `update_fog_transition`,
+`update_water_color_transition`, `update_level_lighting` and water animation
+updates, avoiding the previous frame-entry staleness. Remaining telemetry
+limitations: the marker shares the gameplay progress cap/gate, the water/fog
+fields are written in a second seqlock update after the main overlay snapshot,
+and water primitive/environment colors plus level lighting colors are not yet
+emitted.
+
+Hardware run `nxlink-20261221-s65-gameplay-r3` (final NRO `78C8E2C8...36A5`,
+D-79 non-restarting, isolated `m04-s65-gameplay-r3`, HD off at 1x for stock
+captures) reached SMASHING START, automatically dismissed the in-level Mission
+Brief once, and captured dry-patch rest, crossing, after-move, camera-only
+changes (`C-Right`/`C-Left`/`C-Down`) and cell-boundary steps:
+
+- 904 `SSSV_NATIVE_TERRAIN_STATE` and 904 gameplay progress lines; stock
+  captures `gp_rest_0/1/2`, `gp_cross_1/2`, `gp_away_1/2`,
+  `gp_cam_before/x1/x2/y1/r1`, `gp_cell_1..4` all show normal brown/dark
+  wreck-canyon terrain; **no intermittent blue-ground frame was reproduced**.
+- Start dry patch: `px=2636 py=322 pz=1954 tilex=41 tilez=30 cellx=2 cellz=1`,
+  `wtx=4 wtz=8 wtw=0 wtd=0` (no water tile), `cmask=4095 xluen=3680
+  xludl=16777215`, fog `min=586 max=587 r=0 g=0 b=160`.
+- Camera-only variation at fixed pose: `camx=2602 camy=545 camz=1724` across
+  the C-button captures; `wvis` changed with visibility mask while `wtw/wtd`
+  stayed zero. Cell stepping moved tiles/cells across `tilex 39..41`,
+  `tilez 31..33`, `cellx=2 cellz=1` with camera `cellIndex` 0/2 and no terrain
+  disappearance or color flip observed.
+- HD-on final phase summary: `loaded=91 hits_world=212 hits_interface=530
+  hits_text=0` (translation-resolution hits). Matched-pose HUD and Mission
+  Brief in-game text off/on/off crops verify interface/text replacement and
+  stock restoration (`6806` changed HUD pixels / `99.94%` restored; `53296`
+  changed Mission Brief text pixels / `99.23%` restored; title logo
+  `135377/320582` static pixels changed, `PRESS START` text-only `4273` vs
+  interface-only control `0`).
+
+Blue-ground hypothesis assessment (independent cpp-reviewer, source-backed):
+
+- The translucent-pass blue `EnvColor/PrimColor` values before `D_01004458`
+  are dead for its `G_CC_TRILERP`/`G_CC_MODULATEI2` combiners; only special
+  translucent face flags that reference `PRIMITIVE` could inherit a bluish
+  primitive color, and opaque terrain explicitly uses `G_CC_TRILERP`/
+  `G_CC_MODULATEI2` with zero prim color. The old "env/prim leak turns opaque
+  ground blue" hypothesis is falsified.
+- Shadow draws use black shade RGB with I4 intensity alpha through cloud-surface
+  blending and cannot introduce blue absent a native blend/decoder bug.
+- Cell vertex reuse is deterministic original game code (matched ST scaling
+  `raw*64*0.5 == raw*32`); only specific cell/visibility correlations would
+  implicate native modified-vertex handling.
+- Water and fog/lighting are the plausible time-varying blue sources, but no
+  captured blue frame exists to correlate. A future reproduction should capture
+  the actual blue frame plus terrain state, verify water RGB/light fields, and
+  compare the first divergent draw against the legacy oracle before any fix.
+
+`test_rendering_investigation_contract.py` remains 4 OK; no rendering behavior
+change was made for blue ground. The world category visible-asset gap (shadow
+maps subtle, signpost not reached) is recorded in `hd-textures.md` and
+`PROGRESS.md`.

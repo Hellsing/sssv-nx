@@ -566,3 +566,22 @@ blanket license is assigned.
 
 Release verification and artifact identities are recorded in
 [`docs/PROGRESS.md`](../PROGRESS.md) and [`docs/RISKS.md`](../RISKS.md).
+
+**Release outcome (2026-12-21):** the public GitHub release `v1.0.1`
+(`sssv-nx v1.0.1`, ID `491242792`) was published as public draft=false
+prerelease=false latest=true with the annotated tag `v1.0.1`
+(`bef61c26a10064d95b56bde32f3d1d0a1f63ae3c`) peeled to build commit
+`df21b19a9d7ffaa8aafa4c73efe50cf41f324ea7`, and four uploaded assets
+(`sssv-nx.nro` SHA-256
+`59A5480816F53501ED792626CC630EA923B764205A1963C02D63B145AEE062BB`,
+`sssv-nx-1.0.1.zip` SHA-256
+`01D9C5E3E9F4A693AE5BB87E5FEA656D5ED910B738624705D05625A22FA83FE5`,
+`THIRD_PARTY_NOTICES.txt` SHA-256
+`6341336F1707B99D6C0D7D1014DCE3FA5046FAD4F3EE815970D1A5A827EE60D8`,
+`SHA256SUMS` SHA-256
+`AFA97349ABF072D6845CA2640D2791512F4252B750B5283463F314F5D71EC640`).
+The build audits, host checks, bounded non-restarting Switch validation and
+anonymous public download/page verification are recorded in
+[`docs/PROGRESS.md`](../PROGRESS.md); no ROM, extracted assets, SDK sources,
+personal files or legacy target were published. The v1.0.0 tag, release notes,
+assets and record remain preserved unchanged.

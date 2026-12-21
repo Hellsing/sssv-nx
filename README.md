@@ -61,6 +61,20 @@ Click the **right stick (R3)** to open or close settings. Navigate with the D-pa
 
 The **Sound effects** slider also controls voices. In **Graphics**, start with **Native / automatic** and adjust the resolution if needed. You can also show the frame rate, adjust the stick deadzone and change the menu size and opacity.
 
+<details>
+<summary>Optional HD textures (development builds only)</summary>
+
+**v1.0.1 does not support HD packs.** If your build has HD settings under **R3 → Mods**, you can replace selected textures, menu graphics and lettering.
+
+1. Download the [ThreeToucans PC port source ZIP (Build 7.2)](https://github.com/ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort/archive/7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9.zip) and extract its `Textures/` folder.
+2. Follow the [pack conversion guide](docs/m04a/hd-textures.md#pack-conversion-and-limits) on your computer. You’ll need the staged files from a native build. The PC pack won’t load directly on Switch.
+3. Close the game and copy the converted folder to `/switch/sssv-game/Textures/`. Check that `manifest.json` sits directly inside it, alongside the `hd-*` folders.
+4. Launch the game and turn on the categories you want under **R3 → Mods**. To compare the title logo, toggle **HD HUD, menu & title** on the title screen.
+
+The game uses the original artwork wherever a replacement is missing or can’t be loaded.
+
+</details>
+
 ## Controls
 
 | Switch | Action |

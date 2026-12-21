@@ -41,6 +41,10 @@ extern "C" {
 #define SSSV_MODS_FF_BIND_NONE 0u
 #define SSSV_MODS_FF_BIND_MINUS 1u
 
+/* Optional HD texture category switches. Off preserves stock rendering. */
+#define SSSV_MODS_HD_OFF 0u
+#define SSSV_MODS_HD_ON 1u
+
 typedef struct SssvModsSnapshot {
     uint8_t title_buttons;        /* SSSV_MODS_TITLE_* */
     uint8_t startup_skip;         /* SSSV_MODS_SKIP_* */
@@ -49,6 +53,9 @@ typedef struct SssvModsSnapshot {
     uint8_t fast_forward_rate;    /* SSSV_MODS_FF_* */
     uint8_t fast_forward_mode;    /* SSSV_MODS_FF_MODE_* */
     uint8_t fast_forward_binding; /* SSSV_MODS_FF_BIND_* */
+    uint8_t hd_world;             /* SSSV_MODS_HD_* */
+    uint8_t hd_interface;         /* SSSV_MODS_HD_*: HUD + menu + title */
+    uint8_t hd_text;              /* SSSV_MODS_HD_*: HD glyph atlas */
 } SssvModsSnapshot;
 
 /* Main-thread publication of the validated GUI snapshot. Out-of-range values

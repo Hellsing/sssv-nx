@@ -719,22 +719,38 @@ static void RunFunctionalSuite() {
                   g_cvars->GetInteger("sssv.mods.fastForward", -1) == 2 &&
                   g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 1 &&
                   g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1,
-              "MODS menu cycles all six options to non-default bounded values");
-        SssvModsSnapshot snap{};
-        sssv_native_mods_get_snapshot(&snap);
-        Check(snap.title_buttons == SSSV_MODS_TITLE_PLUS_A_B &&
-                  snap.startup_skip == SSSV_MODS_SKIP_PLUS_A &&
-                  snap.animal_detail == SSSV_MODS_DETAIL_EXTENDED &&
-                  snap.fast_forward_rate == SSSV_MODS_FF_4X &&
-                  snap.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE &&
-                  snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS,
-              "MODS menu publishes validated snapshot to native boundary");
+              "MODS menu cycles all six legacy options to non-default bounded values");
         Tap(ImGuiKey_GamepadDpadLeft); /* Minus -> Unbound (clearable) */
         NeutralFrames(1);
         Check(g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0,
               "MODS shortcut can be cleared back to Unbound");
         Tap(ImGuiKey_GamepadDpadRight); /* bind Minus again */
         NeutralFrames(1);
+        Tap(ImGuiKey_GamepadDpadDown);  /* HD world textures */
+        Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+        Tap(ImGuiKey_GamepadDpadDown);  /* HD HUD, menu & title */
+        Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+        Tap(ImGuiKey_GamepadDpadDown);  /* HD text */
+        Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+        NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 1 &&
+                  g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 1 &&
+                  g_cvars->GetInteger("sssv.mods.hdText", -1) == 1,
+              "MODS menu appended HD rows default Off and toggle On");
+        {
+            SssvModsSnapshot snap{};
+            sssv_native_mods_get_snapshot(&snap);
+            Check(snap.title_buttons == SSSV_MODS_TITLE_PLUS_A_B &&
+                      snap.startup_skip == SSSV_MODS_SKIP_PLUS_A &&
+                      snap.animal_detail == SSSV_MODS_DETAIL_EXTENDED &&
+                      snap.fast_forward_rate == SSSV_MODS_FF_4X &&
+                      snap.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE &&
+                      snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS &&
+                      snap.hd_world == SSSV_MODS_HD_ON &&
+                      snap.hd_interface == SSSV_MODS_HD_ON &&
+                      snap.hd_text == SSSV_MODS_HD_ON,
+                  "MODS menu publishes validated nine-option snapshot to native boundary");
+        }
         /* Activate toggle-mode fast forward via the bound shortcut edge.
            Rebinding requires a neutral frame before the edge can fire. */
         sssv_native_mods_fast_forward_input(0, 0);
@@ -870,7 +886,10 @@ static void RunFunctionalSuite() {
                   g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 0 &&
                   g_cvars->GetInteger("sssv.mods.fastForward", -1) == 0 &&
                   g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0,
+                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.hdText", -1) == 0,
               "confirmed Restore all resets defaults and clears pending rebuild");
     }
 

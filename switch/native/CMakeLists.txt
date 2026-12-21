@@ -1058,7 +1058,7 @@ if(SSSVNX_NATIVE_LUS)
         "SSSV native: generic renderer diagnostic hooks follow SSSVNX_NATIVE_DIAGNOSTIC" FORCE)
     add_subdirectory("${SSSVNX_LIBULTRASHIP_SRC}" lus EXCLUDE_FROM_ALL)
     target_sources(sssvnx-native PRIVATE src/lus_platform.cpp src/controller_bridge.cpp
-        src/sssv_gui.cpp)
+        src/sssv_gui.cpp src/hd_texture_core.cpp src/hd_textures.cpp)
     if(SSSVNX_NATIVE_LINK_GAME AND SSSVNX_STAGE_GAME_SOURCES)
         target_sources(sssvnx-native PRIVATE src/sssv_startup.cpp)
         target_compile_definitions(sssvnx-native PRIVATE SSSVNX_WITH_RUNTIME_ASSETS=1)

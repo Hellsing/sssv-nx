@@ -269,13 +269,22 @@ int RunWrite(const std::string& dir) {
     Tap(ImGuiKey_GamepadDpadRight); /* Hold -> Toggle */
     Tap(ImGuiKey_GamepadDpadDown);  /* shortcut */
     Tap(ImGuiKey_GamepadDpadRight); /* Unbound -> Minus */
+    Tap(ImGuiKey_GamepadDpadDown);  /* HD world */
+    Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+    Tap(ImGuiKey_GamepadDpadDown);  /* HD HUD/menu/title */
+    Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+    Tap(ImGuiKey_GamepadDpadDown);  /* HD text */
+    Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
     NeutralFrames(1);
     Check(g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) == 1 &&
               g_cvars->GetInteger("sssv.mods.skipStartup", -1) == 2 &&
               g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 1 &&
               g_cvars->GetInteger("sssv.mods.fastForward", -1) == 2 &&
               g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 1 &&
-              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1,
+              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1 &&
+              g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 1 &&
+              g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 1 &&
+              g_cvars->GetInteger("sssv.mods.hdText", -1) == 1,
           "write: MODS menu sets all optional enhancements");
     {
         SssvModsSnapshot snap{};
@@ -285,7 +294,10 @@ int RunWrite(const std::string& dir) {
                   snap.animal_detail == SSSV_MODS_DETAIL_EXTENDED &&
                   snap.fast_forward_rate == SSSV_MODS_FF_4X &&
                   snap.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE &&
-                  snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS,
+                  snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS &&
+                  snap.hd_world == SSSV_MODS_HD_ON &&
+                  snap.hd_interface == SSSV_MODS_HD_ON &&
+                  snap.hd_text == SSSV_MODS_HD_ON,
               "write: MODS snapshot applied on main thread");
     }
     drv.BackIfContent();
@@ -379,7 +391,10 @@ int RunVerify(const std::string& dir, bool expect_cleared) {
               g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 1 &&
               g_cvars->GetInteger("sssv.mods.fastForward", -1) == 2 &&
               g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 1 &&
-              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1,
+              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1 &&
+              g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 1 &&
+              g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 1 &&
+              g_cvars->GetInteger("sssv.mods.hdText", -1) == 1,
           "verify: mods settings reloaded from disk");
 
     Check(sssv_gui_init() == 0, "verify: sssv_gui_init succeeds");
@@ -407,7 +422,10 @@ int RunVerify(const std::string& dir, bool expect_cleared) {
                   snap.animal_detail == SSSV_MODS_DETAIL_EXTENDED &&
                   snap.fast_forward_rate == SSSV_MODS_FF_4X &&
                   snap.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE &&
-                  snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS,
+                  snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS &&
+                  snap.hd_world == SSSV_MODS_HD_ON &&
+                  snap.hd_interface == SSSV_MODS_HD_ON &&
+                  snap.hd_text == SSSV_MODS_HD_ON,
               "verify: mods snapshot reapplied after relaunch");
     }
     Check(ImGui::FindWindowByName("SSSV FPS") != nullptr,
@@ -469,7 +487,10 @@ int RunMigration(const std::string& dir, int expected_deadzone, bool verify_only
               g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 0 &&
               g_cvars->GetInteger("sssv.mods.fastForward", -1) == 0 &&
               g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 0 &&
-              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0,
+              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0 &&
+              g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 0 &&
+              g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 0 &&
+              g_cvars->GetInteger("sssv.mods.hdText", -1) == 0,
           "migration: new mod settings default to current behavior");
     if (verify_only) {
         Check(ReadFile(cfg) == before,
@@ -579,7 +600,10 @@ int RunClampInvalid(const std::string& dir) {
               g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 0 &&
               g_cvars->GetInteger("sssv.mods.fastForward", -1) == 0 &&
               g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 0 &&
-              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0,
+              g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0 &&
+              g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 0 &&
+              g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 0 &&
+              g_cvars->GetInteger("sssv.mods.hdText", -1) == 0,
           "clamp: invalid mod values fall back to current-behavior defaults");
     Check(g_cvars->GetInteger("sssv.audio.master", -1) == 88 &&
               g_cvars->GetInteger("sssv.controls.deadzone", -1) == 33 &&
@@ -592,7 +616,10 @@ int RunClampInvalid(const std::string& dir) {
               snap.startup_skip == SSSV_MODS_SKIP_ORIGINAL &&
               snap.animal_detail == SSSV_MODS_DETAIL_ORIGINAL &&
               snap.fast_forward_rate == SSSV_MODS_FF_OFF &&
-              snap.fast_forward_binding == SSSV_MODS_FF_BIND_NONE,
+              snap.fast_forward_binding == SSSV_MODS_FF_BIND_NONE &&
+              snap.hd_world == SSSV_MODS_HD_OFF &&
+              snap.hd_interface == SSSV_MODS_HD_OFF &&
+              snap.hd_text == SSSV_MODS_HD_OFF,
           "clamp: repaired snapshot is safe");
     TearDownRuntime();
     return g_failures == 0 ? 0 : 1;

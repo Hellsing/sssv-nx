@@ -12,6 +12,9 @@
 #define SSSVNX_GAME_NRO_PATH "/switch/sssv-game/sssv-nx.nro"
 #define SSSVNX_GAME_ROM_PATH "sdmc:/switch/sssv-game/rom.z64"
 #define SSSVNX_GAME_ASSET_DIR "sdmc:/switch/sssv-game/data"
+/* Optional user-supplied HD texture pack; never part of the strict base
+ * archive or release artifacts. Missing/invalid packs fall back to stock. */
+#define SSSVNX_GAME_TEXTURES_DIR "sdmc:/switch/sssv-game/Textures"
 /* Application-owned cache directory: runtime archive/backups/temp files live
  * here, separate from user-supplied ROM/log/config/save paths in the game
  * folder.  The legacy location above is kept only as a read/migrate source. */

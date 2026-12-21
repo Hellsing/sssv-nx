@@ -1,7 +1,7 @@
 /*
  * Optional enhancement snapshot and shared input policy.
  *
- * All fields are packed into one atomic 32-bit word so the guest render and
+ * All fields are packed into one atomic 64-bit word so the guest render and
  * scheduler threads always observe a coherent validated snapshot. No file,
  * ImGui or SDL access lives in this module.
  */
@@ -18,14 +18,17 @@ static uint32_t mods_atomic_load(const uint32_t* p) {
 static void mods_atomic_store(uint32_t* p, uint32_t v) {
     *(volatile uint32_t*)p = v;
 }
-static uint32_t mods_atomic_exchange(uint32_t* p, uint32_t v) {
-    const uint32_t old = *(volatile uint32_t*)p;
-    *(volatile uint32_t*)p = v;
-    return old;
-}
 static uint32_t mods_atomic_fetch_or(uint32_t* p, uint32_t v) {
     const uint32_t old = *(volatile uint32_t*)p;
     *(volatile uint32_t*)p = old | v;
+    return old;
+}
+static uint64_t mods_atomic_load64(const uint64_t* p) {
+    return *(const volatile uint64_t*)p;
+}
+static uint64_t mods_atomic_exchange64(uint64_t* p, uint64_t v) {
+    const uint64_t old = *(volatile uint64_t*)p;
+    *(volatile uint64_t*)p = v;
     return old;
 }
 #else
@@ -35,11 +38,14 @@ static uint32_t mods_atomic_load(const uint32_t* p) {
 static void mods_atomic_store(uint32_t* p, uint32_t v) {
     __atomic_store_n(p, v, __ATOMIC_RELEASE);
 }
-static uint32_t mods_atomic_exchange(uint32_t* p, uint32_t v) {
-    return __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL);
-}
 static uint32_t mods_atomic_fetch_or(uint32_t* p, uint32_t v) {
     return __atomic_fetch_or(p, v, __ATOMIC_ACQ_REL);
+}
+static uint64_t mods_atomic_load64(const uint64_t* p) {
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+}
+static uint64_t mods_atomic_exchange64(uint64_t* p, uint64_t v) {
+    return __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL);
 }
 #endif
 
@@ -53,15 +59,17 @@ static uint32_t mods_atomic_fetch_or(uint32_t* p, uint32_t v) {
 #define SSSV_DETAIL_FALLBACK_MATRICES 200u
 #define SSSV_DETAIL_EXTENDED_SCALE 4u
 
-static uint32_t g_snapshot_packed =
-    (SSSV_MODS_PACK_VERSION << 28) |
-    (SSSV_MODS_TITLE_PLUS_ONLY << 0) |
-    (SSSV_MODS_SKIP_ORIGINAL << 4) |
-    (0u << 8) |
-    (SSSV_MODS_DETAIL_ORIGINAL << 12) |
-    (0u << 16) |
-    (SSSV_MODS_FF_MODE_HELD << 20) |
-    (SSSV_MODS_FF_BIND_NONE << 24);
+/* One 64-bit word: bits 0..31 are the legacy mod snapshot, bits 32..63 are
+   the validated HD category flags. */
+static uint64_t g_snapshot_packed =
+    (uint64_t)((SSSV_MODS_PACK_VERSION << 28) |
+               (SSSV_MODS_TITLE_PLUS_ONLY << 0) |
+               (SSSV_MODS_SKIP_ORIGINAL << 4) |
+               (0u << 8) |
+               (SSSV_MODS_DETAIL_ORIGINAL << 12) |
+               (0u << 16) |
+               (SSSV_MODS_FF_MODE_HELD << 20) |
+               (SSSV_MODS_FF_BIND_NONE << 24));
 
 static uint32_t g_consumed_buttons[4];
 static uint32_t g_ff_toggle;
@@ -92,7 +100,14 @@ static uint32_t pack_snapshot(const SssvModsSnapshot* s) {
            (rate << 16) | (mode << 20) | (binding << 24);
 }
 
-static void unpack_snapshot(uint32_t packed, SssvModsSnapshot* out) {
+static uint32_t pack_hd(const SssvModsSnapshot* s) {
+    uint32_t world = s->hd_world == SSSV_MODS_HD_ON ? 1u : 0u;
+    uint32_t interface = s->hd_interface == SSSV_MODS_HD_ON ? 1u : 0u;
+    uint32_t text = s->hd_text == SSSV_MODS_HD_ON ? 1u : 0u;
+    return (world << 0) | (interface << 8) | (text << 16);
+}
+
+static void unpack_snapshot(uint32_t packed, uint32_t hd, SssvModsSnapshot* out) {
     out->title_buttons = (uint8_t)((packed >> 0) & 0xFu);
     out->startup_skip = (uint8_t)((packed >> 4) & 0xFu);
     out->skip_cutscene = (uint8_t)((packed >> 8) & 0xFu);
@@ -100,10 +115,13 @@ static void unpack_snapshot(uint32_t packed, SssvModsSnapshot* out) {
     out->fast_forward_rate = (uint8_t)((packed >> 16) & 0xFu);
     out->fast_forward_mode = (uint8_t)((packed >> 20) & 0xFu);
     out->fast_forward_binding = (uint8_t)((packed >> 24) & 0xFu);
+    out->hd_world = (uint8_t)((hd >> 0) & 0xFFu);
+    out->hd_interface = (uint8_t)((hd >> 8) & 0xFFu);
+    out->hd_text = (uint8_t)((hd >> 16) & 0xFFu);
 }
 
 static uint32_t load_snapshot(void) {
-    return mods_atomic_load(&g_snapshot_packed);
+    return (uint32_t)mods_atomic_load64(&g_snapshot_packed);
 }
 
 void sssv_native_mods_set_snapshot(const SssvModsSnapshot* snapshot) {
@@ -116,11 +134,18 @@ void sssv_native_mods_set_snapshot(const SssvModsSnapshot* snapshot) {
         local.fast_forward_rate = SSSV_MODS_FF_OFF;
         local.fast_forward_mode = SSSV_MODS_FF_MODE_HELD;
         local.fast_forward_binding = SSSV_MODS_FF_BIND_NONE;
+        local.hd_world = SSSV_MODS_HD_OFF;
+        local.hd_interface = SSSV_MODS_HD_OFF;
+        local.hd_text = SSSV_MODS_HD_OFF;
     } else {
         local = *snapshot;
     }
     const uint32_t packed = pack_snapshot(&local);
-    const uint32_t old = mods_atomic_exchange(&g_snapshot_packed, packed);
+    const uint32_t hd_packed = pack_hd(&local);
+    const uint64_t combined = ((uint64_t)hd_packed << 32) | (uint64_t)packed;
+    const uint64_t old_combined =
+        mods_atomic_exchange64(&g_snapshot_packed, combined);
+    const uint32_t old = (uint32_t)old_combined;
     const uint32_t old_cfg = old & 0x0FFF0000u;
     const uint32_t new_cfg = packed & 0x0FFF0000u;
     if (old_cfg != new_cfg ||
@@ -138,7 +163,8 @@ void sssv_native_mods_get_snapshot(SssvModsSnapshot* out) {
     if (out == NULL) {
         return;
     }
-    unpack_snapshot(load_snapshot(), out);
+    const uint64_t combined = mods_atomic_load64(&g_snapshot_packed);
+    unpack_snapshot((uint32_t)combined, (uint32_t)(combined >> 32), out);
 }
 
 void sssv_native_mods_fast_forward_input(int shortcut_held, int cancel_condition) {

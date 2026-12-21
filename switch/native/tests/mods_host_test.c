@@ -28,6 +28,9 @@ static SssvModsSnapshot defaults(void) {
     s.fast_forward_rate = SSSV_MODS_FF_OFF;
     s.fast_forward_mode = SSSV_MODS_FF_MODE_HELD;
     s.fast_forward_binding = SSSV_MODS_FF_BIND_NONE;
+    s.hd_world = SSSV_MODS_HD_OFF;
+    s.hd_interface = SSSV_MODS_HD_OFF;
+    s.hd_text = SSSV_MODS_HD_OFF;
     return s;
 }
 
@@ -42,6 +45,9 @@ static void test_snapshot_validation(void) {
     check(out.fast_forward_rate == SSSV_MODS_FF_OFF, "default ff off");
     check(out.fast_forward_mode == SSSV_MODS_FF_MODE_HELD, "default ff mode held");
     check(out.fast_forward_binding == SSSV_MODS_FF_BIND_NONE, "default binding unbound");
+    check(out.hd_world == SSSV_MODS_HD_OFF && out.hd_interface == SSSV_MODS_HD_OFF &&
+              out.hd_text == SSSV_MODS_HD_OFF,
+          "default HD categories stock/off");
     check(sssv_native_mods_fast_forward_speed() == 1, "default speed 1x");
 
     s.title_buttons = 99;
@@ -51,6 +57,9 @@ static void test_snapshot_validation(void) {
     s.fast_forward_rate = 16;
     s.fast_forward_mode = 9;
     s.fast_forward_binding = 9;
+    s.hd_world = 99;
+    s.hd_interface = 7;
+    s.hd_text = 0xFF;
     sssv_native_mods_set_snapshot(&s);
     sssv_native_mods_get_snapshot(&out);
     check(out.title_buttons == SSSV_MODS_TITLE_PLUS_ONLY, "invalid title clamped");
@@ -60,6 +69,9 @@ static void test_snapshot_validation(void) {
     check(out.fast_forward_rate == SSSV_MODS_FF_OFF, "invalid ff rate clamped");
     check(out.fast_forward_mode == SSSV_MODS_FF_MODE_HELD, "invalid ff mode clamped");
     check(out.fast_forward_binding == SSSV_MODS_FF_BIND_NONE, "invalid binding clamped");
+    check(out.hd_world == SSSV_MODS_HD_OFF && out.hd_interface == SSSV_MODS_HD_OFF &&
+              out.hd_text == SSSV_MODS_HD_OFF,
+          "invalid HD values clamped to stock");
 
     s = defaults();
     s.title_buttons = SSSV_MODS_TITLE_PLUS_A_B;
@@ -68,6 +80,9 @@ static void test_snapshot_validation(void) {
     s.fast_forward_rate = SSSV_MODS_FF_4X;
     s.fast_forward_mode = SSSV_MODS_FF_MODE_TOGGLE;
     s.fast_forward_binding = SSSV_MODS_FF_BIND_MINUS;
+    s.hd_world = SSSV_MODS_HD_ON;
+    s.hd_interface = SSSV_MODS_HD_ON;
+    s.hd_text = SSSV_MODS_HD_ON;
     sssv_native_mods_set_snapshot(&s);
     sssv_native_mods_get_snapshot(&out);
     check(out.title_buttons == SSSV_MODS_TITLE_PLUS_A_B, "title mode roundtrip");
@@ -76,6 +91,35 @@ static void test_snapshot_validation(void) {
     check(out.fast_forward_rate == SSSV_MODS_FF_4X, "ff rate roundtrip");
     check(out.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE, "ff mode roundtrip");
     check(out.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS, "binding roundtrip");
+    check(out.hd_world == SSSV_MODS_HD_ON && out.hd_interface == SSSV_MODS_HD_ON &&
+              out.hd_text == SSSV_MODS_HD_ON,
+          "HD category roundtrip");
+
+    /* Each HD category toggles independently and Off restores stock. */
+    s.hd_world = SSSV_MODS_HD_OFF;
+    sssv_native_mods_set_snapshot(&s);
+    sssv_native_mods_get_snapshot(&out);
+    check(out.hd_world == SSSV_MODS_HD_OFF && out.hd_interface == SSSV_MODS_HD_ON &&
+              out.hd_text == SSSV_MODS_HD_ON,
+          "HD world toggle independent of interface/text");
+    s.hd_interface = SSSV_MODS_HD_OFF;
+    s.hd_text = SSSV_MODS_HD_OFF;
+    sssv_native_mods_set_snapshot(&s);
+    sssv_native_mods_get_snapshot(&out);
+    check(out.hd_world == SSSV_MODS_HD_OFF && out.hd_interface == SSSV_MODS_HD_OFF &&
+              out.hd_text == SSSV_MODS_HD_OFF,
+          "all HD categories return to stock");
+
+    /* NULL resets every field, including the HD category flags. */
+    s.hd_world = SSSV_MODS_HD_ON;
+    s.hd_interface = SSSV_MODS_HD_ON;
+    s.hd_text = SSSV_MODS_HD_ON;
+    sssv_native_mods_set_snapshot(&s);
+    sssv_native_mods_set_snapshot(NULL);
+    sssv_native_mods_get_snapshot(&out);
+    check(out.hd_world == SSSV_MODS_HD_OFF && out.hd_interface == SSSV_MODS_HD_OFF &&
+              out.hd_text == SSSV_MODS_HD_OFF && out.title_buttons == SSSV_MODS_TITLE_PLUS_ONLY,
+          "NULL snapshot reset clears HD categories and restores defaults");
 }
 
 static void intro(uint32_t physical, uint32_t scene, uint32_t hold,

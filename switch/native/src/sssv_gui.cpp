@@ -36,6 +36,9 @@
 #include "sssvnx_archive.h"
 #include "sssvnx_mods.h"
 #include "sssv_embedded_notices.h"
+#if defined(SSSVNX_WITH_LIBULTRASHIP) && SSSVNX_WITH_LIBULTRASHIP
+#include "hd_textures.h"
+#endif
 
 #ifndef SSSVNX_BUILD_ID
 #define SSSVNX_BUILD_ID "m04a-native-bringup"
@@ -72,6 +75,9 @@ constexpr const char* kCvarModAnimalDetail = "sssv.mods.animalDetail";
 constexpr const char* kCvarModFastForward = "sssv.mods.fastForward";
 constexpr const char* kCvarModFastForwardMode = "sssv.mods.fastForwardMode";
 constexpr const char* kCvarModFastForwardBinding = "sssv.mods.fastForwardBinding";
+constexpr const char* kCvarModHdWorld = "sssv.mods.hdWorld";
+constexpr const char* kCvarModHdInterface = "sssv.mods.hdInterface";
+constexpr const char* kCvarModHdText = "sssv.mods.hdText";
 
 enum UiMode {
     UI_HIDDEN = 0,
@@ -184,7 +190,7 @@ const std::vector<NoticePage>& notice_pages() {
 }
 
 int content_item_count(int category) {
-    static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 1, 1, 6 };
+    static constexpr int kCounts[kCategoryCount] = { 5, 5, 2, 3, 1, 1, 1, 9 };
     if (category < 0 || category >= kCategoryCount) return 0;
     return kCounts[category];
 }
@@ -595,7 +601,19 @@ void apply_mods_now() {
         cvar_int(kCvarModFastForwardMode, SSSV_MODS_FF_MODE_HELD), 0, 1);
     snapshot.fast_forward_binding = (uint8_t)clamp_int(
         cvar_int(kCvarModFastForwardBinding, SSSV_MODS_FF_BIND_NONE), 0, 1);
+    snapshot.hd_world = (uint8_t)clamp_int(cvar_int(kCvarModHdWorld, 0), 0, 1);
+    snapshot.hd_interface = (uint8_t)clamp_int(cvar_int(kCvarModHdInterface, 0), 0, 1);
+    snapshot.hd_text = (uint8_t)clamp_int(cvar_int(kCvarModHdText, 0), 0, 1);
     sssv_native_mods_set_snapshot(&snapshot);
+#if defined(SSSVNX_WITH_LIBULTRASHIP) && SSSVNX_WITH_LIBULTRASHIP
+    uint32_t hd_mask = 0u;
+    if (snapshot.hd_world != 0u) hd_mask |= SSSV_HD_CAT_WORLD;
+    if (snapshot.hd_interface != 0u) {
+        hd_mask |= SSSV_HD_CAT_HUD | SSSV_HD_CAT_MENU | SSSV_HD_CAT_TITLE;
+    }
+    if (snapshot.hd_text != 0u) hd_mask |= SSSV_HD_CAT_FONT;
+    sssv_native_hd_request(hd_mask);
+#endif
 }
 
 struct SettingSpec {
@@ -623,6 +641,9 @@ const SettingSpec kSpecs[] = {
     {kCvarModFastForward, 0, 0, 2},
     {kCvarModFastForwardMode, 0, 0, 1},
     {kCvarModFastForwardBinding, 0, 0, 1},
+    {kCvarModHdWorld, 0, 0, 1},
+    {kCvarModHdInterface, 0, 0, 1},
+    {kCvarModHdText, 0, 0, 1},
 };
 
 void register_and_validate_settings() {
@@ -1876,6 +1897,12 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                         c->GetInteger(kCvarModFastForwardMode, 0), 0, 1);
                     s.fast_forward_binding = (uint8_t)clamp_int(
                         c->GetInteger(kCvarModFastForwardBinding, 0), 0, 1);
+                    s.hd_world = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModHdWorld, 0), 0, 1);
+                    s.hd_interface = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModHdInterface, 0), 0, 1);
+                    s.hd_text = (uint8_t)clamp_int(
+                        c->GetInteger(kCvarModHdText, 0), 0, 1);
                     return s;
                 }();
                 auto draw_choice = [&](int item, const char* label, const char* id,
@@ -1935,10 +1962,23 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                                 kCvarModFastForwardBinding, kBind, 2,
                                 mods_now.fast_forward_binding);
                 }
+                {
+                    static const char* const kOnOff[] = { "Off", "On" };
+                    draw_choice(6, "HD world textures", "mod_hd_world",
+                                kCvarModHdWorld, kOnOff, 2, mods_now.hd_world);
+                    draw_choice(7, "HD HUD, menu & title", "mod_hd_interface",
+                                kCvarModHdInterface, kOnOff, 2,
+                                mods_now.hd_interface);
+                    draw_choice(8, "HD text", "mod_hd_text",
+                                kCvarModHdText, kOnOff, 2, mods_now.hd_text);
+                }
                 ImGui::Spacing();
                 draw_text_wrapped("Title screen buttons and startup skip apply the next time "
                                    "those screens appear. Animal detail distance and fast forward "
                                    "apply immediately.");
+                draw_text_wrapped("Optional HD textures load from /switch/sssv-game/Textures/ "
+                                   "when switched On and fall back to stock art when missing or "
+                                   "invalid. Off is the default; switching applies immediately.");
                 draw_text_wrapped("Fast forward temporarily mutes game audio while active; normal "
                                    "audio and your volume settings return at 1x. Its shortcut is "
                                    "unbound by default; Minus is the only offered binding because "
@@ -2108,6 +2148,10 @@ extern "C" int sssv_gui_tick(void) {
     window->StartFrame();
     window->RunGuiOnly();
     gui->EndDraw();
+#if defined(SSSVNX_WITH_LIBULTRASHIP) && SSSVNX_WITH_LIBULTRASHIP
+    /* Apply queued HD changes outside the draw callback. */
+    sssv_native_hd_process_pending();
+#endif
     /* EndDraw consumed any queued SaveConsoleVariablesNextFrame request. */
     g_ui.save_pending = false;
     window->EndFrame();

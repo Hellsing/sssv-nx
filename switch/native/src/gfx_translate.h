@@ -94,6 +94,12 @@ struct TokenResolver {
        calls this for every emitted command, including nested lists, so an
        unsupported command fails at its exact source offset. */
     int (*accept_opcode)(void* user, uint32_t opcode, Microcode microcode);
+    /* Optional optional-HD texture lookup. Called for G_SETIMG after the
+       source image pointer resolves; returns a stable "__OTR__..." resource
+       string to substitute as the address operand, or nullptr to keep the
+       stock pointer. With no callback the emitted stream is unchanged. */
+    const char* (*texture_replacement)(void* user, const void* image,
+                                       uint32_t w0) = nullptr;
 };
 
 struct Diagnostics {

@@ -41,6 +41,7 @@
 #endif
 #include "sssv_gui.h"
 #include "sssvnx_mods.h"
+#include "hd_textures.h"
 #include "lus_platform.h"
 
 extern "C" {
@@ -278,6 +279,7 @@ extern "C" void sssv_native_lus_shutdown(void) {
     sssv_native_mods_fast_forward_reset();
     sssv_native_mods_reset_consumed();
     sssv_gui_shutdown();
+    sssv_native_hd_shutdown();
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     sssv_native_lus_diag_unregister();
 #endif

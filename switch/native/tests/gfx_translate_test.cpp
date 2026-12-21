@@ -77,6 +77,24 @@ struct Fixture {
     }
 };
 
+struct ReplacementContext {
+    const void* image;
+    uint32_t w0;
+    const char* result;
+    int calls;
+};
+
+ReplacementContext* g_replacement_ctx = nullptr;
+
+const char* ReplacementCallback(void* /*user*/, const void* image, uint32_t w0) {
+    ReplacementContext* ctx = g_replacement_ctx;
+    if (ctx == nullptr) return nullptr;
+    ++ctx->calls;
+    ctx->image = image;
+    ctx->w0 = w0;
+    return ctx->result;
+}
+
 void WritePacket(uint8_t* at, uint32_t w0, uint32_t w1) {
     std::memcpy(at, &w0, 4);
     std::memcpy(at + 4, &w1, 4);
@@ -386,6 +404,36 @@ int main() {
             }
         }
         Check(!rawSpriteCommand, "no raw Sprite2D command reaches the renderer");
+    }
+    {
+        const char* sprite_replacement = "__OTR__hdtex/sprite2d_replacement";
+        ReplacementContext sprite_ctx{nullptr, 0, sprite_replacement, 0};
+        g_replacement_ctx = &sprite_ctx;
+        TokenResolver hd = fixture.Resolver();
+        hd.texture_replacement = &ReplacementCallback;
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(bankA + 0x130, 0x30, hd, arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok, "Sprite2D expansion with replacement still translates");
+        bool spriteReplaced = false;
+        if (ok) {
+            for (size_t i = 0; i < translated.word_count; ++i) {
+                if (translated.words[i] ==
+                    reinterpret_cast<uintptr_t>(sprite_replacement)) {
+                    spriteReplaced = true;
+                }
+            }
+            Check(sprite_ctx.calls == 1 && sprite_ctx.image == spriteImage &&
+                      sprite_ctx.w0 ==
+                          ((kGbiSetTImg << 24) | (2u << 19) | 3u),
+                  "Sprite2D texture callback sees source image and G_SETIMG w0");
+        }
+        Check(spriteReplaced,
+              "Sprite2D-emitted G_SETIMG uses the HD replacement operand");
+        g_replacement_ctx = nullptr;
     }
     fixture.sprite2d_text = nullptr;
 
@@ -992,6 +1040,67 @@ int main() {
                            &translated, Microcode::F3DEX, &diag);
         Check(!ok && diag.failed && diag.opcode == 0x34u,
               "unresolved invalidation base fails closed");
+    }
+
+    // --- 26. Optional HD texture replacement path ---------------------------
+    {
+        alignas(16) uint8_t sourceImage[0x800];
+        std::memset(sourceImage, 0x5A, sizeof(sourceImage));
+        const uint32_t imageToken = 0x1000F000u;
+        fixture.tokens[imageToken] = sourceImage;
+        uint8_t* texList = bankA + 0x780;
+        const uint32_t setTimgW0 = (kGbiSetTImg << 24) | (2u << 19);
+        WritePacket(texList + 0, setTimgW0, imageToken);
+        WritePacket(texList + 8, Op(kGbiEndDl), 0);
+        const char* replacement = "__OTR__hdtex/test_replacement";
+        ReplacementContext replacement_ctx{nullptr, 0, replacement, 0};
+        g_replacement_ctx = &replacement_ctx;
+
+        TokenResolver stock = fixture.Resolver();
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(texList, 0x10, stock, arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.word_count == 4 &&
+                  translated.words[1] ==
+                      reinterpret_cast<uintptr_t>(sourceImage),
+              "G_SETIMG without replacement keeps the stock operand");
+
+        TokenResolver hd = fixture.Resolver();
+        hd.texture_replacement = &ReplacementCallback;
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(texList, 0x10, hd, arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.word_count == 4,
+              "G_SETIMG with replacement still translates");
+        if (ok && translated.word_count == 4) {
+            Check(translated.words[0] == setTimgW0,
+                  "replacement keeps format/size/width in w0");
+            Check(translated.words[1] ==
+                      reinterpret_cast<uintptr_t>(replacement),
+                  "replacement substitutes the SDK OTR path operand");
+            Check(replacement_ctx.calls == 1 &&
+                      replacement_ctx.image == sourceImage &&
+                      replacement_ctx.w0 == setTimgW0,
+                  "replacement callback sees resolved image and w0");
+        }
+
+        replacement_ctx.result = nullptr;
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(texList, 0x10, hd, arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.words[1] ==
+                        reinterpret_cast<uintptr_t>(sourceImage),
+              "null replacement falls back to the stock operand");
+        g_replacement_ctx = nullptr;
     }
 
     std::printf("RESULT: %s checks=%d failures=%d\n",

@@ -318,6 +318,9 @@ def main() -> int:
         "fastForward": 3,
         "fastForwardMode": 9,
         "fastForwardBinding": 5,
+        "hdWorld": 9,
+        "hdInterface": -2,
+        "hdText": 7,
     }
     (d / "sssv-native.json").write_text(json.dumps(cfg, indent=2),
                                         encoding="utf-8")

@@ -39,6 +39,7 @@
 #include "gfx_bridge.h"
 #include "gfx_draw_stages.h"
 #include "gfx_translate.h"
+#include "hd_textures.h"
 #include "run_state.h"
 #include "sssv_native_gfx_task.h"
 #include "sssvnx_scene_observe.h"
@@ -334,6 +335,10 @@ int IsBigEndian(void* /*user*/, const void* target) {
     return sssvnx_gfx_is_big_endian(target);
 }
 
+const char* ResolveTextureReplacement(void* /*user*/, const void* image, uint32_t w0) {
+    return sssv_native_hd_resolve_texture(image, w0);
+}
+
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 uint32_t SnapStageForDraw(sssv_native::DrawStage stage) {
     switch (stage) {
@@ -564,6 +569,9 @@ int RenderJob(const SssvNativeGfxJob& job) {
         sssv_native_lus_diag_set_detail_enabled(true);
     }
 #endif
+    if (auto interpreter = window->GetInterpreterWeak().lock()) {
+        sssv_native_hd_sync_renderer(interpreter.get());
+    }
     const bool frame_ready =
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
         DrawFirstFrameInstrumented(window.get(), job, reinterpret_cast<Gfx*>(job.words),
@@ -790,6 +798,7 @@ extern "C" int sssv_native_gfx_submit_task(void* task_ptr) {
     resolver.classify_ucode = &ClassifyUcode;
     resolver.is_big_endian = &IsBigEndian;
     resolver.accept_opcode = &AcceptOpcode;
+    resolver.texture_replacement = &ResolveTextureReplacement;
 
     sssv_native::Diagnostics diag;
     std::memset(&diag, 0, sizeof(diag));

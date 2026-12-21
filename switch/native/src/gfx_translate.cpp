@@ -504,7 +504,15 @@ bool EmitTextureImage(Context& ctx, std::vector<uint64_t>& out, uint8_t fmt, uin
     }
     const uint32_t w0 = (kGbi1SetTextureImage << 24) | ((uint32_t)fmt << 21) |
                         ((uint32_t)siz << 19) | (uint32_t)(stride - 1);
-    if (!EmitCommand(ctx, out, w0, reinterpret_cast<uintptr_t>(image), list,
+    const char* replacement = nullptr;
+    if (ctx.resolver.texture_replacement != nullptr) {
+        replacement = ctx.resolver.texture_replacement(
+            ctx.resolver.user, image, w0);
+    }
+    const void* emitted = replacement != nullptr
+                              ? static_cast<const void*>(replacement)
+                              : image;
+    if (!EmitCommand(ctx, out, w0, reinterpret_cast<uintptr_t>(emitted), list,
                      source_offset, kGbi1SetTextureImage)) {
         return false;
     }
@@ -850,8 +858,9 @@ bool HandleSprite2DBase(Context& ctx, uint32_t w0, uint32_t w1, const void* list
     /* Fast3D's SegAddr treats an odd w1 as a segmented N64 address; a native
        sprite image must therefore be even and a real host mapping. The renderer
        reads stride*height*bpp bytes from it, so the game's asset buffer must
-       stay alive and unmodified until the frame is consumed. The US title path
-       loads these images once and never rewrites them. */
+       stay alive and unmodified until the frame is consumed. Shared scratch
+       buffers (for example D_80302E88) may be reused for different images, so
+       HD replacements for those require a source-content probe in the core. */
     const uintptr_t image_value = reinterpret_cast<uintptr_t>(descriptor.source_image);
     if ((image_value & 1u) != 0) {
         return Fail(ctx, list, source_offset, kGbiSprite2DBase, w1,
@@ -1359,6 +1368,21 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
                                 "big-endian %s copy failed: %s",
                                 Gbi1OpcodeName(opcode, ctx.microcode),
                                 copy_error != nullptr ? copy_error : "unknown error");
+                }
+            }
+            if (opcode == kGbiSetTImg && ctx.resolver.texture_replacement != nullptr) {
+                const char* replacement = ctx.resolver.texture_replacement(
+                    ctx.resolver.user, operand, w0);
+                if (replacement != nullptr) {
+                    if (!EmitPacket(ctx, out, w0,
+                                    reinterpret_cast<uintptr_t>(replacement), list_id,
+                                    offset, opcode)) {
+                        ctx.big_endian = saved_big_endian;
+                        return false;
+                    }
+                    RecordTextureOrigin(ctx, list_id, offset, opcode, w1, operand, w0);
+                    offset += kGfxPacketBytes;
+                    continue;
                 }
             }
             if (!EmitPacket(ctx, out, w0, reinterpret_cast<uintptr_t>(operand), list_id,

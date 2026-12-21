@@ -144,7 +144,8 @@ class GuiContractTest(unittest.TestCase):
                       "Restore control defaults", "Restore audio defaults", "R3 (right stick click)",
                       "Title screen buttons", "Skip startup sequences",
                       "Animal detail distance", "Fast forward",
-                      "Fast forward activation", "Fast forward shortcut"):
+                      "Fast forward activation", "Fast forward shortcut",
+                      "HD world textures", "HD HUD, menu & title", "HD text"):
             self.assertIn(label, self.gui)
         self.assertIn("Sound effects volume also controls voices.", self.gui)
         self.assertIn("Audio playback is disabled in this build.", self.gui)
@@ -171,7 +172,10 @@ class GuiContractTest(unittest.TestCase):
                      "sssv.mods.animalDetail",
                      "sssv.mods.fastForward",
                      "sssv.mods.fastForwardMode",
-                     "sssv.mods.fastForwardBinding"):
+                     "sssv.mods.fastForwardBinding",
+                     "sssv.mods.hdWorld",
+                     "sssv.mods.hdInterface",
+                     "sssv.mods.hdText"):
             self.assertIn(f'"{cvar}"', self.gui)
         for spec in ("{kCvarAudioMaster, 100, 0, 100}",
                      "{kCvarAudioMusic, 100, 0, 100}",
@@ -185,7 +189,10 @@ class GuiContractTest(unittest.TestCase):
                      "{kCvarModAnimalDetail, 0, 0, 1}",
                      "{kCvarModFastForward, 0, 0, 2}",
                      "{kCvarModFastForwardMode, 0, 0, 1}",
-                     "{kCvarModFastForwardBinding, 0, 0, 1}"):
+                     "{kCvarModFastForwardBinding, 0, 0, 1}",
+                     "{kCvarModHdWorld, 0, 0, 1}",
+                     "{kCvarModHdInterface, 0, 0, 1}",
+                     "{kCvarModHdText, 0, 0, 1}"):
             self.assertIn(spec, self.gui)
         self.assertIn("->SaveConsoleVariablesNextFrame();", self.gui)
         self.assertIn("mark_dirty();", self.gui)
@@ -292,7 +299,7 @@ class GuiContractTest(unittest.TestCase):
         # ABOUT has a controller-scrollable read-only focus mode with paginated
         # embedded third-party notices.
         self.assertIn("constexpr int kCategoryCount = 8;", self.gui)
-        self.assertIn("{ 5, 5, 2, 3, 1, 1, 1, 6 }", self.gui)
+        self.assertIn("{ 5, 5, 2, 3, 1, 1, 1, 9 }", self.gui)
         self.assertIn("constexpr int kCategoryMods = 7;", self.gui)
         self.assertIn("ABOUT (read-only; content focus scrolls/pages)", self.gui)
         self.assertIn("Read-only panel: D-Pad Up/Down scrolls", self.gui)
@@ -421,7 +428,9 @@ class GuiContractTest(unittest.TestCase):
                         self.gui.index("default:\n                break;")]
         for label in ("+ only", "+, A or B", "Original", "+ or A",
                       "Extended", "2x", "4x", "Hold", "Toggle",
-                      "Unbound", "Minus",
+                      "Unbound", "Minus", "Off", "On",
+                      "HD world textures", "HD HUD, menu & title", "HD text",
+                      "/switch/sssv-game/Textures/",
                       "temporarily mutes game audio"):
             self.assertIn(label, mods)
         # Defaults remain current behavior; every option is registered and reset.
@@ -430,11 +439,16 @@ class GuiContractTest(unittest.TestCase):
                      "{kCvarModAnimalDetail, 0, 0, 1}",
                      "{kCvarModFastForward, 0, 0, 2}",
                      "{kCvarModFastForwardMode, 0, 0, 1}",
-                     "{kCvarModFastForwardBinding, 0, 0, 1}"):
+                     "{kCvarModFastForwardBinding, 0, 0, 1}",
+                     "{kCvarModHdWorld, 0, 0, 1}",
+                     "{kCvarModHdInterface, 0, 0, 1}",
+                     "{kCvarModHdText, 0, 0, 1}"):
             self.assertIn(spec, self.gui)
         self.assertIn("for (const SettingSpec& s : kSpecs) set_cvar_int(s.name, s.def);", self.gui)
         self.assertIn("sssv_native_mods_set_snapshot(&snapshot);", self.gui)
         self.assertIn("sssv_native_mods_fast_forward_reset();", self.gui)
+        self.assertIn("sssv_native_hd_request(hd_mask);", self.gui)
+        self.assertIn("sssv_native_hd_process_pending();", self.gui)
         self.assertIn("SSSV_NATIVE_GUI_SETTINGS version=%d", self.gui)
         self.assertIn("kSettingsVersion = 2", self.gui)
         self.assertNotIn("sssv.graphics.aspect", self.gui)

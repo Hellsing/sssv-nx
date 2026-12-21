@@ -76,7 +76,6 @@ def load_stager():
 
 
 class Cmd61StagingTransform(unittest.TestCase):
-    _shared_stage_tmp = None
     _shared_stage = None
 
     @classmethod
@@ -94,7 +93,12 @@ class Cmd61StagingTransform(unittest.TestCase):
         tests_dir = REPO / "out" / "native" / "tests"
         tests_dir.mkdir(parents=True, exist_ok=True)
         tmp = tempfile.TemporaryDirectory(prefix="cmd61_stage_", dir=tests_dir)
-        cls.addClassCleanup(tmp.cleanup)
+
+        def cleanup_shared():
+            cls._shared_stage = None
+            tmp.cleanup()
+
+        cls.addClassCleanup(cleanup_shared)
         stage = Path(tmp.name) / "stage"
         proc = subprocess.run(
             [sys.executable, str(TOOLS / "stage_game_sources.py"),
@@ -103,8 +107,8 @@ class Cmd61StagingTransform(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
-            raise AssertionError(proc.stdout)
-        cls._shared_stage_tmp = tmp
+            raise AssertionError(
+                f"stage_game_sources.py failed ({proc.returncode}):\n{proc.stdout}")
         cls._shared_stage = stage
         return stage
 

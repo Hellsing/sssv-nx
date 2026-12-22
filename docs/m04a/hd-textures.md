@@ -1,11 +1,12 @@
 # Optional HD texture packs (native Switch route)
 
-**As of:** 2026-12-22 (Session 66, local unreleased development build).
+**As of:** 2026-12-22 (Session 67, local unreleased development build).
 **Scope:** optional, user-supplied Replacement art for the native source route.
-Stock rendering remains the default and the only path when no pack is present.
+Stock rendering remains the fallback and the only path when no pack is present.
 No ROM data, extracted assets, pack artwork or generated packs are committed or
 included in the NRO/archive. The pinned `mkst/sssv` and libultraship-nx
-checkouts are unchanged (pins `2a51ff68...` and `43bca986...`).
+checkouts are clean at `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` and
+`7ec3ebdde486037a7c5e8429ad6c47e37f6a8279`.
 
 ## Install layout
 
@@ -22,20 +23,25 @@ Copy the pack to the console so the manifest sits at:
 ```
 
 Open R3 → `MODS`, then set `HD world textures`, `HD HUD, menu & title` or
-`HD text` to `On`. All three are `Off` by default. Changing a row only queues
-the new category mask; the pack is loaded at the next safe frame boundary
+`HD text` to `On` (Session 67 fresh/missing-key defaults enable all three, full
+mask `0x1F`; explicit valid saved values are preserved). Changing a row only
+queues the new category mask; the pack is loaded at the next safe frame boundary
 outside the draw callback (`sssv_native_hd_sync_renderer()` before the render
 draw, or after `gui->EndDraw()` in the GUI-only startup tick). That transition
 reads/decodes/hashes the requested categories on the main thread, then the next
 draw clears the interpreter texture cache once. There is no disk I/O in draw
-callbacks. A missing directory, a missing/malformed manifest or a malformed
-category falls back to stock art; it never prevents startup or the game from
-running. With a category off, its files/manifest are not read or decoded.
+callbacks. A missing directory is reported as `manifest-absent` (cached per
+mask/root); a malformed manifest/category reports a distinct failure and falls
+back to stock art; neither prevents startup or the game from running. With a
+category off, its files/manifest are not read or decoded.
 
-Failed/partial configurations are not cached, so the next apply of the same
-mask retries after the pack is fixed; successful unchanged configurations are
-cached. Toggling the affected row Off and On also retries. There is no runtime
-pack hot-reload or per-draw disk access.
+Absent manifests are not retried every frame for the same mask/root; an Off
+transition or a different mask clears/bypasses the cache so installing a pack
+while running can be picked up without SD polling. Malformed configurations
+still fail closed and are retried at the Manager level after repair; adapter
+same-mask requests are coalesced to avoid per-frame re-reads. Toggling the
+affected row Off and On also retries. There is no runtime pack hot-reload or
+per-draw disk access.
 
 ## Manifest format
 
@@ -197,9 +203,10 @@ Known limits / non-goals:
   background streaming; a hostile/oversized pack is bounded by the size/
   dimension/budget limits and fails closed to stock.
 - HD replacements preserve original texture dimensions/UVs/alpha/combiner and
-  font metrics; no new font layout, textless frames, 16:9 panorama or aspect
-  policy change is included (R65 remains deferred; current output aspect
-  default is unchanged).
+  font metrics; no new font layout, textless frames or 16:9 panorama is included
+  in the HD pack layer itself. Session 67 adds native gameplay 16:9 visibility
+  and bounded-original framing in the rendering layer (see
+  `docs/m04a/rendering-investigation.md` §7 and R92).
 - Hardware verification (below) exercised the default-off path and missing-
   pack fallback on the final NRO. Pack artwork download/installation onto the
   console was not performed; actual HD visual rendering remains host-verified
@@ -405,7 +412,7 @@ TDD commits `58ff92e` -> `de3a9e0`, `6143735` -> `0b9ac4f` and `9e0758d` -> `bb5
 - **Segment-5 level-object mapping:** Smashing Start signpost textures `img_levels_SMASHING_START_{silicon_valley,earth}_sign_*` are original segment-5 VMAs (`0x05004210`, `0x05004A10`) and draw-time operands resolve to `gfxspecific + 0x4210/0x4A10`, not to the static BSS extraction arrays. `convert_hd_pack.py` now maps raw level-object images with `img/levels/` provenance in the `gfxspecific` VMA range (`0x05000000..+0x9C40`) to `asset=gfxspecific`, `offset=vma-0x05000000` with a 32-byte stock-content `source_probe`; the adapter resolves the weakly linked runtime `gfxspecific[0x9C40]` buffer. The probe is mandatory for `gfxspecific` manifests and causes other levels' data at the same offset to fail closed to stock; non-level actor images that also carry segment-5 VMAs (for example Dan actors) are excluded after review. `test_hd_pack_tool.py` (6 OK), `hd_texture_host_test.cpp` (71/0), `hd_texture_pack_host_test.cpp` (389/0, four probes) and `test_hd_texture_contract.py` (8 OK) cover this.
 - **Probe bounds and converter hardening:** `Manager::configure()` rejects a `source_probe` longer than the source image, or extending past asset capacity/data size (`source-probe-bounds`), closing the up-to-31-byte OOB read possibility for malformed manifests. Removed the duplicate `load_rncu` definition in `convert_hd_pack.py` so the clean-pinned checkout symlink check is effective; corrected the docstring to state source probes are local out-of-tree content.
 - **Pack:** regenerated `out/native/evidence/s66/hd-pack` (91 entries: `hd-font 70`, `hd-hud 5`, `hd-menu 3`, `hd-title 1`, `hd-world 12`; decoded `44,367,872` B; 6 sources skipped; manifest 32,930 B SHA-256 `3B6B6F02CFD990BA5DEDA13C305B47B345A8D09F80C337D245B443D5A797E18C`). Same PNG bytes as Session 64; two signpost files renamed `hd-world/0016-gfxspecific.png` / `0017-gfxspecific.png`. Installed on console with FTP readback: 92/92 referenced files verified; Session 65 manifest readback retained locally as `installed-manifest-s65.json`.
-- **Final artifact:** `out/native/build-s63-pin` (`sssv-nx-dev-s66`), NRO `5D56298357396F436630D34E9137997393A1AEF12DD723EDAE2A0ECC90A99B` (13,199,002 B), ELF `BB782800F9F5BA5B665CDB577DFA1C006ECE589186C78DE355C99B6868253A5B` (38,291,296 B), map `BF770C3CF003CF69BD4580D180B7C12835B8F001071432A8A32581B4B2B79CCC` (16,427,983 B), link audit PASS `bytes=16239035`, UAM 13/0, payload PASS, provenance PASS, full-native artifact audit PASS. Copies in `out/native/evidence/s66/final-artifact/`.
+- **Final artifact:** `out/native/build-s63-pin` (`sssv-nx-dev-s66`), NRO `5D56298357396F436630D34EEC9137997393A1AEF12DD723EDAE2A0ECC90A99B` (13,199,002 B), ELF `BB782800F9F5BA5B665CDB577DFA1C006ECE589186C78DE355C99B6868253A5B` (38,291,296 B), map `BF770C3CF003CF69BD4580D180B7C12835B8F001071432A8A32581B4B2B79CCC` (16,427,983 B), link audit PASS `bytes=16239035`, UAM 13/0, payload PASS, provenance PASS, full-native artifact audit PASS. Copies in `out/native/evidence/s66/final-artifact/`.
 - **World visible off/on/off (D-79 non-restarting):** final-NRO fresh-save Smashing Start intro-cutscene runs `nxlink-20261222-s66-cut-off-r4` (HD off), `cut-on-r3` (world only `mask=0x1 active=0x1 entries=12`, summary `hits_world=4456`) and `cut-off-r5` (HD off) all **PASS** clean exit / on-card SHA match / input cleared. At static cutscene shots with camera near the Smashing Start signpost (`x=3360 z=5830 y=1402`), HD-on captures show sharp wood grain and clean `EARTH` / `SILICON VALLEY` text vs stock blurry sign textures; the second off run returns stock. Paired crops: `out/native/evidence/s66/world-crops-final/cut_{3568,3365,3232}_off_on_off2_x*.png`. World-only shutdown summary `hits_world=4456`; there is no per-entry counter, so attribution relies on the modified sign region plus the probed `gfxspecific` manifest entries. Live walking route to signpost remains unreachable by collision; no live-gameplay signpost claim is made.
 - **In-game Mission Brief text accounting:** fresh-save `nxlink-20261222-s66-brief-r5` **PASS**: held at `mscreen=40`, toggled HD text `0x0 -> 0x10 -> 0x0 -> 0x10` (70 entries), captured off/on/off/on and R3 status; live status `HD text: OK 70/70 loaded, 65,484 draw hits`; shutdown `hits_world=0 hits_interface=0 hits_text=76612`. Brief text ROI `150,100,1100,540` mean abs diff off-vs-on `17.749`, off-vs-off `0.138`, on-vs-on `0.126`; crop `out/native/evidence/s66/brief-crops-final/mission_brief_off_on_off_on_2x2.png`. This resolves Session 65's unverified in-game text hit counter.
 - **Blue-ground opportunity:** stock `nxlink-20261222-s66-world-r1` `nav_wp00..10` frames on the Session 65 artifact `FE78...` (HD-off; no rendering-path change in Session 66) show normal brown/green/dark terrain and normal game objects; no intermittent blue ground reproduced. Blue-ground causal diagnosis remains **NOT VERIFIED**; no fix made.
@@ -413,3 +420,10 @@ TDD commits `58ff92e` -> `de3a9e0`, `6143735` -> `0b9ac4f` and `9e0758d` -> `bb5
 - **Architecture/performance review (read-only):** `configure()` holds `Manager::mutex_` across disk I/O, PNG decode and SDK registration; the guest graphics worker calls `resolve()` under the same mutex (translation-worker stall risk during toggles; synchronous decode remains the accepted bounded path). `resolve()` is an in-memory sorted-pointer lookup plus optional 32-byte probe under mutex; cache invalidation uses one `TextureCacheClear()` per revision; resources reuse SDK `CacheExternalResource`/`UnloadResource` (upstream `UnloadResource` returns 0, ignored); per-category hits reset on every configuration transition; group summary is duplicated in adapter and GUI; probe memcmp reads mutable runtime buffers without explicit synchronization (fail-closed/stale risk). No second backend/resource manager added. Residuals: world pack still only 12 entries, no terrain/LCD conversion coverage, duplicate converter format gaps for ci4/ci8/ia4/rgba32 remain if future pack art uses them; named-human visual/audio acceptance remains **NOT VERIFIED**.
 
 Hardware safety: owner config restored byte-exactly (`13,183 B`, SHA-256 `917BAAE620C021F8E307AE968BF24731AA6FE3974C6B1432B675FBC8500320ED`) and read back; pack 92/92 verified; on-card NRO matched; console restored netloader-ready/home with input cleared via non-restarting `switch_ready`; uptime continuous 77,529 s, **no restart (D-79)**.
+
+
+## Session 67 Mods/HD default and fallback update (2026-12-22, local unreleased)
+
+- **Mods defaults:** title screen buttons `+, A or B` (value 1), skip startup `+ or A` (2), animal detail `Extended` (1), fast-forward `2x` (choice 1), activation `Toggle` (1), shortcut `Minus` (1), and HD world/interface/text all `On` (mask `0x1F`). Shared definitions in `compat/sssvnx_mods.h` feed `mods.c` and `sssv_gui.cpp`; fresh/missing-key/reset/invalid values use these defaults while explicit valid saved values remain preserved. Fast-forward remains inactive at 1x until Minus toggles it; the Minus+ZR exit chord keeps physical Minus with cancel so releasing ZR cannot enable fast-forward. Tests: `build_mods_host_test.py` 93/0, `controller_bridge_test` 226/0, actual ImGui functional 146/0 x2 + layout 4598/0 x2, `test_sssv_gui_contract.py` 14 OK, config persistence `CONFIG_RELAUNCH: PASS failed_processes=0`, audio bridge fast-forward 51/0.
+- **HD absent/malformed fallback:** `read_file_bounded` distinguishes `ENOENT` as `manifest-absent` from malformed `manifest-json`; `Manager::configure` caches success or absent for the same mask/root, Off/mask transition bypasses the cache, and adapter same-mask requests coalesce while preserving pending requests during configure. `build_hd_texture_host_test.py` 77/0, real-pack `build_hd_texture_pack_host_test.py` 389/0 (91 entries, 44,367,872 decoded bytes), `test_hd_texture_contract.py` 8 OK.
+- **Final artifact/hardware context:** Session 67 final development build is `out/native/build-s67-final` NRO `1EB59B1AFA01E1FBD00FA879555AE7393278505A85C4D82B16CF9E763D17DEBE` (13,194,906 B). Bounded non-restarting hardware run `nxlink-20261222-s67-intro-r1` passed startup/intro/title with HD pack loaded (`mask=0x1F active=0x1F entries=91 failed=0 rev=1 ok=1`; summary `hits_world=1738 hits_interface=1863 hits_text=55734`), isolated save, `ff_discarded_frames=0`, config readback preserved byte-exactly (`5C887F09...AB802`). Actual visual/gameplay/Mods-menu verification remains **NOT VERIFIED**; owner's explicit saved config was preserved rather than replaced by test defaults.

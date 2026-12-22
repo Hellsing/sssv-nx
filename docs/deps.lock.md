@@ -352,9 +352,9 @@ checkouts are **out-of-tree** and never committed.
 
 | Item | Value |
 |---|---|
-| Game source | `mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` (`master`, PR #169), CC0-1.0 (`LICENSE.md`); previously `1ed404c386dba09450502b96b631643e343b09e3` |
+| Game source | `mkst/sssv` `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` (`master`, PR #170 "Migrate more animal data"), CC0-1.0 (`LICENSE.md`); previously `2a51ff684623632a15e9282d8e977eb4584fee41` (PR #169) |
 | Previous behaviour reference | `mkst/sssv` `e02cd903909083ad03d18253f7c7c4b37f4b7e4d` (two commits behind: `e02cd90 Fixup GCC build`, `1ed404c Fix 3x hardcoded gsDPLoadTextureBlock addresses`) |
-| Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (branch `switch`, Session 57, 2026-12-20), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
+| Switch host (libultraship-nx library fork) | `Hellsing/libultraship-nx` `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` (branch `switch`, Session 67 local commits, 2026-12-22; not pushed), MIT (`LICENSE`); forked from `MintCarasique/libultraship-nx` `90af8e5d52e0999048d5a24256c2d242e5a3a4bc` |
 | Build/startup reference | `MintCarasique/Shipwright-NX` `ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac`; no root licence file found at the pin - reference only, no code copied |
 | Display-list/framebuffer reference | `paulodiasred/BM64Switch` `41ae3937a72963cc666fb9661bf82d9d7efe88a6`; no root licence at the pin - reference only |
 | Behaviour reference (optional improvements only) | `ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort` `7a4a7d0758e59967b29c3c87e7e3bcad05aae4e9`; no root licence at the pin; it is a fork of `SSSV_Recomp` (recompilation), **not** a source port |
@@ -429,8 +429,9 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
 - SDK repository: `https://github.com/Hellsing/libultraship-nx` (branch `switch`).
 - Upstream base: `MintCarasique/libultraship-nx` `switch` at
   `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`.
-- SSSV-NX pinned libultraship-nx library commit: `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`
-  (Session 57, 2026-12-20; supersedes Session 52's
+- SSSV-NX pinned libultraship-nx library commit: `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279`
+  (Session 67, 2026-12-22; three local commits on top of Session 57's
+  `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`, not pushed; supersedes Session 52's
   `8a9928f666ac3870a3ac85aac17803d6c5d91188`, Session 50's
   `4a206097f7d34e0fa3835b95f32d5d7f3df4102e`, Session 49's
   `f7e98b7757a0c56ef95c652de2ae3648e7c59ac3`, Session 47's
@@ -444,7 +445,7 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   Session 40 fresh clone at `ebc73baf` had verified SDK tools 21 OK and
   render semantics 370/0
   (`out/native/evidence/session40/fresh-clone*.txt`).
-- Fork commit series (oldest to newest, 59 commits, published to `origin/switch`; items 1-27 are retained below, 28-29 are the Session 45 diagnostics commits `e055a68b`/`9e3f42d4`, 30-33 are the Session 47 texture-cache coherence commits `ba546bc8`, `18f49237`, `58657074`, `fabbab44` documented in the Session 47 note, 34-41 are the Session 49 zero-mask TMEM/cache-geometry commits documented in the Session 49 note, 42-50 are the Session 50 line-stride/import-dimension/cache-key/CI-scale/raw-palette commits documented in the Session 50 note, 51-55 are the Session 52 task-default/viewport-Z/clip-Z commits documented in the Session 52 note, and 56-59 are the Session 57 controller/config/archive/log commits documented in the Session 57 note):
+- Fork commit series (oldest to newest, 62 commits; items 60-62 are Session 67 local commits not pushed, items 1-59 are on `origin/switch`; items 1-27 are retained below, 28-29 are the Session 45 diagnostics commits `e055a68b`/`9e3f42d4`, 30-33 are the Session 47 texture-cache coherence commits `ba546bc8`, `18f49237`, `58657074`, `fabbab44` documented in the Session 47 note, 34-41 are the Session 49 zero-mask TMEM/cache-geometry commits documented in the Session 49 note, 42-50 are the Session 50 line-stride/import-dimension/cache-key/CI-scale/raw-palette commits documented in the Session 50 note, 51-55 are the Session 52 task-default/viewport-Z/clip-Z commits documented in the Session 52 note, and 56-59 are the Session 57 controller/config/archive/log commits documented in the Session 57 note):
   1. `386cb9e3ffd5629d00ff1766181300d622c9d31f` UAM private symbol/COMDAT isolation.
   2. `1b737a56c3fe57d870672e80449690d60585dee3` OpenGL template LF normalization.
   3. `95273da2fbc06430cc5bacb535db545bc9d0cd1c` Fast3D prim-depth/alpha corrections.
@@ -498,6 +499,9 @@ project-owned platform glue. Details: `docs/nintendo-switch.md` in
   57. `60c86992095ae42002398f4a0e99b8f3c5dc8cbf` fix(context): include spdlog null sink header.
   58. `51816d64e3b2058e4e49ad6040bc8d0d511a6e09` fix(config,context,archive): refuse invalid config replacement and unknown log files.
   59. `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` fix(controller,config,context): correct diagonal sign source and empty-log/quarantine recovery.
+  60. `a08b002ac3db495aee972a6a3414cc44d3e501ff` test(fast3d): add red fog and wide texrect helper regression (local, not pushed).
+  61. `1734c147eb4fae484db1ae2054b38b2a54dcd41f` fix(fast3d): guard behind-eye fog and decode wide texrect tile (local, not pushed).
+  62. `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` fix(fast3d): add bounded scissor compression and fix wide texrect macro (local, not pushed).
 - SSSV-NX consumes the fork directly from a clean checkout verified by
   `switch/native/pins.cmake`; the pin check rejects staged/unstaged changes
   and untracked non-ignored files, no patch application or source-tree staging
@@ -873,3 +877,9 @@ non-restarting D-79 hardware run `nxlink-20261221-s63-mods-r1` passed
 startup/intro/title and R3 `cat=MODS` navigation on that exact NRO (console not
 restarted; no release/tag/push). SDK pin unchanged at
 `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`.
+
+### 10.3d Session 67 pin update and verification (2026-12-22)
+
+- **mkst/sssv:** `2a51ff684623632a15e9282d8e977eb4584fee41` -> `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` (direct child on `master`, PR #170 "Migrate more animal data"). The out-of-tree checkout is detached at the target and tracked-clean; ignored generated asm/assets remain out-of-tree. `switch/native/pins.cmake` and `build_native.ps1` carry the new pin; PR #170 moves animal stats/poses/independent data into pinned C/headers, removing obsolete generated 7C6F90/animal/pose/Gorilla units and the superseded Dan BUGFIX pop. Runtime descriptors are 3323 (`independent=17`, `particles=4`, typed 25), golden digest `B591A01E708B0456`, ZIP 3325 v2.
+- **SDK fork:** `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` -> `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` with three local commits `a08b002a`, `1734c147`, `7ec3ebdd` (not pushed; branch `switch`, checkout clean). These fix behind-eye vertex fog (`Fast::n64_fog_factor`), wide-texture-rectangle tile/sign decoding (`Fast::n64_decode_wide_texrect` + debugger), opt-in bounded-original scissor compression, and the SDK `gSPWideTextureRectangle` sequential packet offsets.
+- **Verification (§6/§10 pin record):** `git -C ..\sssv-native\sssv rev-parse HEAD` = `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` with clean `git status --short`; `git -C ..\sssv-native\libultraship-nx-fork rev-parse HEAD` = `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` with clean `git status --short`. Build `out/native/build-s67-final` logged both pins `(clean)` (`build-s67-final.log:25-26`). SDK host verification: `tests/run_fast_helpers_host_test.py` PASS, `tests.tools.test_sdk_contracts` 15 OK, `tests/run_render_semantics_host_test.py` 560/0 + negative control 7/0. Project host: Python 301 OK (1 xxhash skip), runtime assets 127/0 digest `B591A01E708B0456`/ZIP 3325, gfx translate 239/0 ASan/UBSan, f3dex 25/0, widescreen 32/0, world rect 19/0, scene observe 182/0, Dan 4734/0. Artifact: NRO `1EB59B1AFA01E1FBD00FA879555AE7393278505A85C4D82B16CF9E763D17DEBE` (13,194,906 B), ELF `D005CC552A432A82817D3A01A63F3BD006BEDDEB75C69051AB5DA6C1B2018760`, map `33E34FC11AE08E9CBDD8BF437C4648C1791FD2FD83C3F2312434F6D5153707DB`; link/UAM 13/0/payload 14-15-192-0-0/audio provenance PASS, full-native audit PASS errors=0 mapped=0x138a000 rela=645 relr_entries=1177 relr_targets=39542, `nm -u` 0. Bounded non-restarting D-79 hardware `nxlink-20261222-s67-intro-r1` PASS startup/intro/title on exact NRO (0 input, 5714 frames, HD 0x1F 91 loaded, isolated save, current owner config readback preserved `5C887F09...AB802`, no restart).

@@ -75,7 +75,7 @@ exceptions.
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
 | Graphics path | Native: F3DEX/Sprite2D translation to Fast3D/deko3d. Legacy: RT64 HLE (frozen) |
-| Native game pin | `mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` (see `switch/native/pins.cmake`) |
+| Native game pin | `mkst/sssv` `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` (PR #170; see `switch/native/pins.cmake`) |
 | Native host pin | `Hellsing/libultraship-nx` fork (`switch`) at exact pin in `switch/native/pins.cmake`; upstream base `90af8e5` |
 | Legacy upstream pin | `a4dbfe4` |
 | Legacy RT64 pin | `9166076` (fork, not upstream; frozen) |

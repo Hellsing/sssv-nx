@@ -93,7 +93,7 @@ See `docs/adr/0004-native-source-port.md` and `docs/m04a/native-source-route.md`
 | Save type | `Eep4k` |
 | RDRAM | 8 MB |
 | VI rate | 60 Hz, fixed |
-| Native game pin | `mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` |
-| Native host pin | `Hellsing/libultraship-nx` `switch` fork at exact pin in `switch/native/pins.cmake` (`43bca98634e93f7f4ef7eddec4be12f70d74f0a2`; upstream base `90af8e5`) |
+| Native game pin | `mkst/sssv` `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` (PR #170) |
+| Native host pin | `Hellsing/libultraship-nx` `switch` fork at exact pin in `switch/native/pins.cmake` (`7ec3ebdde486037a7c5e8429ad6c47e37f6a8279`; upstream base `90af8e5`) |
 | Legacy upstream pin | `a4dbfe4` |
 | Legacy RT64 pin | `9166076` (Cellenseres fork, **not** upstream; frozen) |

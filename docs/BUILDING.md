@@ -32,11 +32,11 @@ authorization of the same scope for v1.0.1 (§12), is recorded in
     `nxlink` (`C:\devkitPro\tools\bin`, `C:\devkitPro\devkitA64\bin`).
 - **Pinned out-of-tree checkouts** beside this repository (relative to the
   repository root, i.e. `..\sssv-native\`):
-  - `..\sssv-native\sssv` — `mkst/sssv` at
-    `2a51ff684623632a15e9282d8e977eb4584fee41`;
-  - `..\sssv-native\libultraship-nx-fork` — `Hellsing/libultraship-nx`,
-    branch `switch`, at `43bca98634e93f7f4ef7eddec4be12f70d74f0a2` (upstream
-    base `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).
+  - `..\sssv-native\sssv` - `mkst/sssv` at
+    `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` (PR #170);
+  - `..\sssv-native\libultraship-nx-fork` - `Hellsing/libultraship-nx`,
+    branch `switch`, at `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` (local
+    Session 67 commits; upstream base `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).
 
   Both checkouts must be at the exact pinned revision with no staged,
   unstaged or untracked changes. Pins live in

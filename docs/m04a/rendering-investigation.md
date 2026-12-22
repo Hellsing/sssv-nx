@@ -230,3 +230,10 @@ Blue-ground hypothesis assessment (independent cpp-reviewer, source-backed):
 `test_rendering_investigation_contract.py` remains 4 OK. The world category
 visible-asset gap (shadow maps subtle, signpost not reached) is recorded as
 **NOT VERIFIED** in `hd-textures.md` and `PROGRESS.md`.
+
+
+## 6. Session 66 opportunistic blue-ground scan and signpost evidence
+
+Session 66 did not reproduce the intermittent blue-ground anomaly. Stock captures from `nxlink-20261222-s66-world-r1` (`nav_wp00..10`, Session 65 artifact `FE78...`, HD-off; the Session 66 change only remapped HD resolution) and Session 65 gameplay captures show normal brown/green/dark terrain; blue-dominant pixels are localized to sky/power-cell/water-like game objects, not a whole-ground color flip. Terrain telemetry from the stock run still shows normal tile/cell/fog/water fields; no rendering change was made and the causal diagnosis remains **NOT VERIFIED**.
+
+Separately, the earlier world-texture verification gap was closed on hardware: the signpost textures are runtime segment-5 entries (`gfxspecific + 0x4210` / `+0x4A10`), not static BSS aliases, and were remapped in Session 66 TDD with 32-byte source probes. Intro-cutscene off/on/off captures on the Smashing Start signpost show the HD wood grain/lettering vs stock, with stock restored on the second off run (`docs/m04a/hd-textures.md` Session 66; local crops `out/native/evidence/s66/world-crops-final/`). This does not claim a reachable live-gameplay signpost view; the collision islands still prevent walking to it.

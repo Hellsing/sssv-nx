@@ -21,8 +21,8 @@ instructions.
 | [HIL.md](HIL.md) | Console harness, safety model, canonical `/switch/sssv-game/` contract and migration runbook |
 | [BUILDING.md](BUILDING.md) | Current developer build, private asset preparation, verification and release-metadata instructions |
 | [deps.lock.md](deps.lock.md) | Pinned commits, patch identities and §6 re-verification recipe |
-| [licensing/position.md](licensing/position.md) | Licensing findings, distribution policy, native release assessment and owner-confirmed clearances for v1.0.0 (§11, 2026-12-20) and v1.0.1 (§12, 2026-12-21) |
-| [../README.md](../README.md) | Player overview, v1.0.1 downloads, setup, controls, credits and legal links |
+| [licensing/position.md](licensing/position.md) | Licensing findings, distribution policy, native release assessment and owner-confirmed clearances for v1.0.0 (§11, 2026-12-20), v1.0.1 (§12, 2026-12-21) and v1.1.0 (§13, 2026-12-22) |
+| [../README.md](../README.md) | Player overview, v1.1.0 downloads, setup, controls, credits and legal links |
 | [../THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) | Current native NRO third-party notices and rights status (embedded in the binary) |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Historical third-party material and modification notices (plus native addendum) |
 

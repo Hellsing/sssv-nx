@@ -14,9 +14,10 @@ oracle, M04A `ACTIVE` for the native source route (production path per ADR 0004 
 the US 1.0 ROM is verified locally at `rom/SpaceStation Silicon Valley (USA).z64` (XXH3-64
 `912a068aadb0d0c5`) and is gitignored — never commit it. No game code is committed in this tree; the
 native route compiles the pinned out-of-tree decomp checkout at build time. The public `sssv-nx`
-native releases (v1.0.0, 2026-12-20; v1.0.1, 2026-12-21) were authorized by owner-confirmed clearance
-recorded in `docs/licensing/position.md` §11 and §12; that scoped release does not include ROMs,
-extracted assets, SDK sources, personal files or the legacy target. Read
+native releases (v1.0.0, 2026-12-20; v1.0.1, 2026-12-21; v1.1.0, 2026-12-22) were authorized by
+owner-confirmed clearance recorded in `docs/licensing/position.md` §11, §12 and §13 (v1.1.0 also
+records owner hardware acceptance); that scoped release does not include ROMs, extracted assets,
+HD artwork or converted texture packs, SDK sources, personal files or the legacy target. Read
 `docs/m03/t06/persistence.md` and `docs/m03/t06/final-report.md` §22 before touching legacy saving;
 read `docs/m03/t05/integration-gate.md` and `docs/m03/t05/v03-v04-hardware-results.md` before
 touching the frozen legacy `switch/` target or its RT64 patch set.
@@ -36,7 +37,7 @@ and the archived `docs/HANDOFF.md` are history, not active instructions.
 | Rule | Reason |
 |---|---|
 | **Never commit ROM data or ROM-derived files.** `*.z64`, `RecompiledFuncs/`, `RecompiledPatches/`, `patches.bin`, `patches.elf`, the out-of-tree `mkst/sssv` checkout, generated data segments and extracted assets | `docs/licensing/position.md` §3. Gitignored — do not override |
-| **Public repository, scoped native binary releases** - `Hellsing/sssv-nx` is public by owner decision D-14. The only authorized binary distributions are the owner-confirmed v1.0.0 GitHub release (`sssv-nx.nro`, `sssv-nx-1.0.0.zip`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `docs/licensing/position.md` §11, 2026-12-20) and the v1.0.1 release with the same scope and asset set (`docs/licensing/position.md` §12, 2026-12-21). Forbidden in Git and outside those releases: ROM or ROM-derived files, binaries/ELF/map/logs/archives, SDK sources, personal files, `SSSV_Recomp` code, GLideN64, the legacy target and the unpublished preview candidate | `docs/licensing/position.md` §4, §11, §12 |
+| **Public repository, scoped native binary releases** - `Hellsing/sssv-nx` is public by owner decision D-14. The only authorized binary distributions are the owner-confirmed v1.0.0 GitHub release (`sssv-nx.nro`, `sssv-nx-1.0.0.zip`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`; `docs/licensing/position.md` §11, 2026-12-20), the v1.0.1 release with the same scope and asset set (`docs/licensing/position.md` §12, 2026-12-21) and the v1.1.0 release with the same scope and asset set (`sssv-nx-1.1.0.zip`; `docs/licensing/position.md` §13, 2026-12-22). Forbidden in Git and in any release or distribution: ROM or ROM-derived files, HD artwork or converted texture packs, binaries/ELF/map/logs/archives (except the four approved release assets of each authorized release), SDK sources, personal files, `SSSV_Recomp` code, GLideN64, the legacy target and the unpublished preview candidate | `docs/licensing/position.md` §4, §11, §12, §13 |
 | **No GLideN64 in any artifact** | GPL-2.0-only, incompatible with the GPL-3.0 runtime |
 | **No model or provider overrides** in any configuration | Project constraint |
 | **Do not modify global user config** (`~/.config/opencode`, `~/.claude`, ECC) | Out of scope for this repo |
@@ -253,7 +254,7 @@ Ask before:
 - deleting or rewriting files outside `docs/`
 - accepting an ADR or closing a milestone
 - sending anything off-machine (email, issue, upload), except the explicitly owner-authorized
-  `sssv-nx` release assets on `Hellsing/sssv-nx` (v1.0.0 and v1.0.1)
+  `sssv-nx` release assets on `Hellsing/sssv-nx` (v1.0.0, v1.0.1 and v1.1.0)
 
 ## Definition of done for a task
 

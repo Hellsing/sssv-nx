@@ -10,7 +10,7 @@ blanket license is assigned to the project.
 RIGHTS STATUS (READ FIRST)
 --------------------------
 Provenance. The compiled NRO contains game code compiled from the pinned
-mkst/sssv decompilation (commit 2a51ff684623632a15e9282d8e977eb4584fee41).
+mkst/sssv decompilation (commit 9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba).
 CC0-1.0 on that repository covers the decompilation project's contribution,
 not the original game: Space Station Silicon Valley was developed by DMA
 Design and published by Take-Two Interactive, and rights in the original game
@@ -35,12 +35,16 @@ release, and authorized the public sssv-nx v1.0.0 distribution from
 Hellsing/sssv-nx, including its release tag and binary assets. On 2026-12-21
 the owner authorized the same native distribution scope for the sssv-nx
 v1.0.1 release, with updated maintainer-supplied artwork and presentation
-changes and unchanged code, dependency and data boundaries. This is an
-owner-confirmed clearance record, not a license grant or legal advice. The
-original ROM, extracted game assets, SDK sources, personal files and the
-legacy Recompile target remain outside this authorization and are not
-distributed. No license is granted to the original game or to the sssv-nx
-project material, and no blanket license is assigned to the project.
+changes and unchanged code, dependency and data boundaries. On 2026-12-22
+the owner recorded hardware acceptance of the enhanced HD texture, HD font,
+widescreen, DMA intro, terrain rendering and Mods behavior, and authorized
+the same native distribution scope for the sssv-nx v1.1.0 release. These
+are owner-confirmed clearance records, not a license grant or legal advice.
+The original ROM, extracted game assets, HD artwork and converted texture
+packs, SDK sources, personal files and the legacy Recompile target remain
+outside this authorization and are not distributed. No license is granted
+to the original game or to the sssv-nx project material, and no blanket
+license is assigned to the project.
 
 The historical SSSV_Recomp permission request (docs/licensing/position.md
 sections 5-6) concerned the separate legacy Recompile target; no linked
@@ -62,11 +66,12 @@ into its objects). Pins are the actual source revisions used by the build.
   original work. No license is granted for this material at this time.
 - Project artwork under assets/logo (banner and dog-portrait icon): supplied
   by the project maintainer; contains no ROM or extracted game assets.
-- Hellsing/libultraship-nx @ 43bca98634e93f7f4ef7eddec4be12f70d74f0a2 (fork of
-  MintCarasique/libultraship-nx @ 90af8e5): MIT License, Copyright (c) 2022
-  kenix3 kenixwhisperwind@gmail.com. Includes the Fast3D renderer under
-  src/fast: MIT License, Copyright (c) 2020 Emill, MaikelChan. Full license
-  text is reproduced below (and in LICENSES/libultraship-nx-MIT.txt).
+- Hellsing/libultraship-nx @ 7ec3ebdde486037a7c5e8429ad6c47e37f6a8279
+  (fork of MintCarasique/libultraship-nx @ 90af8e5, published on branch
+  switch): MIT License, Copyright (c) 2022 kenix3
+  kenixwhisperwind@gmail.com. Includes the Fast3D renderer under src/fast:
+  MIT License, Copyright (c) 2020 Emill, MaikelChan. Full license text is
+  reproduced below (and in LICENSES/libultraship-nx-MIT.txt).
 - libultraship-nx extern/uam (uam 1.1.0, devkitPro/uam at 5a5afc2, with
   SwitchWakerHD patches recorded in extern/uam/PATCHES.md): zlib for uam's own
   files (Copyright (C) 2018-2020 fincs), MIT for mesa-imported/ (Copyright
@@ -116,21 +121,31 @@ into its objects). Pins are the actual source revisions used by the build.
   full below.
 - GCC 16.1.0 libgcc and libstdc++ runtime libraries:
   GPL-3.0 with the GCC Runtime Library Exception 3.1 (texts below).
-- Game source mkst/sssv @ 2a51ff684623632a15e9282d8e977eb4584fee41:
-  CC0-1.0 for the decompilation project's contribution (LICENSE.md); the
-  original game remains copyrighted by its rights holders. 170
-  libsssvnx_game.a members are linked: 144 staged game-source objects
-  (including audiomgr.c) and 26 generated sssvnx_* runtime/data support
-  objects. The product includes no ROM payload bytes per the runtime payload
-  audit, and no extracted asset archive is bundled.
+- Game source mkst/sssv @ 9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba
+  (PR #170): CC0-1.0 for the decompilation project's contribution
+  (LICENSE.md); the original game remains copyrighted by its rights holders.
+  156 libsssvnx_game.a members are linked: 144 staged game-source objects
+  (including audiomgr.c) and 12 generated sssvnx_* runtime/data support
+  objects. Pinned upstream PR #170 initializes several original data tables
+  directly in ordinary game C definitions (for example behaviours.c and
+  animal headers); those are compiled upstream translation units, not
+  exported runtime-asset descriptors. The generated runtime asset
+  descriptors contain metadata (names, offsets, sizes, recipes) only, and
+  their payload-free BSS skeletons are populated from the player's verified
+  US 1.0 ROM into cache/sssv-assets.o2r at startup. The generated
+  runtime-asset closure includes no ROM payload bytes per the runtime payload
+  audit; initialized upstream C data tables are compiled game translation
+  units as described above, and no extracted asset archive is bundled.
 - Project clean-room audio sources (audio_al_csplayer.c, audio_al_seq_common.c,
   audio_al_music_bridge.c, compat/sssvnx_al_audio.h): MIT License,
   SPDX-License-Identifier: MIT, sssv-nx project authors.
 
-Build-only tools and test harnesses are not part of the NRO. The generated
-runtime asset descriptors contain metadata (names, offsets, sizes, recipes)
-only; extracted game data is created on the player's Switch from the player's
-verified US 1.0 ROM into cache/sssv-assets.o2r.
+Build-only tools and test harnesses are not part of the NRO. Generated
+runtime-asset skeletons remain payload-free; extracted runtime game data is
+created on the player's Switch from the player's verified US 1.0 ROM into
+cache/sssv-assets.o2r. Initialized C data tables in pinned upstream source
+files are compiled game translation units and are separate from those
+generated runtime-asset descriptors.
 
 
 2. MIT License (libultraship-nx and other MIT components listed above)

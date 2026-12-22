@@ -12,9 +12,10 @@ fresh explicit owner instruction), the canonical `/switch/sssv-game/` layout and
 HIL automation are documented in [`HIL.md`](HIL.md). Installation/player
 instructions and credits are in the top-level [`README.md`](../README.md).
 Distribution/rights status, including the 2026-12-20 owner-confirmed
-clearance for the public v1.0.0 native release (§11) and the 2026-12-21
-authorization of the same scope for v1.0.1 (§12), is recorded in
-[`licensing/position.md`](licensing/position.md) and
+clearance for the public v1.0.0 native release (§11), the 2026-12-21
+authorization of the same scope for v1.0.1 (§12) and the 2026-12-22
+authorization of the same scope for v1.1.0 after owner hardware acceptance
+(§13), is recorded in [`licensing/position.md`](licensing/position.md) and
 [`THIRD_PARTY_NOTICES.txt`](../THIRD_PARTY_NOTICES.txt).
 
 ## Requirements
@@ -35,8 +36,9 @@ authorization of the same scope for v1.0.1 (§12), is recorded in
   - `..\sssv-native\sssv` - `mkst/sssv` at
     `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` (PR #170);
   - `..\sssv-native\libultraship-nx-fork` - `Hellsing/libultraship-nx`,
-    branch `switch`, at `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` (local
-    Session 67 commits; upstream base `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).
+    branch `switch`, at `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` (Session 67
+    commits, published on `origin/switch`; upstream base
+    `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).
 
   Both checkouts must be at the exact pinned revision with no staged,
   unstaged or untracked changes. Pins live in
@@ -121,17 +123,18 @@ after confirming no build or test uses them; keep the stable pair, fixtures,
 releases, evidence and HIL state. No tooling sweeps `out/`; scratch deletion is
 explicit.
 
-The audio-enabled v1.0.1 release configuration adds `-NativeAudio`. The
-narrow release-version option selects the NACP display version and the About
-screen version while keeping the separate build ID; it is valid only for a
-normal linked game build (not diagnostic/early-boot diagnostic builds):
+The audio-enabled release configuration adds `-NativeAudio`. The narrow
+release-version option selects the NACP display version and the About screen
+version while keeping the separate build ID; it is valid only for a normal
+linked game build (not diagnostic/early-boot diagnostic builds). The v1.1.0
+release build (the v1.0.0/v1.0.1 release trees remain preserved):
 
 ```powershell
 pwsh switch/native/tools/build_native.ps1 -Fresh `
-  -BuildDir out/native/release-1.0.1 `
-  -GameStageDir out/native/staged/release-1.0.1 `
-  -BuildId sssv-nx-1.0.1 `
-  -ReleaseVersion 1.0.1 `
+  -BuildDir out/native/release-1.1.0 `
+  -GameStageDir out/native/staged/release-1.1.0 `
+  -BuildId sssv-nx-1.1.0 `
+  -ReleaseVersion 1.1.0 `
   -LinkGame -Overlay2Linked -NativeAudio
 ```
 
@@ -176,12 +179,12 @@ byte-for-byte against the approved JPEG):
 
 ```powershell
 python switch/native/tools/audit_artifact.py --profile full-native `
-  --expect-build-id sssv-nx-1.0.1 `
-  --expect-nacp-version 1.0.1 `
+  --expect-build-id sssv-nx-1.1.0 `
+  --expect-nacp-version 1.1.0 `
   --expect-icon assets/logo/sssv-nx-icon.jpg `
-  --nro out/native/release-1.0.1/sssv-nx.nro `
-  --elf out/native/release-1.0.1/native/sssvnx-native.elf `
-  --map out/native/release-1.0.1/sssvnx-native.map
+  --nro out/native/release-1.1.0/sssv-nx.nro `
+  --elf out/native/release-1.1.0/native/sssvnx-native.elf `
+  --map out/native/release-1.1.0/sssvnx-native.map
 ```
 
 Check undefined symbols with the matching devkitA64 binutils (`nm -u` must be
@@ -189,7 +192,7 @@ empty):
 
 ```powershell
 & C:\devkitPro\devkitA64\bin\aarch64-none-elf-nm.exe -u `
-  out/native/release-1.0.1/native/sssvnx-native.elf
+  out/native/release-1.1.0/native/sssvnx-native.elf
 ```
 
 The build's automatic POST_BUILD audits are:
@@ -243,8 +246,10 @@ focused change. Repeat a passed check only when its inputs changed, a failure
 needs diagnosis or repeatability is itself the requirement.
 
 The buildable host regressions are listed in
-[`switch/native/tests/README.md`](../switch/native/tests/README.md). The
-frequently used scripts include:
+[`switch/native/tests/README.md`](../switch/native/tests/README.md). The HD
+converter check requires the project Python venv (with `xxhash`) so it is not
+skipped; system Python reports one skip for that test. The frequently used
+scripts include:
 
 ```powershell
 python switch/native/tests/build_rom_discovery_host_test.py
@@ -287,8 +292,10 @@ On the console the canonical game folder is `/switch/sssv-game/`:
 | `/switch/sssv-game/saves/<save-id>/default.sav` | isolated disposable saves for HIL runs (`--save-id=m04-*`) |
 | `/switch/sssv-game/Textures/` | optional user-supplied HD texture pack (`manifest.json` + category PNGs); never required and never part of the base archive or release |
 
-The NRO embeds no ROM image or extracted asset payload and needs only the NRO
-plus the player's ROM for a fresh install. Runtime settings and saves are
+The NRO embeds no ROM image or extracted runtime-asset payload and needs only
+the NRO plus the player's ROM for a fresh install; initialized upstream C data
+tables are compiled game translation units (see `THIRD_PARTY_NOTICES.txt`).
+Runtime settings and saves are
 described in the README; deployment, NXLink/HIL commands, recovery and safety
 rules are in [`HIL.md`](HIL.md). Never restart the console under D-79; use the
 established non-restarting workflow and isolated save IDs for tests.
@@ -307,13 +314,14 @@ established non-restarting workflow and isolated save IDs for tests.
   the newlib-4.6.0.20260123 source release (also reproduced in
   `THIRD_PARTY_NOTICES.txt` and the embedded notices).
 - The public releases are published at
-  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0> and
-  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.1> under the
+  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.0>,
+  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.0.1> and
+  <https://github.com/Hellsing/sssv-nx/releases/tag/v1.1.0> under the
   owner-confirmed clearances recorded in
-  [`licensing/position.md`](licensing/position.md) §11 and §12. Release staging
-  produces `sssv-nx.nro`, `sssv-nx-1.0.1.zip` (containing only
-  `switch/sssv-game/sssv-nx.nro` so extraction to the microSD card root places
-  the NRO in the canonical folder), `THIRD_PARTY_NOTICES.txt` and
-  `SHA256SUMS`; never include ELF/map files, logs, saves, ROMs, generated
-  archives, caches or build trees. No binaries or ROM-derived files are
-  committed to this repository.
+  [`licensing/position.md`](licensing/position.md) §11, §12 and §13. Release
+  staging produces `sssv-nx.nro`, the versioned archive (for v1.1.0,
+  `sssv-nx-1.1.0.zip`, containing only `switch/sssv-game/sssv-nx.nro` so
+  extraction to the microSD card root places the NRO in the canonical folder),
+  `THIRD_PARTY_NOTICES.txt` and `SHA256SUMS`; never include ELF/map files,
+  logs, saves, ROMs, generated archives, caches or build trees. No binaries or
+  ROM-derived files are committed to this repository.

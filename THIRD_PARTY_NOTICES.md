@@ -11,11 +11,12 @@ This repository publishes **original project material**, **five source patches**
 isolated MIT-licensed Vulkan test harness**. It contains no third-party game source tree. Nothing
 is copied from `SSSV_Recomp`, and no binary is published.
 
-> **Update 2026-12-21:** this document is the historical notice record. The owner-confirmed public
-> `sssv-nx` native releases (v1.0.0, 2026-12-20; v1.0.1, 2026-12-21) are authorized in
-> [`docs/licensing/position.md`](docs/licensing/position.md) §11 and §12 and ship the current
-> [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt); see §5 below. The "no binary is published"
-> sentence above described the repository when this historical record was created (2026-12-10).
+> **Update 2026-12-22:** this document is the historical notice record. The owner-confirmed public
+> `sssv-nx` native releases (v1.0.0, 2026-12-20; v1.0.1, 2026-12-21; v1.1.0, 2026-12-22) are
+> authorized in [`docs/licensing/position.md`](docs/licensing/position.md) §11, §12 and §13 and
+> ship the current [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt); see §5 below. The "no
+> binary is published" sentence above described the repository when this historical record was
+> created (2026-12-10).
 
 License texts are in [`LICENSES/`](LICENSES/).
 
@@ -177,7 +178,11 @@ repository for the T05b build only; its MIT licence text ships beside it.
 ## 2. Components linked at build time - not present in this repository
 
 Listed so that the obligations are recorded before vendoring. None of the section 2
-components is in the tree today; the pins come from [`docs/deps.lock.md`](docs/deps.lock.md).
+components is in the tree today; the pins recorded in this historical table are the
+pins at its original date (current pins for the shipping native release are in
+[`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) and
+[`docs/licensing/position.md`](docs/licensing/position.md) §13; see also
+[`docs/deps.lock.md`](docs/deps.lock.md)).
 
 | Component | Pin | License | Copyright | In this repo? |
 |---|---|---|---|---|
@@ -235,10 +240,13 @@ stay with their copyright holders.
 
 ---
 
-## 5. Native binary notice addendum (updated 2026-12-21)
+## 5. Native binary notice addendum (updated 2026-12-22)
 
 This section records the native `sssv-nx.nro` notice set for the public
-v1.0.0 and v1.0.1 releases without rewriting the historical records above.
+v1.0.0, v1.0.1 and v1.1.0 releases without rewriting the historical records
+above. The current native notice pins are `mkst/sssv`
+`9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` and `Hellsing/libultraship-nx`
+`7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` (see `THIRD_PARTY_NOTICES.txt`).
 
 - [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) is the current
   companion notice file for the native NRO. It is embedded in the NRO (available
@@ -275,6 +283,12 @@ v1.0.0 and v1.0.1 releases without rewriting the historical records above.
   presentation changes, keeping the existing code, dependency and data
   boundaries. The v1.0.0 record is preserved. See
   [`docs/licensing/position.md`](docs/licensing/position.md) §12.
+- **Owner-authorized v1.1.0 release (2026-12-22).** After owner-provided
+  hardware acceptance of the enhanced HD textures/fonts, widescreen, DMA intro,
+  terrain rendering and Mods behavior, the project owner authorized the same
+  native distribution scope for the `sssv-nx` v1.1.0 release with the current
+  dependency pins above and the same four asset names. The v1.0.0 and v1.0.1
+  records are preserved. See [`docs/licensing/position.md`](docs/licensing/position.md) §13.
 - No blanket license is assigned to project material; `THIRD_PARTY_NOTICES.txt`
-  ships with the v1.0.0 and v1.0.1 releases and its complete license texts are
-  embedded in the NRO.
+  ships with the v1.0.0, v1.0.1 and v1.1.0 releases and its complete license
+  texts are embedded in the NRO.

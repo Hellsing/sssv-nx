@@ -18,6 +18,18 @@ the complete Session 57 changes and verification are in §9). Hardware results,
 if any, are only those explicitly recorded in §9; everything else is
 host/build/audit verified and human N08/N07 acceptance remains open.
 
+**Update 2026-12-22 (Session 68, v1.1.0 release):** pinned `mkst/sssv` PR #170
+now initializes several original data tables directly in ordinary upstream C
+definitions (for example `behaviours.c` and animal headers); those are compiled
+game translation units, not generated runtime-asset descriptors. The
+separately generated runtime assets remain payload-free BSS skeletons populated
+from the verified ROM at startup, now **3,323 descriptors** (golden digest
+`B591A01E708B0456`, 3,325-entry v2 archive) following the removal of obsolete
+7C6F90/animal/pose/Gorilla artifacts. `audit_runtime_payload.py` scopes its
+closure accordingly (14 skeleton sources, 15 objects, 192 ROM anchors, 0 hits
+in NRO/ELF/generated object data). The 3,479-descriptor Session 56/57 numbers
+in the historical sections below remain dated records.
+
 ## 1. Automatic ROM discovery and verification
 
 * New portable core: `switch/native/src/sssvnx_rom_core.{h,c}`,

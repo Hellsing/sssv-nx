@@ -2,7 +2,7 @@
 
 - **Status:** M0-3 record. **Blocking gate for M8.**
 - **Date:** 2026-12-10
-- **Update 2026-12-20:** §11 records the owner-confirmed clearance for the public `sssv-nx` v1.0.0 native release. **Update 2026-12-21:** §12 records the owner authorization of the same native distribution scope for the `sssv-nx` v1.0.1 release with the maintainer-supplied artwork and presentation changes. Sections 1–10 are preserved as the historical record for the earlier gates and the unpublished Session 60 preview candidate.
+- **Update 2026-12-20:** §11 records the owner-confirmed clearance for the public `sssv-nx` v1.0.0 native release. **Update 2026-12-21:** §12 records the owner authorization of the same native distribution scope for the `sssv-nx` v1.0.1 release with the maintainer-supplied artwork and presentation changes. **Update 2026-12-22:** §13 records the owner authorization of the same native distribution scope for the `sssv-nx` v1.1.0 release after owner hardware acceptance of the enhanced HD textures/fonts, widescreen, DMA intro, terrain rendering and Mods behavior. Sections 1–10 are preserved as the historical record for the earlier gates and the unpublished Session 60 preview candidate.
 
 This document records the license facts as found, the resulting distribution policy, and the permission request that must be filed before any public artifact exists.
 
@@ -235,9 +235,9 @@ changes as follows; the ROM prohibition in §3 and the distribution position in
 
 | Component | Licence at pin | How it is used |
 |---|---|---|
-| `mkst/sssv` `2a51ff6` | **CC0-1.0** (`LICENSE.md`) | Game source compiled locally for ARM64. The checkout stays **out-of-tree** and pinned; no game source is committed. The game itself remains copyrighted; CC0 covers the decompilation project's contribution |
+| `mkst/sssv` `2a51ff6` (pin at §9 date; current `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba`, §13) | **CC0-1.0** (`LICENSE.md`) | Game source compiled locally for ARM64. The checkout stays **out-of-tree** and pinned; no game source is committed. The game itself remains copyrighted; CC0 covers the decompilation project's contribution |
 | `MintCarasique/libultraship-nx` `90af8e5` | **MIT** | Switch host (Context, Fast3D/deko3d, ControlDeck, audio, config, ImGui). GPL-compatible and distributable with its notice |
-| `Hellsing/libultraship-nx` (`switch` fork; upstream base `90af8e5`) | **MIT** (inherited) | Active Switch SDK host fork consumed at the exact pin in `switch/native/pins.cmake`. Same MIT notice; fork commits published on `origin/switch` (Session 57 pin `43bca986`) |
+| `Hellsing/libultraship-nx` (`switch` fork; upstream base `90af8e5`) | **MIT** (inherited) | Active Switch SDK host fork consumed at the exact pin in `switch/native/pins.cmake`. Same MIT notice; fork commits published on `origin/switch` (Session 57 pin `43bca986`; current `7ec3ebdde486037a7c5e8429ad6c47e37f6a8279`, §13) |
 | `Shipwright-NX` `ac8b23a` | no root licence file found | **Reference only.** No code is copied; the staged-init pattern is re-implemented against the libultraship API |
 | `BM64Switch` `41ae393` | no root licence at pin | **Reference only** (display-list/framebuffer behaviour) |
 | `SSSV-PCPort` `7a4a7d0` | no root licence; fork of `SSSV_Recomp` | **Behaviour reference only**, and only for optional improvements after vanilla gameplay is stable |
@@ -283,7 +283,7 @@ the final local NRO is
 earlier release-preparation commits were `4483486`, `65426d1`, `2ca9175`,
 `e0e3058`, and the initial release-evidence docs commit was `f982071`; the
 final documentation commit follows). External pins stayed unchanged and clean:
-`mkst/sssv` `2a51ff684623632a15e9282d8e977eb4584fee41` and
+`mkst/sssv` `1ed404c386dba09450502b96b631643e343b09e3` and
 `Hellsing/libultraship-nx` (`switch`)
 `43bca98634e93f7f4ef7eddec4be12f70d74f0a2`.
 
@@ -585,3 +585,38 @@ anonymous public download/page verification are recorded in
 [`docs/PROGRESS.md`](../PROGRESS.md); no ROM, extracted assets, SDK sources,
 personal files or legacy target were published. The v1.0.0 tag, release notes,
 assets and record remain preserved unchanged.
+
+---
+
+## 13. Owner-authorized v1.1.0 release (2026-12-22)
+
+On 2026-12-22 the project owner confirmed that the latest development version
+had been personally tested on the owner's Nintendo Switch and accepted the
+implemented HD textures, HD fonts, widescreen gameplay, DMA intro correction,
+terrain rendering improvements and enhanced Mods behavior for release. This is
+recorded as owner-provided hardware acceptance.
+
+The owner authorized preparation and public publication of `sssv-nx` v1.1.0 on
+`Hellsing/sssv-nx` under the same native binary distribution scope previously
+authorized for v1.0.0 and v1.0.1, including release documentation and metadata
+updates, dependency attribution and embedded-notice corrections, release
+regression tests, local commits, pushing to the existing `origin`, creating and
+pushing the annotated `v1.1.0` tag, creating the public GitHub release,
+uploading the four approved release assets, marking v1.1.0 as latest stable,
+verifying public downloads, and recording the completed release in existing
+project documentation.
+
+This is the same scoped clearance recorded for v1.0.0 and v1.0.1 in §11 and §12,
+not a new license grant, not legal advice, and no independent legal review or
+approving entity/endorsement is claimed or implied. It does not authorize
+distribution of ROMs, extracted game assets, HD artwork, converted texture
+packs, proprietary SDK source files, personal data, development binaries, the
+legacy target, or any additional third-party license grant.
+
+Pins for this release: `mkst/sssv`
+`9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` (PR #170, publicly available) and
+`Hellsing/libultraship-nx` `switch` at
+`7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` (publicly available on
+`origin/switch`; upstream base `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).
+All previous public releases, tags, assets and historical records are preserved;
+the v1.0.0 and v1.0.1 tags, release notes, assets and records remain unchanged.

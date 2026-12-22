@@ -1,9 +1,11 @@
 # Rendering investigation (Session 64): dark metal, LookAt/light state, blue ground
 
-**As of:** 2026-12-22 (Session 67 update appended below). **Scope:** offline/source investigation, host tests and
+**As of:** 2026-12-22 (Session 68 release; Session 67 update appended below). **Scope:** offline/source investigation, host tests and
 one final-NRO bounded hardware startup/title/R3 run; no save-slot selection,
 no title confirmation and no world entry were performed. **No SDK fork change
-and no aspect-policy change were made in Session 64; Session 67 adds the documented local SDK fog/wide-rect/scissor fixes and bounded-original/widescreen presentation policy.**
+and no aspect-policy change were made in Session 64; Session 67 adds the
+documented pinned SDK fog/wide-rect/scissor fixes (published on `origin/switch`)
+and bounded-original/widescreen presentation policy.**
 
 ## Original stock baseline
 

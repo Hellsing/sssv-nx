@@ -1,12 +1,14 @@
 # Optional HD texture packs (native Switch route)
 
-**As of:** 2026-12-22 (Session 67, local unreleased development build).
+**As of:** 2026-12-22 (Session 68, v1.1.0 release).
 **Scope:** optional, user-supplied Replacement art for the native source route.
 Stock rendering remains the fallback and the only path when no pack is present.
 No ROM data, extracted assets, pack artwork or generated packs are committed or
-included in the NRO/archive. The pinned `mkst/sssv` and libultraship-nx
+included in the NRO/archive. Converted pack artwork is third-party/user-supplied
+material and is not licensed or distributed by sssv-nx. The pinned `mkst/sssv` and libultraship-nx
 checkouts are clean at `9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba` and
-`7ec3ebdde486037a7c5e8429ad6c47e37f6a8279`.
+`7ec3ebdde486037a7c5e8429ad6c47e37f6a8279` (both publicly available on their
+remotes; see `docs/deps.lock.md` §10).
 
 ## Install layout
 
@@ -81,9 +83,10 @@ per-draw disk access.
   relative path under the entry's category directory ending in `.png`.
 - `source_probe` is an optional 32..64 hex-char string (16..32 bytes) naming
   the expected first bytes of the source image. It is required for the shared
-  scratch buffer `D_80302E88` (title logo/menu trademark) because that buffer
-  is reused by overlapping intro images; a live content mismatch falls back to
-  the stock texture. Static asset symbols and `fontbuffer` may omit it.
+  scratch buffer `D_80302E88` (reused by overlapping intro images) and for
+  `gfxspecific` segment-5 level-object images (`img/levels/` provenance);
+  a live content mismatch falls back to the stock texture. Static asset
+  symbols and `fontbuffer` may omit it.
 - At most 256 entries, max 8 MiB per PNG and max 64 MiB of decoded RGBA bytes
   across loaded entries. Duplicate source identities, duplicate files or
   duplicate content+dimension resource identities are rejected.
@@ -145,8 +148,8 @@ reports `no-entries`/`!ok` and renders stock.
   `HD HUD, menu & title` (`sssv.mods.hdInterface`), item 8 `HD text`
   (`sssv.mods.hdText`). `sssvnx_mods.h`/`mods.c` pack the validated legacy
   fields in the low 32 bits and the three HD bits in the high 32 bits of one
-  atomic 64-bit snapshot word; invalid values clamp to Off. Restore-all resets
-  all nine mod rows.
+  atomic 64-bit snapshot word; invalid values fall back to the enhanced On
+  default. Restore-all resets all nine mod rows.
 - Pack source identity is asset symbol + offset + `G_SETIMG` format bits (+
   source content probe for `D_80302E88`), not path or picture similarity.
   Runtime-buffer sprites (title logo, menu trademark) and the Comic Sans glyph
@@ -162,7 +165,8 @@ reports `no-entries`/`!ok` and renders stock.
 into the native layout. It hashes each staged native image using the same
 TMEM v5 identity as the PC pack, verifies the game source bounds, converts
 I4/I8 art to RGBA intensity (glyph PNGs keep white+alpha coverage), adds
-32-byte source probes for shared runtime-buffer entries, crops the square SV
+32-byte source probes for shared runtime-buffer entries and `gfxspecific`
+segment-5 level-object entries, crops the square SV
 test card into its top/bottom 64x32 sources, resizes the title logo to
 1024x512, and skips entries whose aspect/UV transform would change alignment
 (particle atlases, trails, paired alpha, 3:1 title starfield, unmatched menu
@@ -176,21 +180,21 @@ with the project venv that has `xxhash`:
 ```powershell
 & out\native\tools\venv-splat310\Scripts\python.exe switch\native\tools\convert_hd_pack.py `
    --pack ..\sssv-native\pcport\Textures `
-   --stage out\native\staged\s63-pin `
-   --table out\native\staged\s63-pin\rom\rom_assets.json `
-   --out out\native\evidence\session64\hd-pack
+   --stage out\native\staged\release-1.1.0 `
+   --table out\native\staged\release-1.1.0\rom\rom_assets.json `
+   --out out\native\evidence\hd-pack
 ```
 
 The local converted pack contains **91 entries** (`hd-font: 70`,
 `hd-hud: 5`, `hd-menu: 3`, `hd-title: 1`, `hd-world: 12`), **42.31 MiB**
 decoded (`44,367,872` bytes), manifest SHA-256
-`8E6EE95BA80E1290CA475A34E466DE56CE07ECEB529FA91BF9B68134E96C8102`, and
-skips 6 pack sources for aspect/transform reasons. The title logo and menu
-trademark entries carry 32-byte source probes. It is verified by
-`test_hd_pack_tool.py` (manifest/files/hash/dim/bounds/probes/no orphan PNGs)
-and `build_hd_texture_pack_host_test.py` (real PNG decode with pinned stb, 91
-entries registered/resolved incl. probe collision fallback/off→on→off, 381
-checks).
+`3B6B6F02CFD990BA5DEDA13C305B47B345A8D09F80C337D245B443D5A797E18C`, and
+skips 6 pack sources for aspect/transform reasons. The title logo, menu
+trademark and two Smashing Start signpost entries carry 32-byte source probes.
+It is verified by `test_hd_pack_tool.py` (manifest/files/hash/dim/bounds/
+probes/no orphan PNGs) and `build_hd_texture_pack_host_test.py` (real PNG
+decode with pinned stb, 91 entries registered/resolved incl. probe collision
+fallback/off→on→off and the `gfxspecific` level-object mappings, 389 checks).
 
 Known limits / non-goals:
 
@@ -207,11 +211,13 @@ Known limits / non-goals:
   in the HD pack layer itself. Session 67 adds native gameplay 16:9 visibility
   and bounded-original framing in the rendering layer (see
   `docs/m04a/rendering-investigation.md` §7 and R92).
-- Hardware verification (below) exercised the default-off path and missing-
-  pack fallback on the final NRO. Pack artwork download/installation onto the
-  console was not performed; actual HD visual rendering remains host-verified
-  (real converted pack through the core + real stb) and **NOT observed on
-  hardware**.
+- Hardware verification evolved across sessions: Session 64 exercised the
+  default-off path and missing-pack fallback; Sessions 65/66 installed the
+  local converted pack via the approved FTP route and captured title/HUD/
+  Mission Brief and Smashing Start signpost off/on/off evidence (see the
+  Session 65/66 records below). HD artwork is not part of the release and
+  hardware coverage remains limited to the tested pack entries; every original
+  texture is not replaced and no complete-game HD coverage is claimed.
 
 ## Verification (Session 64)
 

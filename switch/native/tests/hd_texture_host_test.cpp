@@ -613,6 +613,16 @@ void TestMalformedAndFallback() {
               "shared runtime buffer entry requires a source probe");
     }
     {
+        auto root = MakeRoot("gfxspecific_probe_required");
+        BuildManifest(root, {{"hd-world", "gfxspecific", 0x4210, "rgba16", 32, 32,
+                              64, 64, "hd-world/a.png", 1}});
+        Context ctx = MakeContext();
+        Manager m;
+        ConfigResult r = m.configure(kWorld, root.string(), ctx.CallbacksFor());
+        Check(!r.ok && std::strcmp(r.reason, "entry-probe-required") == 0,
+              "shared segment-5 runtime buffer entry requires a source probe");
+    }
+    {
         auto root = MakeRoot("cleanup_retry");
         Context ctx = MakeContext();
         Manager m;

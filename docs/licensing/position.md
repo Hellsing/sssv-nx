@@ -620,3 +620,19 @@ Pins for this release: `mkst/sssv`
 `origin/switch`; upstream base `90af8e5d52e0999048d5a24256c2d242e5a3a4bc`).
 All previous public releases, tags, assets and historical records are preserved;
 the v1.0.0 and v1.0.1 tags, release notes, assets and records remain unchanged.
+
+**Release outcome (2026-12-22):** the public GitHub release `v1.1.0`
+(`sssv-nx v1.1.0 — Widescreen & HD Textures`, ID `493513571`) was published as public
+draft=false prerelease=false latest=true with the annotated tag `v1.1.0`
+(`d52d1ef7b1d395b4c758c6f5337f7dbaaf598435`) peeled to build commit
+`5574a9cab1ac9e45af9e456e19a3460ea4ad443d`, and four uploaded assets (`sssv-nx.nro` SHA-256
+`CB2C74809C8F969DCDB3CCCE7841E1C77A32FF8F5E71679D387B6010F46158B2`, 13,194,906 B; `sssv-nx-1.1.0.zip` SHA-256
+`F401B76FA8AA47542726519DAAE6554A1778FAC64715E5CCC6EDB5791B534962`, 5,785,811 B; `THIRD_PARTY_NOTICES.txt` SHA-256
+`FB19CC531B8C1449A36C64B664D8BF4791578B25A63D3F7016F88523117988BA`, 171,084 B; `SHA256SUMS` SHA-256
+`93A4EDF6819D83034F25D66C1BB288D03092765DAB1197428835670EE184846D`, 252 B). The clean release build/audits, host checks,
+v1.0.1-to-v1.1.0 upgrade compatibility, bounded non-restarting hardware smoke
+and anonymous public download/page verification are recorded in
+[`docs/PROGRESS.md`](../PROGRESS.md) Session 68; the v1.0.0 and v1.0.1 tags,
+release notes, assets and records remain unchanged. No ROM, extracted assets,
+HD artwork or converted texture packs, SDK sources, personal files or legacy
+target were published.

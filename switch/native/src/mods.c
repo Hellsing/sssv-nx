@@ -60,16 +60,25 @@ static uint64_t mods_atomic_exchange64(uint64_t* p, uint64_t v) {
 #define SSSV_DETAIL_EXTENDED_SCALE 4u
 
 /* One 64-bit word: bits 0..31 are the legacy mod snapshot, bits 32..63 are
-   the validated HD category flags. */
+   the validated HD category flags. Start from the same enhanced defaults the
+   settings menu publishes, with fast-forward still inactive at 1x until the
+   Toggle shortcut is pressed. */
+#define SSSV_MODS_DEFAULT_LEGACY_PACKED \
+    ((SSSV_MODS_PACK_VERSION << 28) | \
+     (SSSV_MODS_DEFAULT_TITLE_BUTTONS << 0) | \
+     (SSSV_MODS_DEFAULT_SKIP_STARTUP << 4) | \
+     (0u << 8) | \
+     (SSSV_MODS_DEFAULT_ANIMAL_DETAIL << 12) | \
+     ((uint32_t)SSSV_MODS_DEFAULT_FAST_FORWARD_RATE << 16) | \
+     (SSSV_MODS_DEFAULT_FAST_FORWARD_MODE << 20) | \
+     (SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING << 24))
+#define SSSV_MODS_DEFAULT_HD_PACKED \
+    ((SSSV_MODS_DEFAULT_HD << 0) | \
+     (SSSV_MODS_DEFAULT_HD << 8) | \
+     (SSSV_MODS_DEFAULT_HD << 16))
 static uint64_t g_snapshot_packed =
-    (uint64_t)((SSSV_MODS_PACK_VERSION << 28) |
-               (SSSV_MODS_TITLE_PLUS_ONLY << 0) |
-               (SSSV_MODS_SKIP_ORIGINAL << 4) |
-               (0u << 8) |
-               (SSSV_MODS_DETAIL_ORIGINAL << 12) |
-               (0u << 16) |
-               (SSSV_MODS_FF_MODE_HELD << 20) |
-               (SSSV_MODS_FF_BIND_NONE << 24));
+    ((uint64_t)SSSV_MODS_DEFAULT_HD_PACKED << 32) |
+    (uint64_t)SSSV_MODS_DEFAULT_LEGACY_PACKED;
 
 static uint32_t g_consumed_buttons[4];
 static uint32_t g_ff_toggle;
@@ -78,32 +87,51 @@ static uint32_t g_ff_prev_held;
 static uint32_t g_ff_suppress;
 
 static uint32_t pack_snapshot(const SssvModsSnapshot* s) {
-    uint32_t title = s->title_buttons == SSSV_MODS_TITLE_PLUS_A_B
-                         ? SSSV_MODS_TITLE_PLUS_A_B
-                         : SSSV_MODS_TITLE_PLUS_ONLY;
+    uint32_t title = (s->title_buttons == SSSV_MODS_TITLE_PLUS_ONLY ||
+                      s->title_buttons == SSSV_MODS_TITLE_PLUS_A_B)
+                         ? s->title_buttons
+                         : SSSV_MODS_DEFAULT_TITLE_BUTTONS;
     uint32_t skip = s->startup_skip <= SSSV_MODS_SKIP_PLUS_A
                         ? s->startup_skip
-                        : SSSV_MODS_SKIP_ORIGINAL;
-    uint32_t detail = s->animal_detail == SSSV_MODS_DETAIL_EXTENDED
-                          ? SSSV_MODS_DETAIL_EXTENDED
-                          : SSSV_MODS_DETAIL_ORIGINAL;
-    uint32_t rate = 0u;
-    if (s->fast_forward_rate == SSSV_MODS_FF_2X) {
+                        : SSSV_MODS_DEFAULT_SKIP_STARTUP;
+    uint32_t detail = (s->animal_detail == SSSV_MODS_DETAIL_ORIGINAL ||
+                       s->animal_detail == SSSV_MODS_DETAIL_EXTENDED)
+                          ? s->animal_detail
+                          : SSSV_MODS_DEFAULT_ANIMAL_DETAIL;
+    uint32_t rate = SSSV_MODS_DEFAULT_FAST_FORWARD_RATE;
+    if (s->fast_forward_rate == SSSV_MODS_FF_OFF) {
+        rate = 0u;
+    } else if (s->fast_forward_rate == SSSV_MODS_FF_2X) {
         rate = 2u;
     } else if (s->fast_forward_rate == SSSV_MODS_FF_4X) {
         rate = 4u;
     }
-    uint32_t mode = s->fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE ? 1u : 0u;
-    uint32_t binding = s->fast_forward_binding == SSSV_MODS_FF_BIND_MINUS ? 1u : 0u;
+    uint32_t mode = (s->fast_forward_mode == SSSV_MODS_FF_MODE_HELD ||
+                     s->fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE)
+                        ? s->fast_forward_mode
+                        : SSSV_MODS_DEFAULT_FAST_FORWARD_MODE;
+    uint32_t binding = (s->fast_forward_binding == SSSV_MODS_FF_BIND_NONE ||
+                        s->fast_forward_binding == SSSV_MODS_FF_BIND_MINUS)
+                           ? s->fast_forward_binding
+                           : SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING;
     return (SSSV_MODS_PACK_VERSION << 28) |
            (title << 0) | (skip << 4) | (0u << 8) | (detail << 12) |
            (rate << 16) | (mode << 20) | (binding << 24);
 }
 
 static uint32_t pack_hd(const SssvModsSnapshot* s) {
-    uint32_t world = s->hd_world == SSSV_MODS_HD_ON ? 1u : 0u;
-    uint32_t interface = s->hd_interface == SSSV_MODS_HD_ON ? 1u : 0u;
-    uint32_t text = s->hd_text == SSSV_MODS_HD_ON ? 1u : 0u;
+    uint32_t world = (s->hd_world == SSSV_MODS_HD_OFF ||
+                      s->hd_world == SSSV_MODS_HD_ON)
+                         ? s->hd_world
+                         : SSSV_MODS_DEFAULT_HD;
+    uint32_t interface = (s->hd_interface == SSSV_MODS_HD_OFF ||
+                          s->hd_interface == SSSV_MODS_HD_ON)
+                             ? s->hd_interface
+                             : SSSV_MODS_DEFAULT_HD;
+    uint32_t text = (s->hd_text == SSSV_MODS_HD_OFF ||
+                     s->hd_text == SSSV_MODS_HD_ON)
+                        ? s->hd_text
+                        : SSSV_MODS_DEFAULT_HD;
     return (world << 0) | (interface << 8) | (text << 16);
 }
 
@@ -127,16 +155,16 @@ static uint32_t load_snapshot(void) {
 void sssv_native_mods_set_snapshot(const SssvModsSnapshot* snapshot) {
     SssvModsSnapshot local;
     if (snapshot == NULL) {
-        local.title_buttons = SSSV_MODS_TITLE_PLUS_ONLY;
-        local.startup_skip = SSSV_MODS_SKIP_ORIGINAL;
+        local.title_buttons = SSSV_MODS_DEFAULT_TITLE_BUTTONS;
+        local.startup_skip = SSSV_MODS_DEFAULT_SKIP_STARTUP;
         local.skip_cutscene = 0u;
-        local.animal_detail = SSSV_MODS_DETAIL_ORIGINAL;
-        local.fast_forward_rate = SSSV_MODS_FF_OFF;
-        local.fast_forward_mode = SSSV_MODS_FF_MODE_HELD;
-        local.fast_forward_binding = SSSV_MODS_FF_BIND_NONE;
-        local.hd_world = SSSV_MODS_HD_OFF;
-        local.hd_interface = SSSV_MODS_HD_OFF;
-        local.hd_text = SSSV_MODS_HD_OFF;
+        local.animal_detail = SSSV_MODS_DEFAULT_ANIMAL_DETAIL;
+        local.fast_forward_rate = SSSV_MODS_DEFAULT_FAST_FORWARD_RATE;
+        local.fast_forward_mode = SSSV_MODS_DEFAULT_FAST_FORWARD_MODE;
+        local.fast_forward_binding = SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING;
+        local.hd_world = SSSV_MODS_DEFAULT_HD;
+        local.hd_interface = SSSV_MODS_DEFAULT_HD;
+        local.hd_text = SSSV_MODS_DEFAULT_HD;
     } else {
         local = *snapshot;
     }

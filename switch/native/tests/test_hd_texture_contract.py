@@ -2,7 +2,7 @@
 
 The portable core/decoder behavior is covered by the C++ host regressions and
 the converter tests. These checks pin the production wiring, install location,
-resource-path identity and default-off/stock-fallback boundaries.
+resource-path identity and enhanced-default/stock-fallback boundaries.
 """
 from __future__ import annotations
 
@@ -73,6 +73,10 @@ class HdTextureContractTest(unittest.TestCase):
         self.assertIn("return fail_all(\"invalid-category-mask\", 1u)", self.core_cpp)
         self.assertIn("return fail_all(\"missing-callback\", 1u)", self.core_cpp)
         self.assertIn("last_result_.ok", self.core_cpp)
+        self.assertIn("kManifestAbsentReason", self.core_cpp)
+        self.assertIn("manifest-absent", self.core_cpp)
+        self.assertIn("std::strcmp(last_reason_, kManifestAbsentReason) == 0",
+                      self.core_cpp)
         self.assertIn("if (cat_entries.empty()) {", self.core_cpp)
         self.assertIn('"no-entries"', self.core_cpp)
         # Category isolation: per-category registered paths are released when
@@ -106,6 +110,8 @@ class HdTextureContractTest(unittest.TestCase):
         self.assertIn("g_cleared_revision", self.adapter)
         self.assertIn("sssv_native_hd_request", self.adapter)
         self.assertIn("sssv_native_hd_process_pending", self.adapter)
+        self.assertIn("g_last_applied_mask", self.adapter)
+        self.assertIn("g_have_last_applied_mask", self.adapter)
         request = self.adapter[self.adapter.index("sssv_native_hd_request(uint32_t"):
                                self.adapter.index("sssv_native_hd_process_pending(void)")]
         for io in ("fopen", "read_file_bounded", "configure("):
@@ -176,14 +182,14 @@ class HdTextureContractTest(unittest.TestCase):
                          "converter has one clean-pin RNC loader")
         self.assertIn('(tools / "rncu.py").is_symlink()', self.converter)
 
-    def test_mods_rows_are_appended_and_default_off(self):
+    def test_mods_rows_are_appended_and_default_enabled(self):
         self.assertIn("{ 5, 5, 2, 3, 1, 1, 1, 9 }", self.gui)
         self.assertIn('"sssv.mods.hdWorld"', self.gui)
         self.assertIn('"sssv.mods.hdInterface"', self.gui)
         self.assertIn('"sssv.mods.hdText"', self.gui)
-        for spec in ("{kCvarModHdWorld, 0, 0, 1}",
-                     "{kCvarModHdInterface, 0, 0, 1}",
-                     "{kCvarModHdText, 0, 0, 1}"):
+        for spec in ("{kCvarModHdWorld, SSSV_MODS_DEFAULT_HD, 0, 1}",
+                     "{kCvarModHdInterface, SSSV_MODS_DEFAULT_HD, 0, 1}",
+                     "{kCvarModHdText, SSSV_MODS_DEFAULT_HD, 0, 1}"):
             self.assertIn(spec, self.gui)
         self.assertIn("draw_choice(6, \"HD world textures\"", self.gui)
         self.assertIn("draw_choice(7, \"HD HUD, menu & title\"", self.gui)

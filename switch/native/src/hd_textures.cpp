@@ -34,10 +34,12 @@ extern unsigned char gfxspecific[SSSVNX_LEVEL_OBJECTS_CAPACITY]
 namespace {
 
 std::atomic<uint32_t> g_cleared_revision{0};
-uint32_t g_last_logged_revision = 0xFFFFFFFFu;
+std::atomic<uint32_t> g_last_logged_revision{0xFFFFFFFFu};
 std::mutex g_request_mutex;
 uint32_t g_requested_mask = 0;
 bool g_request_pending = false;
+uint32_t g_last_applied_mask = 0;
+bool g_have_last_applied_mask = false;
 
 bool ResolveAsset(void* /*user*/, const char* name, const void** base,
                   uint32_t* capacity, uint32_t* data_size) {
@@ -309,6 +311,14 @@ extern "C" void sssv_native_hd_status(SssvHdStatus* out) {
 
 extern "C" void sssv_native_hd_request(uint32_t categories) {
     std::lock_guard<std::mutex> lock(g_request_mutex);
+    /* Coalesce duplicate requests (GUI init/restore/reapply) so an absent or
+       malformed pack is not re-read on every frame. An actual Off -> On or
+       mask transition still queues a fresh apply. */
+    if ((g_request_pending && g_requested_mask == categories) ||
+        (!g_request_pending && g_have_last_applied_mask &&
+         g_last_applied_mask == categories)) {
+        return;
+    }
     g_requested_mask = categories;
     g_request_pending = true;
 }
@@ -328,10 +338,20 @@ extern "C" void sssv_native_hd_process_pending(void) {
 }
 
 extern "C" void sssv_native_hd_apply(uint32_t categories) {
+    {
+        std::lock_guard<std::mutex> lock(g_request_mutex);
+        g_last_applied_mask = categories;
+        g_have_last_applied_mask = true;
+        /* Do not clear g_request_pending here: process_pending already
+           consumed it, and a new request arriving during configure() must
+           remain queued for the next frame boundary. */
+    }
     sssv_hd::ConfigResult result =
         sssv_hd::instance().configure(categories, SSSVNX_GAME_TEXTURES_DIR, MakeCallbacks());
-    if (result.revision != g_last_logged_revision) {
-        g_last_logged_revision = result.revision;
+    const uint32_t last_logged =
+        g_last_logged_revision.load(std::memory_order_relaxed);
+    if (result.revision != last_logged) {
+        g_last_logged_revision.store(result.revision, std::memory_order_relaxed);
         std::printf("SSSV_NATIVE_HD configured mask=0x%X active=0x%X entries=%u "
                     "failed=%u rev=%u ok=%d reason=%s\n",
                     (unsigned)categories, (unsigned)result.active_categories,
@@ -356,6 +376,8 @@ extern "C" void sssv_native_hd_shutdown(void) {
         std::lock_guard<std::mutex> lock(g_request_mutex);
         g_request_pending = false;
         g_requested_mask = 0;
+        g_last_applied_mask = 0;
+        g_have_last_applied_mask = false;
     }
     const sssv_hd::StatusSnapshot final_status = sssv_hd::instance().status();
     if (final_status.requested_categories != 0u ||
@@ -382,7 +404,7 @@ extern "C" void sssv_native_hd_shutdown(void) {
                                         MakeCallbacks());
     sssv_hd::instance().shutdown();
     g_cleared_revision.store(0);
-    g_last_logged_revision = 0xFFFFFFFFu;
+    g_last_logged_revision.store(0xFFFFFFFFu, std::memory_order_relaxed);
 }
 
 void sssv_native_hd_sync_renderer(Fast::Interpreter* interpreter) {

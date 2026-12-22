@@ -267,7 +267,18 @@ def main() -> int:
         cv = data["CVars"]["sssv"]
         ok = (cv["settings"]["version"] == 2 and
               cv["controls"]["deadzone"] == dz_new and
-              cv["audio"]["master"] == 73)
+              cv["audio"]["master"] == 73 and
+              cv.get("mods", {}) == {
+                  "titleScreenButtons": 1,
+                  "skipStartup": 2,
+                  "animalDetail": 1,
+                  "fastForward": 1,
+                  "fastForwardMode": 1,
+                  "fastForwardBinding": 1,
+                  "hdWorld": 1,
+                  "hdInterface": 1,
+                  "hdText": 1,
+              })
         print(f"{'PASS' if ok else 'FAIL'}: migration {name} disk values")
         if not ok:
             failures += 1
@@ -305,7 +316,7 @@ def main() -> int:
                                                 encoding="utf-8")
     run(["invalid-backup", wsl_path(d)])
 
-    # 6. Out-of-range mod values fall back to current-behavior defaults while
+    # 6. Out-of-range mod values fall back to enhanced defaults while
     #    valid existing user settings remain untouched and persist.
     d = work / "clamp_invalid"
     d.mkdir(parents=True)
@@ -327,7 +338,18 @@ def main() -> int:
     run(["clamp-invalid", wsl_path(d)])
     data = json.loads((d / "sssv-native.json").read_text(encoding="utf-8"))
     mods = data["CVars"]["sssv"]["mods"]
-    ok = (all(v == 0 for v in mods.values()) and
+    expected_mods = {
+        "titleScreenButtons": 1,
+        "skipStartup": 2,
+        "animalDetail": 1,
+        "fastForward": 1,
+        "fastForwardMode": 1,
+        "fastForwardBinding": 1,
+        "hdWorld": 1,
+        "hdInterface": 1,
+        "hdText": 1,
+    }
+    ok = (mods == expected_mods and
           data["CVars"]["sssv"]["audio"]["master"] == 88 and
           data["CVars"]["sssv"]["controls"]["deadzone"] == 33)
     print(f"{'PASS' if ok else 'FAIL'}: clamp-invalid disk values")

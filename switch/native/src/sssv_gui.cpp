@@ -592,23 +592,27 @@ void apply_graphics_now() {
 void apply_mods_now() {
     SssvModsSnapshot snapshot{};
     snapshot.title_buttons = (uint8_t)clamp_int(
-        cvar_int(kCvarModTitleButtons, SSSV_MODS_TITLE_PLUS_ONLY), 0, 1);
+        cvar_int(kCvarModTitleButtons, SSSV_MODS_DEFAULT_TITLE_BUTTONS), 0, 1);
     snapshot.startup_skip = (uint8_t)clamp_int(
-        cvar_int(kCvarModSkipStartup, SSSV_MODS_SKIP_ORIGINAL), 0, 2);
+        cvar_int(kCvarModSkipStartup, SSSV_MODS_DEFAULT_SKIP_STARTUP), 0, 2);
     snapshot.skip_cutscene = 0;
     snapshot.animal_detail = (uint8_t)clamp_int(
-        cvar_int(kCvarModAnimalDetail, SSSV_MODS_DETAIL_ORIGINAL), 0, 1);
-    const int ff_choice = clamp_int(cvar_int(kCvarModFastForward, 0), 0, 2);
+        cvar_int(kCvarModAnimalDetail, SSSV_MODS_DEFAULT_ANIMAL_DETAIL), 0, 1);
+    const int ff_choice = clamp_int(
+        cvar_int(kCvarModFastForward, SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE), 0, 2);
     snapshot.fast_forward_rate = ff_choice == 1
         ? SSSV_MODS_FF_2X
         : (ff_choice == 2 ? SSSV_MODS_FF_4X : SSSV_MODS_FF_OFF);
     snapshot.fast_forward_mode = (uint8_t)clamp_int(
-        cvar_int(kCvarModFastForwardMode, SSSV_MODS_FF_MODE_HELD), 0, 1);
+        cvar_int(kCvarModFastForwardMode, SSSV_MODS_DEFAULT_FAST_FORWARD_MODE), 0, 1);
     snapshot.fast_forward_binding = (uint8_t)clamp_int(
-        cvar_int(kCvarModFastForwardBinding, SSSV_MODS_FF_BIND_NONE), 0, 1);
-    snapshot.hd_world = (uint8_t)clamp_int(cvar_int(kCvarModHdWorld, 0), 0, 1);
-    snapshot.hd_interface = (uint8_t)clamp_int(cvar_int(kCvarModHdInterface, 0), 0, 1);
-    snapshot.hd_text = (uint8_t)clamp_int(cvar_int(kCvarModHdText, 0), 0, 1);
+        cvar_int(kCvarModFastForwardBinding, SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING), 0, 1);
+    snapshot.hd_world = (uint8_t)clamp_int(
+        cvar_int(kCvarModHdWorld, SSSV_MODS_DEFAULT_HD), 0, 1);
+    snapshot.hd_interface = (uint8_t)clamp_int(
+        cvar_int(kCvarModHdInterface, SSSV_MODS_DEFAULT_HD), 0, 1);
+    snapshot.hd_text = (uint8_t)clamp_int(
+        cvar_int(kCvarModHdText, SSSV_MODS_DEFAULT_HD), 0, 1);
     sssv_native_mods_set_snapshot(&snapshot);
 #if defined(SSSVNX_WITH_LIBULTRASHIP) && SSSVNX_WITH_LIBULTRASHIP
     uint32_t hd_mask = 0u;
@@ -640,15 +644,15 @@ const SettingSpec kSpecs[] = {
     {kCvarMenuOpacity, 92, 50, 100},
     {kCvarShowDiag, 0, 0, 1},
     {kCvarRebuild, 0, 0, 1},
-    {kCvarModTitleButtons, 0, 0, 1},
-    {kCvarModSkipStartup, 0, 0, 2},
-    {kCvarModAnimalDetail, 0, 0, 1},
-    {kCvarModFastForward, 0, 0, 2},
-    {kCvarModFastForwardMode, 0, 0, 1},
-    {kCvarModFastForwardBinding, 0, 0, 1},
-    {kCvarModHdWorld, 0, 0, 1},
-    {kCvarModHdInterface, 0, 0, 1},
-    {kCvarModHdText, 0, 0, 1},
+    {kCvarModTitleButtons, SSSV_MODS_DEFAULT_TITLE_BUTTONS, 0, 1},
+    {kCvarModSkipStartup, SSSV_MODS_DEFAULT_SKIP_STARTUP, 0, 2},
+    {kCvarModAnimalDetail, SSSV_MODS_DEFAULT_ANIMAL_DETAIL, 0, 1},
+    {kCvarModFastForward, SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE, 0, 2},
+    {kCvarModFastForwardMode, SSSV_MODS_DEFAULT_FAST_FORWARD_MODE, 0, 1},
+    {kCvarModFastForwardBinding, SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING, 0, 1},
+    {kCvarModHdWorld, SSSV_MODS_DEFAULT_HD, 0, 1},
+    {kCvarModHdInterface, SSSV_MODS_DEFAULT_HD, 0, 1},
+    {kCvarModHdText, SSSV_MODS_DEFAULT_HD, 0, 1},
 };
 
 void register_and_validate_settings() {
@@ -1913,23 +1917,24 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                 const SssvModsSnapshot mods_now = [&]() {
                     SssvModsSnapshot s{};
                     s.title_buttons = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModTitleButtons, 0), 0, 1);
+                        c->GetInteger(kCvarModTitleButtons, SSSV_MODS_DEFAULT_TITLE_BUTTONS), 0, 1);
                     s.startup_skip = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModSkipStartup, 0), 0, 2);
+                        c->GetInteger(kCvarModSkipStartup, SSSV_MODS_DEFAULT_SKIP_STARTUP), 0, 2);
                     s.animal_detail = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModAnimalDetail, 0), 0, 1);
-                    const int ff = clamp_int(c->GetInteger(kCvarModFastForward, 0), 0, 2);
+                        c->GetInteger(kCvarModAnimalDetail, SSSV_MODS_DEFAULT_ANIMAL_DETAIL), 0, 1);
+                    const int ff = clamp_int(
+                        c->GetInteger(kCvarModFastForward, SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE), 0, 2);
                     s.fast_forward_rate = ff == 1 ? 2 : (ff == 2 ? 4 : 0);
                     s.fast_forward_mode = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModFastForwardMode, 0), 0, 1);
+                        c->GetInteger(kCvarModFastForwardMode, SSSV_MODS_DEFAULT_FAST_FORWARD_MODE), 0, 1);
                     s.fast_forward_binding = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModFastForwardBinding, 0), 0, 1);
+                        c->GetInteger(kCvarModFastForwardBinding, SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING), 0, 1);
                     s.hd_world = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModHdWorld, 0), 0, 1);
+                        c->GetInteger(kCvarModHdWorld, SSSV_MODS_DEFAULT_HD), 0, 1);
                     s.hd_interface = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModHdInterface, 0), 0, 1);
+                        c->GetInteger(kCvarModHdInterface, SSSV_MODS_DEFAULT_HD), 0, 1);
                     s.hd_text = (uint8_t)clamp_int(
-                        c->GetInteger(kCvarModHdText, 0), 0, 1);
+                        c->GetInteger(kCvarModHdText, SSSV_MODS_DEFAULT_HD), 0, 1);
                     return s;
                 }();
                 auto draw_choice = [&](int item, const char* label, const char* id,
@@ -2059,12 +2064,15 @@ class SssvMenuWindow final : public Ship::GuiWindow {
                                    "apply immediately.");
                 draw_text_wrapped("Optional HD textures load from /switch/sssv-game/Textures/ "
                                    "when switched On and fall back to stock art when missing or "
-                                   "invalid. Off is the default; switching applies immediately.");
-                draw_text_wrapped("Fast forward temporarily mutes game audio while active; normal "
-                                   "audio and your volume settings return at 1x. Its shortcut is "
-                                   "unbound by default; Minus is the only offered binding because "
-                                   "other buttons are already mapped, and it is ignored during the "
-                                   "Minus+ZR exit chord.");
+                                   "invalid. The enhanced default is On; switching applies "
+                                   "immediately and Off restores stock art.");
+                draw_text_wrapped("Fast forward defaults to 2x Toggle on Minus and starts inactive "
+                                   "at 1x; press Minus to toggle it and release before switching "
+                                   "modes. While active it temporarily mutes game audio; normal "
+                                   "audio and your volume settings return at 1x. Minus is the only "
+                                   "offered binding because other buttons are already mapped, and "
+                                   "the Minus+ZR exit chord is ignored and never enables fast "
+                                   "forward.");
                 break;
             }
             default:

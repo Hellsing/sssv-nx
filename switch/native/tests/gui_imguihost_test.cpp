@@ -700,50 +700,79 @@ static void RunFunctionalSuite() {
     {
         Tap(ImGuiKey_GamepadDpadRight); /* enter MODS content item 0 */
         NeutralFrames(1);
-        Tap(ImGuiKey_GamepadDpadRight); /* title buttons +only -> +, A or B */
+        Check(g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) ==
+                  SSSV_MODS_DEFAULT_TITLE_BUTTONS &&
+                  g_cvars->GetInteger("sssv.mods.skipStartup", -1) ==
+                      SSSV_MODS_DEFAULT_SKIP_STARTUP &&
+                  g_cvars->GetInteger("sssv.mods.animalDetail", -1) ==
+                      SSSV_MODS_DEFAULT_ANIMAL_DETAIL &&
+                  g_cvars->GetInteger("sssv.mods.fastForward", -1) ==
+                      SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) ==
+                      SSSV_MODS_DEFAULT_FAST_FORWARD_MODE &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) ==
+                      SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING &&
+                  g_cvars->GetInteger("sssv.mods.hdWorld", -1) == SSSV_MODS_DEFAULT_HD &&
+                  g_cvars->GetInteger("sssv.mods.hdInterface", -1) ==
+                      SSSV_MODS_DEFAULT_HD &&
+                  g_cvars->GetInteger("sssv.mods.hdText", -1) == SSSV_MODS_DEFAULT_HD,
+              "MODS menu fresh defaults are the enhanced enabled set");
+        Tap(ImGuiKey_GamepadDpadRight); /* title 1 -> 0 */
         Tap(ImGuiKey_GamepadDpadDown);  /* skip startup */
-        Tap(ImGuiKey_GamepadDpadRight); /* Original -> + */
-        Tap(ImGuiKey_GamepadDpadRight); /* + -> + or A */
+        Tap(ImGuiKey_GamepadDpadRight); /* skip 2 -> 0 */
         Tap(ImGuiKey_GamepadDpadDown);  /* animal detail */
-        Tap(ImGuiKey_GamepadDpadRight); /* Original -> Extended */
+        Tap(ImGuiKey_GamepadDpadRight); /* detail 1 -> 0 */
         Tap(ImGuiKey_GamepadDpadDown);  /* fast forward */
-        Tap(ImGuiKey_GamepadDpadRight); /* Off -> 2x */
         Tap(ImGuiKey_GamepadDpadRight); /* 2x -> 4x */
         Tap(ImGuiKey_GamepadDpadDown);  /* activation */
-        Tap(ImGuiKey_GamepadDpadRight); /* Hold -> Toggle */
-        Tap(ImGuiKey_GamepadDpadDown);  /* shortcut */
-        Tap(ImGuiKey_GamepadDpadRight); /* Unbound -> Minus */
+        Tap(ImGuiKey_GamepadDpadRight); /* Toggle -> Hold */
         NeutralFrames(1);
-        Check(g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) == 1 &&
-                  g_cvars->GetInteger("sssv.mods.skipStartup", -1) == 2 &&
-                  g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 1 &&
+        Check(g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.skipStartup", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 0 &&
                   g_cvars->GetInteger("sssv.mods.fastForward", -1) == 2 &&
-                  g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 1 &&
-                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1,
-              "MODS menu cycles all six legacy options to non-default bounded values");
-        Tap(ImGuiKey_GamepadDpadLeft); /* Minus -> Unbound (clearable) */
+                  g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 0,
+              "MODS menu cycles legacy options to alternate bounded values");
+        Tap(ImGuiKey_GamepadDpadLeft); /* Hold -> Toggle */
+        NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 1,
+              "MODS activation cycles back to Toggle");
+        Tap(ImGuiKey_GamepadDpadDown);  /* shortcut */
+        Tap(ImGuiKey_GamepadDpadRight); /* Minus -> Unbound (clearable) */
         NeutralFrames(1);
         Check(g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0,
               "MODS shortcut can be cleared back to Unbound");
         Tap(ImGuiKey_GamepadDpadRight); /* bind Minus again */
         NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 1,
+              "MODS shortcut binds Minus again");
         Tap(ImGuiKey_GamepadDpadDown);  /* HD world textures */
-        Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+        Tap(ImGuiKey_GamepadDpadRight); /* On -> Off */
         Tap(ImGuiKey_GamepadDpadDown);  /* HD HUD, menu & title */
-        Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+        Tap(ImGuiKey_GamepadDpadRight); /* On -> Off */
         Tap(ImGuiKey_GamepadDpadDown);  /* HD text */
-        Tap(ImGuiKey_GamepadDpadRight); /* Off -> On */
+        Tap(ImGuiKey_GamepadDpadRight); /* On -> Off */
+        NeutralFrames(1);
+        Check(g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 0 &&
+                  g_cvars->GetInteger("sssv.mods.hdText", -1) == 0,
+              "MODS HD rows default On and toggle Off");
+        Tap(ImGuiKey_GamepadDpadLeft);  /* HD text Off -> On */
+        Tap(ImGuiKey_GamepadDpadUp);    /* HD HUD, menu & title */
+        Tap(ImGuiKey_GamepadDpadLeft);  /* Off -> On */
+        Tap(ImGuiKey_GamepadDpadUp);    /* HD world */
+        Tap(ImGuiKey_GamepadDpadLeft);  /* Off -> On */
         NeutralFrames(1);
         Check(g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 1 &&
                   g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 1 &&
                   g_cvars->GetInteger("sssv.mods.hdText", -1) == 1,
-              "MODS menu appended HD rows default Off and toggle On");
+              "MODS HD rows toggle back On");
         {
             SssvModsSnapshot snap{};
             sssv_native_mods_get_snapshot(&snap);
-            Check(snap.title_buttons == SSSV_MODS_TITLE_PLUS_A_B &&
-                      snap.startup_skip == SSSV_MODS_SKIP_PLUS_A &&
-                      snap.animal_detail == SSSV_MODS_DETAIL_EXTENDED &&
+            Check(snap.title_buttons == SSSV_MODS_TITLE_PLUS_ONLY &&
+                      snap.startup_skip == SSSV_MODS_SKIP_ORIGINAL &&
+                      snap.animal_detail == SSSV_MODS_DETAIL_ORIGINAL &&
                       snap.fast_forward_rate == SSSV_MODS_FF_4X &&
                       snap.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE &&
                       snap.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS &&
@@ -756,7 +785,7 @@ static void RunFunctionalSuite() {
            If a frame stalls long enough (for example the first HD texture
            load) while Right is still held, ImGui's repeat flag must not
            toggle the binary choice back to its previous value. */
-        Tap(ImGuiKey_GamepadDpadUp); /* HD text -> HD HUD, menu & title */
+        Tap(ImGuiKey_GamepadDpadDown); /* HD world -> HD HUD, menu & title */
         NeutralFrames(1);
         Check(g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 1,
               "MODS choice test starts with HD interface On");
@@ -905,16 +934,23 @@ static void RunFunctionalSuite() {
         NeutralFrames(1);
         Check(!PopupOpen() && g_cvars->GetInteger("sssv.audio.master", 0) == 100 &&
                   g_cvars->GetInteger("sssv.gameData.rebuildNextStartup", 0) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.skipStartup", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.animalDetail", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.fastForward", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.hdWorld", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.hdInterface", -1) == 0 &&
-                  g_cvars->GetInteger("sssv.mods.hdText", -1) == 0,
-              "confirmed Restore all resets defaults and clears pending rebuild");
+                  g_cvars->GetInteger("sssv.mods.titleScreenButtons", -1) ==
+                      SSSV_MODS_DEFAULT_TITLE_BUTTONS &&
+                  g_cvars->GetInteger("sssv.mods.skipStartup", -1) ==
+                      SSSV_MODS_DEFAULT_SKIP_STARTUP &&
+                  g_cvars->GetInteger("sssv.mods.animalDetail", -1) ==
+                      SSSV_MODS_DEFAULT_ANIMAL_DETAIL &&
+                  g_cvars->GetInteger("sssv.mods.fastForward", -1) ==
+                      SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardMode", -1) ==
+                      SSSV_MODS_DEFAULT_FAST_FORWARD_MODE &&
+                  g_cvars->GetInteger("sssv.mods.fastForwardBinding", -1) ==
+                      SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING &&
+                  g_cvars->GetInteger("sssv.mods.hdWorld", -1) == SSSV_MODS_DEFAULT_HD &&
+                  g_cvars->GetInteger("sssv.mods.hdInterface", -1) ==
+                      SSSV_MODS_DEFAULT_HD &&
+                  g_cvars->GetInteger("sssv.mods.hdText", -1) == SSSV_MODS_DEFAULT_HD,
+              "confirmed Restore all resets enhanced defaults and clears pending rebuild");
     }
 
     /* Long ROM path / hash scroll or wrap must not break layout. */

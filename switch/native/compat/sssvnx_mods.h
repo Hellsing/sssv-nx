@@ -4,8 +4,10 @@
  *
  * The GUI owns the user CVars on the main thread and publishes one validated
  * snapshot. Guest threads only read the snapshot atomically; they never touch
- * ImGui, config files or the SD card. All defaults preserve the original game
- * and the current Switch presentation.
+ * ImGui, config files or the SD card. Enhanced Mods defaults are enabled for
+ * fresh/missing/reset/invalid configuration; explicit valid saved values are
+ * preserved. Fast forward still starts inactive at 1x until its shortcut is
+ * pressed.
  */
 #pragma once
 
@@ -44,6 +46,17 @@ extern "C" {
 /* Optional HD texture category switches. Off preserves stock rendering. */
 #define SSSV_MODS_HD_OFF 0u
 #define SSSV_MODS_HD_ON 1u
+
+/* Shared fresh/missing/reset/invalid defaults. Explicit valid saved config
+   values are still preserved by the menu and snapshot validation. */
+#define SSSV_MODS_DEFAULT_TITLE_BUTTONS SSSV_MODS_TITLE_PLUS_A_B
+#define SSSV_MODS_DEFAULT_SKIP_STARTUP SSSV_MODS_SKIP_PLUS_A
+#define SSSV_MODS_DEFAULT_ANIMAL_DETAIL SSSV_MODS_DETAIL_EXTENDED
+#define SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE 1 /* UI choice 1 = 2x */
+#define SSSV_MODS_DEFAULT_FAST_FORWARD_RATE SSSV_MODS_FF_2X
+#define SSSV_MODS_DEFAULT_FAST_FORWARD_MODE SSSV_MODS_FF_MODE_TOGGLE
+#define SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING SSSV_MODS_FF_BIND_MINUS
+#define SSSV_MODS_DEFAULT_HD SSSV_MODS_HD_ON
 
 typedef struct SssvModsSnapshot {
     uint8_t title_buttons;        /* SSSV_MODS_TITLE_* */

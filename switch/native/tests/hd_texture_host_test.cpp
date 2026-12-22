@@ -859,9 +859,51 @@ void TestStatusAndHits() {
         StatusSnapshot st = manager.status();
         Check(!r.ok && st.categories[0].requested && !st.categories[0].active &&
                   st.categories[4].requested && !st.categories[4].active &&
-                  std::strcmp(st.categories[0].reason, "open-failed") == 0 &&
-                  std::strcmp(st.categories[4].reason, "open-failed") == 0,
-              "missing manifest reports open-failed for every requested category");
+                  std::strcmp(st.categories[0].reason, "manifest-absent") == 0 &&
+                  std::strcmp(st.categories[4].reason, "manifest-absent") == 0,
+              "missing manifest reports manifest-absent for every requested category");
+    }
+    {
+        auto root = MakeRoot("status_absent_cached");
+        Context ctx = MakeContext();
+        Manager manager;
+        ConfigResult first = manager.configure(kWorld, root.string(),
+                                               ctx.CallbacksFor());
+        Check(!first.ok && std::strcmp(first.reason, "manifest-absent") == 0,
+              "absent manifest is distinguished from a malformed manifest");
+        BuildManifest(root, {{"hd-world", "asset_a", 0, "rgba16", 32, 32,
+                              64, 64, "hd-world/a.png", 1}});
+        ConfigResult cached = manager.configure(kWorld, root.string(),
+                                                ctx.CallbacksFor());
+        Check(!cached.ok && std::strcmp(cached.reason, "manifest-absent") == 0 &&
+                  cached.revision == first.revision && ctx.register_calls == 0,
+              "absent pack is cached for the same mask without disk retries");
+        ConfigResult off = manager.configure(0, root.string(), ctx.CallbacksFor());
+        Check(off.ok, "Off transition succeeds after an absent pack");
+        ConfigResult retried = manager.configure(kWorld, root.string(),
+                                                 ctx.CallbacksFor());
+        Check(retried.ok && retried.loaded_entries == 1 &&
+                  retried.revision > off.revision && ctx.registered.size() == 1,
+              "Off then On retries and loads a newly installed pack");
+        ConfigResult malformed_root = [&]() {
+            auto bad_root = MakeRoot("status_malformed_retry");
+            {
+                std::ofstream f(bad_root / "manifest.json");
+                f << "{bad";
+            }
+            ConfigResult bad = manager.configure(kHud, bad_root.string(),
+                                                 ctx.CallbacksFor());
+            Check(!bad.ok && std::strcmp(bad.reason, "manifest-json") == 0,
+                  "malformed manifest reports a distinct parse reason");
+            BuildManifest(bad_root, {{"hd-hud", "asset_hud", 0, "rgba16", 16, 16,
+                                      32, 32, "hd-hud/h.png", 2}});
+            ConfigResult repaired = manager.configure(kHud, bad_root.string(),
+                                                      ctx.CallbacksFor());
+            Check(repaired.ok && repaired.loaded_entries == 1,
+                  "malformed manifest still retries after repair");
+            return repaired;
+        }();
+        (void)malformed_root;
     }
 }
 

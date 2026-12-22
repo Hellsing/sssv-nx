@@ -62,16 +62,20 @@ static void test_snapshot_validation(void) {
     s.hd_text = 0xFF;
     sssv_native_mods_set_snapshot(&s);
     sssv_native_mods_get_snapshot(&out);
-    check(out.title_buttons == SSSV_MODS_TITLE_PLUS_ONLY, "invalid title clamped");
-    check(out.startup_skip == SSSV_MODS_SKIP_ORIGINAL, "invalid skip clamped");
+    check(out.title_buttons == SSSV_MODS_DEFAULT_TITLE_BUTTONS, "invalid title uses enhanced default");
+    check(out.startup_skip == SSSV_MODS_DEFAULT_SKIP_STARTUP, "invalid skip uses enhanced default");
     check(out.skip_cutscene == 0, "unverified skip cutscene stays off");
-    check(out.animal_detail == SSSV_MODS_DETAIL_ORIGINAL, "invalid detail clamped");
-    check(out.fast_forward_rate == SSSV_MODS_FF_OFF, "invalid ff rate clamped");
-    check(out.fast_forward_mode == SSSV_MODS_FF_MODE_HELD, "invalid ff mode clamped");
-    check(out.fast_forward_binding == SSSV_MODS_FF_BIND_NONE, "invalid binding clamped");
-    check(out.hd_world == SSSV_MODS_HD_OFF && out.hd_interface == SSSV_MODS_HD_OFF &&
-              out.hd_text == SSSV_MODS_HD_OFF,
-          "invalid HD values clamped to stock");
+    check(out.animal_detail == SSSV_MODS_DEFAULT_ANIMAL_DETAIL, "invalid detail uses enhanced default");
+    check(out.fast_forward_rate == SSSV_MODS_DEFAULT_FAST_FORWARD_RATE,
+          "invalid ff rate uses enhanced default");
+    check(out.fast_forward_mode == SSSV_MODS_DEFAULT_FAST_FORWARD_MODE,
+          "invalid ff mode uses enhanced default");
+    check(out.fast_forward_binding == SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING,
+          "invalid binding uses enhanced default");
+    check(out.hd_world == SSSV_MODS_DEFAULT_HD &&
+              out.hd_interface == SSSV_MODS_DEFAULT_HD &&
+              out.hd_text == SSSV_MODS_DEFAULT_HD,
+          "invalid HD values use enhanced defaults");
 
     s = defaults();
     s.title_buttons = SSSV_MODS_TITLE_PLUS_A_B;
@@ -110,16 +114,67 @@ static void test_snapshot_validation(void) {
               out.hd_text == SSSV_MODS_HD_OFF,
           "all HD categories return to stock");
 
-    /* NULL resets every field, including the HD category flags. */
-    s.hd_world = SSSV_MODS_HD_ON;
-    s.hd_interface = SSSV_MODS_HD_ON;
-    s.hd_text = SSSV_MODS_HD_ON;
+    /* NULL resets every field to the enhanced fresh/reset defaults. */
+    s.hd_world = SSSV_MODS_HD_OFF;
+    s.hd_interface = SSSV_MODS_HD_OFF;
+    s.hd_text = SSSV_MODS_HD_OFF;
     sssv_native_mods_set_snapshot(&s);
     sssv_native_mods_set_snapshot(NULL);
     sssv_native_mods_get_snapshot(&out);
-    check(out.hd_world == SSSV_MODS_HD_OFF && out.hd_interface == SSSV_MODS_HD_OFF &&
-              out.hd_text == SSSV_MODS_HD_OFF && out.title_buttons == SSSV_MODS_TITLE_PLUS_ONLY,
-          "NULL snapshot reset clears HD categories and restores defaults");
+    check(out.title_buttons == SSSV_MODS_DEFAULT_TITLE_BUTTONS &&
+              out.startup_skip == SSSV_MODS_DEFAULT_SKIP_STARTUP &&
+              out.animal_detail == SSSV_MODS_DEFAULT_ANIMAL_DETAIL &&
+              out.fast_forward_rate == SSSV_MODS_DEFAULT_FAST_FORWARD_RATE &&
+              out.fast_forward_mode == SSSV_MODS_DEFAULT_FAST_FORWARD_MODE &&
+              out.fast_forward_binding == SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING &&
+              out.hd_world == SSSV_MODS_DEFAULT_HD &&
+              out.hd_interface == SSSV_MODS_DEFAULT_HD &&
+              out.hd_text == SSSV_MODS_DEFAULT_HD,
+          "NULL snapshot reset restores enhanced defaults");
+}
+
+static void test_default_policy(void) {
+    SssvModsSnapshot out;
+    sssv_native_mods_fast_forward_reset();
+    sssv_native_mods_set_snapshot(NULL);
+    sssv_native_mods_get_snapshot(&out);
+    check(out.title_buttons == SSSV_MODS_TITLE_PLUS_A_B &&
+              out.startup_skip == SSSV_MODS_SKIP_PLUS_A &&
+              out.animal_detail == SSSV_MODS_DETAIL_EXTENDED &&
+              out.fast_forward_rate == SSSV_MODS_FF_2X &&
+              out.fast_forward_mode == SSSV_MODS_FF_MODE_TOGGLE &&
+              out.fast_forward_binding == SSSV_MODS_FF_BIND_MINUS &&
+              out.hd_world == SSSV_MODS_HD_ON &&
+              out.hd_interface == SSSV_MODS_HD_ON &&
+              out.hd_text == SSSV_MODS_HD_ON,
+          "enhanced Mods defaults are enabled on fresh reset");
+    check(sssv_native_mods_fast_forward_active() == 0 &&
+              sssv_native_mods_fast_forward_speed() == 1,
+          "default 2x Toggle fast forward starts inactive at 1x");
+    sssv_native_mods_fast_forward_input(0, 0);
+    check(sssv_native_mods_fast_forward_speed() == 1, "neutral input stays 1x");
+    sssv_native_mods_fast_forward_input(1, 0);
+    check(sssv_native_mods_fast_forward_speed() == 2, "Minus edge toggles default 2x on");
+    sssv_native_mods_fast_forward_input(1, 0);
+    check(sssv_native_mods_fast_forward_speed() == 2, "held Minus keeps Toggle on");
+    sssv_native_mods_fast_forward_input(0, 0);
+    check(sssv_native_mods_fast_forward_speed() == 2, "releasing Minus keeps Toggle on");
+    sssv_native_mods_fast_forward_input(1, 0);
+    check(sssv_native_mods_fast_forward_speed() == 1, "second Minus edge toggles off");
+    /* Exit-chord cancellation while physical Minus is held must latch and
+       prevent the release of ZR from arming fast forward until Minus is
+       released and pressed again. */
+    sssv_native_mods_fast_forward_input(0, 0);
+    sssv_native_mods_fast_forward_input(1, 1);
+    check(sssv_native_mods_fast_forward_speed() == 1, "cancel does not toggle on");
+    sssv_native_mods_fast_forward_input(1, 0);
+    check(sssv_native_mods_fast_forward_speed() == 1,
+          "held Minus after cancel stays suppressed");
+    sssv_native_mods_fast_forward_input(0, 0);
+    sssv_native_mods_fast_forward_input(1, 0);
+    check(sssv_native_mods_fast_forward_speed() == 2,
+          "fresh Minus edge after release toggles on");
+    sssv_native_mods_fast_forward_reset();
 }
 
 static void intro(uint32_t physical, uint32_t scene, uint32_t hold,
@@ -312,6 +367,7 @@ static void test_fast_forward(void) {
 
 int main(void) {
     test_snapshot_validation();
+    test_default_policy();
     test_title_buttons_and_latch();
     test_startup_skip();
     test_detail_threshold();

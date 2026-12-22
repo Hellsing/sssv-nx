@@ -184,15 +184,15 @@ class GuiContractTest(unittest.TestCase):
                      "{kCvarMenuScale, 100, 75, 150}",
                      "{kCvarMenuOpacity, 92, 50, 100}",
                      "{kCvarRenderMode, 0, 0, 3}",
-                     "{kCvarModTitleButtons, 0, 0, 1}",
-                     "{kCvarModSkipStartup, 0, 0, 2}",
-                     "{kCvarModAnimalDetail, 0, 0, 1}",
-                     "{kCvarModFastForward, 0, 0, 2}",
-                     "{kCvarModFastForwardMode, 0, 0, 1}",
-                     "{kCvarModFastForwardBinding, 0, 0, 1}",
-                     "{kCvarModHdWorld, 0, 0, 1}",
-                     "{kCvarModHdInterface, 0, 0, 1}",
-                     "{kCvarModHdText, 0, 0, 1}"):
+                     "{kCvarModTitleButtons, SSSV_MODS_DEFAULT_TITLE_BUTTONS, 0, 1}",
+                     "{kCvarModSkipStartup, SSSV_MODS_DEFAULT_SKIP_STARTUP, 0, 2}",
+                     "{kCvarModAnimalDetail, SSSV_MODS_DEFAULT_ANIMAL_DETAIL, 0, 1}",
+                     "{kCvarModFastForward, SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE, 0, 2}",
+                     "{kCvarModFastForwardMode, SSSV_MODS_DEFAULT_FAST_FORWARD_MODE, 0, 1}",
+                     "{kCvarModFastForwardBinding, SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING, 0, 1}",
+                     "{kCvarModHdWorld, SSSV_MODS_DEFAULT_HD, 0, 1}",
+                     "{kCvarModHdInterface, SSSV_MODS_DEFAULT_HD, 0, 1}",
+                     "{kCvarModHdText, SSSV_MODS_DEFAULT_HD, 0, 1}"):
             self.assertIn(spec, self.gui)
         self.assertIn("->SaveConsoleVariablesNextFrame();", self.gui)
         self.assertIn("mark_dirty();", self.gui)
@@ -433,16 +433,17 @@ class GuiContractTest(unittest.TestCase):
                       "/switch/sssv-game/Textures/",
                       "temporarily mutes game audio"):
             self.assertIn(label, mods)
-        # Defaults remain current behavior; every option is registered and reset.
-        for spec in ("{kCvarModTitleButtons, 0, 0, 1}",
-                     "{kCvarModSkipStartup, 0, 0, 2}",
-                     "{kCvarModAnimalDetail, 0, 0, 1}",
-                     "{kCvarModFastForward, 0, 0, 2}",
-                     "{kCvarModFastForwardMode, 0, 0, 1}",
-                     "{kCvarModFastForwardBinding, 0, 0, 1}",
-                     "{kCvarModHdWorld, 0, 0, 1}",
-                     "{kCvarModHdInterface, 0, 0, 1}",
-                     "{kCvarModHdText, 0, 0, 1}"):
+        # Enhanced defaults are enabled for fresh/reset/invalid; every option
+        # is registered and restored by Restore all.
+        for spec in ("{kCvarModTitleButtons, SSSV_MODS_DEFAULT_TITLE_BUTTONS, 0, 1}",
+                     "{kCvarModSkipStartup, SSSV_MODS_DEFAULT_SKIP_STARTUP, 0, 2}",
+                     "{kCvarModAnimalDetail, SSSV_MODS_DEFAULT_ANIMAL_DETAIL, 0, 1}",
+                     "{kCvarModFastForward, SSSV_MODS_DEFAULT_FAST_FORWARD_CHOICE, 0, 2}",
+                     "{kCvarModFastForwardMode, SSSV_MODS_DEFAULT_FAST_FORWARD_MODE, 0, 1}",
+                     "{kCvarModFastForwardBinding, SSSV_MODS_DEFAULT_FAST_FORWARD_BINDING, 0, 1}",
+                     "{kCvarModHdWorld, SSSV_MODS_DEFAULT_HD, 0, 1}",
+                     "{kCvarModHdInterface, SSSV_MODS_DEFAULT_HD, 0, 1}",
+                     "{kCvarModHdText, SSSV_MODS_DEFAULT_HD, 0, 1}"):
             self.assertIn(spec, self.gui)
         self.assertIn("for (const SettingSpec& s : kSpecs) set_cvar_int(s.name, s.def);", self.gui)
         self.assertIn("sssv_native_mods_set_snapshot(&snapshot);", self.gui)

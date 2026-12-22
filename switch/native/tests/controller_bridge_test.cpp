@@ -607,6 +607,7 @@ int main() {
         mods.fast_forward_rate = SSSV_MODS_FF_2X;
         mods.fast_forward_mode = SSSV_MODS_FF_MODE_HELD;
         mods.fast_forward_binding = SSSV_MODS_FF_BIND_NONE;
+        sssv_native_mods_set_snapshot(&mods);
         sssv_native_mods_reset_consumed();
         sssv_native_mods_fast_forward_reset();
         ResetButtonState();
@@ -666,6 +667,51 @@ int main() {
         Check(sssv_native_mods_fast_forward_speed() == 1,
               "controller disconnect cancels fast forward");
         g_fake.gamepad_mask = 0x0F;
+        SetRawBack(0, 0);
+        Pump();
+        sssv_native_mods_fast_forward_reset();
+        sssv_native_mods_set_snapshot(nullptr);
+    }
+
+    /* Default 2x Toggle on Minus starts inactive and the Minus+ZR exit chord
+       must never arm it, even when ZR is released while Minus remains held. */
+    {
+        ResetButtonState();
+        SetGlobalPad(0, 0, 0, 0);
+        SetRaw(0, 0, 0);
+        SetRawBack(0, 0);
+        sssv_native_mods_fast_forward_reset();
+        sssv_native_mods_set_snapshot(nullptr);
+        Pump();
+        Check(sssv_native_mods_fast_forward_active() == 0 &&
+                  sssv_native_mods_fast_forward_speed() == 1,
+              "default Toggle fast forward starts inactive at 1x");
+        SetRawBack(0, 1);
+        g_exit_combo_held = 1;
+        Pump();
+        Check(sssv_native_mods_fast_forward_active() == 0 &&
+                  sssv_native_mods_fast_forward_speed() == 1,
+              "Minus+ZR exit chord does not enable default Toggle fast forward");
+        g_exit_combo_held = 0;
+        Pump(); /* ZR released while physical Minus is still held */
+        Check(sssv_native_mods_fast_forward_active() == 0 &&
+                  sssv_native_mods_fast_forward_speed() == 1,
+              "Minus held across exit-chord release stays suppressed");
+        SetRawBack(0, 0);
+        Pump();
+        SetRawBack(0, 1);
+        Pump();
+        Check(sssv_native_mods_fast_forward_active() == 1 &&
+                  sssv_native_mods_fast_forward_speed() == 2,
+              "fresh Minus edge after exit chord toggles 2x on");
+        SetRawBack(0, 0);
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 2,
+              "Toggle 2x stays active after Minus release");
+        SetRawBack(0, 1);
+        Pump();
+        Check(sssv_native_mods_fast_forward_speed() == 1,
+              "second fresh Minus edge toggles back to 1x");
         SetRawBack(0, 0);
         Pump();
         sssv_native_mods_fast_forward_reset();

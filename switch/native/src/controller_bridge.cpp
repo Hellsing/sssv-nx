@@ -271,8 +271,12 @@ extern "C" void sssv_native_input_pump(void) {
     const bool allowed = sssv_gui_game_input_allowed() != 0;
     const bool focus_lost = SDL_GetKeyboardFocus() == nullptr;
     const bool exit_chord = sssv_native_platform_exit_combo_held() != 0;
+    /* Always pass the physical Minus state.  While the Minus+ZR exit chord is
+       held the cancel condition suppresses the edge, and keeping the physical
+       bit lets the latch remember that Minus is still down so releasing ZR
+       cannot turn Toggle fast-forward on until Minus itself is released. */
     sssv_native_mods_fast_forward_input(
-        (raw[0].minus && !exit_chord) ? 1 : 0,
+        raw[0].minus ? 1 : 0,
         (!allowed || device_changed || focus_lost || exit_chord) ? 1 : 0);
     if (!allowed && !g_sdkInputBlocked) {
         deck->BlockGameInput(kGameInputBlockId);

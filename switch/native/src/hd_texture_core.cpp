@@ -1,6 +1,7 @@
 #include "hd_texture_core.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -18,6 +19,7 @@ namespace sssv_hd {
 namespace {
 
 constexpr const char* kManifestName = "manifest.json";
+constexpr const char* kManifestAbsentReason = "manifest-absent";
 constexpr const char* kFormatName = "sssvnx-hd-textures";
 constexpr uint32_t kCategoryOrder[5] = {kWorld, kHud, kMenu, kTitle, kFont};
 
@@ -100,10 +102,16 @@ bool valid_relative_path(const std::string& file) {
 }
 
 bool read_file_bounded(const std::string& path, uint32_t max_bytes,
-                       std::vector<uint8_t>* out, char* reason, size_t reason_cap) {
+                       std::vector<uint8_t>* out, char* reason, size_t reason_cap,
+                       const char* missing_reason = nullptr) {
+    errno = 0;
     FILE* f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) {
-        set_reason(reason, reason_cap, "open-failed");
+        const int open_errno = errno;
+        set_reason(reason, reason_cap,
+                   open_errno == ENOENT && missing_reason != nullptr
+                       ? missing_reason
+                       : "open-failed");
         return false;
     }
     if (std::fseek(f, 0, SEEK_END) != 0) {
@@ -551,7 +559,13 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
         return result;
     }
     if (configured_ && requested_categories_ == categories &&
-        requested_root_ == root && last_result_.ok) {
+        requested_root_ == root &&
+        (last_result_.ok ||
+         std::strcmp(last_reason_, kManifestAbsentReason) == 0)) {
+        /* Successful configurations and an absent pack are cached for the
+           same mask/root. An explicit Off transition or a different mask
+           clears/bypasses this so installing a pack while running can be
+           picked up without polling the SD card every frame. */
         result = last_result_;
         return result;
     }
@@ -575,7 +589,7 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
     std::vector<uint8_t> manifest_bytes;
     char reason[160] = "";
     if (!read_file_bounded(manifest_path, kMaxManifestBytes, &manifest_bytes,
-                           reason, sizeof(reason))) {
+                           reason, sizeof(reason), kManifestAbsentReason)) {
         return fail_all(reason, 1u);
     }
 

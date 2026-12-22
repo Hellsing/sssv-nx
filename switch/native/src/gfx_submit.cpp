@@ -43,6 +43,7 @@
 #include "run_state.h"
 #include "sssv_native_gfx_task.h"
 #include "sssvnx_scene_observe.h"
+#include "sssvnx_widescreen.h"
 #include "startup_diag.h"
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
 #include "lus_diag_bridge.h"
@@ -571,6 +572,8 @@ int RenderJob(const SssvNativeGfxJob& job) {
 #endif
     if (auto interpreter = window->GetInterpreterWeak().lock()) {
         sssv_native_hd_sync_renderer(interpreter.get());
+        interpreter->mCompressScissorForAspect =
+            job.scene.widescreen_mode == SSSV_WIDESCREEN_MODE_BOUNDED_ORIGINAL;
     }
     const bool frame_ready =
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
@@ -580,6 +583,27 @@ int RenderJob(const SssvNativeGfxJob& job) {
         window->DrawAndRunGraphicsCommands(
             reinterpret_cast<Gfx*>(job.words), std::unordered_map<Mtx*, MtxF>{});
 #endif
+    if (frame_ready) {
+        /* Publish the executed frame's SDK surface after draw so the guest's
+           next-frame visibility bounds reflect the viewport/scissor that was
+           actually used (including bounded-original scissor compression). */
+        if (auto interpreter = window->GetInterpreterWeak().lock()) {
+            SssvWidescreenSurface surface{};
+            surface.valid = 1;
+            surface.viewport_center_x =
+                (float)interpreter->mRdp->viewport.x +
+                (float)interpreter->mRdp->viewport.width * 0.5f;
+            surface.viewport_width = (float)interpreter->mRdp->viewport.width;
+            surface.scissor_left_x = (float)interpreter->mRdp->scissor.x;
+            surface.scissor_right_x =
+                (float)interpreter->mRdp->scissor.x +
+                (float)interpreter->mRdp->scissor.width;
+            surface.output_width = (float)interpreter->mCurDimensions.width;
+            surface.output_height = (float)interpreter->mCurDimensions.height;
+            surface.adj_x = interpreter->AdjXForAspectRatio(1.0f);
+            sssv_native_widescreen_publish_surface(&surface);
+        }
+    }
 #if defined(SSSVNX_NATIVE_DIAGNOSTIC) && SSSVNX_NATIVE_DIAGNOSTIC
     if (trace_detail) {
         sssv_native_lus_diag_set_detail_enabled(false);

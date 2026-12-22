@@ -11,6 +11,7 @@
  */
 
 #include "sssvnx_scene_observe.h"
+#include "sssvnx_widescreen.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -242,6 +243,7 @@ static void write_slot(SssvSceneSlot* slot, const void* framebuffer,
     SSSV_SCENE_STORE_FIELD(fog_r);
     SSSV_SCENE_STORE_FIELD(fog_g);
     SSSV_SCENE_STORE_FIELD(fog_b);
+    SSSV_SCENE_STORE_FIELD(widescreen_mode);
 #undef SSSV_SCENE_STORE_FIELD
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&slot->seq, seq + 2u, __ATOMIC_RELEASE);
@@ -454,6 +456,13 @@ void sssv_native_scene_observe_overlay2(
     snapshot.id35_blue = id35_blue;
     snapshot.id35_other_color = id35_other_color;
     snapshot.id35_env_mismatch = id35_env_mismatch;
+    if (overlay_menu0 == 0u) {
+        snapshot.widescreen_mode = sssv_widescreen_bounded_original_level((int)level)
+            ? SSSV_WIDESCREEN_MODE_BOUNDED_ORIGINAL
+            : SSSV_WIDESCREEN_MODE_GAMEPLAY;
+    } else {
+        snapshot.widescreen_mode = SSSV_WIDESCREEN_MODE_DEFAULT;
+    }
     write_slot(slot, framebuffer, &snapshot);
 }
 
@@ -808,6 +817,7 @@ int sssv_native_scene_lookup(const void* framebuffer, SssvSceneSnapshot* out) {
             SSSV_SCENE_LOAD_FIELD(fog_r);
             SSSV_SCENE_LOAD_FIELD(fog_g);
             SSSV_SCENE_LOAD_FIELD(fog_b);
+            SSSV_SCENE_LOAD_FIELD(widescreen_mode);
 #undef SSSV_SCENE_LOAD_FIELD
             /* Full sequential-consistency fence between the payload loads
                and the closing seq load so the closing check observes every

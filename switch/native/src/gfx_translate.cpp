@@ -30,6 +30,8 @@ constexpr uint32_t kGbiSprite2DScaleFlip = 0xBE;
 constexpr uint32_t kGbiSprite2DDraw = 0xBD;
 constexpr uint32_t kGbiTexRect = 0xE4;
 constexpr uint32_t kGbiTexRectFlip = 0xE5;
+constexpr uint32_t kGbiWideTexRect = 0x37;
+constexpr uint32_t kGbiWideFillRect = 0x38;
 constexpr uint32_t kGbiRdpHalf2 = 0xB3;
 constexpr uint32_t kGbiTexture = 0xBB;
 constexpr uint32_t kGbiSetOtherModeH = 0xBA;
@@ -1069,13 +1071,20 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
     *ended = false;
 
     while (true) {
-        if (bounded) {
-            if (offset + kGfxPacketBytes > byte_limit) {
-                ctx.big_endian = saved_big_endian;
+        /* Bound byte reads in both modes. Multi-packet commands advance by up
+           to 3 packets per iteration, so counting instructions alone would
+           let a malformed nested list scan past the nominal byte window. */
+        if (offset + kGfxPacketBytes > byte_limit) {
+            ctx.big_endian = saved_big_endian;
+            if (bounded) {
                 return Fail(ctx, list_id, offset, 0, 0,
                             "source list ended without G_ENDDL (%zu bytes)", byte_limit);
             }
-        } else if (packets >= kMaxNestedPackets) {
+            return Fail(ctx, list_id, offset, 0, 0,
+                        "nested list exceeded %zu bytes without G_ENDDL",
+                        byte_limit);
+        }
+        if (!bounded && packets >= kMaxNestedPackets) {
             ctx.big_endian = saved_big_endian;
             return Fail(ctx, list_id, offset, 0, 0,
                         "nested list exceeded %zu packets without G_ENDDL",
@@ -1436,6 +1445,62 @@ bool TranslatePackets(Context& ctx, const uint8_t* source, size_t byte_limit,
             continue;
         }
 
+        if (opcode == kGbiWideTexRect) {
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+            }
+            if (offset + 3 * kGfxPacketBytes > byte_limit) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s at offset 0x%zX is truncated: three packets are required",
+                            Gbi1OpcodeName(opcode, ctx.microcode), offset);
+            }
+            const uint32_t w0_1 = ReadWord(source + offset + kGfxPacketBytes, big_endian);
+            const uint32_t w1_1 =
+                ReadWord(source + offset + kGfxPacketBytes + 4, big_endian);
+            const uint32_t w0_2 =
+                ReadWord(source + offset + 2 * kGfxPacketBytes, big_endian);
+            const uint32_t w1_2 =
+                ReadWord(source + offset + 2 * kGfxPacketBytes + 4, big_endian);
+            if (!EmitPacket(ctx, out, w0, w1, list_id, offset, opcode) ||
+                !EmitPacket(ctx, out, w0_1, w1_1, list_id, offset + kGfxPacketBytes, opcode) ||
+                !EmitPacket(ctx, out, w0_2, w1_2, list_id, offset + 2 * kGfxPacketBytes,
+                            opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return false;
+            }
+            offset += 3 * kGfxPacketBytes;
+            continue;
+        }
+
+        if (opcode == kGbiWideFillRect) {
+            if (!AcceptOpcode(ctx, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s opcode 0x%02X is not supported by the active handler",
+                            Gbi1OpcodeName(opcode, ctx.microcode), opcode);
+            }
+            if (offset + 2 * kGfxPacketBytes > byte_limit) {
+                ctx.big_endian = saved_big_endian;
+                return Fail(ctx, list_id, offset, opcode, w1,
+                            "%s at offset 0x%zX is truncated: two packets are required",
+                            Gbi1OpcodeName(opcode, ctx.microcode), offset);
+            }
+            const uint32_t w0_1 = ReadWord(source + offset + kGfxPacketBytes, big_endian);
+            const uint32_t w1_1 =
+                ReadWord(source + offset + kGfxPacketBytes + 4, big_endian);
+            if (!EmitPacket(ctx, out, w0, w1, list_id, offset, opcode) ||
+                !EmitPacket(ctx, out, w0_1, w1_1, list_id, offset + kGfxPacketBytes, opcode)) {
+                ctx.big_endian = saved_big_endian;
+                return false;
+            }
+            offset += 2 * kGfxPacketBytes;
+            continue;
+        }
+
         /* Scalar command: both words are data, not addresses. Track the RDP
            scissor once so a sprite can clip its rectangles without changing
            what the RDP would draw. */
@@ -1486,6 +1551,10 @@ const char* Gbi1OpcodeName(uint32_t opcode, Microcode microcode) {
             return "G_TEXRECT";
         case kGbiTexRectFlip:
             return "G_TEXRECTFLIP";
+        case kGbiWideTexRect:
+            return "G_TEXRECT_WIDE";
+        case kGbiWideFillRect:
+            return "G_FILLWIDERECT";
         case kGbiSetTImg:
             return "G_SETTIMG";
         case kGbiSetZImg:

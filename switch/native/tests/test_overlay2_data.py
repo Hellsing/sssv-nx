@@ -97,383 +97,62 @@ def extract_rig_animation_tokens(text: str, symbol: str):
 
 
 # ---------------------------------------------------------------------------
-# A. gen_standalone_data.py: SCHEMA_7C6F90 / parse_asm_array / decode_array /
-#    emit_array_c / verify_7C6F90_boundaries / CLI
+# A. PR #170 ownership: animal data and 7C6F90 moved into C definitions
 # ---------------------------------------------------------------------------
 
 
-def pack_7c6f90_raw(rows, remainder: bytes) -> bytes:
-    raw = bytearray()
-    for row in rows:
-        assert len(row) == 7
-        raw.extend(struct.pack(">7h", *row))
-    raw.extend(remainder)
-    return bytes(raw)
-
-
-def make_7c6f90_asm(raw: bytes, schema) -> str:
-    assert len(raw) == schema["total_size"]
-    lines = [
-        '.include "macro.inc"',
-        "",
-        '.section .data, "wa"',
-        "",
-        f"nonmatching {schema['label']}",
-        "",
-        f"dlabel {schema['label']}",
-    ]
-    for offset in range(0, len(raw), 2):
-        value = int.from_bytes(raw[offset:offset + 2], "big")
-        rom = schema["rom_start"] + offset
-        vram = schema["vram_start"] + offset
-        lines.append(f"    /* {rom:06X} {vram:08X} */ .short 0x{value:04X}")
-    lines.append(f"enddlabel {schema['label']}")
-    return "\n".join(lines) + "\n"
-
-
-def make_7c6f90_values():
-    rows = [[0] * 7 for _ in range(68)]
-    rows[0] = [-32768, 32767, -1, 1, -2, 2, 0]
-    rows[1] = [7, 6, 5, 4, 3, 2, 1]
-    rows[67] = [192, 56, 88, 98, 202, 206, 210]
-    remainder = bytes((i * 7 + 3) & 0xFF for i in range(0x88))
-    return rows, remainder
-
-
-GOOD_BOUNDARY_YAML = """name: synthetic
-segments:
-  - name: main
-    type: code
-    vram: 0x80300000
-    start: 0x7C0000
-    subsegments:
-      - [0x7C6F90, data]
-      - [0x7C73D0, .data, sssv/behaviours]
-"""
-
-GOOD_BOUNDARY_LD = """    _7C6F90_data__s = .;
-    build/asm/data/7C6F90.data.s.o(.data*);
-"""
-
-
-class StandaloneArray7C6F90SchemaTest(unittest.TestCase):
+class MigratedAnimalDataOwnershipTest(unittest.TestCase):
     def setUp(self):
-        self.gen = load_tool("gen_standalone_data_schema", "gen_standalone_data.py")
+        self.gen = load_tool("gen_standalone_data_pr170", "gen_standalone_data.py")
 
-    def test_schema_constant_fields_and_row_layout(self):
-        schema = require_attr(self, self.gen, "SCHEMA_7C6F90",
-                              "gen_standalone_data.py")
-        self.assertIsInstance(schema["name"], str)
-        self.assertIn("7C6F90", schema["name"])
-        self.assertEqual(schema["kind"], "array")
-        self.assertEqual(schema["rom_start"], 0x7C6F90)
-        self.assertEqual(schema["rom_end"], 0x7C73D0)
-        self.assertEqual(schema["vram_start"], 0x803B58E0)
-        self.assertEqual(schema["label"], "D_803B58E0_7C6F90")
-        self.assertEqual(schema["array_ctype"], "struct107")
-        self.assertEqual(schema["rows"], 68)
-        self.assertEqual(schema["stride"], 14)
-        self.assertEqual(schema["total_size"], 0x440)
-        self.assertEqual(schema["array_bytes"], 0x3B8)
-        self.assertEqual(schema["remainder_bytes"], 0x88)
-        self.assertEqual(schema["array_bytes"] + schema["remainder_bytes"],
-                         schema["total_size"])
-        fields = schema["row_fields"]
-        self.assertEqual(len(fields), 7)
-        expected = [
-            ("unk0", 0), ("unk2", 2), ("unk4", 4), ("unk6", 6),
-            ("unk8", 8), ("unkA", 0xA), ("unkC", 0xC),
-        ]
-        for field, (name, offset) in zip(fields, expected):
-            self.assertEqual(field["name"], name)
-            self.assertEqual(field["offset"], offset)
-            self.assertEqual(field["kind"], "s16")
-            self.assertEqual(field["ctype"], "int16_t")
-            if "size" in field:
-                self.assertEqual(field["size"], 2)
+    def test_standalone_generator_no_longer_emits_7C6F90(self):
+        self.assertIsNotNone(self.gen, "gen_standalone_data.py missing")
+        for removed in ("SCHEMA_7C6F90", "parse_asm_array", "decode_array",
+                        "emit_array_c", "verify_7C6F90_boundaries"):
+            self.assertFalse(hasattr(self.gen, removed),
+                             f"gen_standalone_data.py still defines {removed}")
+        help_text = (TOOLS / "gen_standalone_data.py").read_text(encoding="utf-8")
+        self.assertNotIn('choices=("7C79C0", "7C6F90")', help_text)
+        self.assertNotIn('"--group"', help_text)
 
-    def test_legacy_7c79c0_schema_still_compatible(self):
-        schema = require_attr(self, self.gen, "SCHEMA_7C79C0",
-                              "gen_standalone_data.py")
-        gen = self.gen
-        for name in ("parse_asm", "decode_region", "emit_c"):
-            require_attr(self, gen, name, "gen_standalone_data.py")
-        self.assertEqual(schema["rom_start"], 0x7C79C0)
-        self.assertEqual(schema["rom_end"], 0x7C79D0)
-        self.assertEqual(schema["total_size"], 16)
-        decoded = gen.decode_region(bytes(16), schema)
-        self.assertEqual(len(decoded["fields"]), 4)
-
-
-class StandaloneArray7C6F90ParseTest(unittest.TestCase):
-    def setUp(self):
-        self.gen = load_tool("gen_standalone_data_parse", "gen_standalone_data.py")
-
-    def test_parse_synthetic_array_with_signed_rows_and_nonzero_remainder(self):
-        parse = require_attr(self, self.gen, "parse_asm_array",
-                             "gen_standalone_data.py")
-        schema = require_attr(self, self.gen, "SCHEMA_7C6F90",
-                              "gen_standalone_data.py")
-        rows, remainder = make_7c6f90_values()
-        raw = pack_7c6f90_raw(rows, remainder)
-        text = make_7c6f90_asm(raw, schema)
-        parsed = parse(text)
-        self.assertEqual(set(parsed) >= {"raw", "rows", "remainder", "directives"},
-                         True)
-        self.assertEqual(parsed["raw"], raw)
-        self.assertEqual(len(parsed["raw"]), schema["total_size"])
-        self.assertEqual(len(parsed["rows"]), 68)
-        self.assertEqual(parsed["rows"][0],
-                         [-32768, 32767, -1, 1, -2, 2, 0])
-        self.assertEqual(parsed["rows"][1], [7, 6, 5, 4, 3, 2, 1])
-        self.assertEqual(parsed["rows"][67],
-                         [192, 56, 88, 98, 202, 206, 210])
-        self.assertEqual(parsed["remainder"], remainder)
-        self.assertEqual(len(parsed["remainder"]), schema["remainder_bytes"])
-        self.assertEqual(len(parsed["directives"]), schema["total_size"] // 2)
-
-    def test_parse_asm_array_rejects_layout_and_length_drift(self):
-        parse = require_attr(self, self.gen, "parse_asm_array",
-                             "gen_standalone_data.py")
-        schema = require_attr(self, self.gen, "SCHEMA_7C6F90",
-                              "gen_standalone_data.py")
-        raw = pack_7c6f90_raw([[0] * 7 for _ in range(68)], bytes(0x88))
-        base = make_7c6f90_asm(raw, schema)
-
-        first_line = "    /* 7C6F90 803B58E0 */ .short 0x0000"
-        last_short = "    /* 7C73CE 803B5D1E */ .short 0x0000"
-        end_label = f"enddlabel {schema['label']}"
-        self.assertIn(first_line, base)
-        self.assertIn(last_short, base)
-
-        cases = {
-            "wrong_label": base.replace(f"dlabel {schema['label']}",
-                                        "dlabel D_803B58E0_7C6F91", 1),
-            "wrong_end_label": base.replace(end_label, "enddlabel OTHER", 1),
-            "rom_drift": base.replace(first_line,
-                                      "    /* 7C6F92 803B58E0 */ .short 0x0000", 1),
-            "vram_drift": base.replace(first_line,
-                                       "    /* 7C6F90 803B58E2 */ .short 0x0000", 1),
-            "width_not_short": base.replace(first_line,
-                                             "    /* 7C6F90 803B58E0 */ .word 0x00000000", 1),
-            "truncated": base.replace(last_short + "\n", "", 1),
-            "extra": base.replace(
-                end_label,
-                "    /* 7C73D0 803B5D20 */ .short 0x0000\n" + end_label, 1),
-        }
-        for label, text in cases.items():
-            self.assertNotEqual(text, base, label)
-            with self.subTest(case=label):
-                with self.assertRaises(ValueError):
-                    parse(text)
-
-    def test_verify_boundaries_pinned_and_synthetic_drift_rejection(self):
-        verify = require_attr(self, self.gen, "verify_7C6F90_boundaries",
-                              "gen_standalone_data.py")
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "pin"
-            root.mkdir()
-            yaml_path = root / "sssv.us.yaml"
-            ld_path = root / "sssv.us.ld"
-            yaml_path.write_text(GOOD_BOUNDARY_YAML, encoding="utf-8", newline="\n")
-            ld_path.write_text(GOOD_BOUNDARY_LD, encoding="utf-8", newline="\n")
-            result = verify(str(root))
-            self.assertEqual(result["rom_start"], 0x7C6F90)
-            self.assertEqual(result["rom_end"], 0x7C73D0)
-
-            drift_cases = (
-                ("yaml_next_offset",
-                 GOOD_BOUNDARY_YAML.replace("0x7C73D0", "0x7C73E0"),
-                 GOOD_BOUNDARY_LD),
-                ("yaml_entry_type",
-                 GOOD_BOUNDARY_YAML.replace("[0x7C6F90, data]", "[0x7C6F90, .data]"),
-                 GOOD_BOUNDARY_LD),
-                ("yaml_not_immediately_followed",
-                 GOOD_BOUNDARY_YAML.replace(
-                     "      - [0x7C73D0, .data, sssv/behaviours]",
-                     "      - [0x7C70D0, data]\n"
-                     "      - [0x7C73D0, .data, sssv/behaviours]"),
-                 GOOD_BOUNDARY_LD),
-                ("ld_object_reference",
-                 GOOD_BOUNDARY_YAML,
-                 GOOD_BOUNDARY_LD.replace("7C6F90.data.s.o", "7C79C0.data.s.o")),
-            )
-            for label, yaml_text, ld_text in drift_cases:
-                with self.subTest(case=label):
-                    yaml_path.write_text(yaml_text, encoding="utf-8", newline="\n")
-                    ld_path.write_text(ld_text, encoding="utf-8", newline="\n")
-                    with self.assertRaises(ValueError):
-                        verify(str(root))
-
-        pinned_yaml = PIN / "sssv.us.yaml"
-        pinned_ld = PIN / "sssv.us.ld"
-        if not (pinned_yaml.is_file() and pinned_ld.is_file()):
-            self.skipTest("pinned sssv metadata not present")
-        result = verify(str(PIN))
-        self.assertEqual(result["rom_start"], 0x7C6F90)
-        self.assertEqual(result["rom_end"], 0x7C73D0)
-
-
-class StandaloneArray7C6F90DecodeEmitTest(unittest.TestCase):
-    def setUp(self):
-        self.gen = load_tool("gen_standalone_data_decode", "gen_standalone_data.py")
-
-    def test_decode_array_explicit_14_byte_stride_and_length_checks(self):
-        decode = require_attr(self, self.gen, "decode_array",
-                              "gen_standalone_data.py")
-        rows, remainder = make_7c6f90_values()
-        raw = pack_7c6f90_raw(rows, remainder)
-        decoded = decode(raw)
-        self.assertEqual(decoded["raw"], raw)
-        self.assertEqual(decoded["rows"], rows)
-        self.assertEqual(decoded["remainder"], remainder)
-        self.assertEqual(len(decoded["remainder"]), 0x88)
-        # The second row starts at byte 14, not 16.
-        self.assertEqual(decoded["rows"][1][0], 7)
-        self.assertEqual(int.from_bytes(raw[14:16], "big"), 7)
-        self.assertNotEqual(decoded["rows"][1][0],
-                            int.from_bytes(raw[16:18], "big"))
-
-        for bad in (b"", raw[:-1], raw[:-2], raw + b"\x00", raw[:0x3B8]):
-            with self.subTest(length=len(bad)):
-                with self.assertRaises(ValueError):
-                    decode(bad)
-
-    def test_emit_array_c_preserves_rows_signed_values_and_remainder(self):
-        decode = require_attr(self, self.gen, "decode_array",
-                              "gen_standalone_data.py")
-        emit = require_attr(self, self.gen, "emit_array_c",
-                            "gen_standalone_data.py")
-        schema = require_attr(self, self.gen, "SCHEMA_7C6F90",
-                              "gen_standalone_data.py")
-        rows, remainder = make_7c6f90_values()
-        # Include obvious nonzero remainder bytes that must be preserved.
-        remainder = bytes([0xA5, 0x5A, 0xFF, 0x00, 0x80, 0x7F]) + remainder[6:]
-        raw = pack_7c6f90_raw(rows, remainder)
-        source = emit(raw, schema, "synthetic-7C6F90")
-        self.assertIn("#include <ultra64.h>", source)
-        self.assertIn('#include "common.h"', source)
-        self.assertIn("synthetic-7C6F90", source)
-        self.assertRegex(
-            source,
-            r"_Static_assert\s*\(\s*sizeof\s*\(\s*struct107\s*\)\s*==\s*14",
-        )
-        m = re.search(
-            r"struct107\s+D_803B58E0_7C6F90\s*\[\s*68\s*\]\s*=\s*\{(.*?)\}\s*;",
-            source,
-            re.S,
-        )
-        self.assertIsNotNone(m, "typed struct107 array definition missing")
-        emitted_rows = []
-        for row_match in re.finditer(r"\{([^{}]*)\}", m.group(1)):
-            values = parse_int_literals(row_match.group(1))
-            if values:
-                emitted_rows.append(values)
-        # A flat initializer without per-row braces is also acceptable.
-        if not emitted_rows:
-            values = parse_int_literals(m.group(1))
-            self.assertEqual(len(values), 68 * 7)
-            emitted_rows = [values[i * 7:(i + 1) * 7] for i in range(68)]
-        self.assertEqual(emitted_rows, rows)
-        self.assertIn("-32768", source)
-        self.assertIn("32767", source)
-
-        rem = re.search(
-            r"(?:uint8_t|unsigned\s+char|u8)\s+([A-Za-z_]\w*)\s*"
-            r"\[\s*(?:0x88|136)\s*U?\s*\]\s*=\s*\{([^}]*)\}\s*;",
-            source,
-            re.S,
-        )
-        self.assertIsNotNone(rem, "explicit 0x88-byte remainder array missing")
-        rem_bytes = bytes(v & 0xFF for v in parse_int_literals(rem.group(2)))
-        self.assertEqual(rem_bytes, remainder)
-        self.assertIn("0xA5", source)
-
-        decoded = decode(raw)
-        emitted_again = emit(decoded, schema, "synthetic-7C6F90")
-        self.assertEqual(emitted_again, source)
-
-
-class StandaloneArray7C6F90RealPinTest(unittest.TestCase):
-    def setUp(self):
-        self.gen = load_tool("gen_standalone_data_real", "gen_standalone_data.py")
-
-    def test_pinned_asm_rows_match_behaviours_table_and_emit(self):
-        asm_path = PIN / "asm" / "data" / "7C6F90.data.s"
+    def test_pinned_c_owners_define_migrated_tables(self):
         behaviours = PIN / "src.us" / "sssv" / "behaviours.c"
-        if not (asm_path.is_file() and behaviours.is_file()):
-            self.skipTest("pinned 7C6F90 asm/behaviours source not present")
-        parse = require_attr(self, self.gen, "parse_asm_array",
-                             "gen_standalone_data.py")
-        decode = require_attr(self, self.gen, "decode_array",
-                              "gen_standalone_data.py")
-        emit = require_attr(self, self.gen, "emit_array_c",
-                            "gen_standalone_data.py")
-        schema = require_attr(self, self.gen, "SCHEMA_7C6F90",
-                              "gen_standalone_data.py")
-
-        parsed = parse(asm_path.read_text(encoding="utf-8", errors="replace"))
-        self.assertEqual(len(parsed["raw"]), 0x440)
-        self.assertEqual(len(parsed["rows"]), 68)
-        self.assertEqual(parsed["rows"][0],
-                         [125, 53, 88, 118, 198, 205, 211])
-        self.assertEqual(parsed["rows"][-1],
-                         [192, 56, 88, 98, 202, 206, 210])
-        self.assertEqual(parsed["remainder"], bytes(0x88))
-        decoded = decode(parsed["raw"])
-        self.assertEqual(decoded["rows"], parsed["rows"])
-        self.assertEqual(decoded["remainder"], bytes(0x88))
-
+        if not behaviours.is_file():
+            self.skipTest("pinned mkst/sssv checkout not present")
         text = behaviours.read_text(encoding="utf-8", errors="replace")
-        block = text.split("struct107 D_803B58E0_7C6F90[68] = {", 1)[1]
-        block = block.split("};", 1)[0]
-        table_rows = []
-        for match in re.finditer(r"\{\s*([^{}]+?)\s*\}", block):
-            values = [parse_c_int(tok) for tok in match.group(1).split(",") if tok.strip()]
-            table_rows.append(values)
-        self.assertEqual(len(table_rows), 68)
-        self.assertEqual(table_rows, parsed["rows"])
-        self.assertEqual(table_rows[0], [125, 53, 88, 118, 198, 205, 211])
-        self.assertEqual(table_rows[-1], [192, 56, 88, 98, 202, 206, 210])
+        self.assertIn("struct107 D_803B58E0_7C6F90[68] = {", text)
+        self.assertIn("s16 D_803B5C98_7C7348[68] = { 0 };", text)
+        self.assertNotIn("#if 0", text.split("struct107 D_803B58E0_7C6F90", 1)[0][-200:])
+        headers = {
+            "gorilla.h": "D_803B5330_7C69E0",
+            "kangaroo.h": "D_803B4C30_7C62E0",
+            "polar_bear.h": "D_803B4250_7C5900",
+            "vulture.h": "D_803B4930_7C5FE0",
+            "walrus.h": "D_803B4F40_7C65F0",
+            "scorpion.h": "D_803B5160_7C6810",
+            "evo.h": "D_803B5E30_7C74E0",
+            "rabbit.h": "D_803A53E0_7B6A90",
+        }
+        for name, symbol in headers.items():
+            path = PIN / "src.us" / "sssv" / "animals" / name
+            self.assertTrue(path.is_file(), f"missing pinned animal header {name}")
+            header = path.read_text(encoding="utf-8", errors="replace")
+            self.assertIn(symbol, header, f"{name} must own {symbol}")
 
-        source = emit(parsed["raw"], schema, str(asm_path))
-        self.assertIn("struct107 D_803B58E0_7C6F90[68]", source)
-        m = re.search(
-            r"struct107\s+D_803B58E0_7C6F90\s*\[\s*68\s*\]\s*=\s*\{(.*?)\}\s*;",
-            source,
-            re.S,
-        )
-        self.assertIsNotNone(m)
-        emitted_rows = []
-        for row_match in re.finditer(r"\{([^{}]*)\}", m.group(1)):
-            values = parse_int_literals(row_match.group(1))
-            if values:
-                emitted_rows.append(values)
-        if not emitted_rows:
-            values = parse_int_literals(m.group(1))
-            emitted_rows = [values[i * 7:(i + 1) * 7] for i in range(68)]
-        self.assertEqual(emitted_rows, table_rows)
-
-    def test_cli_group_7C6F90_with_sssv_and_asm(self):
-        asm_path = PIN / "asm" / "data" / "7C6F90.data.s"
-        if not (asm_path.is_file() and (PIN / "sssv.us.yaml").is_file()):
-            self.skipTest("pinned sssv metadata/asm not present")
-        with tempfile.TemporaryDirectory() as td:
-            out_path = Path(td) / "sssvnx_standalone_data_7C6F90.c"
-            proc = run_python([
-                TOOLS / "gen_standalone_data.py",
-                "--group", "7C6F90",
-                "--sssv", PIN,
-                "--asm", asm_path,
-                "--out", out_path,
-            ])
-            self.assertEqual(proc.returncode, 0,
-                             f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
-            self.assertTrue(out_path.is_file())
-            text = out_path.read_text(encoding="utf-8")
-            self.assertIn("#include <ultra64.h>", text)
-            self.assertIn('#include "common.h"', text)
-            self.assertIn("struct107 D_803B58E0_7C6F90[68]", text)
+    def test_yaml_moved_animal_regions_to_c_data(self):
+        yaml_path = PIN / "sssv.us.yaml"
+        if not yaml_path.is_file():
+            self.skipTest("pinned sssv.us.yaml not present")
+        yaml = yaml_path.read_text(encoding="utf-8", errors="replace")
+        for owner in ("sssv/animals/gorilla", "sssv/animals/kangaroo",
+                      "sssv/animals/polar_bear", "sssv/animals/vulture",
+                      "sssv/animals/walrus", "sssv/animals/scorpion",
+                      "sssv/animals/evo", "sssv/animals/rabbit",
+                      "sssv/behaviours"):
+            self.assertRegex(
+                yaml, rf"-\s*\[0x[0-9A-Fa-f]+,\s*\.data,\s*{re.escape(owner)}\]",
+                f"YAML owner {owner} is not a C .data region")
+        self.assertNotIn("[0x7C6F90, data]", yaml)
 
 
 # ---------------------------------------------------------------------------
@@ -1774,30 +1453,35 @@ class Overlay2WiringTest(unittest.TestCase):
         text = CMAKE.read_text(encoding="utf-8", errors="replace")
         required = (
             "gen_dan_data.py",
-            "7C6F90",
-            "asm/data/7C6F90.data.s",
-            "src/sssvnx_standalone_data_7C6F90.c",
+            "asm/data/7C79C0.data.s",
+            "src/sssvnx_terminal_data_7C79C0.c",
             "sssvnx_dan_data.c",
             "sssvnx_dan_ram.s",
+            "src.us/sssv/behaviours.c",
             "src.us/sssv/dan.h",
             "src.us/sssv/dan.c",
             "src.us/data/7D1AD0.c",
             "src.us/data/7D2F50.c",
             "gen_overlay2_data.py",
-            "sssvnx_gorilla_data.c",
-            "sssvnx_pose_707310.c",
+            "sssvnx_independent_707310.c",
             "sssvnx_particle_data.c",
             "asm/data/overlay2_6DCA10.data.s",
-            "asm/data/sssv/animals/gorilla.data.s",
-            "src.us/overlay2_7312E0.c",
             "src.us/overlay2_6DCA10.c",
-            "src.us/sssv/animals/rabbit.c",
-            "src.us/sssv/animals/scorpion.c",
         )
         for token in required:
             with self.subTest(token=token):
                 self.assertTrue(token in text,
                                 f"CMakeLists.txt missing {token!r}")
+        for removed in (
+            "7C6F90", "sssvnx_gorilla_data.c",
+            "sssvnx_pose_707310.c", "sssvnx_independent_polar_bear.c",
+            "asm/data/sssv/animals/gorilla.data.s",
+            "src.us/overlay2_7312E0.c", "src.us/sssv/animals/rabbit.c",
+            "src.us/sssv/animals/scorpion.c",
+        ):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text,
+                                 f"CMakeLists.txt still references {removed!r}")
 
     def test_stage_game_sources_wires_dan_header_and_overlay2_data(self):
         source = (TOOLS / "stage_game_sources.py").read_text(
@@ -1806,10 +1490,16 @@ class Overlay2WiringTest(unittest.TestCase):
                         "stage_game_sources.py missing transform_dan_header")
         self.assertGreaterEqual(source.count("transform_dan_header"), 2,
                                 "transform_dan_header must be defined and called")
-        for token in ("dan.h", "dan.c", "7C6F90"):
+        for token in ("dan.h", "dan.c", "7C79C0", "independent", "particles"):
             with self.subTest(token=token):
                 self.assertTrue(token in source,
                                 f"stage_game_sources.py missing {token!r}")
+        for removed in ("transform_gorilla_pose_decls",
+                        "transform_rabbit_pose_decls",
+                        "transform_scorpion_pose_decls",
+                        "sssvnx_standalone_data_7C6F90.c"):
+            self.assertNotIn(removed, source,
+                             f"stage_game_sources.py still contains {removed}")
 
 
 if __name__ == "__main__":

@@ -421,58 +421,27 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
         self.stage = load_tool("stage_game_sources_pose_particle",
                                "stage_game_sources.py")
 
-    def test_gorilla_pose_declarations_and_cast_count(self):
-        path = PIN / "src.us" / "overlay2_7312E0.c"
-        if not path.is_file():
-            self.skipTest("pinned overlay2_7312E0.c not present")
-        text = path.read_text(encoding="utf-8", errors="replace")
-        out = self.stage.transform_gorilla_pose_decls(text)
-        self.assertNotIn("extern struct076 D_803B55", out)
-        self.assertNotIn("(s16*)D_803B55", out)
-        for name in ("D_803B555C_7C6C0C", "D_803B5574_7C6C24",
-                     "D_803B558C_7C6C3C"):
-            self.assertIn("extern s16 %s[];" % name, out)
-            self.assertEqual(out.count(name), 3)
-        drifted = text.replace("(s16*)D_803B5574_7C6C24",
-                               "D_803B5574_7C6C24", 1)
-        with self.assertRaises(ValueError):
-            self.stage.transform_gorilla_pose_decls(drifted)
-        with self.assertRaises(ValueError):
-            self.stage.transform_gorilla_pose_decls(
-                text.replace("extern struct076 D_803B558C_7C6C3C[];", "", 1))
-
-    def test_rabbit_pose_declarations_and_ampersands(self):
-        path = PIN / "src.us" / "sssv" / "animals" / "rabbit.c"
-        if not path.is_file():
-            self.skipTest("pinned rabbit.c not present")
-        text = path.read_text(encoding="utf-8", errors="replace")
-        out = self.stage.transform_rabbit_pose_decls(text)
-        self.assertIn("extern s16 D_803A53E0_7B6A90[];", out)
-        self.assertIn("extern s16 D_803A53FC_7B6AAC[];", out)
-        self.assertIn("D_803A53D4_7B6A84, D_803A53E0_7B6A90);", out)
-        self.assertIn("D_803A53D4_7B6A84, D_803A53FC_7B6AAC);", out)
-        self.assertNotIn("&D_803A53E0_7B6A90", out)
-        self.assertNotIn("&D_803A53FC_7B6AAC", out)
-        self.assertNotIn("extern struct077 D_803A53", out)
-        with self.assertRaises(ValueError):
-            self.stage.transform_rabbit_pose_decls(
-                text.replace("&D_803A53E0_7B6A90",
-                             "D_803A53E0_7B6A90", 1))
-        with self.assertRaises(ValueError):
-            self.stage.transform_rabbit_pose_decls(
-                text.replace("extern struct077 D_803A53FC_7B6AAC;", "", 1))
-
-    def test_scorpion_pose_declaration_signed_type(self):
-        path = PIN / "src.us" / "sssv" / "animals" / "scorpion.c"
-        if not path.is_file():
-            self.skipTest("pinned scorpion.c not present")
-        text = path.read_text(encoding="utf-8", errors="replace")
-        out = self.stage.transform_scorpion_pose_decls(text)
-        self.assertIn("extern s16 D_803B5298_7C6948[];", out)
-        self.assertNotIn("extern u8  D_803B5298_7C6948[];", out)
-        with self.assertRaises(ValueError):
-            self.stage.transform_scorpion_pose_decls(
-                text.replace("extern u8  D_803B5298_7C6948[];", "", 1))
+    def test_migrated_animal_pose_transforms_removed(self):
+        for removed in ("transform_gorilla_pose_decls",
+                        "transform_rabbit_pose_decls",
+                        "transform_scorpion_pose_decls"):
+            self.assertFalse(hasattr(self.stage, removed), removed)
+        gorilla_h = PIN / "src.us" / "sssv" / "animals" / "gorilla.h"
+        if gorilla_h.is_file():
+            header = gorilla_h.read_text(encoding="utf-8", errors="replace")
+            self.assertIn("struct076 D_803B555C_7C6C0C[6]", header)
+            self.assertIn("struct076 D_803B5574_7C6C24[6]", header)
+            self.assertIn("struct076 D_803B558C_7C6C3C[9]", header)
+        rabbit_c = PIN / "src.us" / "sssv" / "animals" / "rabbit.c"
+        if rabbit_c.is_file():
+            source = rabbit_c.read_text(encoding="utf-8", errors="replace")
+            self.assertIn('#include "rabbit.h"', source)
+            self.assertNotIn("extern struct077 D_803A53", source)
+        scorpion_c = PIN / "src.us" / "sssv" / "animals" / "scorpion.c"
+        if scorpion_c.is_file():
+            source = scorpion_c.read_text(encoding="utf-8", errors="replace")
+            self.assertIn('#include "scorpion.h"', source)
+            self.assertNotIn("extern u8  D_803B5298", source)
 
     def test_particle_interior_alias_replacement(self):
         path = PIN / "src.us" / "overlay2_6DCA10.c"
@@ -541,17 +510,43 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
             manifest = json.loads(
                 (stage / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["overlay2_groups"],
-                             ["gorilla", "pose", "independent", "particles"])
-            self.assertEqual(len(manifest["overlay2_code_files"]), 7)
+                             ["independent", "particles"])
+            self.assertEqual(len(manifest["overlay2_code_files"]), 5)
+            self.assertIn("src.us/sssv/billboards.c",
+                          manifest["overlay2_code_files"])
             self.assertIn("src.us/overlay2_6A6500.c",
                           manifest["overlay2_code_files"])
             self.assertIn("src.us/sssv/starfield.c",
                           manifest["overlay2_code_files"])
-            for rel in ("overlay2_7312E0.c", "overlay2_707310.c",
-                        "overlay2_6DCA10.c", "overlay2_6A6500.c",
-                        "sssv/starfield.c",
-                        "sssv/animals/rabbit.c", "sssv/animals/scorpion.c"):
+            for rel in ("overlay2_707310.c", "overlay2_6DCA10.c",
+                        "overlay2_6A6500.c", "sssv/starfield.c",
+                        "sssv/billboards.c", "sssv/visibility.c"):
                 self.assertTrue((stage / "src.us" / rel).is_file(), rel)
+            prod_vis = (stage / "src.us" / "sssv" / "visibility.c").read_text(
+                encoding="utf-8")
+            self.assertIn("sssv_native_widescreen_visible_x(", prod_vis)
+            prod_bill = (stage / "src.us" / "sssv" / "billboards.c").read_text(
+                encoding="utf-8")
+            self.assertEqual(prod_bill.count("sssvnx_world_texrect("), 4)
+            self.assertIn('#include "sssvnx_world_texrect.h"', prod_bill)
+            prod_star = (stage / "src.us" / "sssv" / "starfield.c").read_text(
+                encoding="utf-8")
+            self.assertIn("sssvnx_world_texrect(", prod_star)
+            self.assertIn("sssv_native_widescreen_visible_2d_x(", prod_star)
+            prod_ov2_bounded = (
+                stage / "src.us" / "overlay2_6A6500.c").read_text(
+                    encoding="utf-8")
+            self.assertIn(
+                "gScreenWidth = sssv_widescreen_bounded_original_level("
+                "(int)gGameState.level) ? 320 : D_803F2D50.screenWidth;",
+                prod_ov2_bounded)
+            for rel in ("overlay2_7312E0.c", "sssv/animals/rabbit.c",
+                        "sssv/animals/scorpion.c"):
+                self.assertFalse((stage / "src.us" / rel).exists(), rel)
+            self.assertEqual(manifest["standalone_data_files"],
+                             ["src/sssvnx_terminal_data_7C79C0.c"])
+            self.assertFalse(
+                (stage / "src" / "sssvnx_standalone_data_7C6F90.c").exists())
             for rel in ("sssv/hilites.c", "sssv/teleporters.c",
                         "sssv/animals/tortoise.c", "sssv/animals/tortoise.h"):
                 self.assertTrue((stage / "src.us" / rel).is_file(), rel)
@@ -569,32 +564,29 @@ class Overlay2PoseParticleTransformTest(unittest.TestCase):
 
             proc, stage = invoke("subset", ["--overlay2-linked",
                                             "--overlay2-groups",
-                                            "gorilla,pose"])
+                                            "independent"])
             self.assertEqual(proc.returncode, 0, proc.stderr)
             manifest = json.loads(
                 (stage / "manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["overlay2_groups"],
-                             ["gorilla", "pose"])
+            self.assertEqual(manifest["overlay2_groups"], ["independent"])
             self.assertFalse(
                 (stage / "src.us" / "overlay2_6DCA10.c").exists())
-            self.assertFalse(
-                (stage / "src.us" / "overlay2_707310.c").exists())
+            self.assertTrue(
+                (stage / "src.us" / "overlay2_707310.c").is_file())
 
             proc, stage = invoke("off", [])
             self.assertEqual(proc.returncode, 0, proc.stderr)
             manifest = json.loads(
                 (stage / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["overlay2_code_files"], [])
-            for rel in ("overlay2_7312E0.c", "overlay2_707310.c",
-                        "overlay2_6DCA10.c",
-                        "sssv/animals/rabbit.c", "sssv/animals/scorpion.c"):
+            for rel in ("overlay2_707310.c", "overlay2_6DCA10.c"):
                 self.assertFalse((stage / "src.us" / rel).exists(), rel)
 
             proc, _ = invoke("bad", ["--overlay2-linked",
                                      "--overlay2-groups", "bogus"])
             self.assertNotEqual(proc.returncode, 0)
             proc, _ = invoke("emptyentry", ["--overlay2-linked",
-                                            "--overlay2-groups", "gorilla,"])
+                                            "--overlay2-groups", "independent,"])
             self.assertNotEqual(proc.returncode, 0)
         finally:
             shutil.rmtree(temp, ignore_errors=True)

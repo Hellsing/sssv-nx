@@ -25,12 +25,13 @@ TESTS = REPO / "switch" / "native" / "tests"
 ROM = REPO / "rom" / "SpaceStation Silicon Valley (USA).z64"
 ROOT = REPO / "out" / "native" / "tests" / "runtime_assets"
 STAGES = [
+    REPO / "out" / "native" / "staged" / "sssv-s67-final",
     REPO / "out" / "native" / "staged" / "s63-pin",
     REPO / "out" / "native" / "staged" / "sssv-s56",
     REPO / "out" / "native" / "staged" / "sssv-s56-audio",
     REPO / "out" / "native" / "staged" / "sssv",
 ]
-GOLDEN_DIGEST = "F9FCB66B96D876BA"
+GOLDEN_DIGEST = "B591A01E708B0456"
 
 
 def wsl_path(path: Path) -> str:

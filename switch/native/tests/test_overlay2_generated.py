@@ -134,6 +134,32 @@ class ParseAsmRegionTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse(text, 0x1000, 0x80001000, 3)
 
+    def test_trailing_labels_require_opt_in_and_closed_labels(self):
+        parse = self.gen.parse_asm_region
+        base = (
+            '.include "macro.inc"\n'
+            '.section .data, "wa"\n'
+            "dlabel A\n"
+            "    /* 1000 80001000 01 */ .byte 0x01\n"
+            "    /* 1001 80001001 0002 */ .short 0x0002\n"
+            "enddlabel A\n"
+        )
+        trailing = base + (
+            "dlabel B\n"
+            "    /* 1003 80001003 */ .byte 0x03\n"
+            "enddlabel B\n"
+        )
+        with self.assertRaises(ValueError):
+            parse(trailing, 0x1000, 0x80001000, 3)
+        parsed = parse(trailing, 0x1000, 0x80001000, 3,
+                       allow_trailing_labels=True)
+        self.assertEqual(parsed["raw"], b"\x01\x00\x02")
+        self.assertEqual(parsed["labels"], {"A": 0})
+        unterminated = trailing.replace("enddlabel A\n", "", 1)
+        with self.assertRaises(ValueError):
+            parse(unterminated, 0x1000, 0x80001000, 3,
+                  allow_trailing_labels=True)
+
 
 class RegionMetadataTest(unittest.TestCase):
     def setUp(self):
@@ -190,7 +216,7 @@ class Overlay2RealDataTest(unittest.TestCase):
         cls.setup_error = None
         req = [
             PIN / "sssv.us.yaml", PIN / "sssv.us.ld",
-            PIN / "asm" / "data" / "sssv" / "animals" / "gorilla.data.s",
+            PIN / "asm" / "data" / "overlay2_707310.data.s",
             ROM,
         ]
         missing = [str(p) for p in req if not p.is_file()]
@@ -251,12 +277,12 @@ class Overlay2RealDataTest(unittest.TestCase):
             m1, p1 = self.generate(Path(td) / "a")
             m2, p2 = self.generate(Path(td) / "b")
             self.assertEqual(m1["counts"]["symbols_by_group"],
-                             {"gorilla": 20, "pose": 56,
-                              "independent": 32, "particles": 4})
+                             {"independent": 17, "particles": 4})
             self.assertEqual(m1["counts"]["aliases"], 0)
-            self.assertEqual(m1["counts"]["total_symbols"], 112)
-            self.assertEqual(len(m1["symbols"]), 112)
-            self.assertEqual(len(m1["files"]), 21)
+            self.assertEqual(m1["counts"]["total_symbols"], 21)
+            self.assertEqual(len(m1["symbols"]), 21)
+            self.assertEqual(len(m1["files"]), 8)
+            self.assertEqual(m1["groups"], ["independent", "particles"])
             self.assertNotIn("D_803A231C_7B39CC", m1["symbols"])
             self.assertNotIn("D_803A231C_7B39CC", m1["aliases"])
             self.assertIn("D_803A5590_7B6C40", m1["symbols"])
@@ -277,39 +303,45 @@ class Overlay2RealDataTest(unittest.TestCase):
     def test_group_batches_isolate_symbols(self):
         self.require_setup()
         with tempfile.TemporaryDirectory() as td:
-            m, _ = self.generate(Path(td) / "g1", groups="gorilla")
-            self.assertEqual(len(m["symbols"]), 20)
+            m, _ = self.generate(Path(td) / "g1", groups="independent")
+            self.assertEqual(len(m["symbols"]), 17)
             self.assertEqual(m["aliases"], {})
-            self.assertTrue(all(s["file"] == "sssvnx_gorilla_data.c"
+            self.assertTrue(all(s["file"] != "sssvnx_particle_data.c"
                                 for s in m["symbols"].values()))
             self.assertIn("sssvnx_particle_data.c", m["files"])
+            self.assertFalse(m["files"]["sssvnx_particle_data.c"]["selected"])
 
-            m2, _ = self.generate(Path(td) / "g2", groups="gorilla,pose")
-            self.assertEqual(len(m2["symbols"]), 76)
+            m2, _ = self.generate(Path(td) / "g2", groups="particles")
+            self.assertEqual(len(m2["symbols"]), 4)
             self.assertEqual(len(m2["aliases"]), 0)
-            self.assertTrue(all("D_803B53" in name or "D_803B54" in name or
-                                "D_803B55" in name or "D_803A53" in name or
-                                "D_803B4" in name or "D_803B5" in name or
-                                "D_803B49" in name or "D_803B50" in name or
-                                "D_803B51" in name or "D_803B52" in name
-                                for name in m2["symbols"]))
+            self.assertTrue(all(s["file"] == "sssvnx_particle_data.c"
+                                for s in m2["symbols"].values()))
+            self.assertIn("D_803A20C0_7B3770", m2["symbols"])
+            self.assertNotIn("D_803A5590_7B6C40", m2["symbols"])
 
-            m3, _ = self.generate(Path(td) / "g3",
-                                  groups="gorilla,pose,independent")
-            self.assertEqual(len(m3["symbols"]), 108)
-            self.assertEqual(len(m3["aliases"]), 0)
-            self.assertIn("D_803A5590_7B6C40", m3["symbols"])
-            self.assertNotIn("D_803A1BB0_7B3260", m3["symbols"])
+            for removed in ("gorilla", "pose"):
+                proc = run_python([
+                    TOOLS / "gen_overlay2_data.py",
+                    "--sssv", PIN, "--rom", ROM, "--table", self.table_path,
+                    "--out-dir", Path(td) / f"bad-{removed}",
+                    "--manifest", Path(td) / f"bad-{removed}.json",
+                    "--groups", removed,
+                ])
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("unknown group", proc.stderr)
 
     def test_generated_sources_typed_and_no_particle_alias_symbol(self):
         self.require_setup()
         with tempfile.TemporaryDirectory() as td:
             self.generate(Path(td))
-            gorilla = (Path(td) / "sssvnx_gorilla_data.c").read_text(
-                encoding="utf-8")
-            self.assertIn("s16 D_803B54A8_7C6B58[6]", gorilla)
-            self.assertIn("s16 D_803B555C_7C6C0C[12]", gorilla)
-            self.assertNotIn("struct076", gorilla)
+            for removed in (
+                "sssvnx_gorilla_data.c", "sssvnx_pose_707310.c",
+                "sssvnx_pose_rabbit.c", "sssvnx_pose_kangaroo.c",
+                "sssvnx_independent_polar_bear.c",
+                "sssvnx_independent_scorpion_a.c",
+                "sssvnx_independent_evo.c",
+            ):
+                self.assertFalse((Path(td) / removed).exists(), removed)
             ind = (Path(td) / "sssvnx_independent_707310.c").read_text(
                 encoding="utf-8")
             self.assertIn("s32 D_803A52E8_7B6998[18]", ind)
@@ -375,35 +407,44 @@ class Overlay2ExtendedWiringTest(unittest.TestCase):
         required = (
             "gen_overlay2_data.py",
             "sssvnx_overlay2_data.json",
-            "sssvnx_gorilla_data.c",
-            "sssvnx_pose_707310.c",
-            "sssvnx_pose_rabbit.c",
-            "sssvnx_particle_data.c",
+            "sssvnx_independent_707310.c",
+            "sssvnx_independent_716900.c",
             "sssvnx_independent_716900_cont.c",
+            "sssvnx_independent_7B7C80.c",
+            "sssvnx_independent_725D10.c",
+            "sssvnx_independent_2CB20.c",
+            "sssvnx_particle_data.c",
             "asm/data/overlay2_6DCA10.data.s",
-            "asm/data/sssv/animals/gorilla.data.s",
-            "asm/data/sssv/animals/rabbit.data.s",
-            "src.us/overlay2_7312E0.c",
+            "asm/data/overlay2_707310.data.s",
             "src.us/overlay2_6DCA10.c",
             "src.us/overlay2_707310.c",
-            "src.us/sssv/animals/rabbit.c",
-            "src.us/sssv/animals/scorpion.c",
+            "src.us/sssv/behaviours.c",
         )
         for token in required:
             with self.subTest(token=token):
                 self.assertIn(token, text)
+        for removed in (
+            "sssvnx_gorilla_data.c", "sssvnx_pose_707310.c",
+            "sssvnx_pose_rabbit.c", "asm/data/sssv/animals/gorilla.data.s",
+            "asm/data/sssv/animals/rabbit.data.s",
+            "src.us/overlay2_7312E0.c", "src.us/sssv/animals/rabbit.c",
+            "src.us/sssv/animals/scorpion.c",
+        ):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text)
 
     def test_only_on_stages_consumer_fixes_and_generates_data(self):
         source = (TOOLS / "stage_game_sources.py").read_text(
             encoding="utf-8", errors="replace")
-        for token in ("transform_gorilla_pose_decls",
-                      "transform_rabbit_pose_decls",
-                      "transform_scorpion_pose_decls",
-                      "transform_707310_d52e8_tail",
+        for token in ("transform_707310_d52e8_tail",
                       "transform_6dca10_particle_alias",
                       "overlay2_code_files"):
             with self.subTest(token=token):
                 self.assertIn(token, source)
+        for removed in ("transform_gorilla_pose_decls",
+                        "transform_rabbit_pose_decls",
+                        "transform_scorpion_pose_decls"):
+            self.assertNotIn(removed, source)
         cmake = CMAKE.read_text(encoding="utf-8", errors="replace")
         pos_invoke = cmake.index("tools/gen_overlay2_data.py")
         overlay_guard = cmake.rfind("if(SSSVNX_NATIVE_OVERLAY2_LINKED)",

@@ -1243,6 +1243,107 @@ int main() {
         g_replacement_ctx = nullptr;
     }
 
+    // --- 27. Wide texture rectangle (3-packet OTR_G_TEXRECT_WIDE) ----------
+    {
+        alignas(16) uint8_t wideList[64];
+        std::memset(wideList, 0, sizeof(wideList));
+        for (uint32_t tile = 0; tile < 8; ++tile) {
+            const int32_t xh = 300 + (int32_t)tile;
+            const int32_t yh = -20 - (int32_t)tile;
+            const int32_t xl = -170 - (int32_t)tile;
+            const int32_t yl = 9000 + (int32_t)tile;
+            const uint32_t w0_0 = (0x37u << 24) | ((uint32_t)xh & 0xFFFFFFu);
+            const uint32_t w1_0 = (uint32_t)yh & 0xFFFFFFu;
+            const uint32_t w0_1 = (tile << 24) | ((uint32_t)xl & 0xFFFFFFu);
+            const uint32_t w1_1 = (uint32_t)yl & 0xFFFFFFu;
+            const uint32_t w0_2 = (0x1234u << 16) | 0xABCDu;
+            const uint32_t w1_2 = (0xFEDCu << 16) | 0x0123u;
+            WritePacket(wideList + 0, w0_0, w1_0);
+            WritePacket(wideList + 8, w0_1, w1_1);
+            WritePacket(wideList + 16, w0_2, w1_2);
+            WritePacket(wideList + 24, Op(kGbiEndDl), 0);
+            arena_used = 0;
+            std::memset(&diag, 0, sizeof(diag));
+            std::memset(&translated, 0, sizeof(translated));
+            ok = TranslateList(wideList, 32, fixture.Resolver(), arena,
+                               sizeof(arena) / sizeof(arena[0]), &arena_used,
+                               &translated, Microcode::F3DEX, &diag);
+            Check(ok, "wide texrect translates");
+            if (ok) {
+                Check(translated.word_count == 8,
+                      "wide texrect keeps three commands plus ENDDL");
+                Check(translated.words[0] == w0_0 && translated.words[1] == w1_0 &&
+                          translated.words[2] == w0_1 && translated.words[3] == w1_1 &&
+                          translated.words[4] == w0_2 && translated.words[5] == w1_2,
+                      "wide texrect preserves signed coords, tile, UV and derivatives");
+                Check(translated.words[6] == Op(kGbiEndDl) && translated.words[7] == 0,
+                      "wide texrect ends at the next command boundary");
+            }
+        }
+        Check(std::strcmp(Gbi1OpcodeName(0x37u, Microcode::F3DEX),
+                          "G_TEXRECT_WIDE") == 0,
+              "wide texrect opcode has a diagnostic name");
+
+        // Truncated: only two of the three required packets are present.
+        WritePacket(wideList + 0, (0x37u << 24), 0xFFFFFFu);
+        WritePacket(wideList + 8, (3u << 24), 0);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(wideList, 16, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(!ok && diag.failed && diag.opcode == 0x37u &&
+                  std::strstr(diag.message, "three packets") != nullptr,
+              "truncated wide texrect fails closed");
+
+        // Wide fill (2-packet OTR_G_FILLWIDERECT) preserves both packets.
+        WritePacket(wideList + 0, (0x38u << 24) | 0xFFFFF2u, 0xFFFFFFECu);
+        WritePacket(wideList + 8, 0x00000010u, 0x00000020u);
+        WritePacket(wideList + 16, Op(kGbiEndDl), 0);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(wideList, 24, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.word_count == 6,
+              "wide fill translates as two commands plus ENDDL");
+        if (ok && translated.word_count == 6) {
+            Check(translated.words[0] == ((0x38u << 24) | 0xFFFFF2u) &&
+                      translated.words[1] == 0xFFFFFFECu &&
+                      translated.words[2] == 0x00000010u &&
+                      translated.words[3] == 0x00000020u &&
+                      translated.words[4] == Op(kGbiEndDl),
+                  "wide fill preserves both packets and boundary");
+            (void)diag;
+        }
+
+        // Big-endian wide texrect: all three packets swap to host order once.
+        WritePacketBigEndian(bankC + 0x300, 0x37123456u, 0x0000ABCDu);
+        WritePacketBigEndian(bankC + 0x308, 0x040000EFu, 0x00000012u);
+        WritePacketBigEndian(bankC + 0x310, 0x11223344u, 0x55667788u);
+        WritePacketBigEndian(bankC + 0x318, Op(kGbiEndDl), 0);
+        arena_used = 0;
+        std::memset(&diag, 0, sizeof(diag));
+        std::memset(&translated, 0, sizeof(translated));
+        ok = TranslateList(bankC + 0x300, 0x20, fixture.Resolver(), arena,
+                           sizeof(arena) / sizeof(arena[0]), &arena_used,
+                           &translated, Microcode::F3DEX, &diag);
+        Check(ok && translated.word_count == 8,
+              "big-endian wide texrect translates");
+        if (ok && translated.word_count == 8) {
+            Check(translated.words[0] == 0x37123456u &&
+                      translated.words[1] == 0x0000ABCDu &&
+                      translated.words[2] == 0x040000EFu &&
+                      translated.words[3] == 0x00000012u &&
+                      translated.words[4] == 0x11223344u &&
+                      translated.words[5] == 0x55667788u &&
+                      translated.words[6] == Op(kGbiEndDl),
+                  "big-endian wide texrect words swap once and keep boundaries");
+        }
+    }
+
     std::printf("RESULT: %s checks=%d failures=%d\n",
                 g_failures == 0 ? "PASS" : "FAIL", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;}

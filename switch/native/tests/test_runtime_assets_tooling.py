@@ -14,6 +14,7 @@ TOOLS = REPO / "switch" / "native" / "tools"
 PIN = REPO.parent / "sssv-native" / "sssv"
 ROM = REPO / "rom" / "SpaceStation Silicon Valley (USA).z64"
 STAGES = [
+    REPO / "out" / "native" / "staged" / "sssv-s67-final",
     REPO / "out" / "native" / "staged" / "s63-pin",
     REPO / "out" / "native" / "staged" / "sssv-s56",
     REPO / "out" / "native" / "staged" / "sssv-s56-audio",
@@ -21,6 +22,7 @@ STAGES = [
 STAGE = next((p for p in STAGES
               if (p / "assets" / "sssvnx_asset_table.json").is_file()), STAGES[0])
 BUILDS = [
+    REPO / "out" / "native" / "build-s67-final",
     REPO / "out" / "native" / "build-s63-pin",
     REPO / "out" / "native" / "build-m04a-s56-base",
     REPO / "out" / "native" / "build-m04a-s56-audio",
@@ -494,6 +496,30 @@ class RuntimeAssetGenerationTest(unittest.TestCase):
                         "src/sssvnx_runtime_data.c"):
                 self.assertEqual((stage / rel).read_bytes(),
                                  (STAGE / rel).read_bytes(), rel)
+
+    def test_generator_rejects_empty_overlay2_group_entry(self):
+        with tempfile.TemporaryDirectory() as td:
+            stage = pathlib.Path(td) / "stage"
+            (stage / "assets").mkdir(parents=True)
+            (stage / "src").mkdir()
+            for rel in ("assets/assets.json", "rom/rom_assets.json"):
+                dst = stage / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes((STAGE / rel).read_bytes())
+            for groups in (",", " , ", "independent,"):
+                with self.subTest(groups=groups):
+                    proc = subprocess.run(
+                        [sys.executable, str(TOOLS / "gen_runtime_assets.py"),
+                         "--sssv", str(PIN), "--rom", str(ROM),
+                         "--stage", str(stage),
+                         "--table", str(stage / "rom" / "rom_assets.json"),
+                         "--assets", str(stage / "assets" / "assets.json"),
+                         "--groups", groups],
+                        capture_output=True, text=True, timeout=180)
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn("empty overlay2 group", proc.stderr)
+                    self.assertFalse(
+                        (stage / "assets" / "sssvnx_asset_table.c").exists())
 
     def test_generator_rejects_rom_hash_mismatch_before_writing(self):
         with tempfile.TemporaryDirectory() as td:

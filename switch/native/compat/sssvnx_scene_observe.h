@@ -179,6 +179,11 @@ typedef struct {
     int32_t fog_r;                 /* gFogState.r */
     int32_t fog_g;                 /* gFogState.g */
     int32_t fog_b;                 /* gFogState.b */
+
+    /* Presentation policy selected by the staged frame source. 0 = legacy/
+       default, 1 = interactive widescreen gameplay, 2 = bounded original
+       framing (scissor compressed through AdjX). */
+    uint32_t widescreen_mode;
 } SssvSceneSnapshot;
 
 /* Starfield projection gates passed to sssv_native_scene_starfield_gate(). */

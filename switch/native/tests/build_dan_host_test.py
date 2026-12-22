@@ -120,14 +120,14 @@ def main(argv=None):
         bugfix_pop = ("#ifdef BUGFIX\n"
                       "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
                       "#endif\n")
-        # PR #169 adds one BUGFIX-only pop; production keeps BUGFIX off, so
-        # the effective balance correction remains the existing transform.
+        # PR #169/#170 keep a BUGFIX-only pop after the part-8 block, but
+        # production keeps BUGFIX off; staging removes that superseded
+        # inactive pop so S47-V02 owns the single paired push/pop contract.
         if (marker not in staged_dan or
                 staged_dan.count("if (idx == 4) {") != 2 or
-                body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);") != 7 or
-                body.count(bugfix_pop) != 1 or
-                body.replace(bugfix_pop, "", 1).count(
-                    "gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);") != 6):
+                body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);") != 6 or
+                bugfix_pop in staged_dan or
+                "#ifdef BUGFIX" in staged_dan):
             raise SystemExit(
                 "staged dan.c is missing the balanced MODELVIEW transform")
         print("dan source: staged (balanced MODELVIEW transform verified)")

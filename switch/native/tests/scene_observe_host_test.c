@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "sssvnx_scene_observe.h"
+#include "sssvnx_widescreen.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -306,6 +307,8 @@ int main(void) {
           "lookup B overlay1 fields zero");
     check(out.objects_used == 7u && out.particles_active == 2u,
           "lookup B overlay2 intro counters");
+    check(out.widescreen_mode == SSSV_WIDESCREEN_MODE_BOUNDED_ORIGINAL,
+          "DMA intro level uses bounded original framing");
     check(sssv_native_scene_lookup(fb_a, &out) == 1 && out.scene_state == 2u,
           "lookup A unchanged by B");
 
@@ -767,6 +770,8 @@ int main(void) {
                   out.id35_blue == 1u && out.id35_other_color == 0u &&
                   out.id35_env_mismatch == 0u,
               "session 50 particle summary roundtrip");
+        check(out.widescreen_mode == SSSV_WIDESCREEN_MODE_DEFAULT,
+              "overlay menu uses default presentation mode");
         check(capture_emit(&out, 30u, 31u, captured, sizeof(captured)) == 1,
               "first menu emit returns 1");
         check(strstr(captured, "SSSV_NATIVE_SCENE_PRESENTED frame=31 ") != NULL,
@@ -1045,6 +1050,8 @@ int main(void) {
                   star.star_reject_ndc == 1u && star.star_reject_phi == 1u &&
                   star.star_reject_rect == 1u && star.star_reject_bounds == 1u,
               "session 53 camera/starfield fields roundtrip and preserve old fields");
+        check(star.widescreen_mode == SSSV_WIDESCREEN_MODE_GAMEPLAY,
+              "interactive level 1 uses widescreen gameplay presentation");
         check(sssv_native_scene_format_starfield_presented(
                   &star, 30u, 31u, star_line, sizeof(star_line)) == 1,
               "starfield marker formats");

@@ -129,22 +129,23 @@ class RigModelviewStagingTest(unittest.TestCase):
             "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"
         )
         self.assertEqual(body.count(tail), 1)
-        # PR #169 adds a BUGFIX-only pop before the part-7 transform. The
-        # production build keeps BUGFIX off (AVOID_UB on), so the effective
-        # path retains the existing S47-V02 balance correction without stacking
-        # the two fixes. The raw staged body has seven pop statements; exactly
-        # one sits inside the inactive #ifdef BUGFIX block.
+        # PR #169/#170 keep a BUGFIX-only pop after the part-8 block. The
+        # production build keeps BUGFIX off (AVOID_UB on); staging removes
+        # that superseded inactive pop so S47-V02 owns the single paired
+        # push/pop contract (six effective MODELVIEW pops in the body).
         self.assertNotIn("-DBUGFIX", self.stager_text)
-        self.assertEqual(body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"), 7)
-        bugfix_pop = (
-            "#ifdef BUGFIX\n"
-            "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
-            "#endif\n"
-        )
-        self.assertEqual(body.count(bugfix_pop), 1)
-        stripped = body.replace(bugfix_pop, "", 1)
-        self.assertEqual(
-            stripped.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"), 6)
+        self.assertEqual(body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"), 6)
+        self.assertNotIn("#ifdef BUGFIX", body)
+        self.assertNotIn("#ifdef BUGFIX", out)
+        # Pinned PR #170 source has the inactive pop after the part-8 block,
+        # while the staged body above has it removed.
+        self.assertIn("#ifdef BUGFIX", self.pinned_dan)
+        self.assertIn(
+            "    if (arg7 != 2) {\n"
+            "        append_rig_modelview_transform_xlu(\n"
+            "            1,\n"
+            "            gRigPoseStates[arg7][2]",
+            self.pinned_dan)
         # Static path counts: variant-4 emits 4 pushes vs 3 base + 1 conditional
         # pop; the non-variant-4 paths emit 3 pushes vs 3 pops. arg7==2 skips
         # the net-zero part-8 and part-10 push/pop pairs; arg7!=2 keeps both
@@ -276,19 +277,11 @@ class RigModelviewStagingTest(unittest.TestCase):
             self.assertEqual(staged_dan.count("if (idx == 4) {"), 2)
             staged_body = staged_dan[
                 staged_dan.index("void render_rig_instance_xlu("):]
-            bugfix_pop = (
-                "#ifdef BUGFIX\n"
-                "    gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);\n"
-                "#endif\n"
-            )
             self.assertEqual(
                 staged_body.count("gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"),
-                7)
-            self.assertEqual(staged_body.count(bugfix_pop), 1)
-            self.assertEqual(
-                staged_body.replace(bugfix_pop, "", 1).count(
-                    "gSPPopMatrix(gXluDL++, G_MTX_MODELVIEW);"),
                 6)
+            self.assertNotIn("#ifdef BUGFIX", staged_dan)
+            self.assertIn("#ifdef BUGFIX", self.pinned_dan)
             self.assertEqual(staged_frame.count(BARRIER), 4)
             self.assertEqual(staged_frame.count("world-state barrier"), 3)
             self.assertNotIn("if (idx == 4) {", self.pinned_dan)

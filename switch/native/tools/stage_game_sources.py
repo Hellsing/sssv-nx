@@ -2298,6 +2298,15 @@ def transform_dan_rig_modelview_balance(text):
            "dan.c rig modelview balance is already transformed")
     ensure(text.count("void render_rig_instance_xlu(") == 1,
            "expected exactly one render_rig_instance_xlu definition")
+    # mkst/sssv PR #170 moved the BUGFIX-only pop below the part-8 block.
+    # Production keeps BUGFIX off; remove the superseded inactive pop so the
+    # S47 balance transform below owns the single paired push/pop contract.
+    bugfix_pop = re.compile(
+        r"#ifdef BUGFIX\n    gSPPopMatrix\(gXluDL\+\+, G_MTX_MODELVIEW\);\n"
+        r"#endif[ \t]*\n")
+    text, bugfix_count = bugfix_pop.subn("", text)
+    ensure(bugfix_count == 1,
+           "dan.c expected one superseded BUGFIX pop block, found %d" % bugfix_count)
     old_middle = (
         "    if (arg7 != 2) {\n"
         "        append_rig_modelview_transform_xlu(\n"
@@ -3708,6 +3717,228 @@ def transform_visibility_detail_distance(text):
     return text
 
 
+def transform_widescreen_visibility(text):
+    """Expand horizontal CPU visibility into the SDK-visible aspect margins.
+
+    The SDK maps a 320/304-wide N64 canvas through AdjXForAspectRatio while
+    RDP scissors scale across the full output. A snapshot of the real SDK
+    viewport/scissor/aspect publishes the horizontal U10.2 bounds that are
+    actually visible. Only horizontal acceptance changes; vertical cutoffs,
+    distance tests, world-cell checks, LOD state and return codes stay intact,
+    so reflection paths and gameplay decisions are preserved.
+    """
+    ensure("sssv_native_widescreen_visible_x(" not in text,
+           "visibility widescreen transform is already applied")
+    text = replace_once(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_widescreen.h"\n',
+        "visibility widescreen header",
+    )
+    local_decl = (
+        "    float sssvVisMinX;\n"
+        "    float sssvVisMaxX;\n"
+        "    sssv_native_widescreen_visible_x((int)gScreenWidth, "
+        "&sssvVisMinX, &sssvVisMaxX);\n"
+    )
+    signatures = (
+        "s16 classify_visibility_and_draw_fov_mask(s32 arg0, s32 arg1, s32 arg2, s32 arg3, u8 fovImageIdx, s16 red, s16 green, s16 blue, s8 arg8, u8 arg9) {\n",
+        "s16 classify_visibility_simple(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s8 arg4) {\n",
+        "s16 classify_particle_visibility(s32 arg0, s32 arg1, s32 arg2, s8 arg3) {\n",
+    )
+    for signature in signatures:
+        text = _replace_count(text, signature, signature + local_decl, 1,
+                              "visibility widescreen locals")
+    # fov-mask visibility gate. In the pinned source xl/yh are the horizontal
+    # left/right edges and yl/xh are the vertical top/bottom edges despite the
+    # historical local names: xl = sp12C - sp2C, yh = sp12C + sp2C,
+    # yl = sp128 - sp2C, xh = sp128 + sp2C (the gSPScisTextureRectangle call
+    # also passes yh as xh and xh as yh). Keep the vertical xh guard intact
+    # and expand the horizontal left/right acceptance only.
+    text = _replace_count(
+        text,
+        "        if (xl < gScreenWidth * 4 && xh > 0.0f && yh > 0.0f) {\n",
+        "        if (xl < sssvVisMaxX && xh > 0.0f && yh > sssvVisMinX) {\n",
+        1,
+        "visibility fov-mask horizontal bounds",
+    )
+    text = _replace_count(
+        text,
+        "        if ((gScreenWidth * 4 < xl) && (gScreenWidth * 4 < temp_f14 - sp2C)) {\n",
+        "        if ((sssvVisMaxX < xl) && (sssvVisMaxX < temp_f14 - sp2C)) {\n",
+        1,
+        "visibility ground horizontal bound",
+    )
+    # Keep the original vertical guard at `yl`/`temp_f162` untouched: it is a
+    # vertical cutoff even though the pinned source compares it against the
+    # original width-derived threshold. The fail-closed check below requires
+    # that single remaining gScreenWidth * 4 expression.
+    vertical_guard = (
+        "        if ((gScreenWidth * 4 < yl) && "
+        "(gScreenWidth * 4 < temp_f162 - sp2C)) {\n")
+    text = _replace_count(
+        text,
+        "        if (((gScreenWidth * 4) > (width - temp_f0)) &&\n"
+        "            ((height + temp_f0) > 0.0f) &&\n"
+        "            ((width + temp_f0) > 0.0f)) {\n",
+        "        if (((sssvVisMaxX) > (width - temp_f0)) &&\n"
+        "            ((height + temp_f0) > 0.0f) &&\n"
+        "            ((width + temp_f0) > sssvVisMinX)) {\n",
+        1,
+        "visibility simple horizontal bounds",
+    )
+    text = _replace_count(
+        text,
+        "        if ((sp88 < 0) || ((gScreenWidth * 4) < sp88)) {\n",
+        "        if ((sp88 < sssvVisMinX) || (sssvVisMaxX < sp88)) {\n",
+        1,
+        "visibility particle horizontal bounds",
+    )
+    ensure(text.count("sssv_native_widescreen_visible_x(") == 3,
+           "visibility widescreen helper call count drifted")
+    # 5 horizontal max uses + 6 declaration/helper-argument tokens, and
+    # 3 horizontal min uses + 6 declaration/helper-argument tokens.
+    ensure(text.count("sssvVisMaxX") == 11 and text.count("sssvVisMinX") == 9,
+           "visibility widescreen bounds drifted")
+    ensure(vertical_guard in text and text.count("gScreenWidth * 4") == 2,
+           "visibility vertical cutoff changed")
+    return text
+
+
+def transform_widescreen_billboards(text):
+    """Use 2D-visible horizontal bounds and wide texrects for world sprites.
+
+    Billboard/particle world sprites are emitted as 2D textured rectangles.
+    Their bounds must follow the 2D aspect-compressed scissor mapping, and
+    rectangles touching the expanded margins can have negative/out-of-range
+    coordinates that the stock gSPScisTextureRectangle clamp would cut or
+    wrap. Route each world emitter through the shared 3-packet wide-texture-
+    rectangle helper (regular TEXRECT when coordinates are in range). HUD,
+    menus and fonts are untouched.
+    """
+    ensure("sssvnx_world_texrect(" not in text,
+           "billboards widescreen transform is already applied")
+    text = replace_once(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_widescreen.h"\n'
+        '#include "sssvnx_world_texrect.h"\n',
+        "billboards widescreen headers",
+    )
+    local_decl = (
+        "    float sssvWidescreenMinX;\n"
+        "    float sssvWidescreenMaxX;\n"
+        "    sssv_native_widescreen_visible_2d_x((int)gScreenWidth, "
+        "&sssvWidescreenMinX, &sssvWidescreenMaxX);\n"
+    )
+    signatures = (
+        "void draw_energy_billboard_texrect(Gfx **dl, s32 arg1, s32 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6) {\n",
+        "void draw_collectible_billboard_texrect(Gfx **dl, s32 arg1, s32 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6) {\n",
+        "void draw_dualscale_billboard_texrect(Gfx **dl, s32 arg1, s32 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6, s32 arg7) {\n",
+        "void draw_particle_billboard_texrect(Gfx **dl, s32 arg1, s32 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6, s32 arg7, u8 arg8, s16 arg9) {\n",
+    )
+    for signature in signatures:
+        text = _replace_count(text, signature, signature + local_decl, 1,
+                              "billboards widescreen locals")
+    old_bounds = ("if ((xl < (gScreenWidth * 4)) && (yl < 960.0f) && "
+                  "(xh > 0.0f) && (yh > 0.0f)) {")
+    new_bounds = ("if ((xl < sssvWidescreenMaxX) && (yl < 960.0f) && "
+                  "(xh > sssvWidescreenMinX) && (yh > 0.0f)) {")
+    text = _replace_count(text, old_bounds, new_bounds, 4,
+                          "billboards 2D horizontal bounds")
+    matches = list(re.finditer(
+        r"gSPScisTextureRectangle\(\n(\s*)/\* pkt  \*/ \(\*dl\)\+\+,",
+        text))
+    ensure(len(matches) == 4,
+           "billboards expected 4 world texrect emitters, found %d" %
+           len(matches))
+    text = re.sub(
+        r"gSPScisTextureRectangle\(\n(\s*)/\* pkt  \*/ \(\*dl\)\+\+,",
+        r"sssvnx_world_texrect(\n\1/* pkt  */ &(*dl),",
+        text)
+    ensure("gSPScisTextureRectangle(" not in text,
+           "billboards unhandled texrect emitter remains")
+    return text
+
+
+def transform_widescreen_starfield(text):
+    """Apply the 2D-visible bounds and wide texrect path to starfield stars."""
+    ensure("sssvnx_world_texrect(" not in text,
+           "starfield widescreen transform is already applied")
+    text = replace_once(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_widescreen.h"\n'
+        '#include "sssvnx_world_texrect.h"\n',
+        "starfield widescreen headers",
+    )
+    signature = (
+        "void draw_star_billboard_texrect(Gfx **dl, s32 arg1, s32 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6) {\n"
+    )
+    local_decl = (
+        "    float sssvWidescreenMinX;\n"
+        "    float sssvWidescreenMaxX;\n"
+        "    sssv_native_widescreen_visible_2d_x((int)gScreenWidth, "
+        "&sssvWidescreenMinX, &sssvWidescreenMaxX);\n"
+    )
+    text = _replace_count(text, signature, signature + local_decl, 1,
+                          "starfield widescreen locals")
+    text = _replace_count(
+        text,
+        "                    if ((xl < (gScreenWidth * 4)) && (yl < 960.0f) && (xh > 0.0f) && (yh > 0.0f)) {\n",
+        "                    if ((xl < sssvWidescreenMaxX) && (yl < 960.0f) && "
+        "(xh > sssvWidescreenMinX) && (yh > 0.0f)) {\n",
+        1,
+        "starfield 2D horizontal bounds",
+    )
+    # The optional scene-observe transform wraps the same condition in its
+    # diagnostic gate; keep that predicate consistent with the real gate.
+    text = text.replace(
+        "((xl < (gScreenWidth * 4)) && (yl < 960.0f) && (xh > 0.0f) && (yh > 0.0f))",
+        "((xl < sssvWidescreenMaxX) && (yl < 960.0f) && "
+        "(xh > sssvWidescreenMinX) && (yh > 0.0f))")
+    matches = list(re.finditer(
+        r"gSPScisTextureRectangle\(\n(\s*)/\* pkt  \*/ \(\*dl\)\+\+,",
+        text))
+    ensure(len(matches) == 1,
+           "starfield expected 1 texrect emitter, found %d" % len(matches))
+    text = re.sub(
+        r"gSPScisTextureRectangle\(\n(\s*)/\* pkt  \*/ \(\*dl\)\+\+,",
+        r"sssvnx_world_texrect(\n\1/* pkt  */ &(*dl),",
+        text)
+    ensure("gSPScisTextureRectangle(" not in text,
+           "starfield unhandled texrect emitter remains")
+    return text
+
+
+def transform_widescreen_overlay2(text):
+    """Select bounded original framing for non-interactive overlay-2 levels.
+
+    Interactive levels 1..32 keep the SDK widescreen visibility. Bounded
+    cinematic levels use the authored 320-wide canvas and Fast3D scissor
+    compression so 3D, 2D and scissor share one centered original-framing
+    mapping. This is a generic presentation classification, not a level- or
+    mask-specific color fill.
+    """
+    ensure("sssv_widescreen_bounded_original_level" not in text,
+           "overlay2 widescreen transform is already applied")
+    text = replace_once(
+        text,
+        '#include "common.h"\n',
+        '#include "common.h"\n#include "sssvnx_widescreen.h"\n',
+        "overlay2 widescreen header",
+    )
+    text = _replace_count(
+        text,
+        "        gScreenWidth = D_803F2D50.screenWidth;\n",
+        "        gScreenWidth = sssv_widescreen_bounded_original_level("
+        "(int)gGameState.level) ? 320 : D_803F2D50.screenWidth;\n",
+        1,
+        "overlay2 bounded original framing width",
+    )
+    return text
+
+
 def transform_scene_observe_overlay2(text):
     """Read-only production scene snapshot at overlay2 frame entry.
 
@@ -4639,58 +4870,6 @@ def transform_dan_header(text):
     return head + marker + block + "};" + rest
 
 
-def transform_gorilla_pose_decls(text):
-    """Correct the three Gorilla pose consumers from struct076[] to s16[]."""
-    names = ("D_803B555C_7C6C0C", "D_803B5574_7C6C24",
-             "D_803B558C_7C6C3C")
-    for name in names:
-        old_decl = "extern struct076 %s[];" % name
-        if text.count(old_decl) != 1:
-            raise ValueError("overlay2_7312E0 %s declaration count %d != 1" %
-                             (name, text.count(old_decl)))
-        text = text.replace(old_decl, "extern s16 %s[];" % name, 1)
-        old_cast = "(s16*)%s" % name
-        if text.count(old_cast) != 2:
-            raise ValueError("overlay2_7312E0 %s cast count %d != 2" %
-                             (name, text.count(old_cast)))
-        text = text.replace(old_cast, name)
-    if re.search(r"extern\s+struct076\s+D_803B55", text):
-        raise ValueError("overlay2_7312E0 still declares struct076 pose data")
-    if "(s16*)D_803B55" in text:
-        raise ValueError("overlay2_7312E0 still casts pose data")
-    return text
-
-
-def transform_rabbit_pose_decls(text):
-    """Make Rabbit's two pose streams s16[] arrays and drop the stale '&'."""
-    for name in ("D_803A53E0_7B6A90", "D_803A53FC_7B6AAC"):
-        old_decl = "extern struct077 %s;" % name
-        if text.count(old_decl) != 1:
-            raise ValueError("rabbit.c %s declaration count %d != 1" %
-                             (name, text.count(old_decl)))
-        text = text.replace(old_decl, "extern s16 %s[];" % name, 1)
-        old_use = "&%s" % name
-        if text.count(old_use) != 1:
-            raise ValueError("rabbit.c %s address count %d != 1" %
-                             (name, text.count(old_use)))
-        text = text.replace(old_use, name, 1)
-    if re.search(r"extern\s+struct077\s+D_803A53", text):
-        raise ValueError("rabbit.c still declares struct077 pose data")
-    return text
-
-
-def transform_scorpion_pose_decls(text):
-    """Make the Scorpion pose stream s16[] to match the pinned data layout."""
-    old_decl = "extern u8  D_803B5298_7C6948[];"
-    if text.count(old_decl) != 1:
-        raise ValueError("scorpion.c D_803B5298 declaration count %d != 1" %
-                         text.count(old_decl))
-    text = text.replace(old_decl, "extern s16 D_803B5298_7C6948[];", 1)
-    if "extern u8  D_803B5298_7C6948[];" in text:
-        raise ValueError("scorpion.c still declares D_803B5298 as u8[]")
-    return text
-
-
 def transform_707310_d52e8_tail(text):
     """Preserve the original N64 big-endian over-read of D52E8[18]/[19]."""
     old_externs = (
@@ -4914,13 +5093,13 @@ def main():
     args = parser.parse_args()
     group_spec = args.overlay2_groups.strip()
     if group_spec in ("", "all"):
-        overlay2_groups = ["gorilla", "pose", "independent", "particles"]
+        overlay2_groups = ["independent", "particles"]
     else:
         overlay2_groups = [g.strip() for g in group_spec.split(",")]
         ensure(all(overlay2_groups),
                "empty entry in --overlay2-groups")
     for group in overlay2_groups:
-        ensure(group in ("gorilla", "pose", "independent", "particles"),
+        ensure(group in ("independent", "particles"),
                "unknown overlay-2 data group: " + group)
 
     pin_file = os.path.join(args.sssv, ".git", "HEAD")
@@ -5114,7 +5293,8 @@ def main():
     # quoted includes from common.h and the patched files find it.
     for name in ("sssvnx_gfx_token.h", "sssvnx_address_model.h", "sssvnx_gbi_compat.h",
                  "sssvnx_text.h", "sssvnx_level.h", "sssvnx_scene_observe.h",
-                 "sssvnx_framebuffer.h", "sssvnx_mods.h"):
+                 "sssvnx_framebuffer.h", "sssvnx_mods.h", "sssvnx_widescreen.h",
+                 "sssvnx_world_texrect.h"):
         src = os.path.join(args.repo, "switch", "native", "compat", name)
         ensure(os.path.exists(src), "missing project header " + src)
         shutil.copyfile(src, os.path.join(stage, "include", name))
@@ -5718,6 +5898,7 @@ def main():
                       transform_collision_deleted_entity_guard)
     stage_transformed("sssv/visibility.c",
                       transform_visibility_detail_distance)
+    patch_staged_text("sssv/visibility.c", transform_widescreen_visibility)
     # The sheep wool morph mutates raw big-endian gfxanim
     # target vertices in place. Keep the target big-endian on disk and let the
     # existing G_VTX translator perform the single host conversion.
@@ -5876,32 +6057,28 @@ def main():
     overlay2_code_files = []
     if args.overlay2_linked:
         stage_transformed("overlay2_6A6500.c", transform_scene_observe_overlay2)
+        patch_staged_text("overlay2_6A6500.c", transform_widescreen_overlay2)
         patch_staged_text("overlay2_6A6500.c",
                           transform_framebuffer_consumer_overlay2)
         patch_staged_text("overlay2_6A6500.c",
                           transform_world_cell_state_barrier)
         overlay2_code_files.append("src.us/overlay2_6A6500.c")
         stage_transformed("sssv/starfield.c", transform_starfield_observe)
+        patch_staged_text("sssv/starfield.c", transform_widescreen_starfield)
         overlay2_code_files.append("src.us/sssv/starfield.c")
+        stage_transformed("sssv/billboards.c", transform_widescreen_billboards)
+        overlay2_code_files.append("src.us/sssv/billboards.c")
         if args.diagnostic:
             patch_staged_text("overlay2_6A6500.c", transform_overlay2_frame_diag)
     if args.diagnostic and args.overlay2_linked:
         patch_staged_text("core/thread6.c", transform_thread6_diag)
     if args.overlay2_linked:
-        # ON-only declaration/alias fixes for the residual overlay-2 pose and
-        # particle data. OFF builds never stage these files. The group gates
-        # keep incremental batch relinks faithful to the original reference
-        # set until the owning batch is selected; the production default is
-        # all groups.
+        # ON-only declaration/alias fixes for the residual non-animal overlay-2
+        # data. Animal/pose data moved to C headers in mkst/sssv PR #170; OFF
+        # builds never stage these files. The group gates keep incremental
+        # batch relinks faithful until the owning batch is selected; the
+        # production default is all groups.
         transforms = []
-        if "gorilla" in overlay2_groups:
-            transforms.append(("overlay2_7312E0.c",
-                               transform_gorilla_pose_decls))
-        if "pose" in overlay2_groups:
-            transforms.append(("sssv/animals/rabbit.c",
-                               transform_rabbit_pose_decls))
-            transforms.append(("sssv/animals/scorpion.c",
-                               transform_scorpion_pose_decls))
         if "independent" in overlay2_groups:
             transforms.append(("overlay2_707310.c",
                                transform_707310_d52e8_tail))
@@ -5912,32 +6089,25 @@ def main():
             stage_transformed(rel, transform)
             overlay2_code_files.append("src.us/" + rel)
 
-        # Overlay-2 standalone data intervals carried only as pinned asm
-        # source. Generate typed writable definitions into the stage (never
-        # the pin), verifying linker/YAML boundaries for the array table.
+        # Overlay-2 standalone terminal state interval carried only as pinned
+        # asm source. Generate typed writable definitions into the stage (never
+        # the pin). PR #170 moved 7C6F90 into behaviours.c.
         gen_script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                   "gen_standalone_data.py")
-        specs = (
-            ("7C79C0", "7C79C0.data.s", "sssvnx_terminal_data_7C79C0.c"),
-            ("7C6F90", "7C6F90.data.s", "sssvnx_standalone_data_7C6F90.c"),
-        )
-        for group, asm_name, out_name in specs:
-            asm_path = os.path.join(args.sssv, "asm", "data", asm_name)
-            ensure(os.path.isfile(asm_path),
-                   "missing pinned overlay-2 standalone data source: " + asm_path)
-            out_path = os.path.join(static_dir, out_name)
-            command = [sys.executable, gen_script, "--asm", asm_path, "--out", out_path]
-            if group == "7C6F90":
-                command = [sys.executable, gen_script, "--group", group,
-                           "--sssv", args.sssv, "--asm", asm_path, "--out", out_path]
-            proc = subprocess.run(
-                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            ensure(proc.returncode == 0,
-                   "standalone data generation failed (%s): %s" %
-                   (group, proc.stderr.strip()))
-            if proc.stdout.strip():
-                print(proc.stdout.strip())
-            standalone_files.append("src/" + out_name)
+        asm_path = os.path.join(args.sssv, "asm", "data", "7C79C0.data.s")
+        ensure(os.path.isfile(asm_path),
+               "missing pinned overlay-2 standalone data source: " + asm_path)
+        out_name = "sssvnx_terminal_data_7C79C0.c"
+        out_path = os.path.join(static_dir, out_name)
+        proc = subprocess.run(
+            [sys.executable, gen_script, "--asm", asm_path, "--out", out_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        ensure(proc.returncode == 0,
+               "standalone data generation failed (7C79C0): %s" %
+               proc.stderr.strip())
+        if proc.stdout.strip():
+            print(proc.stdout.strip())
+        standalone_files.append("src/" + out_name)
 
     if args.diagnostic and args.overlay2_linked:
         # Deep diagnostic-only overlays for the frame-562 investigation. The

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Audit the native SSSV artifact for embedded game payloads.
 
-The runtime-asset migration keeps every original game data byte out of the
+The runtime-asset migration keeps extracted generated data out of the
 NRO/ELF: data/image/typed/Dan/standalone/glyph units are payload-free BSS
 skeletons, and a validated local O2R archive is populated from the player's
-verified ROM at startup.  This tool checks:
+verified ROM at startup.  Upstream mkst/sssv PR #170 deliberately carries
+several original data tables as initialized C definitions in pinned source
+files (for example behaviours.c and animal headers); those ordinary game
+translation units compile as upstream code/data and are not runtime-asset
+descriptors.  This tool checks the generated runtime-asset closure:
 
   * generated skeleton C/asm sources contain no data initializers or .incbin;
   * generated object files are valid ELF objects with no file-backed alloc
@@ -35,13 +39,7 @@ K_IMAGE_RAW, K_IMAGE_RNC, K_IMAGE_BIN, K_ZERO, K_TYPED = 7, 8, 9, 10, 11
 K_OBJECTDATA, K_RIGANIM, K_IMAGE_GLYPH = 12, 13, 14
 
 OVERLAY_FILES = (
-    "sssvnx_gorilla_data.c",
-    "sssvnx_pose_707310.c", "sssvnx_pose_rabbit.c", "sssvnx_pose_kangaroo.c",
-    "sssvnx_pose_polar_bear.c", "sssvnx_pose_scorpion.c", "sssvnx_pose_evo.c",
-    "sssvnx_pose_vulture.c", "sssvnx_pose_walrus.c",
-    "sssvnx_independent_polar_bear.c", "sssvnx_independent_707310.c",
-    "sssvnx_independent_scorpion_a.c", "sssvnx_independent_scorpion_b.c",
-    "sssvnx_independent_evo.c", "sssvnx_independent_716900.c",
+    "sssvnx_independent_707310.c", "sssvnx_independent_716900.c",
     "sssvnx_independent_716900_data.c", "sssvnx_independent_716900_cont.c",
     "sssvnx_independent_7B7C80.c", "sssvnx_independent_725D10.c",
     "sssvnx_independent_2CB20.c", "sssvnx_particle_data.c",
@@ -56,7 +54,6 @@ BASE_OBJECT_NAMES = {
 OVERLAY_OBJECT_NAMES = {
     "sssvnx_dan_data.c.obj",
     "sssvnx_dan_ram.s.obj",
-    "sssvnx_standalone_data_7C6F90.c.obj",
     "sssvnx_terminal_data_7C79C0.c.obj",
 } | {name + ".obj" for name in OVERLAY_FILES}
 REQUIRED_OBJECT_NAMES = BASE_OBJECT_NAMES | OVERLAY_OBJECT_NAMES
@@ -83,7 +80,6 @@ def skeleton_paths(stage: pathlib.Path, overlay2: bool = True):
     if overlay2:
         files += [src / "sssvnx_dan_data.c",
                   src / "sssvnx_dan_ram.s",
-                  src / "sssvnx_standalone_data_7C6F90.c",
                   src / "sssvnx_terminal_data_7C79C0.c"]
         files += [src / name for name in OVERLAY_FILES]
     return files

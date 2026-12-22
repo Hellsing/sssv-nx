@@ -5,10 +5,10 @@
 # different revision. The checkouts are out-of-tree; nothing here is committed
 # or vendored into the public repository.
 
-set(SSSVNX_SSSV_PIN "2a51ff684623632a15e9282d8e977eb4584fee41" CACHE STRING "mkst/sssv source revision")
+set(SSSVNX_SSSV_PIN "9ad37b0d0fb8dc930cacc56036a1c9ed0e9eb7ba" CACHE STRING "mkst/sssv source revision")
 # Hellsing/libultraship-nx SDK fork (branch switch), descendant of the
 # MintCarasique/libultraship-nx upstream base 90af8e5d52e0999048d5a24256c2d242e5a3a4bc.
-set(SSSVNX_LUS_PIN "43bca98634e93f7f4ef7eddec4be12f70d74f0a2" CACHE STRING "Hellsing/libultraship-nx SDK fork revision")
+set(SSSVNX_LUS_PIN "7ec3ebdde486037a7c5e8429ad6c47e37f6a8279" CACHE STRING "Hellsing/libultraship-nx SDK fork revision")
 set(SSSVNX_LUS_UPSTREAM_BASE "90af8e5d52e0999048d5a24256c2d242e5a3a4bc" CACHE STRING "MintCarasique/libultraship-nx upstream base revision")
 set(SSSVNX_SHIPWRIGHT_REF "ac8b23a3d6e5ee0d297b7ea4124bf8a17fa880ac" CACHE STRING "Shipwright-NX integration reference (not a dependency)")
 set(SSSVNX_BM64_REF "41ae3937a72963cc666fb9661bf82d9d7efe88a6" CACHE STRING "BM64Switch display-list/framebuffer reference (not a dependency)")

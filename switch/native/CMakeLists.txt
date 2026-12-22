@@ -307,8 +307,9 @@ if(SSSVNX_NATIVE_LINK_GAME)
         string(STRIP "${_sssvnx_dan_out}" _sssvnx_dan_out)
         message(STATUS "${_sssvnx_dan_out}")
 
-        # ON-only generated typed definitions for the remaining 111 overlay-2
-        # data symbols (Gorilla, pose, independent tables and particles).
+        # ON-only generated typed definitions for the remaining 21 overlay-2
+        # data symbols (independent tables and particles); PR #170 moved the
+        # animal/pose/statistics definitions into pinned C sources.
         set(_sssvnx_overlay2_manifest
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_overlay2_data.json")
         execute_process(
@@ -394,7 +395,6 @@ if(SSSVNX_NATIVE_LINK_GAME)
         "${SSSVNX_SSSV_SRC}/symbol_addrs.us.txt"
         "${SSSVNX_SSSV_SRC}/asm/data/2FA70.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/7C79C0.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/7C6F90.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/7B7C80.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/2CB20.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/overlay2_6DCA10.data.s"
@@ -403,23 +403,13 @@ if(SSSVNX_NATIVE_LINK_GAME)
         "${SSSVNX_SSSV_SRC}/asm/data/overlay2_716900_data.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/overlay2_716900_cont.data.s"
         "${SSSVNX_SSSV_SRC}/asm/data/overlay2_725D10.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/gorilla.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/kangaroo.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/polar_bear.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/vulture.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/walrus.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/scorpion.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/evo.data.s"
-        "${SSSVNX_SSSV_SRC}/asm/data/sssv/animals/rabbit.data.s"
+        "${SSSVNX_SSSV_SRC}/src.us/sssv/behaviours.c"
         "${SSSVNX_SSSV_SRC}/src.us/sssv/dan.h"
         "${SSSVNX_SSSV_SRC}/src.us/sssv/dan.c"
         "${SSSVNX_SSSV_SRC}/src.us/data/7D1AD0.c"
         "${SSSVNX_SSSV_SRC}/src.us/data/7D2F50.c"
-        "${SSSVNX_SSSV_SRC}/src.us/overlay2_7312E0.c"
         "${SSSVNX_SSSV_SRC}/src.us/overlay2_6DCA10.c"
         "${SSSVNX_SSSV_SRC}/src.us/overlay2_707310.c"
-        "${SSSVNX_SSSV_SRC}/src.us/sssv/animals/rabbit.c"
-        "${SSSVNX_SSSV_SRC}/src.us/sssv/animals/scorpion.c"
         "${SSSVNX_ROM_PATH}"
     )
 endif()
@@ -454,7 +444,8 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
             core/thread6.c sssv/objects.c sssv/dan.c buffers/images.c
             buffers/gfxspecific.c core/rnc.c overlay2_72C680.c
             sssv/hilites.c sssv/teleporters.c sssv/animals/tortoise.c
-            overlay2_6AE5A0.c sssv/collision.c sssv/animals/sheep.c)
+            overlay2_6AE5A0.c sssv/collision.c sssv/animals/sheep.c
+            sssv/visibility.c)
         if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}")
             message(FATAL_ERROR
                 "staged patched source missing: ${SSSVNX_GAME_STAGE_DIR}/src.us/${_sssvnx_rel}. "
@@ -482,6 +473,11 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
                 "staged starfield-observed sssv/starfield.c missing: "
                 "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/starfield.c")
         endif()
+        if(NOT EXISTS "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/billboards.c")
+            message(FATAL_ERROR
+                "staged widescreen billboards.c missing: "
+                "${SSSVNX_GAME_STAGE_DIR}/src.us/sssv/billboards.c")
+        endif()
     endif()
     if(SSSVNX_NATIVE_DIAGNOSTIC AND SSSVNX_NATIVE_OVERLAY2_LINKED)
         foreach(_sssvnx_diag_rel IN ITEMS
@@ -500,19 +496,13 @@ if(SSSVNX_STAGE_GAME_SOURCES AND SSSVNX_NATIVE_LINK_GAME)
         string(STRIP "${SSSVNX_OVERLAY2_DATA_GROUPS}" _sssvnx_overlay2_group_spec)
         if(_sssvnx_overlay2_group_spec STREQUAL "" OR
            _sssvnx_overlay2_group_spec STREQUAL "all")
-            set(_sssvnx_overlay2_group_spec
-                "gorilla,pose,independent,particles")
+            set(_sssvnx_overlay2_group_spec "independent,particles")
         endif()
         string(REPLACE "," ";" _sssvnx_overlay2_group_list
                "${_sssvnx_overlay2_group_spec}")
         foreach(_sssvnx_group IN LISTS _sssvnx_overlay2_group_list)
             string(STRIP "${_sssvnx_group}" _sssvnx_group)
-            if(_sssvnx_group STREQUAL "gorilla")
-                list(APPEND _sssvnx_overlay2_staged_fixes overlay2_7312E0.c)
-            elseif(_sssvnx_group STREQUAL "pose")
-                list(APPEND _sssvnx_overlay2_staged_fixes
-                     sssv/animals/rabbit.c sssv/animals/scorpion.c)
-            elseif(_sssvnx_group STREQUAL "particles")
+            if(_sssvnx_group STREQUAL "particles")
                 list(APPEND _sssvnx_overlay2_staged_fixes overlay2_6DCA10.c)
             elseif(_sssvnx_group STREQUAL "independent")
                 list(APPEND _sssvnx_overlay2_staged_fixes overlay2_707310.c)
@@ -535,11 +525,11 @@ endif()
 # -----------------------------------------------------------------------------
 # Game source set
 #
-# 785 C files: 637 are generated data segments (they include ROM-derived
+# 784 C files: 637 are generated data segments (they include ROM-derived
 # .inc.c files produced by the decomp's asset pipeline and are being wired in
-# N04), 2 are the AL audio library consumers (audio work item), 146 are game
-# code. 144 of the 146 compile today; the two exceptions store pointers in s32
-# fields and are tracked as the address-model probe.
+# N04), 1 is the AL audio source (audiomgr.c; native player in switch/native),
+# 2 are address-model files (built only by the expected-to-fail probe), and 144
+# are game code. All 144 game code files compile in the native target.
 # -----------------------------------------------------------------------------
 file(GLOB_RECURSE SSSVNX_SSSV_ALL_SOURCES CONFIGURE_DEPENDS
     "${SSSVNX_SSSV_SRC}/src.us/*.c")
@@ -784,27 +774,13 @@ if(SSSVNX_NATIVE_LINK_GAME)
     message(STATUS "SSSV native: game link adds ${_link_count} sources "
                    "(data, audio, address model)")
     if(SSSVNX_NATIVE_OVERLAY2_LINKED)
-        # ON-only generated typed data: standalone [0x7C79C0,0x7C79D0),
-        # animal-stats [0x7C6F90,0x7C73D0), the 31 raw Dan rigs, and the 21
-        # Gorilla/pose/independent/particle source units.
+        # ON-only generated typed data: standalone [0x7C79C0,0x7C79D0), the
+        # 31 raw Dan rigs, and the remaining non-animal independent/particle
+        # source units (PR #170 moved animal data into C headers).
         set(_sssvnx_overlay2_data_sources
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_terminal_data_7C79C0.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_standalone_data_7C6F90.c"
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_dan_data.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_gorilla_data.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_707310.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_rabbit.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_kangaroo.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_polar_bear.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_scorpion.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_evo.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_vulture.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_pose_walrus.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_polar_bear.c"
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_707310.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_scorpion_a.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_scorpion_b.c"
-            "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_evo.c"
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_716900.c"
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_716900_data.c"
             "${SSSVNX_GAME_STAGE_DIR}/src/sssvnx_independent_716900_cont.c"
@@ -867,6 +843,7 @@ add_library(sssvnx_libultra_compat STATIC
     src/framebuffer_sync.cpp
     src/sssvnx_eeprom.c
     src/eeprom_switch.c
+    src/widescreen.c
 )
 target_compile_definitions(sssvnx_libultra_compat PRIVATE ${SSSVNX_GAME_DEFINES})
 if(SSSVNX_NATIVE_AUDIO)

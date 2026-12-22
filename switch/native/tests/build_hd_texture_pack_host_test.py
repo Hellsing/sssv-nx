@@ -2,7 +2,7 @@
 """Build/run the real-packed HD core validation with pinned stb_image.
 
 The converted local pack is read from --pack (default:
-out/native/evidence/session64/hd-pack). If it is absent the test exits 77.
+out/native/evidence/s66/hd-pack). If it is absent the test exits 77.
 No ROM data or game assets are committed; the pack stays under out/.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "switch" / "native" / "src"
 TESTS = REPO / "switch" / "native" / "tests"
 ROOT = REPO / "out" / "native" / "tests" / "hd_texture_pack"
-DEFAULT_PACK = REPO / "out" / "native" / "evidence" / "session64" / "hd-pack"
+DEFAULT_PACK = REPO / "out" / "native" / "evidence" / "s66" / "hd-pack"
 
 
 def wsl_path(path: Path) -> str:

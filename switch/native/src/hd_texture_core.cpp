@@ -709,6 +709,14 @@ ConfigResult Manager::configure(uint32_t categories, const std::string& root,
                 set_reasonf(err, sizeof(err), "source-bounds:%s", e->asset.c_str());
                 cat_ok = false;
             }
+            if (cat_ok && e->source_probe_len != 0 &&
+                (static_cast<uint64_t>(e->source_probe_len) > source_bytes ||
+                 static_cast<uint64_t>(e->offset) + e->source_probe_len > capacity ||
+                 static_cast<uint64_t>(e->offset) + e->source_probe_len > data_size)) {
+                set_reasonf(err, sizeof(err), "source-probe-bounds:%s",
+                            e->asset.c_str());
+                cat_ok = false;
+            }
             std::vector<uint8_t> file_bytes;
             if (cat_ok) {
                 const std::string full_path =

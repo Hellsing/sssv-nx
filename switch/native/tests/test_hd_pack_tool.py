@@ -10,7 +10,7 @@ import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 TOOLS = REPO / "switch" / "native" / "tools"
-CONVERTED = REPO / "out" / "native" / "evidence" / "session64" / "hd-pack"
+CONVERTED = REPO / "out" / "native" / "evidence" / "s66" / "hd-pack"
 
 
 def load_converter():

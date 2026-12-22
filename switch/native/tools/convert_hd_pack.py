@@ -17,8 +17,9 @@ Only entries whose native image identity can be proven by a hash match against
 the staged asset metadata are emitted.  Entries requiring RT64 sub-rect/paired
 alpha shader transforms that the native route does not implement are skipped so
 alignment is never guessed.  The few supported RNC/runtime textures map to the
-game's fixed runtime buffers (``D_80302E88`` / ``fontbuffer``); shared scratch
-buffer entries also carry a source-content probe so overlapping images fall
+game's fixed runtime buffers (``D_80302E88`` / ``fontbuffer``) and level
+object images loaded into segment 5 (``gfxspecific``); shared/overlapping
+runtime buffer entries carry a source-content probe so mismatched images fall
 back to stock.  Desktop-style fonts/test cards are mapped by their fixed
 pack layout and validated by dimensions/bounds.  PNGs are
 converted to integer-scaled canvases; intensity textures (I4/I8) have their
@@ -54,6 +55,10 @@ MAX_DIMENSION = 2048
 MAX_INPUT_DIM = 8192
 MAX_INPUT_PIXELS = 16 * 1024 * 1024
 NONEXACT_MAX_SCALE = 4
+SOURCE_PROBE_BYTES = 32
+GFXSPECIFIC_ASSET = "gfxspecific"
+GFXSPECIFIC_BASE_VMA = 0x05000000
+GFXSPECIFIC_CAPACITY = 0x9C40  # SSSVNX_LEVEL_OBJECTS_CAPACITY
 ASSET_SYMBOL_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,95}\Z")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -153,44 +158,25 @@ def load_rncu(sssv: pathlib.Path, expected_pin: str | None):
     return rncu
 
 
-def load_rncu(sssv: pathlib.Path, expected_pin: str | None):
-    tools = sssv / "tools"
-    if not (tools / "rncu.py").is_file():
-        return None
-    # Only import code from a clean checkout matching the repository pin.
-    try:
-        head = subprocess.run(
-            ["git", "-C", str(sssv), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=30)
-        status = subprocess.run(
-            ["git", "-C", str(sssv), "status", "--porcelain",
-             "--untracked-files=all"],
-            capture_output=True, text=True, timeout=30)
-    except Exception as exc:
-        print(f"converter: git verification failed for --sssv ({exc}); "
-              "skipping RNC runtime-buffer mappings", file=sys.stderr)
-        return None
-    if (expected_pin is None or head.returncode != 0 or status.returncode != 0
-            or head.stdout.strip() != expected_pin or status.stdout.strip()):
-        print("converter: --sssv checkout is not the clean pinned mkst/sssv "
-              "revision; skipping RNC runtime-buffer mappings", file=sys.stderr)
-        return None
-    sys.path.insert(0, str(tools))
-    try:
-        import rncu  # type: ignore
-    except Exception:
-        return None
-    return rncu
+def runtime_asset_mapping(record, raw: bytes):
+    """Return the draw-time asset identity for one raw image record.
 
-
-def expected_sssv_pin(repo_root: pathlib.Path) -> str | None:
-    pins = repo_root / "switch" / "native" / "pins.cmake"
-    try:
-        text = pins.read_text(encoding="utf-8")
-    except OSError:
-        return None
-    match = re.search(r'set\(SSSVNX_SSSV_PIN\s+"([0-9a-f]{40})"', text)
-    return match.group(1) if match else None
+    Level object textures are linked at segment-5 VMAs (0x0500xxxx) and loaded
+    at runtime into the fixed ``gfxspecific`` buffer; display-list operands
+    resolve to ``gfxspecific + offset``, never to the static BSS extraction
+    array.  Map those to that buffer with a 32-byte content probe so another
+    level's data at the same offset falls back to stock.
+    """
+    symbol = record.get("symbol")
+    vma = record.get("vma")
+    if (isinstance(symbol, str) and isinstance(vma, int) and
+            not isinstance(vma, bool) and
+            len(raw) >= SOURCE_PROBE_BYTES and
+            GFXSPECIFIC_BASE_VMA <= vma and
+            vma + len(raw) <= GFXSPECIFIC_BASE_VMA + GFXSPECIFIC_CAPACITY):
+        return (GFXSPECIFIC_ASSET, vma - GFXSPECIFIC_BASE_VMA,
+                raw[:SOURCE_PROBE_BYTES])
+    return symbol, 0, None
 
 
 def _contained_pack_file(base: pathlib.Path, rel: str | None,
@@ -551,12 +537,15 @@ def main(argv=None) -> int:
         digest = native_hash(raw, width, height, fmt)
         if digest is None or digest not in pack_hashes:
             continue
+        runtime_asset, runtime_offset, source_probe = runtime_asset_mapping(
+            record, raw)
         for category, rel, src_path in pack_hashes[digest]:
             if category not in categories:
                 continue
             intensity = fmt in ("I4", "I8")
-            if add_entry(category, symbol, 0, fmt, width, height, src_path,
-                         intensity=intensity):
+            if add_entry(category, runtime_asset, runtime_offset, fmt, width,
+                         height, src_path, intensity=intensity,
+                         source_probe=source_probe):
                 break
 
     # 2. Supported RNC sprite textures mapped to the game's fixed runtime buffer.

@@ -17,14 +17,18 @@
 
 #include "hd_texture_core.h"
 #include "sssvnx_assets.h"
+#include "sssvnx_level.h"
 #include "sssvnx_paths.h"
 
 extern "C" {
-/* Game-linked runtime buffers that hold RNC-decompressed images or the
-   decompressed Comic Sans atlas. They are optional weak references so host /
-   non-game builds still link this translation unit. */
+/* Game-linked runtime buffers that hold RNC-decompressed images, level
+   object data (segment 5) or the decompressed Comic Sans atlas. They are
+   optional weak references so host / non-game builds still link this
+   translation unit. */
 extern unsigned char fontbuffer[57008] __attribute__((weak));
 extern unsigned char D_80302E88[0xad578] __attribute__((weak));
+extern unsigned char gfxspecific[SSSVNX_LEVEL_OBJECTS_CAPACITY]
+    __attribute__((weak));
 }
 
 namespace {
@@ -53,6 +57,13 @@ bool ResolveAsset(void* /*user*/, const char* name, const void** base,
         *base = D_80302E88;
         *capacity = sizeof(D_80302E88);
         *data_size = sizeof(D_80302E88);
+        return true;
+    }
+    if (std::strcmp(name, "gfxspecific") == 0) {
+        if (reinterpret_cast<const void*>(gfxspecific) == nullptr) return false;
+        *base = gfxspecific;
+        *capacity = sizeof(gfxspecific);
+        *data_size = sizeof(gfxspecific);
         return true;
     }
     for (uint32_t i = 0; i < g_sssvnx_asset_count; ++i) {

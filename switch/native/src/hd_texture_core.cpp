@@ -356,7 +356,8 @@ bool validate_manifest_entry(const nlohmann::json& j, ManifestEntry* out,
         }
         out->source_probe_len = static_cast<uint8_t>(bytes);
     }
-    if (out->asset == "D_80302E88" && out->source_probe_len == 0) {
+    if ((out->asset == "D_80302E88" || out->asset == "gfxspecific") &&
+        out->source_probe_len == 0) {
         set_reason(reason, reason_cap, "entry-probe-required");
         return false;
     }

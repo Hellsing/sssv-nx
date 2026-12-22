@@ -23,8 +23,10 @@ runtime buffer entries carry a source-content probe so mismatched images fall
 back to stock.  Desktop-style fonts/test cards are mapped by their fixed
 pack layout and validated by dimensions/bounds.  PNGs are
 converted to integer-scaled canvases; intensity textures (I4/I8) have their
-intensity replicated into RGBA for the native RGBA32 sampler.  No ROM data is
-written to the output pack.
+intensity replicated into RGBA for the native RGBA32 sampler.  The output pack
+contains only converted PNGs and manifest metadata; shared-buffer entries include
+32-byte source-content probes derived locally from the verified source images
+(never committed; keep converted packs local/out-of-tree).
 """
 from __future__ import annotations
 

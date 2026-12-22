@@ -171,7 +171,9 @@ def runtime_asset_mapping(record, raw: bytes):
     """
     symbol = record.get("symbol")
     vma = record.get("vma")
-    if (isinstance(symbol, str) and isinstance(vma, int) and
+    path = record.get("path")
+    if (isinstance(symbol, str) and isinstance(path, str) and
+            path.startswith("img/levels/") and isinstance(vma, int) and
             not isinstance(vma, bool) and
             len(raw) >= SOURCE_PROBE_BYTES and
             GFXSPECIFIC_BASE_VMA <= vma and
@@ -539,8 +541,10 @@ def main(argv=None) -> int:
         digest = native_hash(raw, width, height, fmt)
         if digest is None or digest not in pack_hashes:
             continue
+        mapping_record = dict(record)
+        mapping_record["path"] = row.get("path")
         runtime_asset, runtime_offset, source_probe = runtime_asset_mapping(
-            record, raw)
+            mapping_record, raw)
         for category, rel, src_path in pack_hashes[digest]:
             if category not in categories:
                 continue

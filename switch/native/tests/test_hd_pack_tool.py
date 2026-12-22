@@ -84,6 +84,7 @@ class HdPackToolTest(unittest.TestCase):
         record = {
             "symbol": "img_levels_SMASHING_START_silicon_valley_sign_D_05004210_8D470_D_05004210_8D470__rgba16__png",
             "vma": 0x05004210,
+            "path": "img/levels/SMASHING_START/silicon_valley_sign.D_05004210_8D470",
         }
         asset, offset, probe = tool.runtime_asset_mapping(record, raw)
         self.assertEqual(asset, "gfxspecific")
@@ -91,9 +92,19 @@ class HdPackToolTest(unittest.TestCase):
         self.assertEqual(probe, raw[:32])
         # Non-segment-5 images keep their static asset identity and no probe.
         asset, offset, probe = tool.runtime_asset_mapping(
-            {"symbol": "img_static_rgba16__png", "vma": 0x04000630}, raw)
+            {"symbol": "img_static_rgba16__png", "vma": 0x04000630,
+             "path": "img/static"}, raw)
         self.assertEqual((asset, offset, probe),
                          ("img_static_rgba16__png", 0, None))
+        # Actor images with a segment-5 VMA draw via their static symbol.
+        actor = {
+            "symbol": "img_actors_dan_dan1_rgba16__png",
+            "vma": 0x05005000,
+            "path": "img/actors/dan/dan1",
+        }
+        asset, offset, probe = tool.runtime_asset_mapping(actor, raw)
+        self.assertEqual((asset, offset, probe),
+                         (actor["symbol"], 0, None))
         # A segment-5 image without a full 32-byte probe is not mapped.
         asset, offset, probe = tool.runtime_asset_mapping(
             record, raw[:31])

@@ -78,6 +78,28 @@ class HdPackToolTest(unittest.TestCase):
                          "11bae1dddbb6d469")
         self.assertIsNone(tool.sprite_hash(bytes([1, 2, 3]), 2, 1))
 
+    def test_level_object_images_map_to_runtime_segment5_buffer(self):
+        tool = self.tool
+        raw = bytes(range(64))
+        record = {
+            "symbol": "img_levels_SMASHING_START_silicon_valley_sign_D_05004210_8D470_D_05004210_8D470__rgba16__png",
+            "vma": 0x05004210,
+        }
+        asset, offset, probe = tool.runtime_asset_mapping(record, raw)
+        self.assertEqual(asset, "gfxspecific")
+        self.assertEqual(offset, 0x4210)
+        self.assertEqual(probe, raw[:32])
+        # Non-segment-5 images keep their static asset identity and no probe.
+        asset, offset, probe = tool.runtime_asset_mapping(
+            {"symbol": "img_static_rgba16__png", "vma": 0x04000630}, raw)
+        self.assertEqual((asset, offset, probe),
+                         ("img_static_rgba16__png", 0, None))
+        # A segment-5 image without a full 32-byte probe is not mapped.
+        asset, offset, probe = tool.runtime_asset_mapping(
+            record, raw[:31])
+        self.assertEqual((asset, offset, probe),
+                         (record["symbol"], 0, None))
+
     def test_pack_hash_paths_are_contained_and_cleanup_is_scoped(self):
         tool = self.tool
         with tempfile.TemporaryDirectory() as td:
@@ -174,13 +196,19 @@ class HdPackToolTest(unittest.TestCase):
         for entry in entries:
             if entry["asset"] == "fontbuffer":
                 self.assertLessEqual(entry["offset"] + 128, 57008)
-            if entry["asset"] == "D_80302E88":
+            if entry["asset"] in ("D_80302E88", "gfxspecific"):
                 probe = entry.get("source_probe", "")
                 self.assertEqual(len(probe), 64)
                 int(probe, 16)
         probed = [e for e in entries if e["asset"] == "D_80302E88"]
         self.assertEqual(len(probed), 2,
                          "title logo and menu trademark carry source probes")
+        segment5 = [e for e in entries if e["asset"] == "gfxspecific"]
+        self.assertEqual(
+            sorted((e["offset"], e["format"], e["source_width"],
+                    e["source_height"]) for e in segment5),
+            [(0x4210, "rgba16", 32, 32), (0x4A10, "rgba16", 32, 32)],
+            "Smashing Start signposts map to runtime segment-5 buffer offsets")
         referenced = {e["file"] for e in entries}
         on_disk = {p.relative_to(CONVERTED).as_posix()
                    for p in CONVERTED.rglob("*.png")}

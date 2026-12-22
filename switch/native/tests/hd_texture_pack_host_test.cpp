@@ -301,8 +301,11 @@ int main(int argc, char** argv) {
     Check(resolved == static_cast<int>(on.loaded_entries),
           "every registered entry resolves by exact source address+format");
     Check(probe_resolved == static_cast<int>(expected_probes.size()) &&
-              expected_probes.size() >= 2,
+              expected_probes.size() >= 4,
           "every probed runtime-buffer entry resolves and rejects mismatched content");
+    Check(expected_probes.count({"gfxspecific", 0x4210u}) == 1 &&
+              expected_probes.count({"gfxspecific", 0x4A10u}) == 1,
+          "segment-5 signpost entries use gfxspecific offsets with source probes");
 
     {
         const StatusSnapshot st = manager.status();

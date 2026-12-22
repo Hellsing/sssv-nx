@@ -572,6 +572,24 @@ void TestMalformedAndFallback() {
               "source offset plus source size exceeding capacity fails closed");
     }
     {
+        auto root = MakeRoot("source_probe_bounds");
+        BuildManifest(root, {{
+            "hd-world", "asset_a", 8188, "i4", 8, 1, 64, 64,
+            "hd-world/a.png", 1, true, false, {}, ProbeHex(0x10),
+        }});
+        Context ctx = MakeContext();
+        Manager m;
+        ConfigResult r = m.configure(kWorld, root.string(), ctx.CallbacksFor());
+        Check(!r.ok && r.failed_categories == 1 &&
+                  std::strncmp(r.reason, "source-probe-bounds:asset_a", 27) == 0 &&
+                  ctx.register_calls == 0,
+              "source probe extending past asset capacity fails closed");
+        if (r.ok) {
+            (void)m.resolve(ctx.assets["asset_a"].storage.data() + 8188,
+                            0xFD000000u);
+        }
+    }
+    {
         auto root = MakeRoot("duplicate_resource");
         BuildManifest(root, {
             {"hd-world", "asset_a", 0, "rgba16", 32, 32, 64, 64, "", 1},

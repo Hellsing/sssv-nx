@@ -96,7 +96,9 @@ class HdTextureContractTest(unittest.TestCase):
             "interpreter->TextureCacheClear();",
             "fontbuffer[57008]",
             "D_80302E88[0xad578]",
+            "gfxspecific[SSSVNX_LEVEL_OBJECTS_CAPACITY]",
             "__attribute__((weak))",
+            "std::strcmp(name, \"gfxspecific\") == 0",
         ):
             self.assertIn(needle, self.adapter)
         self.assertIn("sssv_native_hd_shutdown", self.adapter)
@@ -165,8 +167,14 @@ class HdTextureContractTest(unittest.TestCase):
             "load_rncu(args.sssv, expected_sssv_pin(repo_root))",
             "head.stdout.strip() != expected_pin",
             "source_probe=probe",
+            "runtime_asset_mapping",
+            "gfxspecific",
+            "GFXSPECIFIC_CAPACITY",
         ):
             self.assertIn(needle, self.converter)
+        self.assertEqual(self.converter.count("def load_rncu("), 1,
+                         "converter has one clean-pin RNC loader")
+        self.assertIn('(tools / "rncu.py").is_symlink()', self.converter)
 
     def test_mods_rows_are_appended_and_default_off(self):
         self.assertIn("{ 5, 5, 2, 3, 1, 1, 1, 9 }", self.gui)
